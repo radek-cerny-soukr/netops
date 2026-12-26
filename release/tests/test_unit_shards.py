@@ -65,8 +65,9 @@ MANUAL_SHARD_1_SECONDS = 2580
 def job_estimate_seconds():
     # Gates and build without unit tests; the tooling legs have their own budget (TOOLING_LEG_SECONDS).
     # transfer (release/execution_ids.py): 55 s job overhead as the unit job, the transfer modules alone (822 s on a 4 CPU
-    # runner; GitHub runners took 0.365 of the 4 CPU time for the signing tests, so 300 s) and 15 s for the downloads and the check.
-    return {"candidate": {"gates": 90, "build": 240}, "ci": {"transfer": 370}}
+    # runner; GitHub runners took 0.365 of the 4 CPU time for the signing tests, so 300 s), 15 s for the downloads and the check and
+    # 15 s for the backup restore test (7.5 to 15.0 s for the whole step in three runs on two shared CPUs).
+    return {"candidate": {"gates": 90, "build": 240}, "ci": {"transfer": 385}}
 
 
 # diff C: unit shard 1 runs release/tests/test_ft_replay.py (WorkerTest) in the product image it built, before its unit

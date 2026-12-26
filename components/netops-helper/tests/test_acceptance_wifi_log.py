@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import wifi_parse
+from netops_helper import plugin_host, wifi_parse
 
 EVENTS = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2/wifi_events_acceptance.txt'
 
@@ -17,7 +17,7 @@ def test_full_fortios_acceptance_wifi_log_and_mac_filter():
     assert result['unparsed'] == [] and result['unparsed_count'] == 0
     assert (result['found'], result['returned'], len(result['records'])) == (388, 50, 50)
     mac = next(row['client_mac'] for row in result['records'] if row['client_mac'])
-    filtered, metadata = wifi_parse.filter_events_by_mac(text, mac)
+    filtered, metadata = plugin_host.family_layer("fortinet", "read.wifi_parsers").filter_events_by_mac(text, mac)
     selected = wifi_parse.parse_events(filtered)
     assert selected['unparsed'] == []
     assert selected['records'] and all(row['client_mac'] == mac or row['bssid'] == mac for row in selected['records'])

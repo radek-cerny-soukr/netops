@@ -28,12 +28,6 @@ from netops_core.plugins.ft.identity import fortios
 BLOB = base64.b64encode(b"\0\0\0\x0bssh-ed25519\0\0\0\x20" + bytes(range(32))).decode()
 PUBLIC_KEY = "ssh-ed25519 " + BLOB
 
-# The interactive client emits output and then normally waits for more input.
-# Use a shorter quiet interval for these Admin tests. The production session
-# still reads the terminal and handles prompt probes, pagination, continuations,
-# idle timeouts and deadlines. The netops-core Fortinet session tests use their
-# own client and retain the production interval.
-TEST_QUIET_SECONDS = 0.005
 # The fake ssh process starts Python and unpickles the device before emitting
 # its login prompt. Some fakes live in test modules with expensive imports.
 TEST_LOGIN_SECONDS = 120.0
@@ -42,11 +36,11 @@ TEST_LOGIN_SECONDS = 120.0
 def install_clients(directory, monkeypatch, pycache):
     """Install the fixture clients in directory and set PATH to that directory.
 
-    Give the fixture process time to start on shared runners. Use the shorter
-    Fortinet quiet interval and share a bytecode cache across client processes.
+    Give the fixture process time to start on shared runners and share a bytecode
+    cache across client processes. The production quiet interval stays in force, so
+    a wait on every line or page shows here.
     """
     from netops_admin import access
-    from netops_core import session
 
     directory = Path(directory)
     fixture_path = Path(__file__).resolve().parent
@@ -62,7 +56,6 @@ def install_clients(directory, monkeypatch, pycache):
                         f"from fortinet_ssh_fixture import main\nmain({str(directory)!r})\n")
         path.chmod(0o700)
     monkeypatch.setenv("PATH", str(directory))
-    monkeypatch.setattr(session, "FORTINET_QUIET_SECONDS", TEST_QUIET_SECONDS)
     monkeypatch.setattr(access, "LOGIN_TIMEOUT_SECONDS", TEST_LOGIN_SECONDS)
 
 

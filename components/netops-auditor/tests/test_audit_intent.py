@@ -7,7 +7,7 @@ from netops_auditor import engine, management
 from test_multiplatform_collect import (
     Transport, install_catalog, invoke, payload, sample_hit,
 )
-from netops_auditor.collect import RUNNING
+from netops_auditor.l1_cli import RUNNING
 
 
 def test_intent_only_keeps_history_when_visibility_changes(tmp_path, monkeypatch, capsys):

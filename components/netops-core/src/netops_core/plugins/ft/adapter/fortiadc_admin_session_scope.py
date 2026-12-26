@@ -7,7 +7,7 @@ import re
 from collections import Counter
 from hmac import digest
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, OUTSIDE_PROFILE, Rejected
 from netops_core.host import AdminHost
 from ..plan import fortiadc, fortiadc_plan
 from . import fortiadc_snmp
@@ -26,14 +26,14 @@ def count_foreign(text: str, logins) -> int:
     lines = [line for line in text.splitlines() if line.strip() and line.strip() != QUERY]
     own = Counter(logins)
     if not lines or not HEADER.fullmatch(lines[0]) or not own:
-        raise Rejected(["FortiADC SSH administrator sessions are unreadable"])
+        raise Rejected(["FortiADC SSH administrator sessions are unreadable"], reason_codes=[ANSWER_UNREADABLE])
     pids, terminals = set(), set()
     terminal_users, users = Counter(), Counter()
     listener = False
     for line in lines[1:]:
         row = PROCESS.fullmatch(line)
         if row is None or row[1] in pids:
-            raise Rejected(["FortiADC SSH administrator sessions are unreadable"])
+            raise Rejected(["FortiADC SSH administrator sessions are unreadable"], reason_codes=[ANSWER_UNREADABLE])
         pid, command = row.groups()
         pids.add(pid)
         if LISTENER.fullmatch(command):
@@ -44,16 +44,18 @@ def count_foreign(text: str, logins) -> int:
             continue
         active = LOGIN.fullmatch(ssh[1])
         if active is None:
-            raise Rejected(["FortiADC SSH administrator sessions are unreadable"])
+            raise Rejected(["FortiADC SSH administrator sessions are unreadable"], reason_codes=[ANSWER_UNREADABLE])
         user, terminal = active.groups()
         if terminal != "notty":
             if terminal in terminals:
-                raise Rejected(["FortiADC SSH administrator sessions are ambiguous"])
+                raise Rejected(["FortiADC SSH administrator sessions are ambiguous"],
+                               reason_codes=[ANSWER_UNREADABLE])
             terminals.add(terminal)
             terminal_users[user] += 1
         users[user] += 1
     if not listener or own - terminal_users:
-        raise Rejected(["FortiADC SSH administrator sessions could not be tied to the Admin logins"])
+        raise Rejected(["FortiADC SSH administrator sessions could not be tied to the Admin logins"],
+                       reason_codes=[ANSWER_UNREADABLE])
     # DeviceAccess uses the held terminals for queries and the full audit export. An extra
     # authenticated exec process counts as another session even if its login matches ours.
     return sum((users - own).values())
@@ -88,19 +90,21 @@ def _rollout_mirror(audited, plan, side):
         return None
     if (family in audited.context.duplicates or local.value("server-type") != "FortiADC-SLB"
             or local.value("ip") != "127.0.0.1"):
-        raise Rejected(["FortiADC local virtual-server synchronization is unverified"])
+        raise Rejected(["FortiADC local virtual-server synchronization is unverified"],
+                       reason_codes=[ANSWER_UNREADABLE if family in audited.context.duplicates else OUTSIDE_PROFILE])
     listing = local.section(section)
     entry = listing.entries.get(plan["key"]) if listing else None
     state = plan["predicted"][side]
     if state is None:
         if entry is not None:
-            raise Rejected(["FortiADC local virtual-server mirror still exists"])
+            raise Rejected(["FortiADC local virtual-server mirror still exists"], reason_codes=[DEVICE_STATE_CHANGED])
     else:
         expected = {"address-type": ("ipv4",), "ip": (state["ip"],), "health-check-inherit": ("enable",),
                     "gateway": (), "instance": (), "description": ()}
         if (entry is None or entry.sub or entry.entries or
                 {name: () if attr.unset else attr.values for name, attr in entry.attrs.items()} != expected):
-            raise Rejected(["FortiADC local virtual-server mirror differs from the planned state"])
+            raise Rejected(["FortiADC local virtual-server mirror differs from the planned state"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
     return (*LOCAL_VIRTUAL_SERVERS, plan["key"])
 
 
@@ -164,10 +168,11 @@ def target_matches(audited, plan, *, side="after", host: AdminHost):
     table = plan["table"]
     path = _target_parts(plan)
     if path[0] in audited.context.duplicates:
-        raise Rejected(["FortiADC audit export repeats the target section or one of its values"])
+        raise Rejected(["FortiADC audit export repeats the target section or one of its values"],
+                       reason_codes=[ANSWER_UNREADABLE])
     node = audited.tree.section(path[0])
     if node is None:
-        raise Rejected(["FortiADC audit export is missing the target section"])
+        raise Rejected(["FortiADC audit export is missing the target section"], reason_codes=[ANSWER_UNREADABLE])
     for index, part in enumerate(path[1:], 1):
         node = node.sub.get(part) or node.entries.get(part)
         if node is None:
@@ -189,7 +194,7 @@ def target_matches(audited, plan, *, side="after", host: AdminHost):
         attributes = {name: value for name in profile.attributes.keys() | expected.keys()
                       if (value := node.value(fortiadc_plan.DEVICE_NAMES.get(name, name))) is not None}
         if table == management.INTERFACE and "allowaccess" in attributes:
-            attributes["allowaccess"] = management.canonical_access(attributes["allowaccess"])
+            attributes["allowaccess"] = management.canonical_access(attributes["allowaccess"], OUTSIDE_PROFILE)
         if table == fortiadc_plan.TABLE and attributes.get("pool-member-cookie") == fortiadc_plan.default_cookie(path[-1]):
             attributes.pop("pool-member-cookie")
     return host.engine.observed_state(plan, attributes) == host.engine.check_view(plan, expected)

@@ -1,0 +1,25 @@
+synchronized: yes, ntpsync: enabled, server-mode: enabled
+
+ipv4 server(ntp1.fg.example.com) 192.0.2.63    -- reachable(0xff) S:4 T:35 selected 
+	server-version=4, stratum=2
+	reference time is eed774c8.9f6ae7c8 -- UTC Thu Dec 24 10:39:04 2026
+	clock offset is 0.015007 sec, root delay is 0.090439 sec
+	root dispersion is 0.000931 sec, peer dispersion is 711 msec
+
+ipv4 server(ntp2.fg.example.com) 192.0.2.62    -- reachable(0xff) S:5 T:701 
+	server-version=4, stratum=4
+	reference time is eed7776b.707b69e9 -- UTC Thu Dec 24 10:50:19 2026
+	clock offset is 0.018854 sec, root delay is 0.008484 sec
+	root dispersion is 0.000336 sec, peer dispersion is 1342 msec
+
+ipv4 server(ntp2.fg.example.com) 192.0.2.60    -- reachable(0xff) S:5 T:700 
+	server-version=4, stratum=2
+	reference time is eed77741.35a5ad56 -- UTC Thu Dec 24 10:49:37 2026
+	clock offset is 0.023724 sec, root delay is 0.089584 sec
+	root dispersion is 0.000473 sec, peer dispersion is 731 msec
+
+ipv4 server(ntp1.fg.example.com) 192.0.2.61    -- reachable(0xff) S:5 T:713 
+	server-version=4, stratum=4
+	reference time is eed7776a.bceea275 -- UTC Thu Dec 24 10:50:18 2026
+	clock offset is 0.041429 sec, root delay is 0.008591 sec
+	root dispersion is 0.000290 sec, peer dispersion is 888 msec

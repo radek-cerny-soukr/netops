@@ -270,7 +270,7 @@ def catalogs():
     """The Admin catalogue of the adapted families, from the released profiles and batches."""
     from . import profiles
 
-    batches = tuple(_Batch(key) for key in engine.BATCH_PLATFORMS)
+    batches = tuple(_Batch(key) for key in engine._batch_platforms())
     return declared.admin((*profiles.load_profiles().values(), *batches))
 
 

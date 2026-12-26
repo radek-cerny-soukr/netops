@@ -119,9 +119,9 @@ def require_mode(tree):
         raise refuse("the FortiOS vdom-mode multi-vdom setting could not be verified")
 
 
-def parse_scope(text):
+def parse_scope(text, parse=None):
     try:
-        return cli.parse(text)
+        return (parse or cli.parse)(text)
     except (cli.ParseError, cli.TruncatedError):
         raise refuse("the FortiOS VDOM configuration is incomplete or unreadable") from None
 
@@ -192,11 +192,11 @@ def compose(header, domain, scoped, globals_):
                       *_sections(scoped, vdom_sections), ""])
 
 
-def project(text, domain):
+def project(text, domain, *, parse=None):
     """Accept an explicitly scoped backup as well as a composed live profile snapshot."""
     if not valid_name(domain):
         raise refuse("invalid FortiOS VDOM name")
-    tree = parse_scope(text)
+    tree = parse_scope(text, parse)
     lines = text.split("\n", 2)
     if len(lines) > 1 and lines[1] == MARKER + domain:
         require_mode(tree)

@@ -60,28 +60,9 @@ def zoneflex_execution():
     return module
 
 
-# The sessions of access.DeviceAccess ----------------------------------------------------
-
-def zoneflex_shell(shell, host_key_fingerprint):
-    """The Admin commands on an open pinned ZoneFlex session."""
-    return plugin_host.ru_layer("adapter.access").ZoneFlexAdminShell(shell, host_key_fingerprint)
-
-
-def check_ruckus_user_password(connection, name, password):
-    """DeviceAccess.check_ruckus_user_password: verify the new account in a separate pinned session."""
-    from netops_admin import access
-
-    return plugin_host.ru_layer("adapter.access").check_ruckus_user_password(
-        connection, name, password, login_seconds=access.LOGIN_TIMEOUT_SECONDS)
-
-
-def _ruckus_query(connection, credential, address, command, with_status=False):
-    """DeviceAccess._ruckus_query: one read in a fresh interactive session."""
-    from netops_admin import access
-
-    return plugin_host.ru_layer("adapter.access")._ruckus_query(
-        connection, credential, address, command, with_status,
-        login_seconds=access.LOGIN_TIMEOUT_SECONDS, query_seconds=access.QUERY_TIMEOUT_SECONDS)
+def secret_tag_key_applies(access, device) -> bool:
+    """The Unleashed access takes the HMAC key of the state's secret tags."""
+    return getattr(device, "platform", None) == "ruckus" and hasattr(type(access), "secret_tag_key")
 
 
 # Plans of engine ------------------------------------------------------------------------

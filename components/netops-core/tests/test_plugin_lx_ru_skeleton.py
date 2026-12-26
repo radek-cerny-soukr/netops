@@ -26,6 +26,8 @@ SPEC = importlib.util.spec_from_file_location("core_check_gates_lx_ru", GATE_PAT
 gates = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gates)
 
+# The whole moves of the two plugins; test_1028_kostra.py covers the single definitions (SYMBOLS) of all plugins.
+LISTS = {family: gates.FAMILY_MOVES[family] for family in FAMILIES}
 CORE_SRC = "components/netops-core/src/netops_core/"
 ADMIN = "components/netops-admin/src/netops_admin/"
 HELPER = "components/netops-helper/src/netops_helper/"
@@ -34,10 +36,9 @@ TABLES = (HELPER + "linux_tables.py", CORE_SRC + "plugins/lx/read/linux_tables.p
 
 
 def rows(family):
-    """The layer names of the registry branches of one plugin, read from the source."""
-    function = {"lx": "_linux_layer", "ru": "_ruckus_layer"}[family]
-    tree = ast.parse((CORE / "src/netops_core/registry.py").read_text(encoding="utf-8"))
-    lookup = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == function)
+    """The layer names that module(name) of one plugin package serves, read from the source."""
+    tree = ast.parse((PLUGINS / family / "__init__.py").read_text(encoding="utf-8"))
+    lookup = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "module")
     return [node.test.comparators[0].value for node in ast.walk(lookup) if isinstance(node, ast.If)]
 
 
@@ -127,7 +128,7 @@ def test_the_declaration_loads_only_the_layers_of_its_role(family, role):
 def test_the_registry_serves_every_module_of_the_package(family):
     names = rows(family)
     later = {name for owner, name in LATER if owner == family}
-    assert len(names) == len(set(names)) == {"lx": 29, "ru": 33}[family]
+    assert len(names) == len(set(names)) == {"lx": 45, "ru": 64}[family]
     assert set(names) - later == modules(family) - later
     for name in set(names) - later:
         found = registry.layer(FAMILIES[family], name)
@@ -135,8 +136,9 @@ def test_the_registry_serves_every_module_of_the_package(family):
 
 
 def test_the_registry_tells_the_families_apart():
-    # The one name that both plugins have.
-    assert set(rows("lx")) & set(rows("ru")) == {"identity.tested_builds"}
+    # The names that both plugins have.
+    assert set(rows("lx")) & set(rows("ru")) == {"identity.tested_builds", "audit.collect_role", "audit.cli_role",
+                                                 "audit.disclosure_role"}
     for family, name in ((Family.LINUX, "plan.ruckus"), (Family.RUCKUS, "plan.common"), (Family.LINUX, "read.edp"),
                          (Family.EXTREME, "plan.common"), (Family.CISCO, "plan.common"), (Family.RUCKUS, "identity")):
         with pytest.raises(KeyError):
@@ -154,13 +156,13 @@ def test_a_layer_loads_no_other_plugin(family, name):
 
 
 def test_the_moved_ruckus_modules_are_the_ones_in_use():
-    from netops_admin import access, plugin_host as admin
+    from netops_admin import plugin_host as admin
     from netops_auditor import collect, plugin_host as auditor
     from netops_helper import plugin_host as helper
 
     ssh = registry.layer(Family.RUCKUS, "identity.ruckus_zoneflex_ssh")
     identity = registry.layer(Family.RUCKUS, "identity.ruckus_zoneflex")
-    assert access.ruckus_zoneflex_ssh is ssh and collect.ZONEFLEX_PLATFORM == identity.PLATFORM
+    assert admin.ru_layer("identity.ruckus_zoneflex_ssh") is ssh and collect.ZONEFLEX_PLATFORM == identity.PLATFORM
     for host in (admin, auditor, helper):
         assert host.ru_layer("identity.ruckus_zoneflex") is identity
         assert host.lx_layer("read.linux_tables") is registry.layer(Family.LINUX, "read.linux_tables")
@@ -197,7 +199,10 @@ def write(path, source=""):
 
 @pytest.fixture
 def tree(tmp_path):
-    """Both packages empty and every original on its path; a shared original defines its listed symbols."""
+    """Both packages empty and every original on its path; a shared original defines its listed symbols.
+
+    The reserved modules of the single definitions (SYMBOLS) are missing, so those rows are not checked here.
+    """
     core = tmp_path / "components/netops-core"
     write(tmp_path / "src/netops/__init__.py", "__version__ = '1'")
     write(core / "src/netops_core/__init__.py")
@@ -205,7 +210,7 @@ def tree(tmp_path):
     for role in ("helper", "auditor", "admin"):
         write(tmp_path / f"components/netops-{role}/src/netops_{role}/__init__.py")
     symbols = {}
-    for family, moves in gates.FAMILY_MOVES.items():
+    for family, moves in LISTS.items():
         write(core / f"src/netops_core/plugins/{family}/__init__.py")
         for original, target, _ in moves.MOVES:
             write(tmp_path / original, "VALUE = 1\n")
@@ -224,7 +229,7 @@ def tree(tmp_path):
 
 
 def test_the_lists_name_a_registry_row_or_a_role_module():
-    for family, moves in gates.FAMILY_MOVES.items():
+    for family, moves in LISTS.items():
         prefix = CORE_SRC + f"plugins/{family}/"
         targets = [entry[1] for entry in (*moves.MOVES, *moves.SPLITS)]
         assert len(set(targets)) == len(moves.MOVES) + len({entry[1] for entry in moves.SPLITS})
@@ -238,7 +243,7 @@ def test_the_lists_name_a_registry_row_or_a_role_module():
 def test_every_move_is_pending_beside_an_empty_target(tree):
     errors, pending = gates.family_removal(tree)
     assert errors == []
-    for family, moves in gates.FAMILY_MOVES.items():
+    for family, moves in LISTS.items():
         assert pending[family] == [*moves.MOVES, *(entry[:3] for entry in moves.SPLITS)]
     result = subprocess.run([sys.executable, "-I", "-B", str(GATE_PATH), "--root", str(tree), "--removal"],
                             capture_output=True, text=True, timeout=120)
@@ -313,6 +318,4 @@ def test_a_copy_and_a_wrong_direction_fail_for_the_new_plugins(tree):
 def test_the_repository_has_no_unfinished_or_doubled_move():
     errors, pending = gates.family_removal(CORE)
     assert errors == []
-    for family, moves in gates.FAMILY_MOVES.items():
-        assert set(pending[family]) <= {entry[:3] for entry in (*moves.MOVES, *moves.SPLITS)}
-        assert not [entry for entry in pending[family] if entry[2] == "0-kostra"]
+    assert [pending[family] for family in LISTS] == [[] for _ in LISTS]

@@ -9,7 +9,7 @@ from subprocess import CompletedProcess
 import pytest
 
 from netops_admin import cli
-from netops_core import sftp
+from netops_core.plugins.xt.adapter import sftp_exos
 
 SOURCE = (Path(__file__).parent / 'fixtures' / 'exos-switch-config-derived.cfg').read_bytes()
 PIN = 'SHA256:' + 'd' * 43
@@ -52,10 +52,10 @@ def wire(monkeypatch, tmp_path):
         os.pwrite(pass_fds[0], state['payload'], 0)
         return CompletedProcess(argv, state['get_rc'], b'', b'')
 
-    monkeypatch.setattr(sftp.hostkey, 'scan', scan)
-    monkeypatch.setattr(sftp.subprocess, 'run', run)
+    monkeypatch.setattr(sftp_exos.hostkey, 'scan', scan)
+    monkeypatch.setattr(sftp_exos.subprocess, 'run', run)
     # The suite guards filesystem effects. Use an unnamed inode inside the test mount.
-    monkeypatch.setattr(sftp.os, 'memfd_create', lambda *_: os.open(tmp_path, os.O_TMPFILE | os.O_RDWR, 0o600))
+    monkeypatch.setattr(sftp_exos.os, 'memfd_create', lambda *_: os.open(tmp_path, os.O_TMPFILE | os.O_RDWR, 0o600))
     return calls, state
 
 
@@ -130,7 +130,7 @@ def test_a_given_host_key_is_pinned_without_a_scan(operator, wire, capsys, monke
     def scan(*_args, **_options):
         raise AssertionError('the host key was scanned')
 
-    monkeypatch.setattr(sftp.hostkey, 'scan', scan)
+    monkeypatch.setattr(sftp_exos.hostkey, 'scan', scan)
     preview = _invoke(capsys, flags)
     assert preview['result'] == 'ready' and preview['plan']['host_key'] == public and calls == []
     archived = _invoke(capsys, flags + ['--confirm', preview['plan_sha256']])

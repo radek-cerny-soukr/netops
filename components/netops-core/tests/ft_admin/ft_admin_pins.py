@@ -23,6 +23,12 @@ def recorded(path):
     return re.sub("^" + re.escape(str(basetemp)) + "/", RECORDED_BASETEMP + "/", path)
 
 
+def uncoded(error, code):
+    """The fields of a refusal recorded with unspecified_refusal in 1.0.23, after a check of its code since 1.0.28."""
+    assert error.reason_codes == [code]
+    return dict(vars(error), reason_codes=["unspecified_refusal"])
+
+
 def pin(value):
     name = os.environ["PYTEST_CURRENT_TEST"].split("::", 1)[1].removesuffix(" (call)")
     index = _counts[name]

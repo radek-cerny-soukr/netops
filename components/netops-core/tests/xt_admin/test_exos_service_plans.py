@@ -65,9 +65,9 @@ def replay(directory):
         assert verdict["result"] == "match"
         device, runtime, item = scenario(path, table)
         if table in ("ntp-server", "dns-server"):
-            selected = engine.exos.scoped_module(table)
+            selected = engine._adapters()["exos"].scoped_module(table)
             assert selected.__name__.split(".")[-1] == "exos_services"
-            assert selected is engine.exos.exos_services
+            assert selected is engine._adapters()["exos"].exos_services
         extra = []
         if table == "snmpv3-user":
             entries = sorted(item.changes[k] for k in ("auth-password-ref", "privacy-password-ref"))
@@ -115,27 +115,30 @@ if __name__ == "__main__":
 def test_recorded_writes(tmp_path):
     output = subprocess.check_output([sys.executable, "-B", __file__, str(tmp_path)], text=True)
     assert json.loads(output) == {
-        "snmpv3-user": "22768ad28f3ac95b01435c016d5e4011db6b5169102908f3468be5633219ee71",
-        "dhcp-server": "16f3964b7577f3c3e40fb7fe437d7464aab1920ecee194e2cbacbc55a94fecb9",
-        "bootprelay": "ca09cd3f6656789a623759a90e94241db92d65dafc4b34bae030e3e40b09e55c",
-        "dns-server": "8297808bc3853eccd8058e8b9c4e954b1097e56819cef1222c747bd4c8b5f250",
-        "ntp-server": "f192a67ac2db98a1442e821d8c227f94147615c509203f0b4612469ce84aa879",
-        "vlan": "f4dd9f16e076cec45d245bbd7d06a9031337a68b0b2983103cb20e7a18e19004",
-        "vlan-tag": "cc8476156fef7773f2ed03b46d4fc400377600cec83c9aae0b83cab8dca14c97",
-        "virtual-router": "e94e31c18c34655ad81b2823f0db4070548a5812f740d63b0011e262f86c7a68",
+        "snmpv3-user": "07a681ca0101a2c8b8530a31019a34d09bfde855c9d6814d40065a60e19e8a2e",
+        "dhcp-server": "73cfb5ff13cce442746ceeee09e0a4b843f6f74f51e4e2bda4709937549e53e0",
+        "bootprelay": "36a61ccdbbf0fb761a123c38e06bde7555556b5e81cc5a88d20f1435cb2446f5",
+        "dns-server": "ba3ae9d317a1230a010ce2e54c27458de59d2f68802a5ff96fdf050331aed407",
+        "ntp-server": "7cf221552ad678c5556d70acb6b047d60d483fea01b847a737601903b8ff28b7",
+        "vlan": "8868c29c5b9369d06e1f8b3ad8ef1b93b1fec06f030f62ecf73701e4c3beb6b6",
+        "vlan-tag": "95f0528d4671c77747c24ed9fd8f9633356195e8fbb047405253f077219b5cc4",
+        "virtual-router": "2f338b360751aec38878305a36cefff77fd783ceba12eec86ed210a2f765233f",
     }
 
 
 @pytest.mark.parametrize("name", MODULES)
 def test_plugin_location(name):
     from netops_admin import engine, execute, plugin_host
+    from netops_core import api, registry
 
     with pytest.raises(ModuleNotFoundError) as caught:
         importlib.import_module("netops_admin." + name)
     assert caught.value.name == "netops_admin." + name
-    layer = plugin_host.xt_layer("plan." + name)
+    assert plugin_host.xt_layer("plan." + name).__name__ == "netops_core.plugins.xt.plan." + name
     if name == "exos_services":
-        assert engine.exos_services is execute.exos_services is layer
+        layer = registry.layer(api.Family.EXTREME, "plan.exos_services")
+        for role in (engine, execute):
+            assert role._adapters()["exos"].exos_services is layer
 
 
 def test_aaa_has_no_admin_import():

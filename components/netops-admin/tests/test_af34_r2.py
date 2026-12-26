@@ -18,7 +18,7 @@ from test_af34_secrets import (GATEWAY, PHASE1_CHANGES, PSK, VAULT, WRAPPED, Cra
                                lab, no_canary, steps)
 from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
-from netops_admin import access, execute, profiles
+from netops_admin import access, execute, profiles, secret_object
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_core.plugins.ft.plan import fortios_secrets
 
@@ -186,7 +186,7 @@ def test_b2_a_session_cut_while_the_line_with_the_value_is_echoed_shows_no_value
         (runtime.lab.directory / "echo-wrap").write_text("60")
     (runtime.lab.directory / "cut-line").write_text("set psksecret|" + mode)
     if mode == "stall":
-        monkeypatch.setattr(access, "LINE_TIMEOUT_SECONDS", 3.0)  # the line timeout of the dialog, not 30 s
+        monkeypatch.setattr("netops_core.session_steps.LINE_TIMEOUT_SECONDS", 3.0)  # the line timeout of the dialog, not 30 s
     raised = []
     real = access.DeviceAccess.apply
 
@@ -342,7 +342,7 @@ def test_b3_a_gateway_created_by_another_administrator_after_the_last_full_read_
         return real_create(*args)
 
     monkeypatch.setattr(access.DeviceAccess, "snapshot", snapshot)
-    monkeypatch.setattr(execute.secret_object, "execute_create", execute_create)
+    monkeypatch.setattr(secret_object, "execute_create", execute_create)
     preview, record = created(runtime)
     device = runtime.lab.device
     stored = device.tables[PHASE1].objects[GATEWAY]["attrs"]["psksecret"]
@@ -425,7 +425,8 @@ def _referenced(device, where):
     (VAP, "af34-vap", VAP_CHANGES, "wtp-profile", "fortios_derived_object_in_use"),
     (VAP, "af34-vap", VAP_CHANGES, "wtp-override", "fortios_derived_object_in_use"),
     # a snapshot with VDOM sections is refused as a whole before the scan (the profiles evaluate one VDOM)
-    (PHASE1, GATEWAY, PHASE1_CHANGES, "vdom", "unspecified_refusal"),
+    pytest.param(PHASE1, GATEWAY, PHASE1_CHANGES, "vdom", "configuration_outside_profile",
+                 id="vpn ipsec phase1-interface-af34-gw-changes6-vdom-unspecified_refusal"),
 ])
 def test_n2_a_reference_anywhere_stops_the_removal(lab, table, key, changes, where, code):
     """The name of the object (or of its interface) as a whole token in any attribute outside its own edit,

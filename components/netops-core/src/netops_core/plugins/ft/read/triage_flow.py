@@ -32,7 +32,11 @@ _INTERFACE_NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,14}")
 
 # Tested identity: not a gate; another model or build runs with firmware_support "untested" and a warning
 # (the iprope lookup parser reports an unknown shape as unparsed). VDOMs disabled stays a real scope limit.
-IDENTITIES = frozenset({("FortiGate-80F", "8.0.2", "0251")})
+IDENTITIES = frozenset({
+    ("FortiGate-60F", "7.6.9", "3752"),
+    ("FortiGate-80F", "8.0.2", "0251"),
+    ("FortiGate-80F", "8.0.3", "0253"),
+})
 STEPS = ("system_status", "route_dst", "route_src", "policy_lookup", "session")
 PLANNED_READS = len(STEPS)
 PROTOCOLS = {"tcp": 6, "udp": 17, "icmp": 1}
@@ -260,6 +264,12 @@ def _read(read, query, parameters, moment, missing, sources, key, parse):
         return None
 
 
+def _refused(answer):
+    """The device or the account refused the read; a lost connection (`error_code`) is not a refusal."""
+    return not answer.get("ok") and (answer.get("reason") == "permission_denied" or (
+        answer.get("reason") == "device_cli_error" and "error_code" not in answer))
+
+
 def run(resources: PluginResources, request: dict):
     """Run one flow with the target's enrolled queries and optional session recipe."""
     flow = validate(**request)
@@ -308,6 +318,7 @@ def run(resources: PluginResources, request: dict):
     egress = sorted(set(name for name in _interfaces(parsed.get("route_dst")) if name is not None))
     egress_evidence = {"route": parsed.get("route_dst"), "interfaces": egress}
     possible_override = False
+    no_policy_route = False
     tuple_unevaluated = False
     if policy_route_evidence:
         key = "policy_route_candidates"
@@ -318,6 +329,7 @@ def run(resources: PluginResources, request: dict):
         else:
             candidates = evidence["value"]
             possible_override = bool(candidates["covering"] or candidates["unevaluated"])
+            no_policy_route = not possible_override
             tuple_unevaluated = bool(candidates["tuple_unevaluated"])
             egress_evidence[key] = {"state": "candidates" if possible_override else "no_destination_candidate",
                                     **candidates}
@@ -328,7 +340,13 @@ def run(resources: PluginResources, request: dict):
     if policy_route_match:
         key = "policy_route_lookup"
         if device is not None and sport is not None and proto in ("tcp", "udp"):
-            item = _read(read, "policy_route_match_ipv4",
+            answers = []
+
+            def match_read(query, parameters):
+                answers.append(read(query, parameters))
+                return answers[-1]
+
+            item = _read(match_read, "policy_route_match_ipv4",
                          {"dst_ip": dst, "src_ip": src, "device": device, "protocol": str(PROTOCOLS[proto]),
                           "dst_port": str(port), "src_port": str(sport)},
                          clock(), missing, sources, key, lambda text: policy_route_selection(text, flow))
@@ -336,6 +354,10 @@ def run(resources: PluginResources, request: dict):
                 selection = {**item["value"], "source": sources[key]}
                 checked.append(key)
             egress_evidence[key] = selection or {"state": "incomplete"}
+            if no_policy_route and _refused(answers[0]):
+                # Read-only accounts may not run the lookup. The listing already shows that no policy route or
+                # SD-WAN rule covers the destination, so the refusal is reported without lowering the verdict.
+                egress_evidence[key] = {"state": "refused", "reason": missing.pop()["reason"]}
         else:
             reason = "forwarding_selection_unverified"
             egress_evidence[key] = {"state": "not_run", "reason": reason}

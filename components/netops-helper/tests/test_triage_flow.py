@@ -10,6 +10,7 @@ import json
 from pathlib import Path
 from types import SimpleNamespace
 
+from netops_core import api
 from netops_core.audit import Recorder
 import pytest
 
@@ -18,8 +19,10 @@ from conftest import _target
 import netops_helper.audit as audit
 import netops_helper.engine as engine
 from support.shells import patch_recipe, recipes as diagnostics
-from netops_helper import proxy as proxy_module
+from netops_helper import plugin_host, proxy as proxy_module
 from netops_helper import triage_flow as t, triage_health
+
+RULES = plugin_host.family_layer("fortinet", "read.flow_parsers")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SRC = "192.0.2.11"
@@ -129,15 +132,15 @@ def test_ipv6_is_reported_as_unsupported_before_any_device_contact(src, dst):
 # ---- parsers on live 80F 8.0.2 output ------------------------------------------------------------------------------
 
 def test_policy_lookup_reads_the_live_accept_and_the_implicit_deny():
-    assert t.policy_lookup(live("policy_accept")) == {"matched": True, "policy_id": 3, "action": "accept",
+    assert RULES.policy_lookup(live("policy_accept")) == {"matched": True, "policy_id": 3, "action": "accept",
                                                       "implicit": False}
-    assert t.policy_lookup(live("policy_nomatch")) == {"matched": False, "policy_id": None, "action": "deny",
+    assert RULES.policy_lookup(live("policy_nomatch")) == {"matched": False, "policy_id": None, "action": "deny",
                                                        "implicit": True}
-    assert t.policy_lookup(live("policy_err_src_route")) == {"error": "err_src_route"}
+    assert RULES.policy_lookup(live("policy_err_src_route")) == {"error": "err_src_route"}
 
 
 def test_policy_lookup_reads_an_explicit_deny_policy():
-    assert t.policy_lookup(live("policy_accept").replace("accept", "deny"))["action"] == "deny"
+    assert RULES.policy_lookup(live("policy_accept").replace("accept", "deny"))["action"] == "deny"
 
 
 @pytest.mark.parametrize("text", [
@@ -156,12 +159,12 @@ def test_policy_lookup_reads_an_explicit_deny_policy():
     live("policy_err_src_route") + "firewall policy id: 3\n",
 ])
 def test_policy_lookup_refuses_every_shape_it_has_not_measured(text):
-    with pytest.raises(t.Unparsed):
-        t.policy_lookup(text)
+    with pytest.raises(api.Unparsed):
+        RULES.policy_lookup(text)
 
 
 def test_sessions_parse_nat_and_ignore_the_source_port():
-    result = t.sessions(SESSION_BLOCK + NOOP_BLOCK.replace("40640", "40641") + "total session: 2\n",
+    result = RULES.sessions(SESSION_BLOCK + NOOP_BLOCK.replace("40640", "40641") + "total session: 2\n",
                         SRC, DST, 443, "tcp")
     assert result["complete"] is True and result["matching"] == 2 and result["device_total"] == 2
     assert result["sessions"][0] == {"policy_id": 3, "proto_state": "01", "duration_s": 477, "expire_s": 3599,
@@ -172,26 +175,26 @@ def test_sessions_parse_nat_and_ignore_the_source_port():
 
 def test_sessions_filter_by_tuple_after_the_read_and_flag_a_device_that_ignored_its_filter():
     other = SESSION_BLOCK.replace("203.0.113.88:443", "203.0.113.84:443")
-    result = t.sessions(SESSION_BLOCK + other + "total session: 2\n", SRC, DST, 443, "tcp")
+    result = RULES.sessions(SESSION_BLOCK + other + "total session: 2\n", SRC, DST, 443, "tcp")
     assert result["matching"] == 1 and result["device_total"] == 2 and result["complete"] is False
-    result = t.sessions(SESSION_BLOCK + "total session: 1\n", SRC, DST, 443, "udp")
+    result = RULES.sessions(SESSION_BLOCK + "total session: 1\n", SRC, DST, 443, "udp")
     assert result["matching"] == 0 and result["complete"] is False
 
 
 def test_sessions_none_and_broken_texts():
-    assert t.sessions("total session: 0\r\n", SRC, DST, 443, "tcp") == {
+    assert RULES.sessions("total session: 0\r\n", SRC, DST, 443, "tcp") == {
         "device_total": 0, "matching": 0, "sessions": [], "complete": True}
     for text in ("", "total session 0\n", "unrecognized session record\ntotal session: 0\n",
                  "total session: 0\nunrecognized session record\n", SESSION_BLOCK, SESSION_BLOCK + "total session: 1\ntotal session: 1\n"):
-        with pytest.raises(t.Unparsed):
-            t.sessions(text, SRC, DST, 443, "tcp")
+        with pytest.raises(api.Unparsed):
+            RULES.sessions(text, SRC, DST, 443, "tcp")
     for broken in (SESSION_BLOCK.replace("misc=0 policy_id=3 ", ""), SESSION_BLOCK.replace("hook=post dir=org", "hook=post dir=x")):
-        result = t.sessions(broken + "total session: 1\n", SRC, DST, 443, "tcp")
+        result = RULES.sessions(broken + "total session: 1\n", SRC, DST, 443, "tcp")
         assert result["complete"] is False and result["matching"] == 0
 
 
 def test_sessions_report_at_most_five_but_count_all():
-    result = t.sessions(SESSION_BLOCK * 7 + "total session: 7\n", SRC, DST, 443, "tcp")
+    result = RULES.sessions(SESSION_BLOCK * 7 + "total session: 7\n", SRC, DST, 443, "tcp")
     assert result["matching"] == 7 and len(result["sessions"]) == 5 and result["complete"] is True
 
 
@@ -201,7 +204,7 @@ UDP_FLOW = {"src": SRC, "dst": "203.0.113.53", "port": 53, "proto": "udp", "sour
 def test_sessions_parse_the_live_80f_read_with_the_source_port_open():
     # `diagnose sys session list` after the filter src, dst, dport and proto (no sport) on a FortiGate-80F 8.0.2 build0251,
     # read with a read-only account from LAN-test to a resolver; two DNS sessions with different source ports
-    result = t.sessions(live("session_seen"), SRC, "203.0.113.53", 53, "udp")
+    result = RULES.sessions(live("session_seen"), SRC, "203.0.113.53", 53, "udp")
     assert result == {"device_total": 2, "matching": 2, "complete": True, "sessions": [
         {"policy_id": 3, "proto_state": "01", "duration_s": 84, "expire_s": 95, "source_port": 40640,
          "nat": {"action": "snat", "translated": "198.51.100.2:40640"}},
@@ -212,7 +215,7 @@ def test_sessions_parse_the_live_80f_read_with_the_source_port_open():
 def test_sessions_parse_the_live_80f_empty_read():
     # the same filter for a flow without a session prints only the total
     assert live("session_none") == "total session: 0\n"
-    assert t.sessions(live("session_none"), SRC, DST, 443, "tcp") == {
+    assert RULES.sessions(live("session_none"), SRC, DST, 443, "tcp") == {
         "device_total": 0, "matching": 0, "sessions": [], "complete": True}
 
 
@@ -230,7 +233,7 @@ def test_the_empty_read_as_the_helper_gets_it_from_the_80f_is_allowed_no_session
     pty = live("session_none_pty")
     assert pty == "total session: 0"
     expected = {"device_total": 0, "matching": 0, "sessions": [], "complete": True}
-    assert t.sessions(pty, SRC, DST, 443, "tcp") == expected
+    assert RULES.sessions(pty, SRC, DST, 443, "tcp") == expected
     result, _, _ = run(outputs(), sessions=answer(pty))
     assert result["verdict"] == "allowed_no_session" and result["missing"] == []
     assert result["chain"]["session"] == {"state": "read", **expected}
@@ -241,15 +244,15 @@ def test_the_empty_read_as_the_helper_gets_it_from_the_80f_is_allowed_no_session
                                   "FGT-lab (global) #\r\ntotal session: 0\r\nFGT-lab (global) # ",
                                   "FGT-lab $ \ntotal session: 0", "total session: 0\r"])
 def test_prompts_carriage_returns_and_blank_lines_around_the_empty_total_are_ignored(text):
-    assert t.sessions(text, SRC, DST, 443, "tcp")["complete"] is True
+    assert RULES.sessions(text, SRC, DST, 443, "tcp")["complete"] is True
 
 
 @pytest.mark.parametrize("text", ["", "\n", "FGT-lab # ", "total session: 1", "total session: 0\ntotal session: 0",
                                   "total session: 00", "Total session: 0", "warning\ntotal session: 0",
                                   "total session: 0\nwarning", "total session: 0 extra", "x # y\ntotal session: 0"])
 def test_any_other_line_next_to_the_empty_total_stays_unparsed(text):
-    with pytest.raises(t.Unparsed):
-        t.sessions(text, SRC, DST, 443, "tcp")
+    with pytest.raises(api.Unparsed):
+        RULES.sessions(text, SRC, DST, 443, "tcp")
 
 
 def test_unparsed_session_text_reports_short_printable_first_lines():
@@ -261,9 +264,9 @@ def test_unparsed_session_text_reports_short_printable_first_lines():
 
 
 def test_live_sessions_of_another_tuple_are_not_counted_and_flag_the_read():
-    result = t.sessions(live("session_seen"), SRC, "203.0.113.53", 853, "udp")
+    result = RULES.sessions(live("session_seen"), SRC, "203.0.113.53", 853, "udp")
     assert result["matching"] == 0 and result["device_total"] == 2 and result["complete"] is False
-    result = t.sessions(live("session_seen"), SRC, "203.0.113.53", 53, "tcp")
+    result = RULES.sessions(live("session_seen"), SRC, "203.0.113.53", 53, "tcp")
     assert result["matching"] == 0 and result["complete"] is False
 
 
@@ -304,7 +307,7 @@ def test_allowed_flow_with_a_session_reads_the_documented_calls_and_reports_the_
     assert session_calls == ["LAN-test"]
     assert result["verdict"] == "allowed_and_session_seen" and result["missing"] == []
     assert result["identity"] == {"product": "FortiGate-80F", "version": "8.0.2", "build": "0251"}
-    assert result["checked"] == list(t.STEPS) and result["dataplane_simulated"] is False
+    assert result["checked"] == list(RULES.STEPS) and result["dataplane_simulated"] is False
     chain = result["chain"]
     assert chain["ingress"]["interface"] == "LAN-test" and chain["ingress"]["route"]["protocol"] == "connected"
     assert chain["egress"]["interfaces"] == ["LTE-1", "LTE-2", "wan1"]
@@ -974,7 +977,7 @@ def test_proxy_charges_the_planned_reads(monkeypatch):
     proxy.rate_history["fg"] = deque([90.0] * 25)
     proxy._consume_rate_limit("fg", limit, proxy_module.TRIAGE_READS["triage_flow"])
     assert len(proxy.rate_history["fg"]) == 30
-    assert proxy_module.TRIAGE_FLOW_READS == t.PLANNED_READS == 5
+    assert proxy_module.TRIAGE_FLOW_READS == RULES.PLANNED_READS == 5
 
 
 def test_proxy_charges_the_optional_fortios_policy_route_read(monkeypatch):

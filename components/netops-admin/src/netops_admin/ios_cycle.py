@@ -29,7 +29,8 @@ import json
 
 from netops_admin import plugin_host
 from netops_admin import audit_gate, endpoint_neighbors, engine, exec_ios, execute, ios, oneshot, prediction
-from netops_admin.errors import Rejected
+from netops_admin.access import fresh_ssh_readback
+from netops_admin.errors import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, Rejected
 from netops_admin.request import parse_request
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
@@ -217,13 +218,13 @@ def _observe(runtime, deadline, access, action, port, wanted, seconds):
             return last, False
         pause = min(POLL_SECONDS, remaining, deadline.left())
         if pause <= 0:
-            raise Rejected([TIME_LIMIT])
+            raise Rejected([TIME_LIMIT], reason_codes=[ANSWER_UNREADABLE])
         runtime.sleep(pause)
 
 
 def _guarded_write(adapter, access, commands, spec, left):
     if not adapter.line_allowed(left()):
-        raise Rejected([TIME_LIMIT])
+        raise Rejected([TIME_LIMIT], reason_codes=[ANSWER_UNREADABLE])
     previous = getattr(access, "line_guard", None)
     access.line_guard = lambda: adapter.line_allowed(left()) and (previous is None or previous())
     try:
@@ -231,7 +232,7 @@ def _guarded_write(adapter, access, commands, spec, left):
     finally:
         access.line_guard = previous
     if left() <= 0:
-        raise Rejected([TIME_LIMIT])
+        raise Rejected([TIME_LIMIT], reason_codes=[ANSWER_UNREADABLE])
 
 
 def _refused(runtime, adapter, access, record, spec, plan, reason, code) -> dict:
@@ -318,10 +319,11 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
                       TIME_LIMIT if deadline.left() <= 0 else "change failed", timer_end, failure=exc)
     cause = "administrator table"
     try:
-        execute.fresh_ssh_readback(access)
+        fresh_ssh_readback(access)
         off_text = deadline.read(access, lambda target: target.snapshot())
         if adapter.accounts_check(access, device, off_text) != record["accounts"]:
-            raise Rejected(["the administrator accounts changed during the operation"])
+            raise Rejected(["the administrator accounts changed during the operation"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         cause = "postcheck rejected"
         verdict = engine.verify(plan, off_text.encode("utf-8"), expect="after")
     except Rejected as exc:
@@ -383,7 +385,7 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
         return settle(runtime, access, record, plan,
                       TIME_LIMIT if deadline.left() <= 0 else "change failed", timer_end, failure=exc)
     try:
-        execute.fresh_ssh_readback(access)
+        fresh_ssh_readback(access)
         returned = engine.verify(plan, deadline.read(access, lambda target: target.snapshot()).encode("utf-8"),
                                  expect="before")
     except Exception as exc:

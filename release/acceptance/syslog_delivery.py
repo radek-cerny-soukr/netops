@@ -91,12 +91,25 @@ def main():
     def compose(*cmd, timeout=300, stdin=None):
         return run(["docker", "compose", *cmd], cwd=work, env=env, timeout=timeout, stdin=stdin)
 
+    def receiver_running(name, started=None):
+        state = run(["docker", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name])
+        if (started is None or started.returncode == 0) and state.returncode == 0 and state.stdout.split()[:1] == ["running"]:
+            return
+        reason = "state " + (state.stdout.strip() or "unknown")
+        if started is not None and started.returncode != 0:
+            reason = "docker run rc %d" % started.returncode
+            print(started.stderr.strip(), file=sys.stderr)
+        logs = run(["docker", "logs", name])
+        print("log of %s:\n%s" % (name, (logs.stdout + logs.stderr).strip()), file=sys.stderr, flush=True)
+        raise RuntimeError("syslog receiver %s is not running (%s)" % (name, reason))
+
     def receiver(name, cert):
         run(["docker", "rm", "-f", name])
         open(received, "w").close()
         os.chmod(received, 0o666)
-        run(["docker", "run", "-d", "--name", name, "--network", network, "--network-alias", "syslog-rx", "-v", work + ":/w:z",
-             RECEIVER_IMAGE, "python", "/w/syslog_receiver.py", "/w/pki/%s.pem" % cert, "/w/pki/%s.key" % cert, "/w/received.jsonl"])
+        started = run(["docker", "run", "-d", "--name", name, "--network", network, "--network-alias", "syslog-rx", "-v", work + ":/w:z",
+                       RECEIVER_IMAGE, "python", "/w/syslog_receiver.py", "/w/pki/%s.pem" % cert, "/w/pki/%s.key" % cert, "/w/received.jsonl"])
+        receiver_running(name, started)
 
     def queue_bytes():
         # A delivered queue file disappears. Only a successful listing of the
@@ -159,6 +172,7 @@ print(total)
 
         call("untrusted", SIZES["small"])
         time.sleep(15)
+        receiver_running(bad_receiver)
         seen = events(received)
         delivered = [e for e in seen if e["event"] == "message"]
         refused = [e for e in seen if e["event"] == "tls_failed"]
@@ -174,6 +188,7 @@ print(total)
         while queue_bytes() and time.monotonic() < deadline:
             time.sleep(3)
         time.sleep(3)
+        receiver_running(trusted_receiver)
         delivered = [e for e in events(received) if e["event"] == "message"]
         problems = []
         if not all(e["text"].startswith("<") and " netops " in e["text"][:80] for e in delivered):

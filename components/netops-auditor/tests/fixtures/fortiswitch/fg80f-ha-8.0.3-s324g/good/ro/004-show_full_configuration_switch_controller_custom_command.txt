@@ -1,0 +1,13 @@
+show full-configuration switch-controller custom-command
+config switch-controller custom-command
+    edit "p28-down"
+        set description ''
+        set command "config switch physical-port %0a edit port28 %0a set status down %0a end %0a"
+    next
+    edit "p28-up"
+        set description ''
+        set command "config switch physical-port %0a edit port28 %0a set status up %0a end %0a"
+    next
+end
+
+SSS00SSS00000001(Primary) $ 

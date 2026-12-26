@@ -5,7 +5,7 @@ import hashlib
 from hmac import new as new_hmac
 import re
 
-from netops_core.api import Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected
+from netops_core.api import ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected
 
 TABLE = "local-user"
 USER_QUERY = "show user all"
@@ -81,7 +81,8 @@ def password_tag(name, password, key) -> str | None:
 def role_allows_login(role: dict) -> bool:
     status = role.get("admin-status")
     if status not in ("Allowed", "Disallowed"):
-        raise Rejected(["the local user's role does not report its Unleashed administration status"])
+        raise Rejected(["the local user's role does not report its Unleashed administration status"],
+                       reason_codes=[ANSWER_UNREADABLE])
     return status == "Allowed"
 
 
@@ -99,9 +100,6 @@ def entries(users: dict, entry_class) -> dict:
 
 
 def prechecks(management, key, op, before, after, changes, undo):
-    name = management.admin_name
-    if not name or key.casefold() == name.casefold():
-        raise Rejected(["the built-in administrator account is protected"], reason_codes=["ruckus_admin_access_protected"])
     if op == "create" and any(key.casefold() == user.casefold() for user in management.users):
         return ["the local user already exists with a different spelling"]
     if op == "delete" and not undo:
@@ -120,7 +118,7 @@ def render_create(key: str, attributes: dict) -> list:
 
 def render_update(key: str, assign: dict, remove: list) -> list:
     if remove:
-        raise Rejected(["local user fields must be set explicitly"])
+        raise Rejected(["local user fields must be set explicitly"], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     lines = ["%s %s" % (name, assign[name]) for name in ("full-name", "role") if name in assign]
     return ["config", "user %s" % key, *lines, "end", "exit"]
 

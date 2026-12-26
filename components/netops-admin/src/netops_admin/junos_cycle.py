@@ -29,7 +29,8 @@ import json
 
 from netops_admin import plugin_host
 from netops_admin import audit_gate, endpoint_neighbors, engine, exec_junos, execute, junos, oneshot, prediction
-from netops_admin.errors import Rejected
+from netops_admin.access import fresh_ssh_readback
+from netops_admin.errors import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, OPERATION_UNFINISHED, Rejected
 from netops_admin.request import parse_request
 
 fortios = plugin_host.exports("fortios")
@@ -160,7 +161,7 @@ def _action_ready(plan, state):
 def _action_send(access, commands, spec):
     def answered(number, answer):
         if number == 3 and exec_junos.pending_banner(answer):
-            raise Rejected(["a Junos commit confirmed is pending"])
+            raise Rejected(["a Junos commit confirmed is pending"], reason_codes=[OPERATION_UNFINISHED])
 
     oneshot.send(access, commands, spec, mutation_line=len(commands) - 2, answered=answered)
 
@@ -192,7 +193,7 @@ def _observe(runtime, deadline, access, action, port, wanted, seconds):
             return last, False
         pause = min(POLL_SECONDS, remaining, deadline.left())
         if pause <= 0:
-            raise Rejected([TIME_LIMIT])
+            raise Rejected([TIME_LIMIT], reason_codes=[ANSWER_UNREADABLE])
         runtime.sleep(pause)
 
 
@@ -231,7 +232,7 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
                                                                       getattr(exc, "accepted_lines", 0)))
         return settle(runtime, access, record, plan, "change failed", timer_end, failure=exc)
     answered = runtime.monotonic()
-    execute.fresh_ssh_readback(access)
+    fresh_ssh_readback(access)
     failure = None
     try:
         problems = adapter.safeguard_rearmed(access, record)
@@ -250,7 +251,8 @@ def run(runtime, adapter, access, record, plan, device, due, requested=None) -> 
     try:
         off_text = deadline.read(access, lambda target: target.snapshot())
         if adapter.accounts_check(access, device, off_text) != record["accounts"]:
-            raise Rejected(["the administrator accounts changed during the operation"])
+            raise Rejected(["the administrator accounts changed during the operation"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         cause = "postcheck rejected"
         verdict = engine.verify(plan, off_text.encode("utf-8"), expect="after")
     except Rejected as exc:

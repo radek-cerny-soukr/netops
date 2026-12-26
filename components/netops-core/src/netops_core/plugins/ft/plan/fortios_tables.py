@@ -38,7 +38,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from netops_core.api import Rejected
+from netops_core.api import ADMIN_CONFIGURATION_INVALID, DEVICE_STATE_CHANGED, OBJECT_PROTECTED, Rejected
 
 # The tables with a vault secret and the firewall user group
 MODULES = ("fortios_tab_services", "fortios_tab_policy", "fortios_tab_ipv6", "fortios_tab_vpn", "fortios_tab_wifi",
@@ -308,7 +308,7 @@ def check_profile(profile) -> None:
     """A profile of a registered table never uses isolated_update: the whole state is checked."""
     if profile.platform == "fortios" and hooks(profile.table) is not None and profile.isolated_update:
         raise Rejected(["profile fortios %r uses isolated_update, which the 1.0.13 FortiOS tables do not support"
-                        % profile.table])
+                        % profile.table], reason_codes=[ADMIN_CONFIGURATION_INVALID])
 
 
 def explicit_default(attribute) -> bool:
@@ -384,7 +384,7 @@ def observed_scope(item: TableHooks, attributes) -> None:
     names = excluded_names(item, attributes or {})
     if names:
         raise Rejected(["the check account sees attributes Admin does not manage: %s" % ", ".join(names)],
-                       reason_codes=[item.readback_code] if item.readback_code else None)
+                       reason_codes=[item.readback_code or DEVICE_STATE_CHANGED])
 
 
 def plan_prechecks(item: TableHooks, snapshot, profile, op: str, key: str, before, after, protected, impact,
@@ -399,7 +399,8 @@ def plan_prechecks(item: TableHooks, snapshot, profile, op: str, key: str, befor
         guarded, active = fortios.policy_use(snapshot, {key}, item.policy_attributes, protected)
         if guarded and (changed or op == "delete"):
             raise Rejected(["%s %s is used by the protected firewall policies %s" % (profile.table, key,
-                                                                                  ", ".join(guarded))])
+                                                                                  ", ".join(guarded))],
+                           reason_codes=[OBJECT_PROTECTED])
         if active and (changed or op == "delete") and impact is None and not undo:
             raise Rejected(["%s %s is used by the active firewall policies %s: the change alters the traffic they"
                             " match; endpoint_impact naming the object is required"

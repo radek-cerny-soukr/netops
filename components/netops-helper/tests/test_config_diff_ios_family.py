@@ -23,6 +23,7 @@ from unittest import mock
 
 import pytest
 
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
@@ -169,7 +170,7 @@ class Wire:
                 if incomplete:
                     raise session.SessionError("unclosed fixture command", code="disconnected")
                 text = b""
-            return session.FortinetResult(result.rc, text, "", "t0", "t1")
+            return fortinet_dialog.FortinetResult(result.rc, text, "", "t0", "t1")
 
         cli.run = run
         return nullcontext(cli)

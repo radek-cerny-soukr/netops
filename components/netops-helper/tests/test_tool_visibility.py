@@ -28,6 +28,7 @@ from netops_helper import tool_visibility
 from netops_helper.plugin_host import read_catalogue
 from netops_helper.query_catalog.model import VISIBILITY_CLASSES
 from test_error_branches_helper_engine import _OpenSession, audit_log  # noqa: F401
+import test_adc_objects_adc as adc_objects
 import test_fortiadc_adc_logs_logs as adc_logs
 import test_firewall_routing_fortigate_routing as routing
 import test_fortios_60f_firewall_health as health
@@ -132,6 +133,28 @@ def test_the_sniffer_recipe_is_opaque(wire, audit_log, monkeypatch):
     assert "PVE-MGMT in arp who-has" in standard["untrusted_device_output"] and exception == standard
     _hidden_view(standard, strict)
     assert "PVE-MGMT" not in json.dumps(strict)
+
+
+@pytest.mark.parametrize("name, interface, address, source, count", [
+    ("capture-arp-pair.out", "port1", adc_objects.MANAGEMENT, adc_objects.GATEWAY, 2),
+    ("capture-backend-pair.out", "port3", adc_objects.BACKEND, adc_objects.APPLIANCE, 4),
+])
+def test_the_fortiadc_capture_hides_arp_like_ipv4(wire, audit_log, monkeypatch, name, interface, address, source, count):
+    command = adc_objects.command_of(name)
+    transport = adc_objects.CaptureTransport({command: adc_objects.body(name)})
+    monkeypatch.setattr(engine.core_session, "fortinet_session", lambda *a, **kw: transport)
+    target = replace(_target("fortiadc", "system_status"), read_inventory={
+        "diagnostic_recipes": ("packet_capture",), "interfaces": (interface,), "addresses": (address, source)})
+    monkeypatch.setattr(server, "_paged_auth", lambda *_: target)
+    port = 80 if " and port 80" in command else None
+    standard, exception, strict = _modes(lambda: server.fortios_diagnostics(
+        target.alias, "packet_capture", address, interface, count=count, timeout=10, source_address=source,
+        destination_port=port))
+    assert standard["ok"] is True and len(standard["records"]) == count and exception == standard
+    _hidden_view(standard, strict, platform="fortiadc")
+    assert "records" not in strict and "filter" not in strict and strict["packets_returned"] == count
+    shown = json.dumps({key: value for key, value in strict.items() if key != "source_address"})
+    assert address not in shown and source not in shown and "is-at" not in shown
 
 
 def test_a_recipe_without_class_is_hidden_whole(wire, audit_log, monkeypatch):

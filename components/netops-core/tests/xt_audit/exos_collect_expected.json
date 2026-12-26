@@ -53,8 +53,10 @@
     "show version",
     "show switch"
    ],
-   "size": 7215,
-   "text": "ade4e0f8a8ceff6f26577ccd"
+   "error": [
+    "netops_admin.errors.SnapshotRejected",
+    "the answer of show configuration is cut off or incomplete"
+   ]
   },
   "transport-error": {
    "commands": [

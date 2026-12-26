@@ -1,0 +1,17 @@
+name: tun-p1
+version: 2
+interface: wan1 5
+addr: 203.0.113.253:500 -> 203.0.113.228:500
+tun_id: 203.0.113.228/::203.0.113.228
+remote_location: 0.0.0.0
+network-id: 0
+transport: UDP
+created: 20s ago
+pending-queue: 0
+PPK: no
+IKE SA: created 1/1
+IPsec SA: created 1/1
+
+  id/spi: 1882 1000000000000005/1000000000000006
+  direction: initiator
+  status: connecting, state 3, started 20s ago

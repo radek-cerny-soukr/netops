@@ -3,6 +3,10 @@
 MOVES: (original, target, plan point) of each whole module or rule catalogue; an original listed with more targets is
 divided among them. SPLITS: (original, target, plan point, symbols) of a shared module that stays in its place; a
 symbol "Class.method" leaves that class. An entry is pending while its target is missing or holds no statement.
+SYMBOLS: (original, target, plan point, parts, symbols) of the moves of single definitions out of a shared module. The
+original may first be divided into parts of the same role; a symbol then waits in one of them. A row without symbols
+names a target that receives only branches of functions. A row is pending while a symbol is not in the target yet
+(without symbols: while the target is empty).
 """
 
 CORE = "components/netops-core/src/netops_core/"
@@ -98,4 +102,80 @@ SPLITS = (
         "parse_ruckus_l3acls", "parse_ruckus_aaa", "parse_ruckus_dhcp_relays", "parse_ruckus_static_routes",
         "parse_ruckus_config", "ruckus_identity", "RUCKUS_PARSERS", "summarize_ruckus",
     )),
+)
+SYMBOLS = (
+    (ADMIN + "execute.py", CORE + "plugins/ru/adapter/apply_ruckus.py", "1-a-apply",
+     (), ()),
+    (ADMIN + "cli.py", CORE + "plugins/ru/adapter/cli_ruckus.py", "1-a-cli-mcp",
+     (), ()),
+    (ADMIN + "access.py", CORE + "plugins/ru/adapter/device_access_ruckus.py", "1-a-pristup-2",
+     (), (
+         "DeviceAccess.zoneflex_shell",
+     )),
+    (ADMIN + "execute.py", CORE + "plugins/ru/adapter/dispatch_ruckus.py", "1-a-adaptery",
+     (), ()),
+    (ADMIN + "execute.py", CORE + "plugins/ru/adapter/prepare_ruckus.py", "1-a-prepared-1",
+     (), ()),
+    (ADMIN + "enrollment.py", CORE + "plugins/ru/adapter/readiness_ruckus.py", "1-a-pripravenost",
+     (), ()),
+    (ADMIN + "execute.py", CORE + "plugins/ru/adapter/recover_ruckus.py", "1-a-recover",
+     (), ()),
+    (ADMIN + "execute.py", CORE + "plugins/ru/adapter/return_ruckus.py", "1-a-navrat",
+     (), ()),
+    (ADMIN + "execute.py", CORE + "plugins/ru/adapter/undo_ruckus.py", "1-a-undo",
+     (), ()),
+    (AUDITOR + "cli.py", CORE + "plugins/ru/audit/cli_role.py", "1-u-cli",
+     (), ()),
+    (AUDITOR + "collect.py", CORE + "plugins/ru/audit/collect_role.py", "1-u-sber",
+     (), ()),
+    (AUDITOR + "disclosure.py", CORE + "plugins/ru/audit/disclosure_role.py", "1-u-zverejneni",
+     (), ()),
+    (CORE + "firmware_warnings.py", CORE + "plugins/ru/identity/firmware_ruckus.py", "1-k-firmware",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/build_commands_ruckus.py", "1-a-stavba-3",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/build_document_ruckus.py", "1-a-stavba-4",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/build_input_ruckus.py", "1-a-stavba-1",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/build_state_ruckus.py", "1-a-stavba-2",
+     (), ()),
+    (ADMIN + "profiles.py", CORE + "plugins/ru/plan/profile_rules_ruckus.py", "1-a-profily",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/state_ruckus.py", "1-a-plan-stav",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/stored_ruckus.py", "1-a-plan-cteni",
+     (), ()),
+    (ADMIN + "engine.py", CORE + "plugins/ru/plan/verify_ruckus.py", "1-a-plan-overeni",
+     (), ()),
+    (HELPER + "configuration.py", CORE + "plugins/ru/read/config_rules_ruckus.py", "1-h-konfigurace",
+     (), ()),
+    (HELPER + "inventory.py", CORE + "plugins/ru/read/enrolment_zoneflex.py", "1-h-evidence",
+     (), (
+         "zoneflex_catalogue_only",
+     )),
+    (HELPER + "history/kinds.py", CORE + "plugins/ru/read/history_ruckus.py", "1-h-prehled",
+     (), ()),
+    (HELPER + "locate.py", CORE + "plugins/ru/read/locate_ruckus.py", "1-h-locate",
+     (), (
+         "ruckus_reader",
+     )),
+    (HELPER + "locate_wifi.py", CORE + "plugins/ru/read/locate_ruckus.py", "1-h-locate",
+     (), (
+         "_ruckus_candidate",
+     )),
+    (HELPER + "device_logs.py", CORE + "plugins/ru/read/logs_ruckus.py", "1-h-evidence",
+     (), (
+         "ruckus_profile",
+     )),
+    (HELPER + "engine.py", CORE + "plugins/ru/read/page_ruckus.py", "1-h-ssh-ft-ru",
+     (), ()),
+    (HELPER + "proxy.py", CORE + "plugins/ru/read/proxy_ruckus.py", "1-h-proxy",
+     (), ()),
+    (HELPER + "engine.py", CORE + "plugins/ru/read/table_read_ruckus.py", "1-h-cteni-tabulek",
+     (), ()),
+    (HELPER + "engine.py", CORE + "plugins/ru/read/transport_ruckus.py", "1-h-transport",
+     (), ()),
+    (HELPER + "engine.py", CORE + "plugins/ru/read/triage_run_ruckus.py", "1-h-diagnostika",
+     (), ()),
 )

@@ -87,10 +87,11 @@ engine.core_ssh.run_command = transport
 
 @contextmanager
 def fortinet_session(device, credential, **kwargs):
+    from netops_core.plugins.ft.identity import dialog as fortinet_dialog
     def run(command, **options):
         result = transport(device.address, device.port, credential.login, credential, None, command)
-        return engine.core_session.FortinetResult(result.rc, result.stdout, result.said,
-                                                  result.started_at, result.finished_at)
+        return fortinet_dialog.FortinetResult(result.rc, result.stdout, result.said,
+                                              result.started_at, result.finished_at)
     trace = Path(wire).with_suffix(".sessions")
     with trace.open("a") as handle:
         print("connect", file=handle)

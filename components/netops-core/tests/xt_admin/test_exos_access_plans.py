@@ -108,12 +108,12 @@ if __name__ == "__main__":
 def test_plan_verify_and_preview(tmp_path):
     output = subprocess.check_output([sys.executable, "-B", __file__, str(tmp_path)], text=True)
     assert json.loads(output) == {
-        "account": "38930162ccf1bd83cd8ffdee2b674a2f2d1884670694ecae0eb5748194f21ba6",
-        "radius-server": "3fd08421120438fac3fa8d689fe774e150816e114189ce92a4a134f7a835bdb3",
-        "tacacs-server": "e9e1a3318053ae3b213d49e0ba5b6d46bee4897f700d63db441bd2c7540e6cb7",
-        "dhcp-snooping": "a447879ed72e0f804785a10fd29a026a8c99431839be28fa8bc5eb08b289a1e0",
-        "acl-policy": "10f8cedf0d88cd1d3313b4bed66fd0e5a714e113ab1d0040930bdd0d660ac188",
-        "acl-attachment": "b700a9d4529046da1ce4e39b8d94c8eda5cfd34adb1f8ab1a910eb6a1456e4ce",
+        "account": "4294e7beabce9a7a021dd77982efdeea656576eb49f4771f14fd8f6bafb8d536",
+        "radius-server": "659e95fb0336bb50dc3d4900429dc9b7c9f3447401fa3a921e99d46e674c4bf2",
+        "tacacs-server": "2a7de1bf189a6c179d0342c0b96a68f901a2e00f8376e76065de66dc89dc2967",
+        "dhcp-snooping": "e2b3083cddb5cd5ef94711e73201cd403a553522fa4996244629f1e17c0466ec",
+        "acl-policy": "8be31caff106b9e7c473b76bd92ebbcf25ea281bc7214d237f790f2aa15c4042",
+        "acl-attachment": "75aa76be1b4761d7f3f9a553de65f686b0005e7fdf5b22ce702b3084bc0b6760",
     }
 
 

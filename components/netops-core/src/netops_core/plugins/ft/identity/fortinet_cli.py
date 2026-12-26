@@ -5,7 +5,7 @@ from time import monotonic
 
 from netops_core.transport_session import SessionError
 
-from .session import (
+from .dialog import (
     FORTINET_COMMAND_MAX_BYTES, _FORTINET_CONTEXT, _FortinetOutput, _fortinet_prompt,
 )
 
@@ -33,6 +33,7 @@ class _DialogOutput(_FortinetOutput):
         super().__init__(*args, **kwargs)
         self.ask_password = password
         self.ask_confirmation = confirmation
+        self.probe_at_once = not (password or confirmation)
 
     def password(self):
         return self.ask_password and self.line_head and self.erase is None and PASSWORD.fullmatch(self.pending) is not None

@@ -19,6 +19,7 @@ from netops_auditor.management import FORTISWITCH_INTENT, PolicyError, validate_
 from netops_auditor.state import is_not_applicable
 from support.check_gates import SNAPSHOT_FACT_PATHS
 from test_fortiswitch_contract import CATALOG, F60, F80, R60, R80, SN108, SN224, SN224B, derived, session
+from test_fortiswitch_contract import F80_324, SN324, SN324B
 from test_fortiswitch_contract import two_neighbor_summary
 from test_fortiswitch_contract import extend_custom_command
 
@@ -717,6 +718,18 @@ def test_offline_run_reports_the_firmware_rule_as_a_mandatory_gap(tmp_path, caps
     assert code == cli.EXIT_INCOMPLETE, err
     status = json.loads(out)["rule_status"][PREFIX + "services.firmware-below-minimum"]
     assert (status["status"], status["reason"]) == ("not-evaluated", "offline-no-operational-state")
+
+
+@pytest.mark.parametrize("serial", (SN324, SN324B))
+def test_idle_ports_of_the_324g_are_evaluated(serial):
+    snapshot = project(F80_324 / "good" / "ro", serial)
+    link, lldp = snapshot.fact("ops.port_link"), snapshot.fact("ops.lldp")
+    idle = sorted(f"port/{name}" for name, port in link.items()
+                  if name in lldp and port["admin_up"] and not port["link_up"])
+    assert idle
+    state = outcomes(snapshot)
+    assert state["l2.idle-port-enabled"] == idle
+    assert state["poe.pre-standard-detection"] == "not-applicable: no-poe-hardware"
 
 
 def test_idle_port_without_an_lldp_row_is_a_field_gap_of_the_contract():

@@ -6,7 +6,10 @@ import json
 import re
 from dataclasses import dataclass
 
-from netops_core.api import Family, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
+from netops_core.api import (
+    ACTION_UNSUPPORTED, ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Family,
+    OUTSIDE_PROFILE, Rejected, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
+)
 from netops_core import platforms, tested
 from netops_core.domain import Role
 from netops_core.host import current_host
@@ -88,7 +91,8 @@ class Entry:
 class Snapshot:
     def __init__(self, text: str, firmware: str | None):
         if not firmware:
-            raise Rejected(["a Switch Engine configuration does not name its firmware; the caller must state it"])
+            raise Rejected(["a Switch Engine configuration does not name its firmware; the caller must state it"],
+                           reason_codes=[ADMIN_CONFIGURATION_INVALID])
         self.firmware = firmware
         self.acl_file_observation = text.split("\n", 1)[0]
         self.inventory = None
@@ -213,7 +217,8 @@ class Snapshot:
         if table in PORT_TABLES:
             if self.port_lists:
                 raise Rejected(["port settings (display string, disabled port or inline power) are set on port lists"
-                                " (%s); they cannot be evaluated per port" % ", ".join(self.port_lists)])
+                                " (%s); they cannot be evaluated per port" % ", ".join(self.port_lists)],
+                               reason_codes=[OUTSIDE_PROFILE])
             if table == BOUNCE_TABLE:
                 result = {}
                 for key, port in self.ports.items():
@@ -383,7 +388,7 @@ def absent(snapshot, table: str, key: str) -> list:
 def _text(value: str, spaces=True) -> str:
     if '"' in value or "\\" in value or CONTROL.search(value) or (not spaces and any(c.isspace() for c in value)):
         raise Rejected(["the value cannot be written safely: quotes, backslashes and control characters"
-                        " are not supported"])
+                        " are not supported"], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -405,7 +410,7 @@ ADMIN_STATES = ("enabled", "disabled")
 
 def _admin_state(prefix: str, key: str, value: str) -> str:
     if value not in ADMIN_STATES:
-        raise Rejected(["admin-state must be enabled or disabled"])
+        raise Rejected(["admin-state must be enabled or disabled"], reason_codes=[VALUE_INVALID])
     return "%s %s %s" % ("disable" if value == "disabled" else "enable", prefix, key)
 
 
@@ -786,16 +791,19 @@ def clear_target(table: str, key: str, changes: dict) -> ClearTarget:
         version = 4 if table == "iparp" else 6
         vr = changes.get("vr", "VR-Default")
         if not isinstance(vr, str) or vr.casefold() == "all" or not VR_NAME.fullmatch(vr) or "%" in key:
-            raise Rejected(["clear requires one plain IP address and an optional VR name"])
+            raise Rejected(["clear requires one plain IP address and an optional VR name"],
+                           reason_codes=[VALUE_INVALID])
         try:
             ip = ipaddress.ip_address(key)
         except ValueError:
-            raise Rejected(["clear requires one plain IPv%d address" % version]) from None
+            raise Rejected(["clear requires one plain IPv%d address" % version],
+                           reason_codes=[VALUE_INVALID]) from None
         if ip.version == version and not ip.is_unspecified and not ip.is_multicast:
             subject = "iparp" if version == 4 else "neighbor-discovery cache ipv6"
             selector = f"{subject} {ip} vr {vr}"
             return ClearTarget(str(ip), "ip", str(ip), f"show {selector}", f"clear {selector}", vr)
-    raise Rejected(["clear requires one port, MAC, FDB port:<port> or vlan:<name>, or address of the table's family"])
+    raise Rejected(["clear requires one port, MAC, FDB port:<port> or vlan:<name>, or address of the table's family"],
+                   reason_codes=[VALUE_INVALID])
 
 
 def _clear_unreadable():
@@ -906,7 +914,7 @@ EXPANDED_REFUSAL = "text with $( cannot be restored as a literal value by the ti
 
 def safeguard_script(inverse):
     if any(EXPANDED in line for line in inverse):
-        raise Rejected([EXPANDED_REFUSAL])
+        raise Rejected([EXPANDED_REFUSAL], reason_codes=[OUTSIDE_PROFILE])
     return ["configure cli mode persistent", "configure cli mode scripting ignore-error"] + [line.strip() for line in inverse]
 
 
@@ -965,7 +973,7 @@ def listed_names(text: str) -> list:
 def switch_field(pattern, text: str, label: str) -> str:
     match = pattern.search(text)
     if match is None:
-        raise Rejected(["the switch does not report its %s" % label])
+        raise Rejected(["the switch does not report its %s" % label], reason_codes=[ANSWER_UNREADABLE])
     return " ".join(match.group(1).split())
 
 
@@ -973,7 +981,7 @@ def image_versions(text: str) -> tuple[str, str | None]:
     """The accepted base release and the exact reported build."""
     found = image_banners(Family.EXTREME, text)
     if not found:
-        raise Rejected(["the switch does not report its software version"])
+        raise Rejected(["the switch does not report its software version"], reason_codes=[ANSWER_UNREADABLE])
     base, build = found[0].version, found[0].build
     # Without a separate build word the version can be followed by "by release-manager" (build '').
     if build is None:
@@ -1019,7 +1027,8 @@ def shown_vlan(text: str, key: str, strict_l3=False, include_l3=True):
     if header is None:
         if VLAN_ABSENT in text:
             return None
-        raise Rejected(["the check account answer about VLAN %s is not recognised" % key])
+        raise Rejected(["the check account answer about VLAN %s is not recognised" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     if header.group(1) != key:
         raise Rejected(["the check account answer names another VLAN"], reason_codes=[VLAN_STATE_UNREADABLE])
     attributes = {}
@@ -1041,7 +1050,7 @@ SESSION_ROW = re.compile(r"^[^\S\n]*(\*?)\d+\s+\w{3} \w{3} +\d", re.MULTILINE)
 def foreign_sessions(text: str) -> int:
     rows = SESSION_ROW.findall(text)
     if not rows:
-        raise Rejected(["the session list is not readable"])
+        raise Rejected(["the session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
     return sum(1 for marker in rows if marker != "*")
 
 
@@ -1057,9 +1066,10 @@ def shown_port(text: str, key: str, admin_state=False, description=False):
     if header is None:
         if PORT_ABSENT in text:
             return None
-        raise Rejected(["the check account answer about port %s is not recognised" % key])
+        raise Rejected(["the check account answer about port %s is not recognised" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     if header.group(1) != key:
-        raise Rejected(["the check account answer names another port"])
+        raise Rejected(["the check account answer names another port"], reason_codes=[ANSWER_UNREADABLE])
     attributes = {"display-string": header.group(2)} if header.group(2) else {}
     if description:
         names = PORT_DESCRIPTION.findall(text)
@@ -1074,7 +1084,8 @@ def shown_port(text: str, key: str, admin_state=False, description=False):
             attributes["description-string"] = value[1:-1]
     state = ADMIN_STATE_LINE.findall(text)
     if admin_state and len(state) != 1:
-        raise Rejected(["the check account answer about port %s shows no admin state" % key])
+        raise Rejected(["the check account answer about port %s shows no admin state" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     if state and state[0] == "Disabled":
         attributes["admin-state"] = "disabled"
     return attributes
@@ -1155,7 +1166,7 @@ def poe_detail(text: str, key: str) -> dict:
 def switch_ports(text: str) -> list:
     found = set(PORT_ROW.findall(text)) if "Port Summary" in text else set()
     if not found:
-        raise Rejected(["the port list of the switch is not recognised"])
+        raise Rejected(["the port list of the switch is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     return sorted(found, key=port_order)
 
 # A complete row of the show vlan list (measured X435 and X440-G2, 33.7.1.6): name, VID, the protocol address and
@@ -1199,9 +1210,11 @@ def vlan_change(profile, op: str, changes: dict):
         return None
     if RENAME in changes:
         if op != "update":
-            raise Rejected(["a VLAN is named by its key; %s takes no name attribute" % op])
+            raise Rejected(["a VLAN is named by its key; %s takes no name attribute" % op],
+                           reason_codes=[ATTRIBUTE_UNSUPPORTED])
         if set(changes) != {RENAME}:
-            raise Rejected(["a VLAN rename is a separate request: it changes only the name"])
+            raise Rejected(["a VLAN rename is a separate request: it changes only the name"],
+                           reason_codes=[ACTION_UNSUPPORTED])
         return "rename"
     if names_vlan_ports(changes):
         return "ports"
@@ -1225,7 +1238,7 @@ def plan_kind(before, after):
 def _port_list(value) -> list:
     ports = (value or "").split()
     if not all(membership.PORT_NUMBER.fullmatch(port) for port in ports):
-        raise Rejected(["a VLAN port must be a single port number or slot:port"])
+        raise Rejected(["a VLAN port must be a single port number or slot:port"], reason_codes=[VALUE_INVALID])
     return sorted(ports, key=port_order)
 
 
@@ -1509,7 +1522,7 @@ def shown_vlan_ports(text: str) -> dict:
     display string in parentheses); the number of listed ports must equal N."""
     total = VLAN_PORTS.findall(text)
     if len(total) != 1:
-        raise Rejected(["the check account answer shows no port count of the VLAN"])
+        raise Rejected(["the check account answer shows no port count of the VLAN"], reason_codes=[ANSWER_UNREADABLE])
     found = {"Untag": [], "Tag": []}
     mode = None
     lines = text.splitlines()
@@ -1527,11 +1540,13 @@ def shown_vlan_ports(text: str) -> dict:
                 continue
             match = VLAN_PORT_ITEM.fullmatch(item)
             if match is None:
-                raise Rejected(["the check account answer lists a VLAN port that is not recognised"])
+                raise Rejected(["the check account answer lists a VLAN port that is not recognised"],
+                               reason_codes=[ANSWER_UNREADABLE])
             found[mode].append(match.group(1))
     listed = found["Untag"] + found["Tag"]
     if len(listed) != int(total[0]) or len(set(listed)) != len(listed):
-        raise Rejected(["the check account answer lists %d VLAN ports, not %s" % (len(listed), total[0])])
+        raise Rejected(["the check account answer lists %d VLAN ports, not %s" % (len(listed), total[0])],
+                       reason_codes=[ANSWER_UNREADABLE])
     result = {}
     if found["Tag"]:
         result["tagged-ports"] = " ".join(sorted(found["Tag"]))
@@ -1902,14 +1917,15 @@ def route_key(key: str) -> tuple:
     if key.startswith("vr:"):
         parts = key.split(":", 2)
         if len(parts) != 3 or not VR_NAME.fullmatch(parts[1]):
-            raise Rejected(["route key must be [vr:<name>:]<network>/<length>"])
+            raise Rejected(["route key must be [vr:<name>:]<network>/<length>"], reason_codes=[VALUE_INVALID])
         vr, text = parts[1], parts[2]
     try:
         network = ipaddress.ip_network(text, strict=True)
     except ValueError:
-        raise Rejected(["route key must be [vr:<name>:]<network>/<length> without host bits"]) from None
+        raise Rejected(["route key must be [vr:<name>:]<network>/<length> without host bits"],
+                       reason_codes=[VALUE_INVALID]) from None
     if route_name(vr, network) != key:
-        raise Rejected(["route key must be written as %s" % route_name(vr, network)])
+        raise Rejected(["route key must be written as %s" % route_name(vr, network)], reason_codes=[VALUE_INVALID])
     return vr, network
 
 
@@ -1931,14 +1947,14 @@ PLAIN_ADDRESS = re.compile(r"[0-9a-f:.]{2,45}(?:/[0-9]{1,3})?")
 def canonical_address(name: str, value) -> str:
     """gateway (unicast address), virtual-ip (IPv4 unicast) and ipv6-address (global "addr/len", lower case)."""
     if not isinstance(value, str):
-        raise Rejected(["attribute %s must be a string" % name])
+        raise Rejected(["attribute %s must be a string" % name], reason_codes=[VALUE_INVALID])
     if name not in ADDRESS_TEXT:
-        raise Rejected(["attribute %s is not an address attribute" % name])
+        raise Rejected(["attribute %s is not an address attribute" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     pattern, limit = ADDRESS_TEXT[name]
     if len(value) > limit or not pattern.fullmatch(value):
         raise Rejected(["attribute %s must be a plain address (%s; no zone identifier, no white space, at most %d "
                         "characters)" % (name, "a.b.c.d or IPv6 hex digits and colons" if name != "ipv6-address"
-                                         else "IPv6 address/prefix length", limit)])
+                                         else "IPv6 address/prefix length", limit)], reason_codes=[VALUE_INVALID])
     text = value
     try:
         if name in ("gateway", "virtual-ip"):
@@ -1955,14 +1971,16 @@ def canonical_address(name: str, value) -> str:
     except (ValueError, Rejected):
         raise Rejected(["attribute %s: expected a usable %s" % (name, {
             "gateway": "unicast gateway address", "virtual-ip": "IPv4 unicast address",
-            "ipv6-address": "global IPv6 address with its prefix length"}[name])]) from None
+            "ipv6-address": "global IPv6 address with its prefix length"}[name])],
+                       reason_codes=[VALUE_INVALID]) from None
 
 
 def plain_address(text: str) -> str:
     """An address (or address/length) as it may stand in a CLI line: lower-case hex digits, dots, colons and one
     prefix length, nothing else (no zone identifier, no white space)."""
     if not isinstance(text, str) or not PLAIN_ADDRESS.fullmatch(text):
-        raise Rejected(["address is not a plain address; it is not put into a CLI line"])
+        raise Rejected(["address is not a plain address; it is not put into a CLI line"],
+                       reason_codes=[VALUE_INVALID])
     return text
 
 
@@ -2068,7 +2086,7 @@ VRRP_KEY = re.compile(r"([A-Za-z][A-Za-z0-9_-]{0,31}):([1-9][0-9]{0,2})")
 def vrrp_key(key: str) -> tuple:
     match = VRRP_KEY.fullmatch(key)
     if match is None or not 1 <= int(match.group(2)) <= 255:
-        raise Rejected(["VRRP key must be <vlan>:<vrid> with a VRID of 1-255"])
+        raise Rejected(["VRRP key must be <vlan>:<vrid> with a VRID of 1-255"], reason_codes=[VALUE_INVALID])
     return match.group(1), match.group(2)
 
 
@@ -2342,9 +2360,11 @@ def session_addresses(text: str) -> list:
             own = own or row.group(1) == "*"
         except (ValueError, IndexError):
             if row.group(1) == "*":
-                raise Rejected(["the own session in the session list names no client address"]) from None
+                raise Rejected(["the own session in the session list names no client address"],
+                               reason_codes=[ANSWER_UNREADABLE]) from None
     if not own:
-        raise Rejected(["the session list shows no client address of the own session"])
+        raise Rejected(["the session list shows no client address of the own session"],
+                       reason_codes=[ANSWER_UNREADABLE])
     return found
 
 
@@ -2414,7 +2434,7 @@ def listed_virtual_routers(text: str) -> set[str]:
     text = text.replace("\r\n", "\n")
     table = VR_LIST_TABLE.search(text)
     if table is None or text[:table.start()].strip():
-        raise Rejected(["the virtual-router inventory could not be read"])
+        raise Rejected(["the virtual-router inventory could not be read"], reason_codes=[ANSWER_UNREADABLE])
     totals = {}
     for line in text[table.end():].splitlines():
         line = " ".join(line.split())
@@ -2423,22 +2443,24 @@ def listed_virtual_routers(text: str) -> set[str]:
         total = VR_LIST_TOTAL.fullmatch(line)
         if (total is None or total[1] not in VR_LIST_TOTAL_LABELS
                 or total[3] != VR_LIST_TOTAL_LABELS[total[1]] or total[1] in totals):
-            raise Rejected(["the virtual-router inventory contains an unrecognised footer"])
+            raise Rejected(["the virtual-router inventory contains an unrecognised footer"],
+                           reason_codes=[ANSWER_UNREADABLE])
         totals[total[1]] = int(total[2])
     lines = table["rows"].splitlines()
     rows = [VR_LIST_ROW.fullmatch(line.strip()) for line in lines]
     if None in rows:
-        raise Rejected(["the virtual-router inventory contains an unrecognised row"])
+        raise Rejected(["the virtual-router inventory contains an unrecognised row"],
+                       reason_codes=[ANSWER_UNREADABLE])
     names = [row[1] for row in rows]
     user_count = sum(row[2] in ("U", "D") for row in rows)
     system_count = sum(row[2] == "S" for row in rows)
     # A footer with the system total also lists the user total; both must match the rows of the table.
     if "Total System VRs" in totals and (totals["Total System VRs"] != system_count
                                          or "Total User VRs" not in totals):
-        raise Rejected(["the virtual-router inventory is incomplete or ambiguous"])
+        raise Rejected(["the virtual-router inventory is incomplete or ambiguous"], reason_codes=[ANSWER_UNREADABLE])
     if (totals.get("Total VRs") != len(names) or totals.get("Total User VRs", user_count) != user_count
             or len({name.casefold() for name in names}) != len(names) or DEFAULT_VR not in names):
-        raise Rejected(["the virtual-router inventory is incomplete or ambiguous"])
+        raise Rejected(["the virtual-router inventory is incomplete or ambiguous"], reason_codes=[ANSWER_UNREADABLE])
     return set(names)
 
 
@@ -2446,24 +2468,27 @@ def read_virtual_routers(query_status) -> set[str]:
     status, text = query_status("show virtual-router")
     # The measured inventory can be complete even though EXOS returns 250.
     if status not in (0, 250):
-        raise Rejected(["the virtual-router inventory could not be read"])
+        raise Rejected(["the virtual-router inventory could not be read"], reason_codes=[ANSWER_UNREADABLE])
     return listed_virtual_routers(text)
 
 
 def verified_virtual_routers(query_status, snapshot) -> set[str]:
     names = read_virtual_routers(query_status)
     if not vlan_module_closed(snapshot) or virtual_routers(snapshot) - names:
-        raise Rejected(["the virtual-router inventory does not cover the configuration snapshot"])
+        raise Rejected(["the virtual-router inventory does not cover the configuration snapshot"],
+                       reason_codes=[ANSWER_UNREADABLE])
     if "VR-Mgmt" not in names:
         if any(token.casefold() in ("mgmt", "vr-mgmt")
                for command in snapshot.commands for token in _named_tokens(command)):
-            raise Rejected(["the configuration refers to Mgmt or VR-Mgmt but the inventory omits VR-Mgmt"])
+            raise Rejected(["the configuration refers to Mgmt or VR-Mgmt but the inventory omits VR-Mgmt"],
+                           reason_codes=[ANSWER_UNREADABLE])
         status, text = query_status("show vlan")
         if (status != 0 or cli_error(text) is not None or "--More--" in text or "Press <SPACE>" in text
                 or not re.search(r"^Default[ \t]+1[ \t]+.*[ \t]VR-Default[ \t]*\r?$", text, re.M)
                 or re.search(r"\bVR-Mgmt\b", text, re.I)
                 or not vlan_absent_from_list(text, MANAGEMENT_VLAN)):
-            raise Rejected(["the VLAN inventory does not verify the absence of VR-Mgmt"])
+            raise Rejected(["the VLAN inventory does not verify the absence of VR-Mgmt"],
+                           reason_codes=[ANSWER_UNREADABLE])
     return names
 
 
@@ -2536,7 +2561,8 @@ def shown_l3(text: str, strict=False) -> dict:
             continue
         elif strict:
             raise Rejected(["the check account answer shows %s of the VLAN %s" % (
-                label, "without its forwarding state" if value is None else "with an unknown forwarding state")])
+                label, "without its forwarding state" if value is None else "with an unknown forwarding state")],
+                           reason_codes=[ANSWER_UNREADABLE])
     primary = fields.get("Primary IP")
     if primary:
         interface = ipaddress.IPv4Interface(primary.split()[0])
@@ -2597,7 +2623,8 @@ def route_rows(text: str, version: int) -> list[RouteRow]:
     lines = text.splitlines()
     if (len(total) != 1 or any(line.lstrip().startswith(ERROR_PREFIXES) for line in lines)
             or "--More--" in text or "Press <SPACE>" in text):
-        raise Rejected(["the check account answer about the route table is not recognised"])
+        raise Rejected(["the check account answer about the route table is not recognised"],
+                       reason_codes=[ANSWER_UNREADABLE])
     rows = []
     for index, line in enumerate(lines):
         match = (ROUTE_ROW if version == 4 else ROUTE6_ROW).match(line)
@@ -2608,15 +2635,18 @@ def route_rows(text: str, version: int) -> list[RouteRow]:
         else:
             following = ROUTE6_GATEWAY.match(lines[index + 1]) if index + 1 < len(lines) else None
             if following is None:
-                raise Rejected(["the check account answer lists an IPv6 route without its gateway"])
+                raise Rejected(["the check account answer lists an IPv6 route without its gateway"],
+                               reason_codes=[ANSWER_UNREADABLE])
             gateway, vlan = following.groups()
         try:
             network = _shown_network(match.group(3), version)
         except ValueError:
-            raise Rejected(["the check account answer lists an unknown destination"]) from None
+            raise Rejected(["the check account answer lists an unknown destination"],
+                           reason_codes=[ANSWER_UNREADABLE]) from None
         rows.append(RouteRow(match.group(2), network, gateway, match.group(1), match.group(5 if version == 4 else 4), vlan))
     if len(rows) != int(total[0]):
-        raise Rejected(["the check account answer lists %d routes, not %s" % (len(rows), total[0])])
+        raise Rejected(["the check account answer lists %d routes, not %s" % (len(rows), total[0])],
+                       reason_codes=[ANSWER_UNREADABLE])
     return rows
 
 
@@ -2661,7 +2691,8 @@ def shown_vrrp(text: str, key: str):
                 except ValueError:
                     inside = False
         if "priority" not in state:
-            raise Rejected(["the check account answer about VRRP %s shows no priority" % key])
+            raise Rejected(["the check account answer about VRRP %s shows no priority" % key],
+                           reason_codes=[ANSWER_UNREADABLE])
         if addresses:
             state["virtual-ip"] = " ".join(addresses)
         return state

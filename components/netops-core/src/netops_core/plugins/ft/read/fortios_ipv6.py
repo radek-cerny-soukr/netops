@@ -1,6 +1,8 @@
-"""FortiOS IPv6 interface addresses from the kernel address listing."""
+"""FortiOS IPv6 interface addresses from the kernel address listing, and the IPv6 routing table."""
 import ipaddress
 import re
+
+from .fortios_routes import fortios_table  # noqa: F401  (the whole IPv6 table, `get router info6 routing-table`)
 
 
 _ADDRESS = re.compile(

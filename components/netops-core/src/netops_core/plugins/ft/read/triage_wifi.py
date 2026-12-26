@@ -15,7 +15,7 @@ from . import _vpn_health, triage_health
 from .wifi_rest import checked_filters
 
 
-IDENTITIES = frozenset({("FortiGate-80F", "8.0.2", "0251")})
+IDENTITIES = frozenset({("FortiGate-80F", "8.0.2", "0251"), ("FortiGate-80F", "8.0.3", "0253")})
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -499,7 +499,10 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
                 ["wifi_ap_status"])
         if radio["tx_retries_percent"] is not None and radio["tx_retries_percent"] >= policy["retry_percent"]:
             add("F-WIFI-RADIO-RETRIES", "notice", "radio", obj,
-                "tx-retries %d%% (Helper threshold %d%%)" % (radio["tx_retries_percent"], policy["retry_percent"]),
+                "tx-retries %d%%%s (Helper threshold %d%%)" % (
+                    radio["tx_retries_percent"],
+                    " as reported by the device, not a share of all frames" if radio["tx_retries_percent"] > 100 else "",
+                    policy["retry_percent"]),
                 ["wifi_ap_status"])
         if radio["interfering_ap"] is not None and radio["interfering_ap"] >= policy["interfering_aps"]:
             add("F-WIFI-RADIO-INTERFERENCE", "notice", "radio", obj,
@@ -565,15 +568,21 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
     for stamp_key, age_key in (("channel_utilization_measured_at", "channel_utilization_age_seconds"),):
         if observation[stamp_key]:
             observation[age_key] = max(0, int((now - datetime.fromisoformat(observation[stamp_key])).total_seconds()))
-    complete_rf = all(observation.get(k) is not None for k in (
-        "ap", "radio", "band", "channel", "channel_width_mhz", "rssi_dbm", "snr_db",
-        "channel_utilization_percent", "tx_retries_percent", "noise_dbm", "interfering_aps", "radio_measured_at"))
+    absent = {owner: [key for key in keys if observation.get(key) is None] for owner, keys in (
+        ("radio:%s/%s" % ((ap or {}).get("serial") or ap_serial or "unknown",
+                          "unknown" if radio_number is None else radio_number),
+         ("ap", "radio", "band", "channel", "channel_width_mhz", "channel_utilization_percent", "tx_retries_percent",
+          "noise_dbm", "interfering_aps", "radio_measured_at")),
+        ("client", ("rssi_dbm", "snr_db")))}
+    complete_rf = not any(absent.values())
     if live_client is not None and radio is not None and live_client.get("channel") != radio.get("channel"):
         complete_rf = False
         missing.append({"step": "client_radio", "reason": "ambiguous",
                         "detail": "station and AP radio report different channels; repeat the read"})
     if not complete_rf:
-        missing.append({"step": "rf_data", "reason": "dependency_missing", "detail": "RF data incomplete; check deciding operating-radio values in observation"})
+        missing.append({"step": "rf_data", "reason": "dependency_missing", "detail": "; ".join([
+            "RF data incomplete; check deciding operating-radio values in observation",
+            *("missing from %s: %s" % (owner, ", ".join(keys)) for owner, keys in absent.items() if keys)])})
     rf_rules = [f for f in findings if f["layer"] in ("radio", "rf") or f["id"] in ("F-WIFI-WEAK-SIGNAL", "F-WIFI-LOW-SNR")]
     rf_verdict = "incomplete" if not complete_rf else "rf_concern_found" if rf_rules else "no_rf_fault_found"
     findings_max_severity = max((f["severity"] for f in findings),

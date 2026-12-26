@@ -128,13 +128,17 @@ def profiles_loaded_once(request, monkeypatch):
     change during a test). Every netops_admin module
     that imported the function by name is covered; a test that patches load_profiles itself still wins. Modules in
     REAL_PROFILE_LOADING and the untouched tests keep the uncached loader."""
+    from netops_admin import profiles
+
     if not profiles_cached_in(request.module.__name__, request.node.originalname):
+        monkeypatch.setattr(profiles, "_checked_profiles", profiles._checked_profiles.__wrapped__)
         yield
         return
     import sys
 
-    from netops_admin import profiles
-
+    # A test may patch what the loader checks: the result kept by the process must not outlive the test.
+    profiles._checked_profiles.cache_clear()
+    request.addfinalizer(profiles._checked_profiles.cache_clear)
     original = profiles.load_profiles
     loaded = []
 
@@ -174,3 +178,11 @@ pytest_configure = _sandbox.pytest_configure
 pytest_runtest_setup = _sandbox.pytest_runtest_setup
 pytest_runtest_call = _sandbox.pytest_runtest_call
 pytest_runtest_teardown = _sandbox.pytest_runtest_teardown
+
+
+@pytest.fixture
+def timed_return(monkeypatch):
+    """The FortiOS safeguard itself returns a failed change, as when Admin cannot return it at once."""
+    from netops_admin.fortinet_execution import exec_fortios
+
+    monkeypatch.setattr(exec_fortios, "revert_now", None)

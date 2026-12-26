@@ -17,6 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from added_builds import without_added_builds
+
 from netops_core.plugins.ft.read import fortios_diagnostics as diag
 from netops_core.plugins.ft.read import fortios_vdom, triage_health as plugin_health
 from netops_core.plugins.ft.read import triage_plan as tp
@@ -309,6 +311,21 @@ def test_diagnose_refusal_needs_a_scoped_context():
     assert tp.diagnose_refusal("fortinet", "q", 1, "get x", "fine", found, 2, True, True) is None
 
 
+@pytest.mark.parametrize("command, detail", [
+    ("diagnose sys sdwan health-check", {"detail": "diagnose_not_permitted"}), ("get system performance status", {})])
+def test_a_command_the_profile_denies_is_a_refusal_of_get_and_diagnose(command, detail):
+    single = {"vdom_mode": "disable", "vdom": "root"}
+    out = tp.diagnose_refusal("fortinet", "q", 1, command, "Unknown action 0", single, None, False, False)
+    assert (out["reason"], out["error_code"]) == ("permission_denied", "permission_denied")
+    assert {key: out[key] for key in ("detail",) if key in out} == detail
+    # -61 is also the answer to a command the model or the build does not have: not classified
+    for text in ("command parse error before 'x'\nCommand fail. Return code -61", "Command fail. Return code -61", "",
+                 "8462: Unknown action 0\nCommand fail. Return code -1"):
+        assert tp.diagnose_refusal("fortinet", "q", 1, command, text, single, None, False, False) is None
+    multiple = {"vdom_mode": "multiple", "vdom": "lan"}
+    assert tp.diagnose_refusal("fortinet", "q", 1, command, "Unknown action 0", multiple, None, False, False) is None
+
+
 def test_vdom_owners_and_result_fields():
     assert tp.vdom_owners((), str, lambda text: False) is None
     assert tp.vdom_owners(("x",), str, lambda text: True) is None
@@ -386,21 +403,21 @@ def vpn(enabled, texts, tunnel="T1", platform="fortinet", inventory=None):
 
 def test_triage_vpn_with_every_summary_query_enrolled():
     result, sent = vpn(tuple(VPN_TEXT), VPN_TEXT)
-    assert {"result": strip(result), "sent": sent} == PINS["vpn_ok"]
+    assert {"result": strip(without_added_builds(result)), "sent": sent} == PINS["vpn_ok"]
     assert result["verdict"] == "no_fault_in_checked_data" and result["target"] == ALIAS
 
 
 def test_triage_vpn_maps_a_query_outside_the_policy_to_a_missing_step():
     enabled = tuple(query for query in VPN_TEXT if query != "routing_table")
     result, sent = vpn(enabled, VPN_TEXT)
-    assert {"result": strip(result), "sent": sent} == PINS["vpn_no_routes"]
+    assert {"result": strip(without_added_builds(result)), "sent": sent} == PINS["vpn_no_routes"]
     assert {"step": "routing_table", "reason": "permission_denied"} in result["missing"]
 
 
 def test_triage_vpn_reads_the_enrolled_key_detail_of_the_named_tunnel():
     texts = dict(VPN_TEXT, ike_gateway_detail="", ipsec_tunnel_detail="")
     result, sent = vpn(tuple(VPN_COMMANDS), texts, inventory={"ipsec_tunnels": ("T1",)})
-    assert {"result": strip(result), "sent": sent} == PINS["vpn_detail_refused"]
+    assert {"result": strip(without_added_builds(result)), "sent": sent} == PINS["vpn_detail_refused"]
 
 
 def vpn_detail_run(tunnel, summary):

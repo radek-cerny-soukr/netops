@@ -130,7 +130,7 @@ def to_role(error: BaseException) -> BaseException:
         converted = audit_gate.Incomplete(error.reasons, {})
         converted.summary = error.summary
     elif isinstance(error, api.Rejected):
-        converted = errors.Rejected(error.reasons)
+        converted = errors.Rejected(error.reasons, reason_codes=error.reason_codes)
     elif isinstance(error, api.AuditSessionLost):
         return access.AuditSessionLost(error.failure)
     elif isinstance(error, api.AccessError):
@@ -181,12 +181,12 @@ def host() -> AdminHost:
 
     The configuration group is the one installed by provide_configuration; without it the group stays absent, so
     operation_context refuses a plugin call and reading host().configuration raises ConfigurationNotProvided."""
-    from . import (access, admin_accounts, audit, audit_gate, backup, endpoint_neighbors, engine, enrollment, execute,
-                   gate, live_admin_builds, oneshot, port_guard, prediction, profiles, public_output, readiness,
+    from . import (access, admin_accounts, audit, audit_gate, backup, cli, config, endpoint_neighbors, engine, enrollment,
+                   execute, gate, live_admin_builds, oneshot, port_guard, prediction, profiles, public_output, readiness,
                    request, state)
 
     modules = dict(access=access, admin_accounts=admin_accounts, audit=audit, audit_gate=audit_gate,
-                   backup=backup, configuration=_CONFIGURATION[0]() if _CONFIGURATION else None,
+                   backup=backup, cli=cli, config=config, configuration=_CONFIGURATION[0]() if _CONFIGURATION else None,
                    endpoint_neighbors=endpoint_neighbors, engine=engine, enrollment=enrollment, errors=errors,
                    execute=execute, gate=gate, live_builds=live_admin_builds,
                    oneshot=oneshot, port_guard=port_guard, prediction=prediction, profiles=profiles,
@@ -197,6 +197,8 @@ def host() -> AdminHost:
         for name, protocol in get_type_hints(AdminHost).items() if modules[name] is not None})
     # The plugin catches this specific refusal before api.Rejected.
     bound.audit_gate.Incomplete = exports("schema_runtime").Incomplete
+    # The Admin derives this limit from its configuration bounds.
+    bound.execute.EXPIRY_WAIT_LIMIT_SECONDS = execute._expiry_wait_limit_seconds()
     return bound
 
 
@@ -221,7 +223,7 @@ def registry() -> Registry:
 XT_WRITE_LAYERS = ("adapter", "plan")
 XT_SECRET_SYNTAX = {"exos": "disclosure.secret_syntax_exos", "fabric_engine": "disclosure.voss"}
 _XT_OBJECTS: dict[str, ConvertingObject] = {}
-# The write modules of the Linux and Ruckus plugins, one ConvertingObject per family and module name.
+# The write modules of the other plugins, one ConvertingObject per family and module name.
 _FAMILY_OBJECTS: dict[tuple[api.Family, str], ConvertingObject] = {}
 
 
@@ -233,7 +235,10 @@ def xt_layer(name: str) -> ModuleType | ConvertingObject:
     of their functions leave as Admin errors. Other modules come unchanged."""
     from netops_core.registry import layer
 
-    module = layer(api.Family.EXTREME, name)
+    return _xt_object(name, layer(api.Family.EXTREME, name))
+
+
+def _xt_object(name: str, module: ModuleType) -> ModuleType | ConvertingObject:
     if name.partition(".")[0] in XT_WRITE_LAYERS or name in XT_SECRET_SYNTAX.values():
         return xt_write_object(name, module)
     return module
@@ -265,6 +270,23 @@ def ru_layer(name: str) -> ModuleType | ConvertingObject:
     from netops_core.registry import layer
 
     return _family_object(api.Family.RUCKUS, name, layer(api.Family.RUCKUS, name))
+
+
+def family_layer(platform: str, name: str) -> ModuleType | ConvertingObject | None:
+    """A layer module of the plugin that serves a platform (an Admin platform such as "iosxe", or an OS), write layers as stable objects.
+
+    The family comes from the platform table, so the caller names no vendor. None for a family without a plugin: its
+    code is in the role. An unknown platform is refused, an unknown layer is a KeyError of the registry."""
+    from netops_core.registry import layer, role_family
+
+    try:
+        family = role_family(platform, Role.ADMIN)
+    except KeyError:
+        raise _refused(platform) from None
+    if family is None:
+        return None
+    module = layer(family, name)
+    return _xt_object(name, module) if family is api.Family.EXTREME else _family_object(family, name, module)
 
 
 def _family_object(family: api.Family, name: str, module: ModuleType) -> ModuleType | ConvertingObject:
@@ -305,9 +327,9 @@ class Adapters(MutableMapping):
 
 
 def _refused(platform: object) -> Exception:
-    from .errors import Rejected
+    from .errors import ACTION_UNSUPPORTED, Rejected
 
-    return Rejected(["unknown platform %r" % (platform,)])
+    return Rejected(["unknown platform %r" % (platform,)], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def converting(host_supplier=host):

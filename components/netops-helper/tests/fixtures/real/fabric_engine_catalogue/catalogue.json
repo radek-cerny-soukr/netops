@@ -2188,5 +2188,149 @@
         "kind": "fabric_engine_port"
       }
     }
+  },
+  "khi_performance_cpu": {
+    "kind": "Query",
+    "values": {
+      "command": "show khi performance cpu",
+      "slots": [],
+      "description": "CPU utilization: current, five-minute average and high water mark.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "khi_performance_memory": {
+    "kind": "Query",
+    "values": {
+      "command": "show khi performance memory",
+      "slots": [],
+      "description": "Memory use: current, period averages and high water marks.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "khi_resource_scaling": {
+    "kind": "Query",
+    "values": {
+      "command": "show khi resource-scaling",
+      "slots": [],
+      "description": "Use of the switch tables against their limits.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "sys_info_power": {
+    "kind": "Query",
+    "values": {
+      "command": "show sys-info power",
+      "slots": [],
+      "description": "Installed power supplies and their status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "sys_info_fan": {
+    "kind": "Query",
+    "values": {
+      "command": "show sys-info fan",
+      "slots": [],
+      "description": "Fan status and speed.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "port_errors_all": {
+    "kind": "Query",
+    "values": {
+      "command": "show interfaces gigabitethernet error",
+      "slots": [],
+      "description": "Ethernet error counters of all physical ports.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "poe_main": {
+    "kind": "Query",
+    "values": {
+      "command": "show poe-main-status",
+      "slots": [],
+      "description": "Switch PoE power budget, consumption and status.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
+  "poe_power_measurement": {
+    "kind": "Query",
+    "values": {
+      "command": "show poe-power-measurement",
+      "slots": [],
+      "description": "Measured PoE voltage, current and power of all ports.",
+      "high_volume": false,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
   }
 }

@@ -18,7 +18,7 @@ import pytest
 
 from support.rule_engine import substitute
 
-from netops_auditor import cli, collect, engine, platforms, query
+from netops_auditor import cli, collect, engine, family_junos, l1_cli, platforms, query
 from netops_auditor.store import Store
 from test_channel_events_on_failure import (
     Credential, DEVICE, HOST, KEY_BLOB, KEY_PIN, LOGIN, TENANT, write_inventory, write_vault,
@@ -79,7 +79,7 @@ class Transport:
 
 
 def _primary(alias):
-    return collect.JUNOS_CONFIG if alias.startswith("juniper") else collect.RUNNING
+    return family_junos.JUNOS_CONFIG if alias.startswith("juniper") else l1_cli.RUNNING
 
 
 @pytest.mark.parametrize("alias", CAPTURES)
@@ -89,7 +89,7 @@ def test_real_exec_framing_and_sections(alias):
     # derived by removing the apply-groups line from the captured composite.
     expanded = b"\n".join(line for line in answer.split(b"\n") if b" apply-groups " not in line
                            and not line.startswith(b"set apply-groups "))
-    transport = Transport(_primary(alias), answer, {collect.JUNOS_INHERITANCE: expanded})
+    transport = Transport(_primary(alias), answer, {family_junos.JUNOS_INHERITANCE: expanded})
     snapshot, events = transport.collect(alias)
     assert snapshot.metadata.complete
     assert snapshot.metadata.inventory_platform == alias
@@ -103,12 +103,12 @@ def test_real_exec_framing_and_sections(alias):
 
 def test_eos_echo_and_exec_header():
     data = payload("arista_eos").replace(b"! Command: show running-config", b"! Command: show running-config at line 1", 1)
-    snapshot, _ = Transport(collect.RUNNING, b"> show running-config\r\n" + data).collect("arista_eos")
+    snapshot, _ = Transport(l1_cli.RUNNING, b"> show running-config\r\n" + data).collect("arista_eos")
     assert snapshot.metadata.complete
 
 
 def test_pin_is_checked_before_ssh_transport():
-    transport = Transport(collect.RUNNING, payload("cisco_ios"))
+    transport = Transport(l1_cli.RUNNING, payload("cisco_ios"))
     with pytest.raises(collect.CollectError):
         transport.collect("cisco_ios", pin="SHA256:" + "A" * 43)
     assert transport.commands == []
@@ -117,13 +117,13 @@ def test_pin_is_checked_before_ssh_transport():
 @pytest.mark.parametrize(("suffix", "reason"), [(b"\n--Mo\x1b[7mre--\n", "pager"), (b"", "truncated")])
 def test_pager_and_truncation(suffix, reason):
     data = payload("cisco_ios").split(b"\nend")[0] + suffix
-    snapshot, events = Transport(collect.RUNNING, data).collect("cisco_ios")
+    snapshot, events = Transport(l1_cli.RUNNING, data).collect("cisco_ios")
     assert snapshot.metadata.integrity_reason == reason
     assert [event.outcome for event in events] == ["failed"]
 
 
 def test_refusal_with_rc_zero_does_not_expose_cli_echo():
-    transport = Transport(collect.RUNNING, ("Line has invalid autocommand " + CANARY + SHORT).encode())
+    transport = Transport(l1_cli.RUNNING, ("Line has invalid autocommand " + CANARY + SHORT).encode())
     with pytest.raises(collect.CollectError, match="permission-denied") as error:
         transport.collect("cisco_ios")
     assert CANARY not in str(error.value) + repr(error.value.events)
@@ -139,7 +139,7 @@ def test_refusal_with_rc_zero_does_not_expose_cli_echo():
     (255, b"Permission denied (publickey).\nConnection reset by peer\n", "transport-error"),
 ])
 def test_exec_failure_reasons_use_the_command_or_final_ssh_diagnostic(rc, stderr, reason):
-    transport = Transport(collect.RUNNING, b"")
+    transport = Transport(l1_cli.RUNNING, b"")
     transport.rc = rc
     transport.stderr = CANARY.encode() + b"\n" + stderr
     with pytest.raises(collect.CollectError, match=reason) as error:
@@ -155,7 +155,7 @@ REFUSED_LOGINS = (Path(__file__).parent / "fixtures/ssh-client/refused-login-clo
 def test_real_refused_login_with_a_second_password_prompt_is_an_authentication_failure(stderr):
     # Devices offering password and keyboard-interactive ask twice; the askpass program refuses the
     # second prompt, and the client's closing line keeps that refusal before its own verdict.
-    transport = Transport(collect.RUNNING, b"")
+    transport = Transport(l1_cli.RUNNING, b"")
     transport.rc = 255
     transport.stderr = CANARY.encode() + b"\n" + stderr
     with pytest.raises(collect.CollectError, match="authentication-failed") as error:
@@ -170,7 +170,7 @@ def test_exec_auxiliary_authentication_failure_is_incomplete():
 
 
 def test_auxiliary_timeout_leaves_main_evidence_and_empty_auxiliary_is_valid():
-    transport = Transport(collect.RUNNING, payload("cisco_ios"), {"show snmp user": None})
+    transport = Transport(l1_cli.RUNNING, payload("cisco_ios"), {"show snmp user": None})
     snapshot, events = transport.collect("cisco_ios")
     assert snapshot.metadata.visibility("interface").state == "visible"
     assert snapshot.metadata.visibility("snmp users").reason == "timeout"
@@ -182,7 +182,7 @@ def test_auxiliary_timeout_leaves_main_evidence_and_empty_auxiliary_is_valid():
 
 
 def test_byte_limit_at_transport_boundary():
-    transport = Transport(collect.RUNNING, payload("cisco_ios"))
+    transport = Transport(l1_cli.RUNNING, payload("cisco_ios"))
     with pytest.raises(collect.CollectError, match="output-limit"):
         transport.collect("cisco_ios", max_response_bytes=128)
 
@@ -191,7 +191,7 @@ def test_junos_masks_quotes_and_deactivation():
     data = (FIXTURES / "junos_junos_config/config_display_set_ro.out").read_bytes()
     data += b'set snmp description "ACCESS-DENIED"\nset snmp v3 key /* SECRET-DATA */;\n'
     data += b'set interfaces ge-0/0/1 description "two words"\ndeactivate interfaces ge-0/0/1\n'
-    snapshot, _ = Transport(collect.JUNOS_CONFIG, data).collect("juniper_junos_els")
+    snapshot, _ = Transport(family_junos.JUNOS_CONFIG, data).collect("juniper_junos_els")
     assert snapshot.metadata.visibility("system").reason == "access-denied"
     tree = platforms.PLATFORMS["juniper-junos"].parser.parse(snapshot.text)
     assert not tree.matching("interfaces")
@@ -203,7 +203,7 @@ def test_junos_unresolved_inheritance_keeps_direct_data():
     base = payload("juniper_junos_els")
     direct = b"\n".join(line for line in base.split(b"\n") if not line.startswith(b"set apply-groups "))
     data = direct + b"set interfaces ge-0/0/1 apply-groups sample\n"
-    transport = Transport(collect.JUNOS_CONFIG, data, {collect.JUNOS_INHERITANCE: None})
+    transport = Transport(family_junos.JUNOS_CONFIG, data, {family_junos.JUNOS_INHERITANCE: None})
     snapshot, _ = transport.collect("juniper_junos_els")
     assert snapshot.metadata.visibility("interfaces").reason == "inheritance-unresolved"
     assert snapshot.metadata.visibility("system").state == "visible"
@@ -244,14 +244,14 @@ def invoke(tmp_path, transport, alias="cisco_ios", extra=()):
 def test_incomplete_exec_preserves_the_previous_finding(tmp_path, monkeypatch, capsys, suffix, reason):
     rule_id = "cisco-ios.time.no-ntp-source"
     data = payload("cisco_ios")
-    transport = Transport(collect.RUNNING, data)
+    transport = Transport(l1_cli.RUNNING, data)
     transport.install(monkeypatch)
     assert invoke(tmp_path, transport) in (cli.EXIT_OK, cli.EXIT_INCOMPLETE)
     initial_report = json.loads(capsys.readouterr().out)
     assert initial_report["rule_status"][rule_id]["status"] == engine.EVALUATED
     initial, = [item for item in initial_report["findings"] if item["rule_id"] == rule_id]
 
-    transport.answers[collect.RUNNING] = data.partition(b"\nend")[0] + b"\n" + suffix
+    transport.answers[l1_cli.RUNNING] = data.partition(b"\nend")[0] + b"\n" + suffix
     assert invoke(tmp_path, transport) == cli.EXIT_INCOMPLETE
     report = json.loads(capsys.readouterr().out)
     marker, = report["findings"]

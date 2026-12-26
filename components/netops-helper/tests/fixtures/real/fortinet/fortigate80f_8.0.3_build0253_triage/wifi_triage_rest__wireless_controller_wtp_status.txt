@@ -1,0 +1,110 @@
+WTP: SS000S0S00000001  0-203.0.113.235:25246
+    vdom             : root
+    vap in user      : no
+    wtp-id           : SS000S0S00000001
+    region-code      : E 
+    name             : 
+    mgmt_vlanid      : 0
+    data-chan-sec    : clear-text
+    mesh-uplink      : ethernet
+    mesh-hop-count   : 0
+    parent-wtp-id    : 
+    software-version : FP244K-v8.0.1-build0085
+    local-ip-addr   : 203.0.113.235
+    board-mac        : 00:00:5e:00:53:0f
+    ble-mac          : 00:00:5e:00:53:5b
+    join-time        : Wed Dec 23 20:14:44 2026
+    connection-state : Connected
+    image-download-progress: 0
+    last-failure     : 20 -- ECHO REQ is missing
+    last-failure-param: N/A
+    last-failure-time: Wed Dec 23 20:08:06 2026
+  LLDP               : enabled (total 1)
+    local port       : lan1
+    chassis id       : mac 00:00:5e:00:53:0b
+    sys name         : S000SSSS00000005
+    sys description  : FortiSwitch-324G v8.0.2,build0107,261116 (GA)
+    capability       : Bridge Router 
+    port id          : port12
+    port description : desc-redacted
+    MAU oper type    : 2p5GigT - 2.5GBASE-T Four-pair twisted-pair balanced copper cabling PHY
+    ip               : 203.0.113.239
+    vlan id          : N/A
+  SNMP               : disabled
+  Temperature in Celsius: 1 (40)
+  Radio 1            : AP
+    detected_rogue_ap_num     : 0
+    detected_rogue_infra_ap_num     : 0
+    country-name     : CZ
+    country-code     : 203
+    client-count     : 1
+    base-bssid       : 00:00:5e:00:53:5c
+    max-vaps         : 16
+    oper-chan        : 11
+    radio_max_rate_standard   : 0 mbps
+    radio_max_rate   : 0 mbps
+    oper-chutil-time : Thu Dec 24 11:51:48 2026 (age=10)
+    oper-chutil-val  : 20 (averaged for the last available 15 seconds data)
+    oper-txpower     : 11 (max allowed 11) 
+    bandwidth-rx     : 26
+    bandwidth-tx     : 26
+    bytes-rx         : 7188490
+    bytes-tx         : 68238405
+    tx-retries       : 0%
+    mac-err-rx       : 0
+    mac-err-tx       : 0
+    interfering-ap   : 0
+    peak-sta-cnt     : 1
+    antenna RSSI     : 18  16  (age=23)
+  Radio 2            : AP
+    detected_rogue_ap_num     : 0
+    detected_rogue_infra_ap_num     : 0
+    country-name     : CZ
+    country-code     : 203
+    client-count     : 0
+    base-bssid       : 00:00:5e:00:53:5d
+    max-vaps         : 16
+    oper-chan        : 40
+    radio_max_rate_standard   : 0 mbps
+    radio_max_rate   : 0 mbps
+    oper-chutil-time : Thu Dec 24 11:51:48 2026 (age=10)
+    oper-chutil-val  : 10 (averaged for the last available 15 seconds data)
+    oper-txpower     : 27 (max allowed 27) 
+    bandwidth-rx     : 0
+    bandwidth-tx     : 0
+    bytes-rx         : 360176
+    bytes-tx         : 433541
+    tx-retries       : 0%
+    mac-err-rx       : 0
+    mac-err-tx       : 0
+    interfering-ap   : 0
+    peak-sta-cnt     : 1
+    antenna RSSI     :  5   9  (age=11423)
+  Radio 3            : AP
+    detected_rogue_ap_num     : 0
+    detected_rogue_infra_ap_num     : 0
+    country-name     : CZ
+    country-code     : 203
+    client-count     : 0
+    base-bssid       : 00:00:5e:00:53:5e
+    max-vaps         : 16
+    oper-chan        : 37
+    radio_max_rate_standard   : 0 mbps
+    radio_max_rate   : 0 mbps
+    oper-chutil-time : Thu Dec 24 11:51:48 2026 (age=10)
+    oper-chutil-val  : 0 (averaged for the last available 15 seconds data)
+    oper-txpower     : 13 (max allowed 13) 
+    bandwidth-rx     : 0
+    bandwidth-tx     : 0
+    bytes-rx         : 0
+    bytes-tx         : 0
+    tx-retries       : 0%
+    mac-err-rx       : 0
+    mac-err-tx       : 0
+    interfering-ap   : 0
+    peak-sta-cnt     : 0
+  Radio 4            : Monitor
+    detected_rogue_ap_num     : 69
+    detected_rogue_infra_ap_num     : 5
+  Radio 5            : Not Exist
+  wtp-wanlan-mode            : wan-only

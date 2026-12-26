@@ -27,6 +27,11 @@ _CONFIG_PRELUDE = re.compile(r"Command Execution Time:.*|[=-]{3,}|"
 _HEADER_RULE = re.compile(r"\*{3,}")
 _CLI_ERROR = re.compile(r"^(?:\^$|% ?(?:invalid|incomplete|unknown|ambiguous|unrecognized|permission|access)"
                         r"\b|(?:error|permission denied|access denied|not authorized)\b)", re.I)
+# The switch prints the sections "... APPLY CONFIGURATIONS" after the closing "end". Only the redistribution commands
+# of a live 9.3.1.0 configuration and of the vendor user guide are known there.
+_APPLY = re.compile(r"(?:isis|ip[ \t]+(?:bgp|ospf|rip))[ \t]+apply[ \t]+redistribute[ \t]+"
+                    r"(?:bgp|direct|dvr|isis|ospf|rip|static)"
+                    r"(?:[ \t]+vrf[ \t]+(?:%s)(?:[ \t]+vrf-src[ \t]+(?:%s))?)?" % (_TOKEN, _TOKEN), re.I)
 _PORT = re.compile(FABRIC_ENGINE_PORT)
 _PORT_SELECTOR = re.compile(r"(?:all|(?:%s|[0-9]+/all)(?:-%s)?)(?:,(?:%s)(?:-%s)?)*"
                             % (FABRIC_ENGINE_PORT, FABRIC_ENGINE_PORT, FABRIC_ENGINE_PORT, FABRIC_ENGINE_PORT))
@@ -37,7 +42,7 @@ _MANAGEMENT_SELECTORS = {
     "oob": re.compile(r""),
     "vlan": re.compile(r"(?:(?:i-sid )?[0-9]+)?"),
 }
-_ISIS_MODE_COMMANDS = frozenset(("is-type", "manual-area", "sys-name", "system-id"))
+_ISIS_MODE_COMMANDS = frozenset(("ip-source-address", "is-type", "manual-area", "sys-name", "system-id"))
 
 # Recognized command families. Their operands remain lossless tokens; a consumer
 # must validate the exact variant it uses.
@@ -293,8 +298,8 @@ def parse_config(text: str | bytes, *, origin: Origin, scope: Scope = "full",
         if not ended and lower_line == "exit" and path:
             path = path[:-1]
             continue
-        if (ended or _PAGER.search(line) or _CLI_ERROR.search(line) or _HEADER_RULE.fullmatch(line)
-                or lower_line == "exit" or (scope == "full" and not opened)):
+        if (ended and not _APPLY.fullmatch(line) or _PAGER.search(line) or _CLI_ERROR.search(line)
+                or _HEADER_RULE.fullmatch(line) or lower_line == "exit" or (scope == "full" and not opened)):
             issues.append("invalid_framing:%d" % number)
         elif "\ufffd" not in line and _COMMAND.fullmatch(line):
             words = tuple(_TOKENIZER.findall(line))

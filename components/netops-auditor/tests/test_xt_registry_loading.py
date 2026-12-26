@@ -12,9 +12,9 @@ The test checks ``sys.modules`` and the source of every load and of every import
 records also an import of a module that is already loaded, including ``from netops_core.plugins import xt``, where
 the plugin is only a name of the from-list) and of every ``importlib.import_module`` call (it bypasses
 ``builtins.__import__``): each P/xt module is loaded from the plugin package
-and imported either by ``netops_core/registry.py`` (the access path ``registry.layer``), by the fixed plugin list
-of Core (``netops_core/plugins/__init__.py``, the package only) or by the plugin itself, never by a module of the
-Auditor; the parser, readback, collector and check modules the Auditor used are exactly
+and imported either by ``netops_core/registry.py`` (the package only), by the fixed plugin list of Core
+(``netops_core/plugins/__init__.py``, the package only) or by the plugin itself (its ``module(name)`` serves
+``registry.layer``), never by a module of the Auditor; the parser, readback, collector and check modules the Auditor used are exactly
 these registry modules; no Auditor module of the old paths is loaded. A mutation run checks that the capture
 works: the same driver runs an import of the plugin outside the registry as code of an Auditor module (after the
 plugin is loaded), and the test must find it.
@@ -266,8 +266,8 @@ def _outside_registry(seen):
     package, access = core / "plugins" / "xt", core / "registry.py"
 
     def permitted(name, path):
-        return (Path(path) == access or Path(path).is_relative_to(package)
-                or (name == PLUGIN and Path(path) == core / "plugins" / "__init__.py"))
+        return (Path(path).is_relative_to(package)
+                or (name == PLUGIN and Path(path) in (access, core / "plugins" / "__init__.py")))
 
     statements = {name: [path for path in paths if not permitted(name, path)]
                   for name, paths in seen["statements"].items()}
@@ -295,15 +295,15 @@ def test_the_auditor_loads_the_extreme_plugin_only_through_the_registry():
     assert all(Path(path).is_relative_to(package) for path in plugin_modules.values() if path)
     assert [name for name in OLD if name in loaded] == []
 
-    # Source of every load: the registry (registry.layer), the fixed plugin list (the package only) or the plugin
-    # itself, never a module of the Auditor.
+    # Source of every load: the registry or the fixed plugin list (the package only) or the plugin itself, never a
+    # module of the Auditor.
     access = core / "registry.py"
     importers = {name: records.get(name) for name in plugin_modules}
     assert None not in importers.values(), importers
 
     def permitted(name, path):
-        return (Path(path) == access or Path(path).is_relative_to(package)
-                or (name == PLUGIN and Path(path) == core / "plugins" / "__init__.py"))
+        return (Path(path).is_relative_to(package)
+                or (name == PLUGIN and Path(path) in (access, core / "plugins" / "__init__.py")))
 
     direct = {name: path for name, path in importers.items() if not permitted(name, path)}
     assert direct == {}, direct
@@ -311,8 +311,8 @@ def test_the_auditor_loads_the_extreme_plugin_only_through_the_registry():
     # (first loads above).
     assert _outside_registry(seen) == {}
     assert seen["statements"][PLUGIN + ".audit.l1_exos"]
-    # The registry itself loaded the audit layers (registry.layer imports them by literal name).
-    assert [stem for stem in AUDIT if Path(importers[PLUGIN + ".audit." + stem]) == access]
+    # registry.layer loaded the audit layers: module(name) of the package imports them by literal name.
+    assert [stem for stem in AUDIT if Path(importers[PLUGIN + ".audit." + stem]) == package / "__init__.py"]
 
     # The modules the Auditor used are these registry modules.
     used = seen["used"]

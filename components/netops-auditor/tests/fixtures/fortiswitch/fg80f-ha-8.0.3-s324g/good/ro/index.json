@@ -1,0 +1,132 @@
+{
+ "001-get_system_status.txt": {
+  "command": "get system status",
+  "lines": 51,
+  "rc": 0
+ },
+ "002-get_system_ha_status.txt": {
+  "command": "get system ha status",
+  "lines": 46,
+  "rc": 0
+ },
+ "003-show_full_configuration_switch_controller_managed_switch_serial5.txt": {
+  "command": "show full-configuration switch-controller managed-switch S000SSSS00000005",
+  "lines": 1285,
+  "rc": 0
+ },
+ "004-show_full_configuration_switch_controller_custom_command.txt": {
+  "command": "show full-configuration switch-controller custom-command",
+  "lines": 14,
+  "rc": 0
+ },
+ "005-show_full_configuration_switch_controller_security_policy_local_access.txt": {
+  "command": "show full-configuration switch-controller security-policy local-access",
+  "lines": 10,
+  "rc": 0
+ },
+ "006-show_full_configuration_switch_controller_switch_profile.txt": {
+  "command": "show full-configuration switch-controller switch-profile",
+  "lines": 14,
+  "rc": 0
+ },
+ "007-show_full_configuration_switch_controller_snmp_community.txt": {
+  "command": "show full-configuration switch-controller snmp-community",
+  "lines": 6,
+  "rc": 0
+ },
+ "008-show_full_configuration_switch_controller_snmp_user.txt": {
+  "command": "show full-configuration switch-controller snmp-user",
+  "lines": 6,
+  "rc": 0
+ },
+ "009-show_full_configuration_switch_controller_switch_log.txt": {
+  "command": "show full-configuration switch-controller switch-log",
+  "lines": 8,
+  "rc": 0
+ },
+ "010-show_full_configuration_switch_controller_remote_log.txt": {
+  "command": "show full-configuration switch-controller remote-log",
+  "lines": 12,
+  "rc": 0
+ },
+ "011-show_full_configuration_switch_controller_storm_control_policy.txt": {
+  "command": "show full-configuration switch-controller storm-control-policy",
+  "lines": 14,
+  "rc": 0
+ },
+ "012-show_full_configuration_switch_controller_storm_control.txt": {
+  "command": "show full-configuration switch-controller storm-control",
+  "lines": 11,
+  "rc": 0
+ },
+ "013-show_full_configuration_switch_controller_lldp_profile.txt": {
+  "command": "show full-configuration switch-controller lldp-profile",
+  "lines": 122,
+  "rc": 0
+ },
+ "014-show_full_configuration_switch_controller_security_policy_802_1X.txt": {
+  "command": "show full-configuration switch-controller security-policy 802-1X",
+  "lines": 24,
+  "rc": 0
+ },
+ "015-show_full_configuration_system_interface.txt": {
+  "command": "show full-configuration system interface",
+  "lines": 1929,
+  "rc": 0
+ },
+ "016-diagnose_switch_controller_switch_info_status_serial5.txt": {
+  "command": "diagnose switch-controller switch-info status S000SSSS00000005",
+  "lines": 21,
+  "rc": 0
+ },
+ "017-diagnose_switch_controller_switch_info_stp_serial5_0.txt": {
+  "command": "diagnose switch-controller switch-info stp S000SSSS00000005 0",
+  "lines": 61,
+  "rc": 0
+ },
+ "018-diagnose_switch_controller_switch_info_port_stats_serial5.txt": {
+  "command": "diagnose switch-controller switch-info port-stats S000SSSS00000005",
+  "lines": 384,
+  "rc": 0
+ },
+ "019-diagnose_switch_controller_switch_info_lldp_neighbors_summary_serial5.txt": {
+  "command": "diagnose switch-controller switch-info lldp neighbors-summary S000SSSS00000005",
+  "lines": 45,
+  "rc": 0
+ },
+ "020-diagnose_switch_controller_switch_info_lldp_neighbors_detail_serial5.txt": {
+  "command": "diagnose switch-controller switch-info lldp neighbors-detail S000SSSS00000005",
+  "lines": 206,
+  "rc": 0
+ },
+ "021-show_full_configuration_switch_controller_managed_switch_serial6.txt": {
+  "command": "show full-configuration switch-controller managed-switch S000SSSS00000006",
+  "lines": 1285,
+  "rc": 0
+ },
+ "022-diagnose_switch_controller_switch_info_status_serial6.txt": {
+  "command": "diagnose switch-controller switch-info status S000SSSS00000006",
+  "lines": 21,
+  "rc": 0
+ },
+ "023-diagnose_switch_controller_switch_info_stp_serial6_0.txt": {
+  "command": "diagnose switch-controller switch-info stp S000SSSS00000006 0",
+  "lines": 61,
+  "rc": 0
+ },
+ "024-diagnose_switch_controller_switch_info_port_stats_serial6.txt": {
+  "command": "diagnose switch-controller switch-info port-stats S000SSSS00000006",
+  "lines": 384,
+  "rc": 0
+ },
+ "025-diagnose_switch_controller_switch_info_lldp_neighbors_summary_serial6.txt": {
+  "command": "diagnose switch-controller switch-info lldp neighbors-summary S000SSSS00000006",
+  "lines": 45,
+  "rc": 0
+ },
+ "026-diagnose_switch_controller_switch_info_lldp_neighbors_detail_serial6.txt": {
+  "command": "diagnose switch-controller switch-info lldp neighbors-detail S000SSSS00000006",
+  "lines": 175,
+  "rc": 0
+ }
+}

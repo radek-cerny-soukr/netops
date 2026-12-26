@@ -30,6 +30,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import platforms
+
 SCHEMA = "netops-security-modes-1"
 CONFIG_NAME = "security-modes.json"
 AUDIT_NAME = "security-modes.audit.jsonl"
@@ -125,6 +127,15 @@ def check_platform(value, where="platform"):
     if not isinstance(value, str) or not PLATFORM.fullmatch(value):
         raise ConfigError(where + " must be a platform identifier such as fortios (lower case letters, digits, _)")
     return value
+
+
+def _check_new_acceptances(before, after):
+    """A new acceptance names a platform as the Admin gate compares it (platforms.ADMIN_PROFILES); under another name it
+    would accept nothing. The stored acceptances stay as they are and can be revoked."""
+    stored = before.get(ACCEPT_KEY, ())
+    if any(entry["platform"] not in platforms.ADMIN_PROFILES for entry in after.get(ACCEPT_KEY, ())
+           if entry not in stored):
+        raise ConfigError("--platform must be one of " + ", ".join(sorted(platforms.ADMIN_PROFILES)))
 
 
 def check_firmware(value, where="firmware"):
@@ -524,7 +535,10 @@ def change(directory, owner, update, *, command, reason, actor, time=None):
             raise ConfigError(config.error + "; correct or remove the file before using netops mode")
         record_file_change(directory, owner, config, time)
         before = config.document if config.document is not None else {"schema": SCHEMA}
-        after = validate(update(copy.deepcopy(before)))
+        updated = update(copy.deepcopy(before))
+        if command == "accept-firmware":
+            _check_new_acceptances(before, updated)  # before validate, which refuses the form of a name without the list
+        after = validate(updated)
         if config.present and after == before:
             return None
         sha = write_document(directory, owner, after)

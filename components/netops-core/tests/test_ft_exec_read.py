@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from netops_core import session, ssh, transport_read as terminal
+from netops_core.plugins.ft.identity.dialog import FortinetResult
 from netops_core.plugins.ft.identity.scope import ProductIdentityRefused
 from netops_core.plugins.ft.read import exec as ft
 
@@ -33,6 +34,9 @@ def test_budget():
     ("fortiadc", "diagnose netlink neighbor6 list", True),
     ("fortinet", "diagnose wireless-controller x", True),
     ("fortinet", "get router info6 bgp neighbors x", True),
+    ("fortinet", "diagnose switch-controller switch-info stacking status x", True),
+    ("fortinet", "diagnose switch-controller switch-info ip-source-guard violations x", True),
+    ("fortinet", "diagnose switch-controller switch-info port-stats x", False),
     ("fortinet", "get system interface", False),
     ("fortiadc", "get extender sys-info x", False),
 ])
@@ -41,7 +45,7 @@ def test_refusal_selection(platform, command, expected):
 
 
 def answer(data=b"", **kwargs):
-    return session.FortinetResult(0, data, "", "", "", **kwargs)
+    return FortinetResult(0, data, "", "", "", **kwargs)
 
 
 def read(result, platform="fortinet", command="get x", probe=False, consumer=None):
@@ -70,6 +74,15 @@ def test_refusals():
                     stderr=b"Parsing error at 'interface'\r\n")
     assert read(result, "fortiadc", "get system interface") == (
         0, "Command fail. Return code is -284 (CLI parsing error.)\nParsing error at 'interface'")
+
+
+def test_a_denied_command_reads_as_the_fixed_refusal_line_and_nothing_else():
+    refused = dict(refusal="device_cli_error")
+    assert read(answer(action_denied=True, **refused)) == (0, "Unknown action 0")
+    assert read(answer(**refused)) == (0, "")
+    assert read(answer()) == (0, "")
+    assert read(answer(action_denied=True, **refused), consumer=bytes) == (0, "")
+    assert read(answer(action_denied=True, **refused), "fortiadc") == (0, "")
 
 
 def execute(run, events, consumer=None, command="show full-configuration", shell=None, platform="fortiadc"):
@@ -150,7 +163,7 @@ def test_stream_framing(platform, command, rc, data, sent, pages):
         seen.append(kw)
         if data:
             stdout_consumer(data)
-        return session.FortinetResult(rc, b"", "", "", "")
+        return FortinetResult(rc, b"", "", "", "")
 
     assert execute(run, events, events.append, command=command, platform=platform).rc == rc
     assert [item for item in events if isinstance(item, bytes)] == sent

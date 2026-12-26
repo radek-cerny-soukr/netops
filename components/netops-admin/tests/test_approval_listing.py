@@ -136,11 +136,9 @@ def test_fortios_lists_the_warning_of_a_shadowed_web_filter_entry(fortios_lab, l
 def test_a_secret_in_a_warning_is_masked_in_the_listing_and_in_the_stored_preview(
         fortios_lab, listed, monkeypatch, limit):  # noqa: F811
     # derived: no warning of the product quotes a configuration line; this one does
-    from netops_admin import plugin_host
-
     warning = {"code": "derived_warning", "message": "entry 915:9 is hidden: set password %s" % SECRET,
                "earlier_entry": "915:9"}
-    monkeypatch.setattr(plugin_host.exports("fortios_tab_webfilter"), "preview_warnings", lambda *_a: [warning])
+    monkeypatch.setattr("netops_core.plugins.ft.plan.fortios_tab_webfilter.preview_warnings", lambda *_a: [warning])
     if limit is not None:
         monkeypatch.setattr(approval, "MAX_SUMMARY_BYTES", limit)
     context, tool, body = shadowed_entry(fortios_lab)

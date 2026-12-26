@@ -1,0 +1,4 @@
+
+Port    State           Class      Volts    Curr    Power     Fault
+                                            (mA)   (Watts)
+11      delivering      class3     54.0     178      9.600    None

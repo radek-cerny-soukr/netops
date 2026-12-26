@@ -29,7 +29,8 @@ The decision (``decide``) depends only on facts that the platform reads (``Facts
   an identified access point, phone or station (an Admin connected over that access point, or from the PC on that
   port, would cut its own session): the action is allowed only when the management path is elsewhere (also an
   out-of-band interface). A management path over the port refuses (``port_management_path``), a management path
-  that was not determined refuses (``port_management_path_unreadable``). warn reads nothing new (1.0.18).
+  that was not determined refuses (``port_management_path_unreadable``). warn reads nothing new (1.0.18). A WAN
+  extender behind the port that carries the management path has its own code (``port_management_path_extender``).
 
 A LAG member, a routed port, the spanning-tree root port and the management path of the session are refused
 whenever the platform reports them. The platforms deliver the facts through ``observe_neighbors`` (the existing
@@ -62,11 +63,12 @@ NEIGHBOR_UNIDENTIFIED = "port_neighbor_unidentified"
 SPANNING_TREE_ROOT = "port_spanning_tree_root"
 MANAGEMENT_PATH = "port_management_path"
 MANAGEMENT_PATH_UNREADABLE = "port_management_path_unreadable"
+MANAGEMENT_PATH_EXTENDER = "port_management_path_extender"
 LAG_MEMBER = "port_lag_member"
 ROUTED = "port_routed"
 UPLINK = "port_uplink"
 CODES = (NEIGHBOR_SWITCH, NEIGHBOR_ROUTER, NEIGHBOR_UNREADABLE, NEIGHBOR_AMBIGUOUS, NEIGHBOR_UNIDENTIFIED,
-         SPANNING_TREE_ROOT, MANAGEMENT_PATH, MANAGEMENT_PATH_UNREADABLE)
+         SPANNING_TREE_ROOT, MANAGEMENT_PATH, MANAGEMENT_PATH_UNREADABLE, MANAGEMENT_PATH_EXTENDER)
 
 BRIDGE, ROUTER, WLAN_AP, TELEPHONE, STATION = "bridge", "router", "wlan ap", "telephone", "station"
 REPEATER, OTHER = "repeater", "other"
@@ -187,12 +189,14 @@ class PortState:
 
 
 ELSEWHERE, THIS_PORT, UNREADABLE = "elsewhere", "this-port", "unreadable"
+EXTENDER_PATH = "this-port-extender"
 
 
 @dataclass(frozen=True)
 class ManagementPath:
     """The management path of the Admin session (rule g of the module documentation).
-    result: "elsewhere" (does not use the port, also an out-of-band interface), "this-port", "unreadable" (the
+    result: "elsewhere" (does not use the port, also an out-of-band interface), "this-port", "this-port-extender" (the
+    path runs over a WAN extender behind the port), "unreadable" (the
     platform tried to determine it and a step failed; detail names the step), or None (the platform does not deliver
     the management path yet). A result None with a detail is a failed reading: the detail names a failed step."""
     result: str | None = None
@@ -201,7 +205,7 @@ class ManagementPath:
     def __post_init__(self):
         if self.result is None and self.detail is not None:
             object.__setattr__(self, "result", UNREADABLE)
-        if self.result not in (None, ELSEWHERE, THIS_PORT, UNREADABLE):
+        if self.result not in (None, ELSEWHERE, THIS_PORT, EXTENDER_PATH, UNREADABLE):
             raise ValueError("unknown management path result %r" % (self.result,))
 
     @property
@@ -274,6 +278,9 @@ def _port_refusals(port, management):
         return _refused(SPANNING_TREE_ROOT, "the port is the spanning-tree root port of the switch")
     if management.result == THIS_PORT:
         return _refused(MANAGEMENT_PATH, management.detail or "the management path of this session uses the port")
+    if management.result == EXTENDER_PATH:
+        return _refused(MANAGEMENT_PATH_EXTENDER, management.detail
+                        or "the management path of this session uses a WAN extender behind the port")
     # a reading that the platform tried and that failed refuses always (also an access point, a phone or a station);
     # a fact the platform does not deliver yet is decided by the rules that need it
     if management.result == UNREADABLE:
@@ -369,6 +376,10 @@ def message(port, action, decision):
         return ("Port %s carries the management path of this session (%s). The %s has no automatic return; after "
                 "the off step Admin could not complete the on step and the port would stay down. Run it from the "
                 "console or over another management path." % (port, decision.detail, name))
+    if code == MANAGEMENT_PATH_EXTENDER:
+        return ("The WAN extender that carries the management path of this session is behind port %s (%s). The %s has no "
+                "automatic return; it would cut the extender and this session. Run it from the console or over another "
+                "management path." % (port, decision.detail, name))
     if code == MANAGEMENT_PATH_UNREADABLE:
         return ("The management path of this session could not be determined for port %s (%s). A %s without an "
                 "automatic return is not run while Admin cannot rule out that it cuts the management path."

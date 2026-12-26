@@ -11,7 +11,7 @@ from fake_webhook import FakeFortiOSWebhook
 from test_execute import make_runtime
 from test_execute_exos import make_runtime as make_exos_runtime
 
-from netops_admin import access, cli, enrollment, readiness
+from netops_admin import access, cli, enrollment, plugin_host, readiness
 from netops_admin import config as config_module
 from netops_admin.access import AccessError
 from netops_admin.config import Notify
@@ -224,6 +224,23 @@ def test_refused_read_cannot_be_verified_with_the_exact_message(tmp_path, answer
     assert status == readiness.UNVERIFIED and shown in detail
 
 
+@pytest.mark.parametrize("command", ['show system admin "netops-check"', 'show system accprofile "netops-check"'])
+def test_refused_rights_read_has_its_own_code_and_leaves_the_device_ready(tmp_path, command):
+    device = FakeFortiOS()
+    device.rights_answers[command] = "command parse error before 'admin'\nCommand fail. Return code -61\n"
+    runtime = enrolled(tmp_path, device)
+    report = readiness.doctor(runtime, "lab")
+    assert checks(report)[CHECK]["status"] == readiness.UNVERIFIED
+    assert checks(report)[CHECK]["reason_codes"] == ["account_rights_unreadable"]
+    assert report["ready"] is True
+
+
+def test_an_account_without_a_local_entry_is_no_refused_read(tmp_path):
+    device = FakeFortiOS()
+    del device.account_profiles["netops-check"]
+    assert checks(doctor(tmp_path, device))[CHECK]["reason_codes"] == ["object_missing"]
+
+
 def test_failed_read_cannot_be_verified_and_the_doctor_goes_on(tmp_path, monkeypatch):
     device = FakeFortiOS()
 
@@ -378,7 +395,7 @@ def test_own_query_reads_with_the_account_it_names(monkeypatch):
         return SimpleNamespace(rc=1, stdout=b"Unknown action 0\n", continuation=False, context=None)
 
     monkeypatch.setattr(access.session, "fortinet_session", open_session)
-    monkeypatch.setattr(access.fortinet_cli, "dialog", dialog)
+    monkeypatch.setattr(plugin_host.native("admin.fortinet_cli"), "dialog", dialog)
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
     handle.device = SimpleNamespace(name="fixture", address="192.0.2.1", check_address="198.51.100.1", port=22,
                                     host_key_fingerprint="SHA256:x", legacy_ssh=None, platform="fortios")

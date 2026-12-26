@@ -121,11 +121,16 @@ def validate_slot(value: str, kind: str, *, fortiadc_log_recipes: Collection[str
     return None
 
 
-def validate_recipes(platform: str, inventory: Mapping[str, tuple[str, ...]], fortiadc_log_recipes: Collection[str]) -> None:
-    """Refuse an enrolled diagnostic recipe the platform lacks; `platform` is the normalized catalogue name."""
+def validate_recipes(platform: str, inventory: Mapping[str, tuple[str, ...]], fortiadc_log_recipes: Collection[str]) -> frozenset[str]:
+    """Refuse an enrolled diagnostic recipe the platform lacks; `platform` is the normalized catalogue name.
+
+    Returns the enrolled interface names that only a recipe takes, so no interface query has to accept them."""
     allowed = {"fortinet": FORTIOS_RECIPES, "fortiadc": frozenset(fortiadc_log_recipes) | FORTIADC_RECIPES}
     if not set(inventory.get("diagnostic_recipes", ())) <= allowed.get(platform, set()):
         raise ValueError("enrolled diagnostic recipe does not exist on this platform")
+    if platform == "fortinet" and "sniffer" in inventory.get("diagnostic_recipes", ()):
+        return frozenset({"any"})  # the FortiOS sniffer interface any, enrolled like an interface (firewall resources FP-06, verification)
+    return frozenset()
 
 
 def validate_fortiadc_only(platform: str, inventory: Mapping[str, tuple[str, ...]]) -> None:
@@ -166,9 +171,12 @@ def validate_query_sequence(platform: str, query: SequenceQuery, *, fortiadc_sum
         raise RuntimeError("sequence display form must be the joined commands")
 
 
-def render_bgp_prefix(prefix: str, canonical_prefix: Callable[[str], Any]) -> str:
+def render_bgp_prefix(prefix: str | None, canonical_prefix: Callable[[str], Any], *, platform: str = "fortinet",
+                      query_name: str = "bgp_prefix_paths") -> str | None:
     """The prefix of a BGP path query as the device takes it: an enrolled network stays intact (canonical_prefix is
-    the role's), an address is written canonically."""
+    the role's), an address is written canonically. None for another query or platform."""
+    if platform != "fortinet" or query_name not in BGP_PREFIX_QUERIES:
+        return None
     return str(canonical_prefix(prefix) if "/" in prefix else ipaddress.ip_address(prefix))
 
 

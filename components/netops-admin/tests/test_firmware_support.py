@@ -291,7 +291,8 @@ def test_profile_operation_unreadable_version_text(platform, firmware):
 @pytest.mark.parametrize(("platform", "firmware", "table", "status"), [
     ("ruckus_zoneflex", "104.0.0.0.1347", "ntp", "tested"),
     ("ruckus_zoneflex", "104.0.0.0.1347", "management-access", "tested"),
-    ("ruckus", "200.15.6.212 build 27", "wlan-tuning", "untested")])
+    ("ruckus", "200.15.6.212 build 27", "aaa-server", "untested"),
+    ("ruckus", "200.15.6.212 build 27", "wlan-tuning", "tested")])
 def test_the_ruckus_gate_passes_only_measured_tables(platform, firmware, table, status):
     from netops_core import admin_gate
 
@@ -305,13 +306,13 @@ def test_the_ruckus_gate_passes_only_measured_tables(platform, firmware, table, 
         assert answer["gate"] == "refused (firmware_not_verified)" and answer["gate_basis"] is None
 
 
-def test_wlan_tuning_of_the_r610_is_refused_without_an_accepted_version(tmp_path):
+def test_aaa_server_of_the_r610_is_refused_without_an_accepted_version(tmp_path):
     from netops_admin import gate
-    from test_ruckus_e23 import WLAN, change, lab
+    from test_ruckus_e23 import change, lab
 
     runtime, device = lab(tmp_path)
     with gate.use(gate.Input(document={"schema": "netops-security-modes-1", "admin_gate": "enforce"})):
-        answer = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, bss_minrate="12"))
+        answer = execute.preview(runtime, "ap", change("aaa-server", "radius-auth", port=1645))
     assert answer["result"] == "refused" and answer["reason_codes"] == ["firmware_not_verified"]
     assert "plan_sha256" not in answer and answer["firmware_support"]["status"] == "untested"
     assert device.sent == []

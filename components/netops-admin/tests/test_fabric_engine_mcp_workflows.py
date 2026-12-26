@@ -14,8 +14,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cli, config, enrollment, execute, mcp_server
+from netops_admin import audit_gate, cli, config, enrollment, execute, mcp_server
 from netops_admin import readiness
+# The transaction in the plugin reads these two modules directly, so the tests replace their names there.
+from netops_core.plugins.xt.adapter import backup_fabric_engine as backup_module, fabric_engine_restore as restore_module
 from netops_core.plugins.xt.plan import fabric_engine_fabric
 from netops_admin.access import AccessError, FabricEngineAdminShell
 from netops_admin import plugin_host
@@ -27,7 +29,6 @@ from netops_core.plugins.xt.identity import fabric_engine as fe, fabric_engine_s
 
 backup_fabric_engine = plugin_host.xt_layer("adapter.backup_fabric_engine")
 exec_fabric_engine = plugin_host.xt_layer("adapter.exec_fabric_engine")
-fabric_engine_restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
 fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures/fabric_engine_exec"
@@ -38,6 +39,12 @@ VLAN = "3999"
 VLAN_MEMBERS = "show vlan members " + VLAN
 VLAN_BASIC = "show vlan basic " + VLAN
 ACCOUNT = "example-observer"
+
+
+def replace_service(monkeypatch, name, function):
+    """The role reads the name in netops_admin.execute, the transaction in the plugin through the host of the role."""
+    monkeypatch.setattr(execute, name, function)
+    monkeypatch.setattr(plugin_host.host().execute, name.removeprefix("_"), plugin_host._service(function))
 
 
 def fixture(name):
@@ -212,8 +219,9 @@ def test_pair_profile_evidence_change_requires_reenrollment(admin, tmp_path, mon
     shutil.copytree(package / "profiles", profiles)
     profile_file = profiles / f"fabric-engine-{profile}.json"
     previous = json.loads(profile_file.read_text())
-    # The text names the prerequisites of the paired return, no qualification status
-    assert previous["rollback_evidence"].startswith("Requires ")
+    # The text names the paired return and then its prerequisites, no qualification status
+    assert previous["rollback_evidence"].startswith("The delayed reset guards both peers: ")
+    assert ". Requires " in previous["rollback_evidence"]
     assert ("both peers" in previous["rollback_evidence"]
             and ("isolated MLT on both peers and an established vIST" if profile == "smlt" else "isolated IST VLAN") in previous["rollback_evidence"])
     assert "virtual lab" not in previous["rollback_evidence"].lower()
@@ -278,7 +286,7 @@ def test_fabric_engine_policy_is_loaded_and_requires_protected_port_evidence(adm
         audit_check = next(check for check in readiness.doctor(runtime, "example")["checks"]
                            if check["check"] == "audit policy")
         assert audit_check["status"] == "refused"
-        with pytest.raises(execute.audit_gate.Incomplete) as denied:
+        with pytest.raises(audit_gate.Incomplete) as denied:
             execute.preview(runtime, "example", request)
         assert any("fabric-engine.ports.protected-disabled" in reason for reason in denied.value.reasons)
         assert ("example-writer", fabric_engine_save.COMMAND) not in wire.commands
@@ -313,7 +321,7 @@ def test_recovery_verifies_ambiguous_save_without_sending_it_again(admin, capsys
     with wire.fabric_engine_shell() as writer, wire.fabric_engine_shell(check=True) as checker:
         proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker)
 
-    operation, created = execute._fabric_engine_start(runtime, device, request, preview["plan"])
+    operation, created = plugin_host.xt_layer("adapter.transaction_fabric_engine")._fabric_engine_start(runtime, device, request, preview["plan"])
     assert created
     operation["fabric_engine_transaction"] = {
         "binding": proof.binding, "plan_sha256": preview["plan_sha256"], "phase": "saving",
@@ -356,9 +364,9 @@ def test_guarded_restore_checks_all_membership_columns(suffix):
 
     if suffix:
         with pytest.raises(Rejected, match="verified empty membership"):
-            execute.require_empty_fabric_engine_vlan(Reader(), "1")
+            plugin_host.xt_layer("adapter.transaction_ops_fabric_engine").require_empty_fabric_engine_vlan(Reader(), "1")
     else:
-        execute.require_empty_fabric_engine_vlan(Reader(), "1")
+        plugin_host.xt_layer("adapter.transaction_ops_fabric_engine").require_empty_fabric_engine_vlan(Reader(), "1")
 
 
 @pytest.mark.parametrize("checker_output, outcome, code", [
@@ -380,14 +388,14 @@ def test_guarded_restore_verifies_running_and_leaves_save_separate(admin, monkey
         current, current, (), False,
     )
     saved = replace(started, startup=original)
-    native = fabric_engine_restore.run
+    native = restore_module.run
 
     def restore(*args, **kwargs):
         assert kwargs["guarded"].confirm_margin_seconds == exec_fabric_engine._CANCEL_MARGIN
         return native(*args, **kwargs, collect=lambda *_: started, load=lambda *_: saved,
                       read_candidate=lambda *_: original)
 
-    monkeypatch.setattr(fabric_engine_restore, "run", restore)
+    monkeypatch.setattr(restore_module, "run", restore)
     request = fabric_engine_restore_request(device.name, "/intflash/maintenance.cfg", "Restore the switch",
                                             "Return the standalone VLAN", "restore-example")
     preview = execute.fabric_engine_restore(runtime, device, source, request)
@@ -431,14 +439,14 @@ def test_restore_requires_the_approved_hash_before_any_journal_or_write(admin, m
     )
     saved = replace(started, startup=original)
     observed = {"snapshot": started}
-    native = fabric_engine_restore.run
-    monkeypatch.setattr(fabric_engine_restore, "run", lambda *args, **kwargs: native(
+    native = restore_module.run
+    monkeypatch.setattr(restore_module, "run", lambda *args, **kwargs: native(
         *args, **kwargs, collect=lambda *_: observed["snapshot"], load=lambda *_: saved,
         read_candidate=lambda *_: original,
     ))
     known = []
     real_known = execute._known
-    monkeypatch.setattr(execute, "_known", lambda *args, **kwargs: known.append(args) or real_known(*args, **kwargs))
+    replace_service(monkeypatch, "_known", lambda *args, **kwargs: known.append(args) or real_known(*args, **kwargs))
     request = fabric_engine_restore_request(device.name, "/intflash/maintenance.cfg", "Restore the switch",
                                             "Return the standalone VLAN", "restore-approval")
     console = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -477,6 +485,7 @@ def test_restore_requires_the_approved_hash_before_any_journal_or_write(admin, m
     finished = execute.fabric_engine_restore(runtime, device, source, request, expected_plan=approval,
                                              console_verified_at=console)
     assert finished["result"] == "confirmed", finished
+    assert known
     assert wire.commands.count(("example-writer", "vlan delete " + VLAN)) == 1
     writes = list(wire.writes)
     for supplied in ("", "0" * 64):
@@ -504,11 +513,11 @@ def test_restart_restore_requires_approval_and_recovers_without_replaying_boot(a
         "2026-12-02T00:00:00Z", boot, current, current, (), False,
     )
     saved = replace(started, startup=original)
-    native = fabric_engine_restore.run
-    monkeypatch.setattr(fabric_engine_restore, "run", lambda *args, **kwargs: native(
+    native = restore_module.run
+    monkeypatch.setattr(restore_module, "run", lambda *args, **kwargs: native(
         *args, **kwargs, collect=lambda *_: started, load=lambda *_: saved, read_candidate=lambda *_: original,
     ))
-    monkeypatch.setattr(backup_fabric_engine, "read_startup", lambda *_: original)
+    monkeypatch.setattr(backup_module, "read_startup", lambda *_: original)
     request = fabric_engine_restore_request(device.name, "/intflash/maintenance.cfg", "Restore the switch",
                                             "Restart from the sealed configuration", "restart-example")
     preview = execute.fabric_engine_restore(runtime, device, source, request, restart=True)
@@ -532,6 +541,56 @@ def test_restart_restore_requires_approval_and_recovers_without_replaying_boot(a
     assert json.loads(capsys.readouterr().out)["settled"][0]["result"] == "confirmed"
     assert wire.commands.count(("example-writer", "select startup")) == 1
     assert wire.commands.count(("example-writer", "reboot")) == 1
+
+
+@pytest.mark.parametrize(("requested", "result", "reason", "codes"), [
+    (False, "rejected", "interrupted before any mutation", ["interrupted_before_mutation"]),
+    (True, "reverted", None, None)])
+def test_recovery_on_the_original_startup_names_a_restart_that_was_never_sent(
+        admin, monkeypatch, requested, result, reason, codes):
+    class Crash(BaseException):
+        """An interruption of the process, which nothing of Admin catches."""
+
+    runtime, wire, source = admin
+    device = runtime.config.devices["example"]
+    enrollment.run(runtime, device.name, None, fabric_engine=True)
+    wire.startup = wire.running
+    original = backup_fabric_engine.accept_configuration(fixture("running-derived"), "startup")
+    current = backup_fabric_engine.accept_configuration(wire.running, "running")
+    started = backup_fabric_engine.Snapshot(
+        "192.0.2.1:22", device.host_key_fingerprint, fe.identity(fixture("sys-info"), fixture("software-idle")),
+        "2026-12-02T00:00:00Z", (("primary", "backup-config-file", "/intflash/config.cfg"),
+                                 ("primary", "config-file", "/intflash/config.cfg")),
+        current, current, (), False,
+    )
+    native = restore_module.run
+    monkeypatch.setattr(restore_module, "run", lambda *args, **kwargs: native(
+        *args, **kwargs, collect=lambda *_: started, load=lambda *_: replace(started, startup=original),
+        read_candidate=lambda *_: original,
+    ))
+    monkeypatch.setattr(backup_module, "read_startup", lambda _device, _credential, path: (
+        current if path == "/intflash/config.cfg" else original))
+    request = fabric_engine_restore_request(device.name, "/intflash/maintenance.cfg", "Restore the switch",
+                                            "Restart from the sealed configuration", "restart-interrupted")
+    preview = execute.fabric_engine_restore(runtime, device, source, request, restart=True)
+    interrupted = "fabric_engine_restart_requested" if requested else "fabric_engine_selecting_startup"
+    step = execute._step
+
+    def crash(runtime_, record, name, *detail):
+        step(runtime_, record, name, *detail)
+        if name == interrupted:
+            raise Crash()
+
+    with monkeypatch.context() as patch:
+        replace_service(patch, "_step", crash)
+        with pytest.raises(Crash):
+            execute.fabric_engine_restore(
+                runtime, device, source, request, restart=True, expected_plan=preview["plan_sha256"],
+                console_verified_at=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    wire.primary = b"/intflash/config.cfg"
+    settled, = execute.recover(runtime, device.name)
+    assert (settled["result"], settled["reason"], settled.get("reason_codes")) == (result, reason, codes)
+    assert ("example-writer", "reboot") not in wire.commands
 
 
 @pytest.mark.parametrize("challenge", [
@@ -733,7 +792,7 @@ def test_fabric_engine_undo_retries_a_settled_failure_with_fresh_approval(admin,
     wire.startup = wire.running
     old = mcp_server.admin_undo_preview(original["change_id"], "Original undo")
     device, request = execute._fabric_engine_undo_request(runtime, original, "Original undo", None)
-    attempted, created = execute._fabric_engine_start(runtime, device, request, old["plan"], undo_of=original["change_id"])
+    attempted, created = plugin_host.xt_layer("adapter.transaction_fabric_engine")._fabric_engine_start(runtime, device, request, old["plan"], undo_of=original["change_id"])
     assert created
     execute._finish(runtime, attempted, settled)
     stale = mcp_server.admin_undo(original["change_id"], "Original undo", old["plan_sha256"])
@@ -770,7 +829,7 @@ def test_fabric_engine_budget_refusal_is_not_counted(admin, monkeypatch):
         raise BudgetExhausted(["Budget exhausted"])
 
     counted = []
-    monkeypatch.setattr(execute, "_budgets", exhausted)
+    replace_service(monkeypatch, "_budgets", exhausted)
     monkeypatch.setattr(execute, "_count_rejection", counted.append)
     commands = list(wire.commands)
     with pytest.raises(BudgetExhausted):
@@ -864,14 +923,15 @@ def test_fabric_engine_account_compensation(admin, monkeypatch, failure):
     assert cli.main(["enroll", "--config", str(source), "--device", "example", "--fabric-engine"],
                     require_export=False) == 0
     if failure == "audit":
-        audit_after = execute._fabric_engine_audit_after
+        audit_after, refused = execute._fabric_engine_audit_after, []
 
         def fail_audit(*args):
             if wire.account_present:
-                raise execute.audit_gate.Incomplete(["missing test evidence"], {"test-rule": "unverified"})
+                refused.append(args)
+                raise audit_gate.Incomplete(["missing test evidence"], {"test-rule": "unverified"})
             return audit_after(*args)
 
-        monkeypatch.setattr(execute, "_fabric_engine_audit_after", fail_audit)
+        replace_service(monkeypatch, "_fabric_engine_audit_after", fail_audit)
     body = dict(vlan_body(), table="local-account", op="create", key=ACCOUNT, changes={"role": "ro"})
     preview = mcp_server.admin_preview(**body)
     assert preview["result"] == "ready"
@@ -902,6 +962,7 @@ def test_fabric_engine_account_compensation(admin, monkeypatch, failure):
         assert execute.recover(runtime, "example")[0]["result"] == "reverted"
     else:
         assert applied["result"] == "reverted"
+        assert failure != "audit" or refused
     assert not wire.account_present and wire.running == wire.startup
     assert all(not command.startswith("reset ") for _, command in wire.commands)
     assert "Example-Test-Only" not in repr(runtime.store.records())
@@ -1047,6 +1108,8 @@ def _interactive_shell(start, responses):
 
     def expect(patterns, _deadline, _budget):
         response = next(replies)
+        if fabric_engine_ssh.parse_prompt(response) is not None:
+            response = sent[-1].encode("ascii") + b"\r\n" + response  # the switch echoes every line
         for index, pattern in enumerate(patterns):
             if pattern.search(response):
                 return index, response
@@ -1240,3 +1303,39 @@ sys.stdin.buffer.readline()
     finally:
         native._terminal.close()
     assert not workspace.exists()
+
+
+def test_profile_vlan_and_save_with_apply_commands_after_the_end(admin, capsys):
+    runtime, wire, source = admin
+    apply = b"isis apply redistribute direct\n"
+    real = (Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.1.0"
+            / "running-ip-redistribute.txt").read_bytes()
+    tail = real[real.index(b"end\n"):]
+    assert apply in tail
+    original = fixture("running-derived")
+    assert original.count(b"end\n") == 1
+    wire.running = original.replace(b"end\n", tail)
+    wire.startup = fixture("startup-derived").replace(b"end\n", tail)
+    before = wire.running
+
+    def configure(command):
+        result = configure_vlan(wire, command)
+        wire.running = wire.running.replace(b"end\n", tail)
+        return result
+
+    wire.configure_profile = configure
+    assert cli.main(["enroll", "--config", str(source), "--device", "example", "--fabric-engine"],
+                    require_export=False) == 0
+    capsys.readouterr()
+    body = vlan_body()
+    plan = mcp_server.admin_preview(**body)
+    assert plan["result"] == "ready", plan
+    result = mcp_server.admin_apply(**body, expected_plan_sha256=plan["plan_sha256"])
+    assert result["result"] == "confirmed", result
+    save = mcp_server.admin_preview(**save_body())
+    assert save["result"] == "ready", save
+    assert mcp_server.admin_apply(**save_body(), expected_plan_sha256=save["plan_sha256"])["result"] == "confirmed"
+    inverse = mcp_server.admin_undo_preview(result["change_id"], "Restore baseline")
+    assert inverse["result"] == "ready", inverse
+    undone = mcp_server.admin_undo(result["change_id"], "Restore baseline", inverse["plan_sha256"])
+    assert undone["result"] == "confirmed" and wire.running == before

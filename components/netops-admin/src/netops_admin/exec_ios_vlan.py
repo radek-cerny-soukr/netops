@@ -6,7 +6,7 @@ Only unused VLANs are changed. No new timer or scheduler is installed on the dev
 import re
 
 from netops_admin import exec_ios, ios
-from netops_admin.errors import Rejected
+from netops_admin.errors import OBJECT_IN_USE, OUTSIDE_PROFILE, Rejected
 
 COMPENSATING = True
 AUDIT_RULES = False
@@ -28,13 +28,14 @@ safeguard_label = exec_ios.safeguard_label
 def plan_prechecks(access, device, plan, snapshot_text=""):
     snapshot = ios.load(snapshot_text, device.firmware)
     snapshot.platform = device.platform
-    if not ios.version(exec_ios._query(access, "show version", "version"))["switch"]:
+    if not exec_ios.running_version(access)["switch"]:
         raise Rejected(["VLAN lifecycle requires a switch image"], reason_codes=["port_routed"])
     _, management_vlans = exec_ios._management(access, snapshot)
     if plan["key"] in management_vlans:
         raise Rejected(["management VLAN cannot be changed"], reason_codes=["port_management_vlan"])
     if snapshot.references("vlan", plan["key"]):
-        raise Rejected(["VLAN is used by an interface or trunk; only unused VLANs may change"])
+        raise Rejected(["VLAN is used by an interface or trunk; only unused VLANs may change"],
+                       reason_codes=[OBJECT_IN_USE])
     # A dynamically negotiated trunk is not visible as mode trunk in running-config.
     # Inspect potential dynamic ports; the measured non-trunk operational states are down / static access.
     for name in snapshot.interfaces:
@@ -46,7 +47,8 @@ def plan_prechecks(access, device, plan, snapshot_text=""):
         shown = ios.switchport(answer, name)
         operational = re.findall(r"^Operational Mode: (.+)$", answer.replace("\r", ""), re.MULTILINE)
         if shown is None or len(operational) != 1 or operational[0] not in ("down", "static access"):
-            raise Rejected(["port %s may be a negotiated trunk; unused VLAN cannot be established" % name])
+            raise Rejected(["port %s may be a negotiated trunk; unused VLAN cannot be established" % name],
+                           reason_codes=[OBJECT_IN_USE])
     plan["prechecks"].append(RETURN_MECHANISM)
     return []
 
@@ -57,7 +59,7 @@ def observe(access, plan):
     if row is None:
         return None
     if row[1] != "active":
-        raise Rejected(["VLAN is not active"])
+        raise Rejected(["VLAN is not active"], reason_codes=[OUTSIDE_PROFILE])
     return {"name": row[0]}
 
 

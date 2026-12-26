@@ -17,6 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from added_builds import without_added_builds
+
 from netops_core.api import UnsupportedPlatform
 from netops_core.plugins.ft.read import _vpn_health, triage_health, triage_wifi
 
@@ -101,7 +103,7 @@ def test_triage(name):
         assert type(caught.value) is error
         assert str(caught.value) == expected[1]
     else:
-        assert replay_case(case) == expected
+        assert without_added_builds(replay_case(case)) == expected
 
 
 def test_last_failure_omits_device_text():
@@ -116,3 +118,15 @@ def test_last_failure_omits_device_text():
     failure = next(h for h in result["hypotheses"] if h["id"] == "H-WIFI-AP-LAST-FAILURE")
     assert "WIFI_INPUT_CANARY" not in json.dumps(result)
     assert failure["text"] == "the access point reports a previous failure"
+
+
+def test_radio_retries_above_100_percent_are_reported_as_sent():
+    case = deepcopy(PINS["cases"]["live"])
+    for access in [record["ap_detail"] for record in case["rest"]["records"]]:
+        for radio in access["radio"]:
+            radio["tx_retries_percent"] = 125  # derived: the recorded answer has no value above 100
+
+    result = replay_case(case)
+    finding = next(f for f in result["findings"] if f["id"] == "F-WIFI-RADIO-RETRIES")
+    assert "tx-retries 125% as reported by the device, not a share of all frames" in finding["fact"]
+    assert result["rf_verdict"] == "rf_concern_found"

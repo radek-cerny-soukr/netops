@@ -23,6 +23,14 @@ from . import adapter
 from . import model
 
 
+def _fortinet():
+    return plugin_host.family_layer("fortinet", "read.overview_run_fortinet")
+
+
+def _extreme():
+    return plugin_host.xt_layer("read.overview_run_extreme")
+
+
 def _read(auth, spec, budget, scope, *, identity=False):
     started = time.monotonic()
     reason = text = document = rc = None
@@ -44,23 +52,10 @@ def _read(auth, spec, budget, scope, *, identity=False):
             reachability = "reachable"
             if not document["results"]:
                 state = "empty"
-        elif auth.ssh_platform == "fabric_engine":
-            _, command, _ = engine._ssh_read_state(auth, auth.ssh_platform, spec.query, dict(spec.parameters))
-            tried[0] = True
-            _, rc, rows, _, capture_data, failure = engine._fabric_engine_capture(auth, spec.query, command, dict(spec.parameters))
-            state = capture_data["status"]
-            status_map = {"unsupported": "source_limit", "incomplete": "source_limit" if not rows else None,
-                          "unparsed": "unparsed", "permission_denied": "permission_denied",
-                          "truncated": "truncated", "timeout": "timeout"}
-            reason = status_map.get(state)
-            if state == "transport_error":
-                reason, reachability = _transport_result(failure.get("error_code"))
-            else:
-                reachability = "reachable"
-            if identity and capture_data["identity"] is not None and state == "incomplete":
-                reason = None  # Known model and version can support further reads while build evidence is partial.
-            document = {"identity": capture_data["identity"], "firmware_support": capture_data.get("firmware_support"),
-                        "records": rows, "coverage": capture_data["coverage"]}
+        elif auth.ssh_platform in _extreme().STRUCTURED_PLATFORMS:
+            state, reason, reachability, rc, document = _extreme().read_fabric_engine(
+                auth, spec, tried, identity=identity, read_state=engine._ssh_read_state,
+                capture=engine._fabric_engine_capture, transport_result=_transport_result)
         elif identity:
             auth.require_tcp_port(auth.port)
             engine._ssh_read_state(auth, auth.ssh_platform, spec.query, {}, auth.read_inventory)
@@ -71,14 +66,8 @@ def _read(auth, spec, budget, scope, *, identity=False):
             )
             if identity_state != "ok":
                 reason = "truncated" if identity_state == "truncated" else "identity_unverified"
-            elif auth.ssh_platform == "fortinet":
-                scope["identity"] = verified
-                try:
-                    found = plugin_host.plugin_call("vdom.scope", "fortinet", dict(status=text))
-                    scope["scope"] = plugin_host.plugin_call(
-                        "vdom.require", "fortinet", dict(found=found, inventory=auth.read_inventory, status=text))
-                except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()):
-                    scope["refused"] = True
+            else:
+                _fortinet().confirm_scope(auth, text, verified, scope, call=plugin_host.plugin_call)
             if text is not None:
                 text = engine._overview_redact(text, auth)
             coverage = engine._overview_redact(scope.get("scope", {}), auth)
@@ -99,12 +88,15 @@ def _read(auth, spec, budget, scope, *, identity=False):
                     reason, reachability = _transport_result(answer.get("error_code"))
                 elif reason in {"device_cli_error", "empty", "unsupported", "ok"}:
                     reason = "unparsed" if answer.get("error_code") != "ssh_unavailable" else "internal_error"
-                elif reason in {"vdom_unverified", plugin_host.capability("fortios_vdom.VDOM_ADMIN_GLOBAL", "fortinet", services=())}:
+                elif reason in _fortinet().SCOPE_REFUSALS:
                     reason = "policy_scope"
         budget.remaining()
     except engine._ProductIdentityError as exc:
         # A refused identity command is a permission diagnosis of the identity read; the target stays unverified.
         reason = "permission_denied" if identity and exc.reason == "identity_refused" else "identity_unverified"
+        if identity and exc.reason == "privileged_user_active":
+            # The device answered: another session holds its privileged CLI. The reads that follow keep this reason.
+            reason, reachability = exc.reason, "reachable"
     except PolicyScopeError:
         reason = "policy_scope"
     except plugin_host.capability("wifi_rest.RestError", "fortios", services=()) as exc:
@@ -137,17 +129,13 @@ def _run_reads(auth, overview_scope, steps, budget):
     answers = {}
     scope = {}
     optical_ports = None
+    fortinet, extreme = _fortinet(), _extreme()
     with engine._overview_transport(auth, budget) as reader:
         identity = None
         lost = None
         for index, (spec, reason, retry) in enumerate(steps):
-            if overview_scope.platform == "exos" and spec.query == "interface_transceiver":
-                if optical_ports is None:
-                    optical_ports = iter(plugin_host.xt_layer("read.overview.overview_exos").optical_ports_after_identity(
-                        overview_scope, answers, normalization=normalization))
-                # Each authorized slot still costs one command. The catalogue validates each selected
-                # interface against the same enrollment again before the engine sends it.
-                spec = replace(spec, parameters={"interface": next(optical_ports)})
+            spec, optical_ports = extreme.optical_read(overview_scope, spec, answers, optical_ports,
+                                                       normalization=normalization)
             if reason is None:
                 try:
                     budget.begin_read()
@@ -160,14 +148,13 @@ def _run_reads(auth, overview_scope, steps, budget):
                     reason = "identity_unverified"
                 elif spec.transport == "ssh":
                     reason = identity.reason or lost or ("policy_scope" if scope.get("refused") else None)
-                elif scope.get("refused") or (scope.get("scope") or {}).get("vdom", "root") != "root":
+                elif fortinet.rest_refused(scope):
                     reason = "policy_scope"
             answer = _skipped(spec, reason, retry) if reason else _read(auth, spec, budget, scope, identity=index == 0)
             if index == 0:
                 identity = answer
-            if auth.ssh_platform in {"fortinet", "fortiadc"} and spec.transport == "ssh":
-                if reader.failure is not None or getattr(reader.cli, "_closed", False):
-                    lost = answer.reason or "unreachable"
+            if fortinet.session_lost(auth.ssh_platform, spec, reader):
+                lost = answer.reason or "unreachable"
             answers[spec.id] = answer
     return answers
 

@@ -256,10 +256,10 @@ def test_every_value_of_the_real_60f_capture_is_published_except_secret_fields()
     policy = _policy()
     public, count, summary = _capture(text, policy=policy)
     secret = [(context, field, values) for context, field, values in _records(text)
-              if policy.secret((context, field)) or configuration._snmp_credential(context, field)]
+              if policy.secret((context, field)) or configuration._stream()._snmp_credential(context, field)]
     # The anonymized export keeps 26 secret fields (each a fixture-value-N); every one is a field of the policy.
     assert (("system admin",), "password") in [(context, field) for context, field, _ in secret]
-    assert all((context, field) in policy.secret_fields or configuration._snmp_credential(context, field)
+    assert all((context, field) in policy.secret_fields or configuration._stream()._snmp_credential(context, field)
                or (field in policy.secret_names and (context, field) not in policy.public_fields)
                for context, field, _ in secret)
     hidden = {value for _, _, values in secret for value in values}

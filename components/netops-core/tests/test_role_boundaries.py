@@ -131,9 +131,9 @@ def test_same_name_below_threshold_passes(tree):
 
 
 def test_same_name_above_threshold_fails(tree):
-    # 20 of 40 lines kept (and the final empty line): 2 * 21 / (41 + 41)
+    # 20 of 40 lines kept: 2 * 20 / (40 + 40)
     write(tree.parents[1] / HELPER / "parser.py", numbered("parse", 20) + numbered("other", 20))
-    assert rules(tree) == [f"rule 5: {HELPER}parser.py copies {PLUGIN}parser.py (51 % of lines, same name)"]
+    assert rules(tree) == [f"rule 5: {HELPER}parser.py copies {PLUGIN}parser.py (50 % of lines, same name)"]
 
 
 def test_small_files_under_another_name_pass(tree):
@@ -150,15 +150,55 @@ def test_comments_and_blank_lines_are_not_meaningful(tree):
 
 
 def test_copy_under_another_name_close_to_threshold_fails(tree):
-    # 2 * 25 / (81 + 41) = 41 %: the prefilter (an upper bound of the measure) must not drop it
+    # 2 * 24 / (80 + 40) = 40 %: the prefilter (an upper bound of the measure) must not drop it
     write(tree.parents[1] / HELPER / "reader.py", numbered("parse", 24) + numbered("own", 56))
-    assert rules(tree) == [f"rule 5: {HELPER}reader.py copies {PLUGIN}parser.py (41 % of lines, another name)"]
+    assert rules(tree) == [f"rule 5: {HELPER}reader.py copies {PLUGIN}parser.py (40 % of lines, another name)"]
 
 
 def test_copy_under_another_name_below_threshold_passes(tree):
-    # 2 * 23 / (81 + 41) = 38 %
+    # 2 * 22 / (80 + 40) = 37 %
     write(tree.parents[1] / HELPER / "reader.py", numbered("parse", 22) + numbered("own", 58))
     assert rules(tree) == []
+
+
+HEADER = ('"""A module."""\n\nfrom __future__ import annotations\n\nimport json\nfrom . import engine as _engine\n'
+          "from . import (\n    first,\n    second,\n)\n\n")
+
+
+def spaced(prefix, count):
+    """Short functions two blank lines apart, each with a call closed by a line that holds only a bracket."""
+    return "".join(f"\n\ndef {prefix}_{index}(value):\n    return {prefix}(\n        value, {index}\n    )\n"
+                   for index in range(count))
+
+
+@pytest.mark.parametrize("name", ["reader.py", "short.py"])
+def test_shared_blank_lines_imports_and_brackets_are_not_a_copy(tree, name):
+    write(tree / "src/netops_core/plugins/one/short.py", HEADER + spaced("parse", 6))
+    write(tree.parents[1] / HELPER / name, HEADER + spaced("other", 6))
+    assert rules(tree) == []
+
+
+@pytest.mark.parametrize("name", ["reader.py", "short.py"])
+def test_modules_of_imports_only_are_not_a_copy(tree, name):
+    imports = "".join(f"import module_{index}\n" for index in range(30))
+    write(tree / "src/netops_core/plugins/one/short.py", imports)
+    write(tree.parents[1] / HELPER / name, imports)
+    assert rules(tree) == []
+
+
+def test_few_lines_beside_a_list_of_imports_are_not_a_copy(tree):
+    # 20 meaningful lines, 8 of them compared: 4 common lines would make 50 %
+    imports = "".join(f"import module_{index}\n" for index in range(12))
+    write(tree / "src/netops_core/plugins/one/short.py", imports + numbered("same", 4) + numbered("parse", 4))
+    write(tree.parents[1] / HELPER / "reader.py", imports + numbered("same", 4) + numbered("other", 4))
+    assert rules(tree) == []
+
+
+def test_moved_function_with_renamed_imports_is_a_copy(tree):
+    body = "\n\n" + numbered("moved", 30)
+    write(tree / "src/netops_core/plugins/one/moved.py", "from ...rules import first\nfrom . import parser\n" + body)
+    write(tree.parents[1] / HELPER / "reader.py", HEADER + body + spaced("own", 6))
+    assert rules(tree) == [f"rule 5: {HELPER}reader.py copies {PLUGIN}moved.py (76 % of lines, another name)"]
 
 
 def test_compatibility_exports_are_left_to_the_removal_check(tree):
@@ -253,10 +293,8 @@ def test_removal_mode_confirms_every_listed_file_is_gone():
     result = subprocess.run([sys.executable, "-I", "-B", str(GATE_PATH), "--removal"],
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stdout + result.stderr
-    # Pending moves (rule 7 for P/xt, P/lx and P/ru) are listed, not failed, until --xt-complete names an Extreme part.
-    lines = [line for line in result.stdout.splitlines()
-             if not line.startswith(("gate_xt=pending ", "gate_lx=pending ", "gate_ru=pending "))]
-    assert lines == ["gate_removal=passed"]
+    # Every move is done, so no line lists a waiting one.
+    assert result.stdout.splitlines() == ["gate_removal=passed"]
     for file in REMOVAL_FILES:
         assert not (REPO / file).exists()
 

@@ -70,12 +70,12 @@ if __name__ == "__main__":
 def test_plan_verify_and_preview(tmp_path):
     output = subprocess.check_output([sys.executable, "-B", __file__, str(tmp_path)], text=True)
     assert json.loads(output) == {
-        "mlag-peer": "7ca063cd04beae2f777a0e3bf3676e5a2e71efc45d2352513ad41eb68e5ed678",
-        "mlag-port": "8c5f158b79b101869110eb9b9ed398f1d86b64f36e053c82a181b9938f47b863",
-        "sharing": "080caa06afff9bb1ce42cee1bf5e65bff97895dd1cef679d34c4517f8c452274",
-        "stpd": "525bd72ac84c2adb575b3db781707f798ef9973d64c024fdf050eaf4406458b6",
-        "stpd-vlan-port": "69c9b6edcc4c96e6c043a6bc0fa06a747dc7d68471fa24fce62d15fa62ec34d7",
-        "ospf-area": "221a5b022a3ed67c18bf83aa542b66c65403c4bc5cb7df23817468a270fe6097",
+        "mlag-peer": "64e7732a484cd1d1333cc58d6089b525ccc0911ca5bfd3f6ca11be830edd9033",
+        "mlag-port": "b1e45466050a3e27d2ca0828b52ee8f410e3d65e7398159c40105b4533562f3b",
+        "sharing": "d7f0366e9a79e0ae9edeea2cf7243973c03ee692df93dfd2412fb104d3fbbd5e",
+        "stpd": "c8314a616ea0518f94feb0361e6560b916bb9e34f262278870db8fce8e769ea2",
+        "stpd-vlan-port": "48644c6c96c971e22c4b39488c881f2fd819c0e253dce85dfbb5fb0ec063f71a",
+        "ospf-area": "323b1da05a9fe7d504641756ad1219dc5768bd59cae9ea3b20bb6d5200fd0ff8",
     }
 
 
@@ -88,10 +88,11 @@ def test_planner_binding(name):
     with pytest.raises(ModuleNotFoundError) as caught:
         importlib.import_module("netops_admin." + name)
     assert caught.value.name == "netops_admin." + name
-    layer = plugin_host.xt_layer("plan." + name)
-    for consumer in (engine, prediction):
+    layer = registry.layer(api.Family.EXTREME, "plan." + name)
+    assert plugin_host.xt_layer("plan." + name) is not layer
+    # The prediction of the role asks the operations layer of the plugin, which holds these two modules.
+    for consumer in (exec_exos, engine._adapters()["exos"], prediction.extreme):
         assert getattr(consumer, name) is layer
-    assert getattr(exec_exos, name) is getattr(engine.exos, name) is registry.layer(api.Family.EXTREME, "plan." + name)
 
 
 @pytest.mark.parametrize("name", ["exos_g44", "exos_g46"])

@@ -22,7 +22,11 @@ DETAIL_STEPS = (
     ("phase1", "ike_gateway_detail"),
     ("phase2", "ipsec_tunnel_detail"),
 )
-DETAIL_IDENTITIES = frozenset({("FortiGate-60F", "7.6.8", "3744")})
+DETAIL_IDENTITIES = frozenset({
+    ("FortiGate-60F", "7.6.8", "3744"),
+    ("FortiGate-60F", "7.6.9", "3752"),
+    ("FortiGate-80F", "8.0.3", "0253"),
+})
 PLANNED_READS = len(STEPS) + len(DETAIL_STEPS)
 REQUIRED = frozenset(query for _, query in STEPS)
 # packet errors below this share of the packets of their direction are a notice, not a fault (1 %)
@@ -106,12 +110,13 @@ _REDACTED_KEY_LINE = re.compile(
     r"|(?:set[ \t]+)?(?:psk\[REDACTED\]|(?:psksecret|psk)(?:[ \t]*[:=][ \t]*|[ \t]+)"
     r"(?:<REDACTED>|\[REDACTED\])))[ \t]*"
 )
-_SA_COUNTS = re.compile(r"created (\d+)/(\d+)\s+established (\d+)/(\d+)(?:\s+time \S+ ms)?")
+# While IKE negotiates, FortiOS 7.6.9 and 8.0.3 print only `created 1/1`: no established count means none.
+_SA_COUNTS = re.compile(r"created (\d+)/(\d+)(?:\s+established (\d+)/(\d+)(?:\s+time \S+ ms)?)?")
 _GATEWAY_ADDR = re.compile(r"(\S+):(\d+) -> (\S+):(\d+)")
 
 
 def _pair(found, first):
-    return [int(found.group(first)), int(found.group(first + 1))]
+    return [int(found.group(first) or 0), int(found.group(first + 1) or 0)]
 
 
 def ike_gateway_detail(text):

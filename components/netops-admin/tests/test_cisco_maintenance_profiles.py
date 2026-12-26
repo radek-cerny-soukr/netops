@@ -335,6 +335,8 @@ def test_checkpoint_uses_approved_plan_and_verifies_return(tmp_path):
     operation("create", "Recovery")
     restore = operation("restore")
     assert device.snapshot() == original
+    # the restore changes running-config only and its record says so
+    assert device.saves == 0 and "running_configuration_only" in [step["step"] for step in restore["steps"]]
     assert restore["plan"]["predicted"]["before"]["rollback_checkpoint"] == "Recovery"
     assert restore["plan"]["inverse"] == ["configure replace flash:netops-checkpoint-Recovery.cfg force"]
     device.apply(restore["plan"]["inverse"], None)
@@ -582,7 +584,7 @@ def test_nxos_upgrade_plan_rejects_failed_impact_ssh_read(monkeypatch, nxos_upgr
     calls = []
     status_command = "show install all status"
 
-    def run_command(_address, _port, _login, _credential, _pin, command, *, legacy_ssh, timeout_seconds):
+    def run_command(_address, _port, _login, _credential, _pin, command, *, legacy_ssh, timeout_seconds, **_options):
         calls.append((command, timeout_seconds))
         if command == impact_command and failure == "timeout":
             raise ssh.SshError(f"ssh did not finish within {timeout_seconds} seconds")

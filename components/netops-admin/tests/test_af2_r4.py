@@ -121,8 +121,9 @@ def _no_step_after_rule_7(monkeypatch):
 
     from unittest.mock import Mock
 
-    tables = Mock(wraps=engine.fortios_tables)
-    monkeypatch.setattr(engine, "fortios_tables", tables)
+    tables, exports = Mock(wraps=plugin_host.exports("fortios_tables")), plugin_host.exports
+    monkeypatch.setattr(plugin_host, "exports",
+                        lambda name, *more: tables if name == "fortios_tables" else exports(name, *more))
     monkeypatch.setattr(tables, "check_profile", reached)
     monkeypatch.setattr(engine.fortios, "webhook_refusal", reached)
     monkeypatch.setattr(engine, "firmware_support", reached)

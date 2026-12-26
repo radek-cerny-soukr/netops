@@ -13,9 +13,10 @@ device printed them; nothing here is a health, consistency, traffic or pairing v
 * ``unparsed`` - nothing of the modelled output was read (blank, prompt, refusal, unknown).
 
 The peer header alone is not an explicit count of zero peers: it is ``partial`` with
-``peer_details`` missing.  Member rows are read only between the two separator lines;
-header, legend and footer lines are never members and the member count is never derived
-from the number of rows.
+``peer_details`` missing.  A diagnostic passes the summary through ``finished_peer``, where the
+header alone is ``not_configured`` and a reply cut inside its last line is ``partial``.  Member rows are read only
+between the two separator lines; header, legend and footer lines are never members and the member
+count is never derived from the number of rows.
 """
 from __future__ import annotations
 
@@ -159,6 +160,22 @@ def summarize_peer(text: str, capture_state: str | None = "ok") -> dict[str, Any
     if not peers:
         missing.insert(0, "peer_details")  # a header alone is not an explicit zero
     return _finish({"state": "partial", "peers": peers}, missing, header or orphan or bool(peers), capture_state)
+
+
+def no_peer(text: str) -> bool:
+    """True for a finished ``show mlag peer`` reply of a switch without MLAG: the peer header and nothing else."""
+    lines = [line for line in _lines(text, "peer") if line.strip()]
+    return len(lines) == 1 and _PEER_HEADER.match(lines[0]) is not None and text.endswith("\n")
+
+
+def finished_peer(summary: dict[str, Any], text: str) -> dict[str, Any]:
+    """The ``summarize_peer`` summary for a diagnostic: ``not_configured`` when nothing but the header was printed,
+    ``partial`` when the reply ends inside a line, because its last value may be cut."""
+    if summary["missing_fields"] == ["peer_details"] and no_peer(text):
+        return {**summary, "state": "not_configured", "missing_fields": []}
+    if summary["state"] == "measured" and not text.endswith("\n"):
+        return {**summary, "state": "partial", "missing_fields": ["capture"]}
+    return summary
 
 
 def _member(tokens: list[str]) -> dict[str, Any]:

@@ -1,0 +1,50 @@
+[
+ {
+  "command": "show interfaces status",
+  "session": "show interfaces status\r\nPort       Name            Status       Vlan     Duplex Speed  Type            Flags Encapsulation\r\nEt1                        connected    trunk    full   1G     EbraTestPhyPort                   \r\nEt2                        connected    trunk    full   1G     EbraTestPhyPort                   \r\nEt3                        connected    trunk    full   1G     EbraTestPhyPort                   \r\nEt4                        connected    trunk    full   1G     EbraTestPhyPort                   \r\nEt5                        connected    trunk    full   1G     EbraTestPhyPort                   \r\nEt6                        connected    1        full   1G     EbraTestPhyPort                   \r\nEt7                        connected    1        full   1G     EbraTestPhyPort                   \r\nEt8                        connected    1        full   1G     EbraTestPhyPort                   \r\nEt9                        connected    1        full   1G     EbraTestPhyPort                   \r\nEt10                       connected    1        full   1G     EbraTestPhyPort                   \r\nEt11                       connected    1        full   1G     EbraTestPhyPort                   \r\nEt12                       connected    1        full   1G     EbraTestPhyPort                   \r\nEt13       example-trunk01 connected    trunk    full   1G     EbraTestPhyPort                   \r\nEt14       example-mlag1   connected    in Po104 full   1G     EbraTestPhyPort                   \r\nEt15       example-mlag1   connected    in Po104 full   1G     EbraTestPhyPort                   \r\nMa0                        connected    routed   full   10G    10/100/1000                       \r\nPo104      example-mlag1   connected    304      full   2G     N/A                               \r\n\r\nhost05#",
+  "status": 0,
+  "stdout": "Port       Name            Status       Vlan     Duplex Speed  Type            Flags Encapsulation\nEt1                        connected    trunk    full   1G     EbraTestPhyPort                   \nEt2                        connected    trunk    full   1G     EbraTestPhyPort                   \nEt3                        connected    trunk    full   1G     EbraTestPhyPort                   \nEt4                        connected    trunk    full   1G     EbraTestPhyPort                   \nEt5                        connected    trunk    full   1G     EbraTestPhyPort                   \nEt6                        connected    1        full   1G     EbraTestPhyPort                   \nEt7                        connected    1        full   1G     EbraTestPhyPort                   \nEt8                        connected    1        full   1G     EbraTestPhyPort                   \nEt9                        connected    1        full   1G     EbraTestPhyPort                   \nEt10                       connected    1        full   1G     EbraTestPhyPort                   \nEt11                       connected    1        full   1G     EbraTestPhyPort                   \nEt12                       connected    1        full   1G     EbraTestPhyPort                   \nEt13       example-trunk01 connected    trunk    full   1G     EbraTestPhyPort                   \nEt14       example-mlag1   connected    in Po104 full   1G     EbraTestPhyPort                   \nEt15       example-mlag1   connected    in Po104 full   1G     EbraTestPhyPort                   \nMa0                        connected    routed   full   10G    10/100/1000                       \nPo104      example-mlag1   connected    304      full   2G     N/A                               \n\n"
+ },
+ {
+  "command": "show vlan id 3999 | json",
+  "session": "show vlan id 3999 | json\r\n{\r\n    \"vlans\": {},\r\n    \"sourceDetail\": \"\",\r\n    \"errors\": [\r\n        \"VLAN 3999 not found in current VLAN database\"\r\n    ]\r\n}\r\nhost05#",
+  "status": 1,
+  "stdout": "{\n    \"vlans\": {},\n    \"sourceDetail\": \"\",\n    \"errors\": [\n        \"VLAN 3999 not found in current VLAN database\"\n    ]\n}\n"
+ },
+ {
+  "command": "show vlan id 3999",
+  "session": "show vlan id 3999\r\n% VLAN 3999 not found in current VLAN database\r\nhost05#",
+  "status": 1,
+  "stdout": "\n> show vlan id 3999\n% VLAN 3999 not found in current VLAN database at line 1\n"
+ },
+ {
+  "command": "show configuration sessions detail | json",
+  "session": "show configuration sessions detail | json\r\n{\r\n    \"sessions\": {},\r\n    \"maxSavedSessions\": 1,\r\n    \"maxOpenSessions\": 5,\r\n    \"mergeOnCommit\": false,\r\n    \"saveToStartupConfigOnCommit\": false\r\n}\r\nhost05#",
+  "status": 0,
+  "stdout": "{\n    \"sessions\": {},\n    \"maxSavedSessions\": 1,\n    \"maxOpenSessions\": 5,\n    \"mergeOnCommit\": false,\n    \"saveToStartupConfigOnCommit\": false\n}\n"
+ },
+ {
+  "command": "show privilege",
+  "session": "show privilege\r\nCurrent privilege level is 15\r\nhost05#",
+  "status": 0,
+  "stdout": "Current privilege level is 15\n"
+ },
+ {
+  "command": "show ip route vrf default 192.0.2.1 | json",
+  "session": "show ip route vrf default 192.0.2.1 | json\r\n{\r\n    \"vrfs\": {\r\n        \"default\": {\r\n            \"routingDisabled\": false,\r\n            \"allRoutesProgrammedHardware\": true,\r\n            \"allRoutesProgrammedKernel\": true,\r\n            \"defaultRouteState\": \"reachable\",\r\n            \"routes\": {\r\n                \"0.0.0.0/0\": {\r\n                    \"hardwareProgrammed\": true,\r\n                    \"routeType\": \"static\",\r\n                    \"routeLeaked\": false,\r\n                    \"kernelProgrammed\": true,\r\n                    \"preference\": 1,\r\n                    \"metric\": 0,\r\n                    \"routeAction\": \"forward\",\r\n                    \"directlyConnected\": false,\r\n                    \"vias\": [\r\n                        {\r\n                            \"nexthopAddr\": \"198.51.100.1\",\r\n                            \"interface\": \"Management0\"\r\n                        }\r\n                    ]\r\n                }\r\n            }\r\n        }\r\n    }\r\n}\r\nhost05>",
+  "status": 0,
+  "stdout": "{\n    \"vrfs\": {\n        \"default\": {\n            \"routingDisabled\": false,\n            \"allRoutesProgrammedHardware\": true,\n            \"allRoutesProgrammedKernel\": true,\n            \"defaultRouteState\": \"reachable\",\n            \"routes\": {\n                \"0.0.0.0/0\": {\n                    \"hardwareProgrammed\": true,\n                    \"routeType\": \"static\",\n                    \"routeLeaked\": false,\n                    \"kernelProgrammed\": true,\n                    \"preference\": 1,\n                    \"metric\": 0,\n                    \"routeAction\": \"forward\",\n                    \"directlyConnected\": false,\n                    \"vias\": [\n                        {\n                            \"nexthopAddr\": \"198.51.100.1\",\n                            \"interface\": \"Management0\"\n                        }\n                    ]\n                }\n            }\n        }\n    }\n}\n"
+ },
+ {
+  "command": "show mlag | json",
+  "session": "show mlag | json\r\n{\r\n    \"localInterface\": \"\",\r\n    \"peerAddress\": \"0.0.0.0\",\r\n    \"peerLink\": \"\",\r\n    \"heartbeatPeerAddress\": \"0.0.0.0\",\r\n    \"reloadDelay\": 300,\r\n    \"reloadDelayNonMlag\": 300,\r\n    \"state\": \"disabled\",\r\n    \"mlagPorts\": {\r\n        \"Disabled\": 0,\r\n        \"Configured\": 0,\r\n        \"Inactive\": 0,\r\n        \"Active-partial\": 0,\r\n        \"Active-full\": 0\r\n    },\r\n    \"portsErrdisabled\": false,\r\n    \"dualPrimaryDetectionState\": \"disabled\",\r\n    \"dualPrimaryPortsErrdisabled\": false\r\n}\r\nhost05>",
+  "status": 0,
+  "stdout": "{\n    \"localInterface\": \"\",\n    \"peerAddress\": \"0.0.0.0\",\n    \"peerLink\": \"\",\n    \"heartbeatPeerAddress\": \"0.0.0.0\",\n    \"reloadDelay\": 300,\n    \"reloadDelayNonMlag\": 300,\n    \"state\": \"disabled\",\n    \"mlagPorts\": {\n        \"Disabled\": 0,\n        \"Configured\": 0,\n        \"Inactive\": 0,\n        \"Active-partial\": 0,\n        \"Active-full\": 0\n    },\n    \"portsErrdisabled\": false,\n    \"dualPrimaryDetectionState\": \"disabled\",\n    \"dualPrimaryPortsErrdisabled\": false\n}\n"
+ },
+ {
+  "command": "show interfaces Ethernet99",
+  "session": "show interfaces Ethernet99\r\n% Invalid input\r\nhost05>",
+  "status": 1,
+  "stdout": "\n> show interfaces Ethernet99\n% Invalid input at line 1\n"
+ }
+]

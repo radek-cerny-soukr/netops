@@ -23,7 +23,7 @@ docker compose exec netops netops mode set --device NAME --clear --reason "Resto
 
 Use `--admin-gate enforce` to set the instance or device back to enforcement. Clearing a device exception with `--clear` removes all its settings and restores inheritance from the instance setting. `mode show` reports effective modes, exceptions, accepted builds, the disclosure and strict coverage of each inventory device, configuration warnings and `config_sha256`.
 
-To accept firmware, supply its exact build string as reported by Admin and its Admin platform identifier. Repeat `--device` for several devices or explicitly use `--all-devices` for the whole platform. When the firmware changes, the acceptance stops applying because the reported build no longer matches.
+To accept firmware, supply its exact build string as reported by Admin and its Admin platform identifier. Repeat `--device` for several devices or explicitly use `--all-devices` for the whole platform. When the firmware changes, the acceptance stops applying because the reported build no longer matches. An unknown platform identifier is refused with the list of valid ones. Acceptances already stored under another name stay in the file and can be withdrawn with `--revoke`.
 
 ```sh
 docker compose exec netops netops mode accept-firmware --platform PLATFORM --firmware "BUILD" --device NAME --reason "Accept the observed build"

@@ -8,7 +8,9 @@ from . import fortios_diagnostics, fortios_vdom
 
 IDENTITIES = frozenset({
     ("FortiGate-60F", "7.6.8", "3744"),
+    ("FortiGate-60F", "7.6.9", "3752"),
     ("FortiGate-80F", "8.0.2", "0251"),
+    ("FortiGate-80F", "8.0.3", "0253"),
 })
 
 

@@ -19,6 +19,7 @@ import pytest
 from netops_admin import config, execute, family_ruckus, gate, plugin_host, readiness
 from netops_admin.access import DeviceAccess
 from netops_admin.errors import DeviceBusy, Rejected
+from netops_admin.profiles import load_profiles
 from netops_admin.request import parse_request
 from netops_core import hostkey, session
 
@@ -335,6 +336,18 @@ def test_preview_shows_identity_targets_values_and_exact_inverse(zoneflex):
     assert approved(runtime, ap)["plan_sha256"] == preview["plan_sha256"]
 
 
+def test_the_preview_of_the_name_and_of_its_undo_names_the_way_back_of_the_profile(zoneflex):
+    runtime, ap, _clock = enrolled(zoneflex)
+    text = load_profiles()[("ruckus_zoneflex", "device-name")].rollback_evidence
+    preview = approved(runtime, ap)
+    assert preview["rollback_evidence"] == text != zoneflex_admin.RETURN_MECHANISM
+    record = execute.apply(runtime, "ap", request(), expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed" and record["plan"]["rollback_evidence"] == text
+    undo = execute.preview_undo(runtime, record["change_id"], "restore", issue=True)
+    assert undo["result"] == "ready" and undo["rollback_evidence"] == text
+    assert undo["return_mechanism"] == zoneflex_admin.RETURN_MECHANISM
+
+
 def test_apply_journals_before_the_first_set_and_confirms_after_both_readbacks(zoneflex):
     runtime, ap, _clock = enrolled(zoneflex)
     preview = approved(runtime, ap)
@@ -436,6 +449,10 @@ def test_lost_answer_after_set_reads_the_state_and_returns_it(zoneflex, action, 
     assert not runtime.store.blocked("ap")
 
 
+def answers(record):
+    return [step["detail"] for step in record["steps"] if step["step"] == "zoneflex_write_answer"]
+
+
 def test_refused_set_is_returned_without_a_blind_inverse(zoneflex):
     runtime, ap, _clock = enrolled(zoneflex)
     preview = approved(runtime, ap)
@@ -444,6 +461,8 @@ def test_refused_set_is_returned_without_a_blind_inverse(zoneflex):
     assert result["result"] == "reverted"
     assert result["reason_codes"] == [compensation.WRITE_REFUSED]
     assert ap.writes() == ["set device-name " + AFTER] and ap.name == BEFORE
+    assert answers(result) == ["step 1 of 1 (device-name) refused: Error: invalid device name"]
+    assert "invalid device name" in Path(runtime.config.audit_file).read_text()
 
 
 def test_missed_confirmation_deadline_returns_the_change(zoneflex):
@@ -539,6 +558,7 @@ def test_refused_inverse_is_an_incident(zoneflex):
     assert result["reason"] == zoneflex_execution.RESULT_TEXT[compensation.INVERSE_REFUSED]
     assert "refused the inverse" in result["reason"] and "foreign" not in result["reason"]
     assert ap.name == AFTER
+    assert answers(result) == ["return of step 1 of 1 (device-name) refused: Error: invalid device name"]
 
 
 def test_lost_session_during_the_return_waits_for_recover(zoneflex):

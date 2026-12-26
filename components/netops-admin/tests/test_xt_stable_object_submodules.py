@@ -19,7 +19,7 @@ from types import ModuleType
 import pytest
 
 from netops_admin import plugin_host
-from netops_core import registry
+from netops_core.plugins import xt
 
 SOURCE = Path(plugin_host.__file__).parent
 PLUGIN = "netops_core.plugins.xt."
@@ -29,7 +29,7 @@ def _stable(layer):
     return layer.partition(".")[0] in plugin_host.XT_WRITE_LAYERS or layer in plugin_host.XT_SECRET_SYNTAX.values()
 
 
-STABLE_LAYERS = tuple(layer for layer in re.findall(r'name == "([^"]+)"', inspect.getsource(registry.layer))
+STABLE_LAYERS = tuple(layer for layer in re.findall(r'name == "([^"]+)"', inspect.getsource(xt.module))
                       if _stable(layer))
 
 

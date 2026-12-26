@@ -3,9 +3,7 @@ from __future__ import annotations
 
 import re
 
-from netops_core.api import Family
 from netops_core.cisco_identity import is_ios_xe
-from netops_core.identity import image_banners
 from netops_core.read.normalization import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     IDENTITY_FIELDS, IdentityError, RESULT_STATES, _one, _optional, counter_delta, source_record,
     response_envelope as _response_envelope,
@@ -17,6 +15,14 @@ IDENTITY_PROFILES = frozenset({
     "exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
     "juniper_junos", "juniper_junos_els", "linux", "fabric_engine",
 })
+
+# Platforms whose identity is read by a layer of their plugin.
+PLUGIN_LAYERS = {"linux": "read.identity_linux", "exos": "read.identity_exos"}
+
+
+def _family(profile):
+    from . import plugin_host
+    return plugin_host.family_layer(profile, PLUGIN_LAYERS[profile]) if profile in PLUGIN_LAYERS else None
 
 
 def _junos_first_member(output: str) -> str:
@@ -38,11 +44,9 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
     whether a device may be read; an unreadable model is reported by the caller.
     """
     record = dict.fromkeys(IDENTITY_FIELDS)
-    if profile == 'linux':
-        match = re.fullmatch(r'Linux[ \t]+(\S+)[ \t]+([0-9][A-Za-z0-9_.()+:~-]*)[ \t]+[^\r\n]+', output.strip())
-        if not match:
-            raise IdentityError('identity_os_mismatch')
-        record.update(hostname=match[1], os_version=match[2])
+    family = _family(profile)
+    if family is not None:
+        family.read_identity(record, output, warnings)
     elif profile in {"cisco_ios", "cisco_xe"}:
         xe = is_ios_xe(output)
         ios = re.search(r"(?mi)^Cisco IOS Software,", output)
@@ -87,21 +91,9 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
             record["os_version"] = _one(output, r"^JUNOS (?:Software Release|Base OS boot)[ \t]+\[([^\]]+)\]")
         if not record["os_version"]:
             raise IdentityError("identity_os_mismatch")
-    elif profile == "exos":
-        # The image banner through the Core identity interface: the one word after "version" of every banner line.
-        versions = {banner.version for banner in image_banners(Family.EXTREME, output)}
-        if len(versions) > 1:
-            raise IdentityError("identity_ambiguous")
-        record.update(
-            os_version=next(iter(versions), None),
-            serial_number=_optional(output, r"^Switch[ \t]*:[ \t]*\S+[ \t]+(\S+)[ \t]+Rev\b", "serial_number", warnings),
-            model=_optional(output, r"^[ \t]*(?:System Type|Platform|Switch Model)[ \t]*:[ \t]*(\S+)", "model", warnings),
-        )
-        if not record["os_version"]:
-            raise IdentityError("identity_os_mismatch")
     else:
         raise IdentityError("identity_unsupported")
-    version_pattern = r"[0-9][A-Za-z0-9_.()+:~-]*" if profile == 'linux' else r"[0-9][A-Za-z0-9_.()+:-]*"
+    version_pattern = getattr(family, "VERSION_PATTERN", r"[0-9][A-Za-z0-9_.()+:-]*")
     if not record["os_version"] or not re.fullmatch(version_pattern, record["os_version"]):
         raise IdentityError("identity_unparsed")
     return record
@@ -109,8 +101,9 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
 
 def identity_supplements(profile: str) -> tuple[str, ...]:
     """Catalogue query names, never a second collection of commands."""
+    if (family := _family(profile)) is not None:
+        return getattr(family, "IDENTITY_SUPPLEMENTS", ())
     return {
-        "exos": ("switch",),
         "arista_eos": ("hostname",),
         "juniper_junos": ("hardware", "uptime"),
         "juniper_junos_els": ("hardware", "uptime"),
@@ -219,9 +212,6 @@ _NOT_CONFIGURED = re.compile(r'(?mi)^[^\S\n]*(?:%\s*BGP (?:not active|inactive)\
 _JUNOS_OSPF_ABSENT = re.compile(r"(?i)OSPF instance is not running")
 
 
-# Device refusal patterns search the complete output at line boundaries, as in 1fad86c.
-# Table data with parsed records is handled separately by tables.parse.
-_EXOS_ERROR_MARKS = re.compile(r'(?m)^[ \t]*(?:%% |Error:|Invalid input|Incomplete command)')
 # A final standalone prompt permits trailing blank lines. An appended prompt
 # must end the capture without a following newline, as in 1fad86c.
 _PAGER_MARK = r'(?:--More--|---\(more(?: [0-9]+%)?\)---)'
@@ -245,9 +235,7 @@ def _terminal_pager(output: str) -> bool:
 
 
 def exos_exit_250(profile: str | None, rc: int | None, output: str, command: str | None = None) -> bool:
-    """ExtremeXOS ends some complete, successful show commands with exit status 250."""
-    return (profile == 'exos' and rc == 250 and bool(output.strip())
-            and _EXOS_ERROR_MARKS.search(output) is None)
+    return _family("exos").exos_exit_250(profile, rc, output, command)
 
 
 def eos_bgp_disabled(output: str, vrf: str = 'default') -> bool:

@@ -1,0 +1,22 @@
+Multi-switch Link Aggregation Peers:
+
+MLAG Peer         : PEER2
+VLAN              : V-ISC-1                Virtual Router    : VR-Default  
+Local IP Address  : 192.0.2.65             Peer IP Address   : 192.0.2.66  
+MLAG ports        : 1                      Tx-Interval       : 1000 ms
+Checkpoint Status : Up                     Peer Tx-Interval  : 1000 ms
+Rx-Hellos         : 119                    Tx-Hellos         : 119         
+Rx-Checkpoint Msgs: 45                     Tx-Checkpoint Msgs: 39          
+Rx-Hello Errors   : 0                      Tx-Hello Errors   : 255         
+Hello Timeouts    : 0                      Checkpoint Errors : 0           
+Up Time           : 0d:0h:1m:2s            Peer Conn.Failures: 0           
+Local MAC         : 00:00:5e:00:53:01      Peer MAC          : 00:00:5e:00:53:03
+Config'd LACP MAC : 00:00:5e:00:53:04      Current LACP MAC  : 00:00:5e:00:53:04
+Authentication    : None                   
+
+Alternate path information:
+VLAN              : V-KEEP                 Virtual Router    : VR-Default  
+Local IP Address  : 192.0.2.33             Peer IP Address   : 192.0.2.34  
+Rx-Hellos         : 2                      Tx-Hellos         : 0           
+Rx-Hello Errors   : 0                      Tx-Hello Errors   : 6           
+Hello Timeouts    : 1                      

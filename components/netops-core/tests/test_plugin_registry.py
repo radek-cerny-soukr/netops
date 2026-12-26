@@ -502,8 +502,37 @@ def test_native_identity_and_managed_targets():
         native(Role.HELPER, "fortiextender", "extender_list")
 
 
+def requested_layers(tree):
+    """The layer names that a module passes to registry.layer or family_layer: written in the call, or a string of the
+    table or the constant of the module that the call names. A text elsewhere in the module requests nothing."""
+    import ast
+
+    def strings(node):
+        return {n.value for n in ast.walk(node)
+                if isinstance(n, ast.Constant) and isinstance(n.value, str) and "." in n.value}
+
+    tables = {target.id: strings(node.value) for node in tree.body if isinstance(node, ast.Assign)
+              for target in node.targets if isinstance(target, ast.Name)}
+    found = set()
+    for node in ast.walk(tree):
+        if (not isinstance(node, ast.Call) or len(node.args) < 2
+                or getattr(node.func, "attr", getattr(node.func, "id", "")) not in ("layer", "family_layer")):
+            continue
+        found |= strings(node.args[1])
+        for name in (n.id for n in ast.walk(node.args[1]) if isinstance(n, ast.Name)):
+            found |= tables.get(name, set())
+    return found
+
+
+def test_only_a_layer_request_registers_a_module():
+    import ast
+
+    source = 'STEPS = {"fortinet": "read.a"}\nTEXT = "read.b"\nfamily_layer(platform, STEPS[platform])\nlayer(F, "read.c")\n'
+    assert requested_layers(ast.parse(source)) == {"read.a", "read.c"}
+
+
 def test_all_public_handler_modules_contribute_to_the_registry():
-    """An additional module needs an operation, a table, a rule or an explicit composite binding."""
+    """An additional module needs an operation, a table, a rule, a layer request or an explicit composite binding."""
     import ast
     from functools import partial
     from netops_core.plugins import ft
@@ -538,6 +567,7 @@ def test_all_public_handler_modules_contribute_to_the_registry():
     indirect = {
         "audit.fortios_rules": (Role.AUDITOR, "fortios", "rule_engine"),
         "adapter.exec_schema_fortios": (Role.ADMIN, "fortios", "execution"),
+        "adapter.fortios_cfg_save": (Role.ADMIN, "fortios", "fortios-maintenance"),
         "identity.fortinet_cli": (Role.ADMIN, "fortios", "dialog"),
         "plan.fortiadc": (Role.ADMIN, "fortiadc", "snmp.require_polling_path"),
         "plan.fortiadc_plan": (Role.ADMIN, "fortiadc", "planning"),
@@ -548,6 +578,17 @@ def test_all_public_handler_modules_contribute_to_the_registry():
     }
     for module, (role, os, operation) in indirect.items():
         assert Registry(role).select(Operation(role, os, operation)).handler
+        registered.add(module)
+    # Layer modules that Core or a role requests from the registry by name (registry.layer, family_layer).
+    components = Path(__file__).resolve().parents[2]
+    requested = set()
+    for package in ("core", "helper", "auditor", "admin"):
+        source = components / f"netops-{package}" / "src" / f"netops_{package}"
+        for path in source.rglob("*.py"):
+            if "plugins" not in path.relative_to(source).parts:
+                requested |= requested_layers(ast.parse(path.read_text(encoding="utf-8")))
+    for module in (public - registered) & requested:
+        assert registry.layer(Family.FORTINET, module).__name__ == f"{ft.__name__}.{module}"
         registered.add(module)
     assert public - registered == set(), sorted(public - registered)
 

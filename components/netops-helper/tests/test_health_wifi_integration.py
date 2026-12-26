@@ -6,11 +6,15 @@ from pathlib import Path
 
 import pytest
 
+from release_pins import without_added_builds
+
 from netops_core import api
 from netops_core.read import triage_health as common
 from netops_helper import plugin_host, triage_health as health, wifi_parse as wifi
 
 
+RULES = plugin_host.family_layer("fortinet", "read.health_parsers")
+PARSERS = plugin_host.family_layer("fortinet", "read.wifi_parsers")
 CORE = Path(__file__).parents[2] / "netops-core/tests"
 HEALTH = json.loads((CORE / "ft_health_pins.json").read_text(encoding="utf-8"))
 FIXTURES = CORE / "fixtures/wifi_parse"
@@ -19,9 +23,11 @@ WIFI = json.loads((FIXTURES / "pins.json").read_text(encoding="utf-8"))
 
 @pytest.mark.parametrize("name,args,expected", HEALTH["pairs"])
 def test_health_projection(name, args, expected):
-    project = getattr(health, name)
+    # A rule that the role no longer calls is the plugin's; it refuses with the errors of the Core.
+    owner, errors = (health, health) if hasattr(health, name) else (RULES, api)
+    project = getattr(owner, name)
     if "error" in expected:
-        with pytest.raises(getattr(health, expected["error"])) as error:
+        with pytest.raises(getattr(errors, expected["error"])) as error:
             project(*args)
         assert str(error.value) == expected["message"]
         return
@@ -50,7 +56,7 @@ def test_health_run(case):
             health.run(read, ticks.__next__)
         assert str(error.value) == expected["error"]
     else:
-        assert health.run(read, ticks.__next__) == expected["result"]
+        assert without_added_builds(health.run(read, ticks.__next__)) == expected["result"]
     assert calls == expected["calls"]
 
 
@@ -82,7 +88,7 @@ def test_wifi_parser(parser):
     texts = corpus()
     assert texts.keys() == WIFI[parser].keys()
     for key, text in texts.items():
-        assert outcome(getattr(wifi, parser), text) == WIFI[parser][key], key
+        assert outcome(wifi.parse_events if parser == "parse_events" else getattr(PARSERS, parser), text) == WIFI[parser][key], key
 
 
 def test_wifi_dispatch_and_filter():
@@ -92,7 +98,7 @@ def test_wifi_dispatch_and_filter():
         assert outcome(wifi.summarize, "nope" if query == "unknown" else query, texts[name]) == expected, key
     for key, expected in WIFI["filter_events_by_mac"].items():
         name, mac = key.split("|")
-        assert outcome(wifi.filter_events_by_mac, texts[name], mac) == expected, key
+        assert outcome(PARSERS.filter_events_by_mac, texts[name], mac) == expected, key
 
 
 @pytest.mark.parametrize("name", ["_peaks", "_new_radio", "_event_time", "_field_int", "_event_fields",
@@ -100,17 +106,17 @@ def test_wifi_dispatch_and_filter():
 def test_wifi_helpers(name):
     for case in WIFI[name]:
         args = [case["in"]] if name == "_event_time" else case["in"]
-        assert outcome(getattr(wifi, name), *args) == {k: v for k, v in case.items() if k != "in"}
+        assert outcome(getattr(PARSERS, name), *args) == {k: v for k, v in case.items() if k != "in"}
 
 
 def test_wifi_radio_and_station():
     for case in WIFI["_radio_value"]:
-        radio = wifi._new_radio(1, "AP")
-        assert outcome(wifi._radio_value, radio, *case["in"]) == case["result"]
+        radio = PARSERS._new_radio(1, "AP")
+        assert outcome(PARSERS._radio_value, radio, *case["in"]) == case["result"]
         assert radio == case["radio"]
     for case in WIFI["fortios_station_signal"]:
         unparsed = []
-        signal = wifi.fortios_station_signal(case["lines"], "00:00:5e:00:53:f1", 3, unparsed)
+        signal = PARSERS.fortios_station_signal(case["lines"], "00:00:5e:00:53:f1", 3, unparsed)
         assert outcome(list, signal) == case["result"]
         assert unparsed == case["unparsed"]
 
@@ -159,7 +165,7 @@ def test_invalid_vap_station_count_is_unparsed():
 
 def test_mac_filter_preserves_a_malformed_event_for_reporting():
     text = "1: date=2026-01-02 time=03:04:05 type=event subtype=wireless broken"
-    filtered, counts = wifi.filter_events_by_mac(text, "00:00:5e:00:53:f1")
+    filtered, counts = PARSERS.filter_events_by_mac(text, "00:00:5e:00:53:f1")
     assert counts["matched"] == 0 and counts["scanned_lines"] == 1
     assert filtered == text + "\n"
     assert wifi.summarize("wifi_events", filtered)["unparsed"] == [1]
@@ -167,7 +173,7 @@ def test_mac_filter_preserves_a_malformed_event_for_reporting():
 
 @pytest.mark.parametrize("value", [None, "", "-79", "+1", "1.5", "3 ", "9"*18, "1"*19])
 def test_number(value):
-    assert wifi._field_int({"signal": value}, "signal") == (int(value) if value in ("-79", "9"*18) else None)
+    assert PARSERS._field_int({"signal": value}, "signal") == (int(value) if value in ("-79", "9"*18) else None)
 
 
 @pytest.mark.parametrize("modules", [
@@ -197,7 +203,7 @@ def test_import_order_and_first_use(first):
     subprocess.run([sys.executable, "-B", "-c", f"""
 import netops_helper.{first}
 from netops_helper import plugin_host, triage_health, wifi_parse
-assert plugin_host.host().triage_health.REASONS is triage_health.REASONS
+assert plugin_host.host().triage_health.firmware_fields.__wrapped__ is triage_health.firmware_fields
 assert triage_health.CRASH_LOG_QUERY == "crash_log"
 assert wifi_parse.parse_events("")["records"] == []
 """], check=True)
@@ -220,4 +226,4 @@ def test_common_helpers_are_independent(monkeypatch):
     assert health._lines("a  \r\n") == ["a", ""]
     assert health.missing_read("read", {"reason": "timeout"})["reason"] == "timeout"
     assert health._utc(datetime(2026, 1, 1, tzinfo=timezone.utc)) == "2026-01-01T00:00:00Z"
-    assert health.PARSERS["performance"] is health.performance
+    assert RULES.PARSERS["performance"] is RULES.performance

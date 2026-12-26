@@ -1,0 +1,13 @@
+
+-----------------------------------------------------------------------------
+LLDP Port 4 detected 1 neighbor
+  Neighbor: 00:00:5E:00:53:03/4, age 6 seconds
+    - Chassis ID type: MAC address (4)
+      Chassis ID     : 00:00:5E:00:53:03
+    - Port ID type: ifName (5)
+      Port ID     : "4"
+    - Time To Live: 120 seconds
+    - System Name: "host01"
+    - System Description: "ExtremeXOS (EXOS-VM) version 33.6.1.14 by release\
+                           -manager on Tue Mar 24 02:04:32 PM UTC 2026"
+

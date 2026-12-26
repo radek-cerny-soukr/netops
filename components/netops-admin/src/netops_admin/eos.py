@@ -14,8 +14,10 @@ import re
 
 from netops_admin import (eos_access_profiles, eos_acl, eos_bgp, eos_dhcp, eos_forwarding_profiles, eos_l2, eos_l3,
                           eos_management_profiles, eos_routing, eos_services)
-from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
-                                 SnapshotRejected)
+from netops_admin.errors import (
+    ACTION_UNSUPPORTED, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, OBJECT_IN_USE, OUTSIDE_PROFILE, Rejected,
+    SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
+)
 from netops_admin.ios import vlan_numbers, vlan_text
 
 PLATFORM = "eos"
@@ -433,7 +435,7 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str) -> str:
     if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value cannot be written safely"])
+        raise Rejected(["the value cannot be written safely"], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -442,7 +444,7 @@ def _description(value: str) -> str:
     '#', quotes, backslash and '$' are kept; '?', tab and control characters are not, a trailing space is cut)."""
     if DESCRIPTION_REFUSED.search(value) or not value.isprintable() or value != value.strip():
         raise Rejected(["the description cannot be written literally: EOS drops '?', tabs, control characters and "
-                        "leading or trailing spaces"])
+                        "leading or trailing spaces"], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -450,13 +452,13 @@ def render_create(profile, key: str, attributes: dict) -> list:
     if profile.table == VLAN_TABLE:
         lines = ["name %s" % _vlan_name(attributes["name"])] if attributes.get("name") else []
         return ["configure terminal", "vlan %s" % _vlan_id(key)] + lines + ["end"]
-    raise Rejected(["EOS %s objects are only updated" % profile.table])
+    raise Rejected(["EOS %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def render_delete(profile, key: str) -> list:
     if profile.table == VLAN_TABLE:
         return ["configure terminal", "no vlan %s" % _vlan_id(key), "end"]
-    raise Rejected(["EOS %s objects are only updated" % profile.table])
+    raise Rejected(["EOS %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def _vlan_id(key: str) -> str:
@@ -468,7 +470,7 @@ def _vlan_id(key: str) -> str:
 def _vlan_name(value: str) -> str:
     # measured: name takes one ASCII word, cuts a longer name to 32 characters without an error
     if not VLAN_NAME.fullmatch(value or ""):
-        raise Rejected(["a VLAN name is 1-32 ASCII letters, digits, '_', '.' or '-'"])
+        raise Rejected(["a VLAN name is 1-32 ASCII letters, digits, '_', '.' or '-'"], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -476,7 +478,7 @@ def _lines(name: str, value) -> list:
     """The interface lines of one attribute (dot1x needs two)."""
     if name == "dot1x":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["dot1x must be enabled or disabled"])
+            raise Rejected(["dot1x must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         if value == "enabled":
             return ["dot1x pae authenticator", "dot1x port-control auto"]
         return ["no dot1x port-control", "no dot1x pae authenticator"]
@@ -488,7 +490,7 @@ def _line(name: str, value) -> str:
         return "no description" if value is None else "description %s" % _description(value)
     if name == "admin-state":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["admin-state must be enabled or disabled"])
+            raise Rejected(["admin-state must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return "shutdown" if value == "disabled" else "no shutdown"
     if name == "speed":
         return "no speed" if value is None else "speed %s" % _speed(value)
@@ -496,23 +498,23 @@ def _line(name: str, value) -> str:
         if value is None:
             return "no mtu"
         if not str(value).isdigit() or not 68 <= int(value) <= 65535:
-            raise Rejected(["mtu must be a number 68..65535"])
+            raise Rejected(["mtu must be a number 68..65535"], reason_codes=[VALUE_INVALID])
         return "mtu %d" % int(value)
     if name == "poe":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["poe must be enabled or disabled"])
+            raise Rejected(["poe must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return "poe disabled" if value == "disabled" else "no poe disabled"
     if name == "access-vlan":
         if value is None or value == DEFAULT_VLAN:
             return "no switchport access vlan"
         if not str(value).isdigit():
-            raise Rejected(["access-vlan must be a VLAN number"])
+            raise Rejected(["access-vlan must be a VLAN number"], reason_codes=[VALUE_INVALID])
         return "switchport access vlan %s" % value
     if name == "mode":
         if value is None or value == DEFAULT_MODE:
             return "switchport mode access"
         if value not in ("trunk", "trunk phone"):
-            raise Rejected(["mode must be access, trunk or trunk phone"])
+            raise Rejected(["mode must be access, trunk or trunk phone"], reason_codes=[VALUE_INVALID])
         return "switchport mode %s" % value
     if name == "allowed-vlans":
         text = vlan_text(vlan_numbers(value or "all"))
@@ -522,13 +524,13 @@ def _line(name: str, value) -> str:
         if value is None or (name == "native-vlan" and str(value) == DEFAULT_VLAN):
             return "no " + command
         if not str(value).isdigit() or not 1 <= int(value) <= 4094:
-            raise Rejected(["%s must be a VLAN number" % name])
+            raise Rejected(["%s must be a VLAN number" % name], reason_codes=[VALUE_INVALID])
         return "%s %s" % (command, value)
     if name == "mab":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["mab must be enabled or disabled"])
+            raise Rejected(["mab must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return "dot1x mac based authentication" if value == "enabled" else "no dot1x mac based authentication"
-    raise Rejected(["attribute %s is not known on EOS" % name])
+    raise Rejected(["attribute %s is not known on EOS" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
 
 
 def _speed(value: str) -> str:
@@ -536,7 +538,8 @@ def _speed(value: str) -> str:
     if words == [SPEED_AUTO] or (len(words) == 1 and words[0] in FORCED_SPEEDS) \
             or (len(words) == 2 and words[0] == SPEED_AUTO and words[1] in AUTO_SPEEDS):
         return " ".join(words)
-    raise Rejected(["speed must be an EOS speed: auto, auto SPEED or a forced speed such as 1g or 100mfull"])
+    raise Rejected(["speed must be an EOS speed: auto, auto SPEED or a forced speed such as 1g or 100mfull"],
+                   reason_codes=[VALUE_INVALID])
 
 
 def render_update(profile, key: str, assign: dict, remove: list) -> list:
@@ -603,7 +606,8 @@ def vlan_prechecks(snapshot, op: str, key: str, after) -> list:
             raise Rejected(["VLAN name %s is already used by VLAN %s" % (after["name"], ", ".join(used))],
                            reason_codes=["vlan_in_use"])
     if op == "delete" and "Vlan" + key in snapshot.interfaces:
-        raise Rejected(["VLAN %s has the routed interface Vlan%s; it is not deleted" % (key, key)])
+        raise Rejected(["VLAN %s has the routed interface Vlan%s; it is not deleted" % (key, key)],
+                       reason_codes=[OBJECT_IN_USE])
     return []
 
 
@@ -621,13 +625,13 @@ def membership_prechecks(before, after, undo=False) -> list:
 
     if "voice-vlan" in state and state.get("mode") != "trunk phone" and not undo and not kept("voice-vlan", "mode"):
         raise Rejected(["voice-vlan needs mode trunk phone: EOS keeps a phone VLAN of another mode in the "
-                        "configuration but does not use it"])
+                        "configuration but does not use it"], reason_codes=[VALUE_INVALID])
     if state.get("mab") == "enabled" and state.get("dot1x") != "enabled" and not undo and not kept("mab", "dot1x"):
-        raise Rejected(["mab needs dot1x enabled"])
+        raise Rejected(["mab needs dot1x enabled"], reason_codes=[VALUE_INVALID])
     if state.get("mode", DEFAULT_MODE) == DEFAULT_MODE and any(
             state.get(name) != before.get(name) for name in ("allowed-vlans", "native-vlan") if name in state):
         raise Rejected(["allowed-vlans and native-vlan apply to a trunk; set mode trunk or trunk phone, or remove "
-                        "them"])
+                        "them"], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     return []
 
 
@@ -672,7 +676,7 @@ def prechecks(snapshot, profile, op: str, key: str, after, undo=False) -> list:
                 or any(state.get(name) != before.get(name) for name in ("dot1x", "mab"))):
             raise Rejected(["object %r holds configuration outside the profile: %s (EOS ignores these lines on an "
                             "access port; a change of the mode, 802.1X or MAB would use them, so remove them first)"
-                            % (key, ", ".join(entry.leftover))])
+                            % (key, ", ".join(entry.leftover))], reason_codes=[OUTSIDE_PROFILE])
         for vid in sorted(required_vlans(before, after, undo), key=int):
             if vid not in snapshot.vlans:
                 raise Rejected(["VLAN %s does not exist in the running configuration; EOS would create it without an "
@@ -920,14 +924,14 @@ def unreadable(what: str):
 def privilege(text: str) -> int:
     match = PRIVILEGE.search(text)
     if match is None:
-        raise Rejected(["the privilege level of the write account is not readable"])
+        raise Rejected(["the privilege level of the write account is not readable"], reason_codes=[ANSWER_UNREADABLE])
     return int(match.group(1))
 
 
 def image_version(text: str) -> str:
     match = IMAGE_VERSION.search(text)
     if match is None:
-        raise Rejected(["the device does not report its software image version"])
+        raise Rejected(["the device does not report its software image version"], reason_codes=[ANSWER_UNREADABLE])
     return short_version(match.group(1))
 
 
@@ -975,9 +979,9 @@ def switchport(text: str, key: str) -> dict:
     vlan = ACCESS_VLAN.search(text)
     mode = ADMIN_MODE.search(text)
     if name is None or vlan is None or mode is None:
-        raise Rejected(["the switchport answer about %s is not recognised" % key])
+        raise Rejected(["the switchport answer about %s is not recognised" % key], reason_codes=[ANSWER_UNREADABLE])
     if name.group(1) != short_name(key):
-        raise Rejected(["the switchport answer names another interface"])
+        raise Rejected(["the switchport answer names another interface"], reason_codes=[ANSWER_UNREADABLE])
     return {"mode": mode.group(1), "access-vlan": vlan.group(1)}
 
 
@@ -985,13 +989,13 @@ def vlan_exists(text: str, vlan: str) -> bool:
     missing = VLAN_MISSING.search(text)
     if missing is not None:
         if missing.group(1) != vlan:
-            raise Rejected(["the VLAN answer names another VLAN"])
+            raise Rejected(["the VLAN answer names another VLAN"], reason_codes=[ANSWER_UNREADABLE])
         return False
     for line in text.split("\n"):
         words = line.split()
         if words[:1] == [vlan] and len(words) >= 3:
             return True
-    raise Rejected(["the answer about VLAN %s is not recognised" % vlan])
+    raise Rejected(["the answer about VLAN %s is not recognised" % vlan], reason_codes=[ANSWER_UNREADABLE])
 
 
 ADMIN_MODES = {"static access": "access", "trunk": "trunk", "trunk phone": "trunk phone"}
@@ -1039,7 +1043,7 @@ def vlan_state(text: str, vlan: str):
     missing = VLAN_MISSING.search(text)
     if missing is not None:
         if missing.group(1) != vlan:
-            raise Rejected(["the VLAN answer names another VLAN"])
+            raise Rejected(["the VLAN answer names another VLAN"], reason_codes=[ANSWER_UNREADABLE])
         return None
     for line in text.split("\n"):
         words = line.split()
@@ -1048,7 +1052,7 @@ def vlan_state(text: str, vlan: str):
             if words[2] != "active":
                 state["status"] = words[2]
             return state
-    raise Rejected(["the answer about VLAN %s is not recognised" % vlan])
+    raise Rejected(["the answer about VLAN %s is not recognised" % vlan], reason_codes=[ANSWER_UNREADABLE])
 
 
 def description_row(text: str, key: str):
@@ -1091,15 +1095,6 @@ def connected_ports(text: str) -> set:
             raise unreadable("interface status table")
         found[name] = value
     return {name for name, status in found.items() if name.startswith(("Et", "Po")) and status == "connected"}
-
-
-def users(text: str) -> tuple:
-    """Own and other sessions of show users: rows that start with a line number, the own one marked '*'."""
-    rows = [line for line in text.replace("\r", "").split("\n") if re.match(r"^[ *]\s+[0-9]+ ", line)]
-    if "Line" not in text or "User" not in text:
-        raise Rejected(["the session list is not readable"])
-    own = sum(1 for row in rows if row.startswith("*"))
-    return own, len(rows) - own
 
 
 SESSION_PREFIX = "netops-"

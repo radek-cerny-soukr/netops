@@ -1,0 +1,8 @@
+{
+ "khi_performance_cpu": {
+  "command": "show khi performance cpu",
+  "source": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA; see PROVENANCE.md",
+  "captured_at": "2026-12-25T18:41:33Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Fri Dec 25 18:42:00 2026 UTC\n************************************************************************************\n    Slot:1   \n         Current utilization: 7   \n         5-minute average utilization: 4   \n         5-minute high water mark: 7  (12/25/26 13:17:17)\n"
+ }
+}

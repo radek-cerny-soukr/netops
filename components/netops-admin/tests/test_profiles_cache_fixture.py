@@ -23,7 +23,7 @@ def test_profile_cache_selection():
 def test_a_cached_test_reads_the_profiles_once_and_gets_independent_copies():
     from netops_admin import execute, profiles
 
-    assert profiles.load_profiles is execute.load_profiles
+    # execute reads profiles.load_profiles at every call
     first = execute.load_profiles()
     second = profiles.load_profiles()
     assert first == second and first is not second and len(first) > 100

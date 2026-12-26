@@ -8,39 +8,109 @@ from types import SimpleNamespace
 
 import pytest
 
+import test_exos_acl as exos_acl
 from conftest import watch_export_status  # noqa: F401 (fixture)
 from enrollment_helpers import certify
 from fake_eos import FakeEos
+from fake_exos import FakeExos
 from fake_fortios import FakeFortiOS
 from fake_ios import FakeIos
 from fake_junos import FakeJunos
+from fake_nxos import FakeNxos
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY
 from legacy_cycle import legacy_cycle  # noqa: F401 (fixture)
-from netops_admin import access, eos_cycle, exec_junos, execute, ios_cycle, junos, junos_cycle
+from netops_admin import family_cisco_device_access, family_eos_device_access
+from netops_admin import access, eos_cycle, exec_eos, exec_junos, execute, ios_cycle, junos, junos_cycle
 from netops_core import hostkey, session, ssh
 from netops_core.vault import Credential
 from test_cisco_routing_profiles import RoutingIos, request as routing_request
 from test_eos import make_runtime as eos_runtime, request as eos_request
 from test_execute import request as fortios_request
+from test_execute_exos import make_runtime as exos_runtime, request as exos_request
 from test_fortios_tables_registry import runtime_for, ssh_sessions  # noqa: F401 (fixture)
 from test_ios import make_runtime as ios_runtime, request as ios_request
+from test_ios_ios_config_save import captured
 from test_ios_ios_system_services import ServiceIos, save_request as ios_save_request
 from test_ios_xe_port_maintenance import PORT as IOS_PORT, Switch as IosSwitch, bounce as ios_bounce
 from test_junos import NAME, make_runtime as junos_runtime, request as junos_request
 from test_eos_eos_port_maintenance import PORT, bounce, poe_cycle
 from test_eos_eos_system_services import ServiceDevice, save_request
+from test_nxos import make_runtime as nxos_runtime, request as nxos_request
 from test_junos_admin_profiles import Cluster, Switch
 from test_junos_junos_port_maintenance import cycle_request as junos_cycle_request
 from test_junos_junos_targeted_clear import CLEARED, NEVER, PORT as JUNOS_PORT, device_for, request as clear_request
 
 
+MATCH = session.Session._match  # the wiring replaces session.Session
+WHOLE_CONFIGURATION = ("show running-config", "show configuration", "show configuration | display set")
+
+
+class Terminal:
+    """The interactive CLI of the simulated device, with the echo, line ends and prompts measured in the lab."""
+
+    def __init__(self, transport, login):
+        self.transport, self.login = transport, login
+        nxos, privileged = transport.platform == "nxos", login == transport.credentials["rw"].login
+        self.echo = "%s\r\r\n" if nxos else "%s\r\n"
+        self.prompt = ("\r%s# " if nxos else "%s#" if privileged else "%s>") % getattr(transport.device, "hostname", "x")
+        self.pending = "\r\n" + self.prompt
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_exc_info):
+        self.close()
+
+    def close(self):
+        pass
+
+    def discard(self, data):
+        return len(data)
+
+    def send(self, line):
+        self.pending += self.echo % line
+        if line.startswith(("show ", "dir ")):
+            _rc, text = self.transport.answer(self.login, line, interactive=True)
+            if self.transport.platform == "eos" and line == family_eos_device_access.EOS_SNAPSHOT:
+                # only an exec channel repeats the command and names the line (cEOS 4.36.1F)
+                text = text.removeprefix("\n> %s\n" % line).replace(line + " at line 1\n", line + "\n", 1)
+            if self.transport.platform in ("ios", "iosxe"):
+                text += "\r\n"
+            elif text:
+                text = text.removesuffix("\n").replace("\n", "\r\n") + "\r\n"
+            self.pending += text
+        self.pending += self.prompt
+
+    def expect(self, patterns, _seconds, **_options):
+        found = MATCH(None, self.pending.encode(), patterns)
+        if found is None:
+            raise session.SessionError("no answer", code="timeout")
+        index, cut = found
+        data = self.pending.encode()
+        self.pending = data[cut:].decode()
+        return index, data[:cut]
+
+
+class FailedTerminal(Terminal):
+    def __init__(self, output):
+        self.output = output
+
+    def expect(self, patterns, _seconds, **_options):
+        found = MATCH(None, self.output, patterns)
+        if found is not None:
+            return found[0], self.output[:found[1]]
+        raise session.SessionError("the session ended", final=ssh.final_said(self.output), code="disconnected")
+
+
 class Transport:
-    def __init__(self, monkeypatch, device):
-        self.device = device
+    def __init__(self, monkeypatch, device, platform):
+        self.device, self.platform = device, platform
+        self.commands = []
         self.events = []
         self.channels = []
         self.failure = b""
         self.fail_query = lambda _command: b""
+        self.fail_login = lambda: b""  # a new interactive login, before any command
         self.refuse_channel = False
         self.sockets = set()
         self.dead = set()
@@ -100,40 +170,58 @@ class Transport:
                 Path(args[args.index("-E") + 1]).write_bytes(failure)
                 return subprocess.CompletedProcess(args, 255, b"", b"")
             return subprocess.CompletedProcess(args, 255, b"", failure)
-        checked = login == self.credentials["ro"].login
-        status_query = getattr(self.device, "check_query_status" if checked else "query_status", None)
-        if checked and isinstance(self.device, RoutingIos) and not args[-1].startswith("show ip bgp neighbors "):
-            status_query = None
-        if args[-1].startswith("request chassis cluster failover "):
-            rc, text = self.device.query_status(args[-1])
-            self.writes.append(len(self.events))
-        elif status_query and not isinstance(self.device, Cluster):
-            rc, text = status_query(args[-1])
-        else:
-            reader = self.device.check_query if checked else self.device.query
-            rc, text = 0, reader(args[-1])
+        rc, text = self.answer(login, args[-1])
         return subprocess.CompletedProcess(args, rc, text.encode(), b"")
 
-    @contextmanager
-    def shell(self, address, port, _login, credential, key, *, legacy_ssh, timeout_seconds, session=None):
+    def answer(self, login, command, *, interactive=False):
+        self.commands.append((login, command))
+        checked = login == self.credentials["ro"].login
+        if interactive and self.platform == "nxos":
+            return 0, self.device.with_interactive_reader(None, lambda read: read(command), check=checked)
+        if self.platform == "exos" and command == "show configuration":
+            return 0, self.device.configuration()
+        if self.platform == "exos" and command == "show switch":
+            return 0, self.device.query(command) + "System Type:      %s\n" % self.device.dump_model
+        status_query = getattr(self.device, "check_query_status" if checked else "query_status", None)
+        if checked and isinstance(self.device, RoutingIos) and not command.startswith("show ip bgp neighbors "):
+            status_query = None
+        if command.startswith("request chassis cluster failover "):
+            self.writes.append(len(self.events))
+            return self.device.query_status(command)
+        if status_query and not isinstance(self.device, Cluster):
+            return status_query(command)
+        return 0, (self.device.check_query if checked else self.device.query)(command)
+
+    def shell(self, address, port, _login, credential, key, *, legacy_ssh, timeout_seconds, session=None,
+              keepalive=False):
         if session is not None and self.lose_before_shell:
             session.socket.unlink()
-            with self.real_shell(address, port, _login, credential, key, legacy_ssh=legacy_ssh,
-                                 timeout_seconds=timeout_seconds, session=session) as terminal:
-                yield terminal
-            return
+            return self.real_shell(address, port, _login, credential, key, legacy_ssh=legacy_ssh,
+                                   timeout_seconds=timeout_seconds, session=session)
         options = session.options(address, port, credential.login, key, legacy_ssh, credential) if session else []
+        if self.refuse_channel and options and "ControlMaster=yes" not in options:
+            self.refuse_channel = False
+            return FailedTerminal(b"mux_client_request_session: session request failed: Session open refused by peer\n")
+        failure = self.failure or (b"" if options else self.fail_login())
+        if failure:
+            self.connect(credential.login, options, failed=True)
+            return FailedTerminal(failure)
         self.connect(credential.login, options)
-        yield
+        return Terminal(self, credential.login)
 
     def apply(self, target, lines, spec):
-        with target._session():
+        with (target._session() if self.platform in ("junos", "exos") else target._write_session(spec, {})):
             for field in ("line_guard", "line_sent", "line_answered"):
                 setattr(self.device, field, getattr(target, field))
             accepted = self.device.apply(lines, spec)
             self.writes.append(len(self.events))
             self.written_commands.append(lines)
             return accepted
+
+    def whole_configurations(self):
+        count = sum(command in WHOLE_CONFIGURATION for _login, command in self.commands)
+        self.commands.clear()
+        return count
 
     def count(self):
         assert not any(path.exists() for path in self.sockets)
@@ -148,8 +236,14 @@ def wire(tmp_path, monkeypatch, platform, device=None, *, seconds=180, **device_
         device = device or Switch()
         runtime, name = junos_runtime(tmp_path, device, simulate_unmeasured_profiles=True), NAME
         item = junos_request(table="storm-control-port", key="ge-0/0/6", changes={"profile": "sample-storm"})
-    elif platform == "ios":
-        device = device or FakeIos("iosv")
+    elif platform == "exos":
+        device = device or FakeExos()
+        runtime, name, item = exos_runtime(tmp_path, device, simulate_unmeasured_profiles=True), "sw", exos_request()
+    elif platform == "nxos":
+        device = device or FakeNxos()
+        runtime, name, item = nxos_runtime(tmp_path, device, simulate_unmeasured_profiles=True), "lab-nxos", nxos_request()
+    elif platform in ("ios", "iosxe"):
+        device = device or FakeIos("iosv" if platform == "ios" else "iolxe")
         runtime, name = ios_runtime(tmp_path, device, seconds=seconds, simulate_unmeasured_profiles=True), "lab-ios"
         item = ios_request(device)
     else:
@@ -159,7 +253,7 @@ def wire(tmp_path, monkeypatch, platform, device=None, *, seconds=180, **device_
     runtime.config.devices[name] = replace(runtime.config.devices[name], host_key_fingerprint=hostkey.fingerprint_of(BLOB),
                                            host_key=PUBLIC_KEY, **device_fields)
     certify(runtime, device, name)
-    transport = Transport(monkeypatch, device)
+    transport = Transport(monkeypatch, device, platform)
 
     class FixtureAccess(access.DeviceAccess):
         @property
@@ -168,6 +262,10 @@ def wire(tmp_path, monkeypatch, platform, device=None, *, seconds=180, **device_
 
         def apply(self, lines, spec):
             return transport.apply(self, lines, spec)
+
+        def login_prefix(self, spec):
+            with self._session():
+                return device.login_prefix(spec)
 
     runtime.access_factory = FixtureAccess
     return runtime, name, item, transport
@@ -190,21 +288,50 @@ def series(runtime, name, item, count):
     return result
 
 
-@pytest.mark.parametrize("platform", ["junos", "ios", "eos"])
+@pytest.mark.parametrize("platform", ["junos", "ios", "iosxe", "nxos", "exos", "eos"])
 def test_connections_per_operation(tmp_path, monkeypatch, platform):
     runtime, name, item, transport = wire(tmp_path, monkeypatch, platform)
     before = transport.device.snapshot()
-    counts = series(runtime, name, item, transport.count)
+    counts = series(runtime, name, item, lambda: (*transport.count(), transport.whole_configurations()))
     assert transport.device.snapshot() == before
-    print(platform, "SSH (new transports, command/shell channels, key probes)", counts)
-    if platform == "ios":
-        # IOS and IOS XE close the transport after the first exec channel: every read has its own connection
-        assert all(channels == new and probes == 0 for new, channels, probes in counts.values())
-        return
-    assert {operation: new for operation, (new, _, _) in counts.items()} == {
+    print(platform, "SSH (new transports, command/shell channels, key probes, whole configurations)", counts)
+    assert {operation: new for operation, (new, *_) in counts.items()} == {
         "preview": 2, "apply": 4, "undo_preview": 2, "undo": 4,
     }
-    assert all(channels > new and probes == 0 for new, channels, probes in counts.values())
+    assert not any(probes for _, _, probes, _ in counts.values())
+    # Junos checks for a concurrent commit itself and skips the pre-confirmation read and save.
+    preview, change = (1, 3) if platform == "junos" else (1, 5)
+    assert [whole for *_, whole in counts.values()] == [preview, change] * 2
+    if platform not in ("ios", "iosxe"):
+        assert all(channels > new for new, channels, _, _ in counts.values())
+
+
+def test_eos_reads_its_configuration_sessions_once_before_the_safeguard(tmp_path, monkeypatch):
+    runtime, name, item, transport = wire(tmp_path, monkeypatch, "eos")
+
+    def count():
+        reads = sum(command == exec_eos.QUERY_SESSIONS for _login, command in transport.commands)
+        transport.commands.clear()
+        return reads
+
+    counts = series(runtime, name, item, count)
+    # a change reads them again after the safeguard, before the confirmation and after it
+    assert counts == {"preview": 1, "apply": 4, "undo_preview": 1, "undo": 4}
+
+
+def test_the_eos_check_account_reads_a_port_with_one_command(tmp_path, monkeypatch):
+    runtime, name, item, transport = wire(tmp_path, monkeypatch, "eos")
+
+    def count():
+        channels, reads = transport.channels.count("netops-ro"), [
+            command for login, command in transport.commands if login == "netops-ro"]
+        transport.count()
+        transport.commands.clear()
+        assert set(reads) == {"show interfaces Ethernet10 description"}
+        return channels, len(reads)
+
+    assert series(runtime, name, item, count) == {
+        "preview": (1, 1), "apply": (2, 2), "undo_preview": (1, 1), "undo": (2, 2)}
 
 
 def test_fortios_connections_per_operation(tmp_path, runtime_for):
@@ -280,8 +407,8 @@ def test_query_after_initial_banner_timeout_can_open_a_master(tmp_path, monkeypa
         transport.failure = b""
         assert target.query("show version")
         assert target.query("show version")
-    # IOS opens a connection for every read, the others a new master after the failed one
-    assert transport.count() == ((3, 3, 0) if platform == "ios" else (2, 3, 0))
+    # one failed login and one more; IOS then reads both commands in one session, EOS keeps a session beside the first
+    assert transport.count() == (2, 2 if platform == "ios" else 3, 0)
 
 
 def test_interactive_apply_reports_master_lost_before_spawn(tmp_path, monkeypatch):
@@ -324,11 +451,7 @@ def test_both_accounts_open_fresh_after_the_command(tmp_path, monkeypatch, case)
     assert result["result"] == ("refresh-sent" if case == "bgp-refresh" else "confirmed"), result.get("reason")
     marker, = transport.writes
     logins = [credential.login for credential in transport.credentials.values()]
-    if case in ("ios-save", "bgp-refresh"):
-        # every IOS read after the command has its own connection (the device closes it after the channel)
-        assert set(transport.events[marker:]) == set(logins)
-    else:
-        assert sorted(transport.events[marker:]) == sorted(logins)
+    assert sorted(transport.events[marker:]) == sorted(logins)
     assert transport.device.snapshot() == before
     if case == "ios-save":
         assert fake.check_privilege == 1 and "show privilege" in fake.check_queries
@@ -415,11 +538,11 @@ def test_timed_cycle_reports_refusal_and_reads_rollback_with_fresh_ssh(tmp_path,
     elif platform == "eos":
         cycle, fake = eos_cycle, FakeEos()
         request = bounce(endpoint_impact=PORT)
-        disabled, postcheck = "shutdown", access.EOS_SNAPSHOT
+        disabled, postcheck = "shutdown", family_eos_device_access.EOS_SNAPSHOT
     else:
         cycle, fake = ios_cycle, IosSwitch()
         request = ios_bounce(impact=IOS_PORT)
-        disabled, postcheck = "shutdown", access.IOS_SNAPSHOT
+        disabled, postcheck = "shutdown", family_cisco_device_access.IOS_SNAPSHOT
         fake.query_override["show vlan brief"] = (
             Path(__file__).parent / "fixtures" / "ios_xe_switchports" / "vlan-brief-before.txt"
         ).read_text()
@@ -436,6 +559,7 @@ def test_timed_cycle_reports_refusal_and_reads_rollback_with_fresh_ssh(tmp_path,
         return b""
 
     transport.fail_query = refuse_postcheck
+    transport.fail_login = lambda: refuse_postcheck(postcheck)
     result = cycle.apply(runtime, name, cycle.BOUNCE, request, expected_plan_sha256=preview["plan_sha256"])
     assert refusals and result["result"] == "reverted", result
     assert result["reason_codes"] == ["ssh_connection_refused"]
@@ -528,3 +652,73 @@ def test_fingerprint_scan_refusal_needs_no_diagnostic_connection(tmp_path, monke
     monkeypatch.setattr(ssh, "_capped_runner", lambda *_args, **_kwargs: scan_without_key)
     result = execute.preview(runtime, name, item)
     assert result["result"] == "rejected" and result["reason_codes"] == ["ssh_connection_refused"]
+
+
+class RfController(FakeIos):
+    """A Catalyst 9800 with one RF profile; the baseline is the measured IOS XE one, the version its documented line."""
+
+    HEADER, DETAIL = "ap dot11 24ghz rf-profile Example", "show ap rf-profile name Example detail"
+
+    def __init__(self):
+        super().__init__("iolxe")
+        self.firmware = "17.3.5b"
+        self.lines = ["version 17.3" if line == "version 17.18" else line for line in self.lines]
+        self.lines.insert(self.lines.index("line con 0"), self.HEADER)
+        self.saved = list(self.lines)
+        self.query_override["show version"] = captured("version")
+
+    def _line(self, line, mode):
+        if line == self.HEADER:
+            mode[0] = "rf"
+        elif mode[0] == "rf" and line == "channel remove 6":
+            self.lines.insert(self.lines.index(self.HEADER) + 1, " " + line)
+        elif mode[0] == "rf" and line == "channel add 6":
+            self.lines.remove(" channel remove 6")
+        else:
+            return super()._line(line, mode)
+        return ""
+
+    def query(self, command):
+        if command == self.DETAIL:
+            allowed = "1,11" if " channel remove 6" in self.lines else "1,6,11"
+            return "RF Profile Name : Example\nBand : 2.4 GHz\nDCA Channel List : %s\n" % allowed
+        return super().query(command)
+
+    def check_query(self, command):
+        return self.query(command) if command == self.DETAIL else super().check_query(command)
+
+
+class PolicyFiles(exos_acl.Lab):
+    """The switch of test_exos_acl; `renamed` is called when the new policy file is in place."""
+
+    def transfer(self, host, port, credential, _host_key, legacy, command, **options):
+        done = super().transfer(host, port, credential, "pinned transport", legacy, command, **options)
+        if command.startswith("rename "):
+            self.renamed()
+        return done
+
+
+@pytest.mark.parametrize("table", ["wlc-rf-channel", "acl-policy"])
+def test_a_wrapped_access_logs_in_again_after_the_write(tmp_path, monkeypatch, table):
+    if table == "wlc-rf-channel":
+        runtime, name, _, transport = wire(tmp_path, monkeypatch, "iosxe", RfController())
+        item = ios_request(transport.device, table=table, key="24ghz:Example:6", changes={"state": "excluded"},
+                           endpoint_impact="24ghz:Example:6")
+    else:
+        exos_acl.policy_descriptors(monkeypatch, tmp_path)
+        runtime, name, _, transport = wire(tmp_path, monkeypatch, "exos", PolicyFiles(monkeypatch, "x440"))
+        transport.device.renamed = lambda: transport.writes.append(len(transport.events))
+        item = exos_request(table=table, key=exos_acl.NAME, changes={exos_acl.exos_acl.CONTENT: exos_acl.POLICY})
+    preview = execute.preview(runtime, name, item)
+    assert preview["result"] == "ready", preview
+    transport.events.clear()
+    record = execute.apply(runtime, name, item, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed", record["steps"]
+    if table == "wlc-rf-channel":
+        [change] = [index for index, lines in enumerate(transport.written_commands) if "channel remove 6" in lines]
+        marker = transport.writes[change]
+    else:
+        [marker] = transport.writes
+    # the effective RF channel is read by the write account only
+    accounts = ["rw"] if table == "wlc-rf-channel" else ["rw", "ro"]
+    assert sorted(transport.events[marker:]) == sorted(transport.credentials[name].login for name in accounts)

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from netops import worker
-from netops_helper import engine, normalization, proxy, server, triage_health
+from netops_helper import engine, normalization, plugin_host, proxy, server, triage_health
 from netops_core.plugins.xt.disclosure import config_exos_adapter
 from test_proxy_contracts import _device, _egress, _inventory, _write
 
@@ -201,7 +201,7 @@ def test_traceroute_timeout_names_the_trace_not_the_ssh_path(public, query, comm
                  platform=PROFILE, query=query, parameters=parameters)
     assert command in calls
     assert result["ok"] is False and result["error_code"] == "timeout"
-    assert result["error"] == engine._EXOS_TRACEROUTE_TIMEOUT
+    assert result["error"] == plugin_host.xt_layer("read.page_exos")._EXOS_TRACEROUTE_TIMEOUT
     assert "SSH port" not in result["error"] and "100 seconds" in result["error"]
 
 

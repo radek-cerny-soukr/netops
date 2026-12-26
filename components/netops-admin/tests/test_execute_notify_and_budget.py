@@ -20,9 +20,9 @@ from test_schema_runtime import request as schema_request, setup as schema_setup
 from test_admin_wait_and_recovery_regressions import (DeviceTime, changed_back_by_hand, changed_elsewhere_by_hand, killed_after_the_change,
                                          killed_in_the_removal, safeguard_deleted_by_hand, wait_for_expiry)
 
-from netops_admin import enrollment, execute
+from netops_admin import audit_gate, enrollment, execute
 from netops_core.plugins.ft.plan import schema_runtime
-from netops_admin.fortinet_execution import exec_schema_fortios
+from netops_admin.fortinet_execution import exec_fortios, exec_schema_fortios
 from netops_admin.config import DEFAULT_LIMITS, Config
 from netops_admin.errors import BudgetExhausted, Rejected
 from approved_apply import approved_apply, preview_hash
@@ -137,7 +137,9 @@ def test_a_new_operation_takes_its_budget_moment_from_the_budget_clock(tmp_path,
     assert record["budget_at_epoch"] == 4242.5
     assert runtime.store.operation(record["change_id"])["budget_at_epoch"] == 4242.5
     assert started <= record["created_at_epoch"] <= time.time()
-    assert time.strftime("%Y-%m-%dT", time.gmtime(started)) in record["created_at"]
+    # The day may change between the two readings of the clock.
+    assert record["created_at"][:11] in {
+        time.strftime("%Y-%m-%dT", time.gmtime(moment)) for moment in (started, record["created_at_epoch"])}
     first = running[0]
     assert (first["status"], first["result"], first["change_id"]) == ("running", None, record["change_id"])
     assert first["audit_coverage"] == record["audit_coverage"] and "address-policy" in first["audit_coverage"]
@@ -153,6 +155,7 @@ def test_a_plan_is_refused_when_either_side_holds_more_commands_than_the_limit(t
     with pytest.raises(Rejected) as caught:
         approved_apply(narrow, "lab", request(**fields))
     assert caught.value.reasons == ["the plan holds more than %d commands" % min(sizes)]
+    assert caught.value.reason_codes == ["plan_commands"]
     exact = make_runtime(tmp_path / "exact", FakeFortiOS(), limits=dict(DEFAULT_LIMITS, plan_commands=max(sizes)))
     assert approved_apply(exact, "lab", request(**fields))["result"] == "confirmed"
 
@@ -175,6 +178,7 @@ def test_enrollment_needs_a_healthy_configured_export_but_no_notifier(tmp_path, 
         with pytest.raises(Rejected) as caught:
             enrollment.run(runtime, name, "192.0.2.254/32")
         assert caught.value.reasons == ["enrollment requires a healthy configured audit export"]
+        assert caught.value.reason_codes == ["admin_configuration_invalid"]
         assert target.applied_blocks == []
     else:
         assert enrollment.run(runtime, name, "192.0.2.254/32")["enrollment"] == "valid"
@@ -202,7 +206,7 @@ def trail(record):
 
 
 def nth_call(monkeypatch, name, call, outcome):
-    original, calls = getattr(execute.exec_fortios, name), []
+    original, calls = getattr(exec_fortios, name), []
 
     def scripted(*arguments):
         calls.append(arguments)
@@ -212,7 +216,7 @@ def nth_call(monkeypatch, name, call, outcome):
             return outcome(*arguments) if callable(outcome) else outcome
         return original(*arguments)
 
-    monkeypatch.setattr(execute.exec_fortios, name, scripted)
+    monkeypatch.setattr(exec_fortios, name, scripted)
 
 
 def after_check(monkeypatch, call, outcome):
@@ -232,7 +236,7 @@ def after_check(monkeypatch, call, outcome):
 
 
 def gate_call(monkeypatch, name, call, outcome):
-    original, calls = getattr(execute.audit_gate, name), []
+    original, calls = getattr(audit_gate, name), []
 
     def scripted(*arguments, **keywords):
         calls.append(arguments)
@@ -242,7 +246,7 @@ def gate_call(monkeypatch, name, call, outcome):
             return outcome
         return original(*arguments, **keywords)
 
-    monkeypatch.setattr(execute.audit_gate, name, scripted)
+    monkeypatch.setattr(audit_gate, name, scripted)
 
 
 def at_change(device, action):
@@ -270,9 +274,20 @@ def other_check_answer(fake):
 
 
 def audit_passed():
-    before = execute.audit_gate.baseline("fortios", FakeFortiOS().snapshot(), "lab")
-    return ("audit_passed", "%d rules, 8 findings before, none new%s" % (execute.audit_gate.rule_count("fortios"),
-                                                                          execute.audit_gate.unevaluated_note(before)))
+    before = audit_gate.baseline("fortios", FakeFortiOS().snapshot(), "lab")
+    return ("audit_passed", "%d rules, 8 findings before, none new%s" % (audit_gate.rule_count("fortios"),
+                                                                          audit_gate.unevaluated_note(before)))
+
+
+def at_once(reason):
+    """The steps of a failed change that Admin returned without waiting for the safeguard."""
+    return [("revert_now_start", reason), ("revert_now_done", None), ("safeguard_removed", None)]
+
+
+def in_neither_state(reason):
+    """The simulated device keeps a part of the refused block, so the object is in neither state."""
+    return [("revert_now_start", reason), ("revert_now_unverified", "waiting for the expiry of the safeguard"),
+            ("safeguard_removed", None)]
 
 
 EXECUTE_CASES = {
@@ -292,38 +307,36 @@ EXECUTE_CASES = {
                                               ("safeguard_not_verified", "not read back"), ("persist_failed", "RuntimeError")],
                                              "reverted", "not persisted"),
     "refused line": (lambda mp, device: setattr(device, "on_apply", refuse_line),
-                     START + [("change_failed", "DeviceRefused after 2 lines"), ("safeguard_removed", None)],
+                     START + [("change_failed", "DeviceRefused after 2 lines")] + in_neither_state("change failed"),
                      "reverted", "change failed"),
     "refused block": (lambda mp, device: at_change(device, refuse_block),
-                      START + [("change_failed", "RuntimeError after 0 lines"), ("safeguard_removed", None)],
+                      START + [("change_failed", "RuntimeError after 0 lines")] + at_once("change failed"),
                       "reverted", "change failed"),
     "postcheck unavailable": (lambda mp, device: after_check(mp, 1, RuntimeError),
-                              START + [("change_applied", None), ("postcheck_failed", "RuntimeError"),
-                                       ("safeguard_removed", None)], "reverted", "postcheck unavailable"),
+                              START + [("change_applied", None), ("postcheck_failed", "RuntimeError")]
+                              + at_once("postcheck unavailable"), "reverted", "postcheck unavailable"),
     "prediction mismatch": (lambda mp, device: after_check(mp, 1, ["first", "second"]),
-                            START + [("change_applied", None), ("postcheck_failed", "2 differences"),
-                                     ("safeguard_removed", None)], "reverted", "prediction mismatch"),
+                            START + [("change_applied", None), ("postcheck_failed", "2 differences")]
+                            + at_once("prediction mismatch"), "reverted", "prediction mismatch"),
     "audit unavailable": (lambda mp, device: gate_call(mp, "evaluate", 2, RuntimeError),
-                          CHECKED + [("audit_failed", "RuntimeError"), ("safeguard_removed", None)],
+                          CHECKED + [("audit_failed", "RuntimeError")] + at_once("audit unavailable"),
                           "reverted", "audit unavailable"),
     "audit finding": (lambda mp, device: gate_call(mp, "new_blocking", 2, ["fortios.example"]),
-                      CHECKED + [("audit_failed", "1 new findings"), ("safeguard_removed", None)],
+                      CHECKED + [("audit_failed", "1 new findings")] + at_once("audit finding"),
                       "reverted", "audit finding"),
     "check unavailable": (lambda mp, device: at_change(device, unreadable_check),
-                          CHECKED + [audit_passed(), ("check_identity_failed", "RuntimeError"), ("safeguard_removed", None)],
+                          CHECKED + [audit_passed(), ("check_identity_failed", "RuntimeError")] + at_once("check identity unavailable"),
                           "reverted", "check identity unavailable"),
     "check mismatch": (lambda mp, device: at_change(device, other_check_answer),
-                       CHECKED + [audit_passed(), ("check_identity_failed", "state differs"), ("safeguard_removed", None)],
+                       CHECKED + [audit_passed(), ("check_identity_failed", "state differs")] + at_once("check identity mismatch"),
                        "reverted", "check identity mismatch"),
     "final unavailable": (lambda mp, device: after_check(mp, 2, RuntimeError),
-                          CHECKED + [audit_passed(), ("check_identity_passed", None), ("final_check_failed", "RuntimeError"),
-                                     ("safeguard_removed", None)], "reverted", "final check unavailable"),
+                          CHECKED + [audit_passed(), ("check_identity_passed", None), ("final_check_failed", "RuntimeError")] + at_once("final check unavailable"), "reverted", "final check unavailable"),
     "final mismatch": (lambda mp, device: after_check(mp, 2, ["first"]),
-                       CHECKED + [audit_passed(), ("check_identity_passed", None), ("final_check_failed", "1 differences"),
-                                  ("safeguard_removed", None)], "reverted", "foreign change"),
+                       CHECKED + [audit_passed(), ("check_identity_passed", None), ("final_check_failed", "1 differences")] + at_once("foreign change"), "reverted", "foreign change"),
     "confirmation unverified": (lambda mp, device: nth_call(mp, "remove_safeguard", 1, False),
                                 CHECKED + [audit_passed(), ("check_identity_passed", None), ("confirm_start", None),
-                                           ("confirm_unverified", None), ("safeguard_removed", None)],
+                                           ("confirm_unverified", None)] + at_once("confirmation unverified"),
                                 "reverted", "confirmation unverified"),
     "removal unavailable": (lambda mp, device: after_check(mp, 3, RuntimeError),
                             CHECKED + [audit_passed(), ("check_identity_passed", None), ("confirm_start", None),
@@ -366,13 +379,13 @@ def test_each_way_out_of_a_change_records_its_steps_and_its_reason(tmp_path, mon
 
 @pytest.mark.parametrize("left,result,tail", [
     (45, ("confirmed", None), [("confirm_start", None)]),
-    (44, ("reverted", "no time left to confirm"), [("confirm_skipped", "too close to the safeguard"), ("safeguard_removed", None)]),
-    (None, ("reverted", "no time left to confirm"), [("confirm_skipped", "too close to the safeguard"), ("safeguard_removed", None)]),
+    (44, ("reverted", "no time left to confirm"), [("confirm_skipped", "too close to the safeguard")] + at_once("no time left to confirm")),
+    (None, ("reverted", "no time left to confirm"), [("confirm_skipped", "too close to the safeguard")] + at_once("no time left to confirm")),
 ])
 def test_the_confirmation_needs_the_margin_left_on_the_device_clock(tmp_path, monkeypatch, left, result, tail):
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
-    clock, seen = execute.exec_fortios.clock, []
+    clock, seen = exec_fortios.clock, []
 
     def scripted(access):
         seen.append(clock(access))
@@ -383,7 +396,7 @@ def test_the_confirmation_needs_the_margin_left_on_the_device_clock(tmp_path, mo
         return seen[-1]
 
     device.safeguard_seconds = runtime.config.devices["lab"].safeguard_seconds
-    monkeypatch.setattr(execute.exec_fortios, "clock", scripted)
+    monkeypatch.setattr(exec_fortios, "clock", scripted)
     record = approved_apply(runtime, "lab", request())
     assert (record["result"], record["reason"]) == result
     assert trail(record) == CHECKED + [audit_passed(), ("check_identity_passed", None)] + tail
@@ -450,7 +463,7 @@ SETTLED = {
 
 
 @pytest.mark.parametrize("case", list(SETTLED))
-def test_settling_after_the_safeguard_expiry_records_how_it_ended(tmp_path, monkeypatch, case):
+def test_settling_after_the_safeguard_expiry_records_how_it_ended(tmp_path, monkeypatch, case, timed_return):
     arrange, expected, outcome = SETTLED[case]
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
@@ -504,7 +517,7 @@ RECOVERY_CASES = {
                            [("recovery_start", None), ("recovery_access_failed", "RuntimeError")],
                            ("unknown", "interrupted; device unreachable")),
     "safeguard unreadable": (killed_after_the_change, True,
-                             lambda mp, runtime, device, saved: mp.setattr(execute.exec_fortios, "safeguard_absent",
+                             lambda mp, runtime, device, saved: mp.setattr(exec_fortios, "safeguard_absent",
                                                                            persisted([], RuntimeError)),
                              [("recovery_start", None)], ("unknown", "interrupted; safeguard state unreadable")),
     "state unreadable": (killed_after_the_change, True,
@@ -515,21 +528,21 @@ RECOVERY_CASES = {
                      [("recovery_start", None)], ("unknown", "interrupted; state matches neither side")),
     "before, saved": (killed_after_the_change, True,
                       lambda mp, runtime, device, saved: (changed_back_by_hand(device),
-                                                          mp.setattr(execute.exec_fortios, "persist", persisted(saved, True))),
+                                                          mp.setattr(exec_fortios, "persist", persisted(saved, True))),
                       [("recovery_start", None), ("configuration_saved", None)], ("reverted", "interrupted")),
     "before, not persisted": (killed_after_the_change, True,
                               lambda mp, runtime, device, saved: (changed_back_by_hand(device),
-                                                                  mp.setattr(execute.exec_fortios, "persist",
+                                                                  mp.setattr(exec_fortios, "persist",
                                                                              persisted(saved, RuntimeError))),
                               [("recovery_start", None), ("persist_failed", "RuntimeError")], ("reverted", "not persisted")),
     "confirmed, saved": (killed_in_the_removal(0), True,
                          lambda mp, runtime, device, saved: (safeguard_deleted_by_hand(device),
-                                                             mp.setattr(execute.exec_fortios, "persist", persisted(saved, True))),
+                                                             mp.setattr(exec_fortios, "persist", persisted(saved, True))),
                          [("recovery_start", None), ("configuration_saved", None)],
                          ("confirmed", "confirmed before the interruption")),
     "confirmed, not persisted": (killed_in_the_removal(0), True,
                                  lambda mp, runtime, device, saved: (safeguard_deleted_by_hand(device),
-                                                                     mp.setattr(execute.exec_fortios, "persist",
+                                                                     mp.setattr(exec_fortios, "persist",
                                                                                 persisted(saved, RuntimeError))),
                                  [("recovery_start", None), ("persist_failed", "RuntimeError")],
                                  ("confirmed", "not persisted")),
@@ -603,6 +616,16 @@ REFUSALS = {
 }
 
 
+# What the operator does next; accounts changed is the refusal of the account baseline.
+REFUSAL_CODES = {
+    "blocked without operation": "device_blocked", "blocked by operation": "device_blocked",
+    "export stale": "admin_configuration_invalid", "leftovers": "operation_unfinished",
+    "unreadable": "device_answer_unreadable", "predicted findings": "precondition_failed",
+    "auditor unavailable": "device_answer_unreadable", "check account unavailable": "device_answer_unreadable",
+    "check account disagrees": "device_state_changed",
+}
+
+
 @pytest.mark.parametrize("case", list(REFUSALS))
 def test_each_refusal_before_a_change_names_its_reason(tmp_path, monkeypatch, case):
     arrange, reasons = REFUSALS[case]
@@ -616,6 +639,8 @@ def test_each_refusal_before_a_change_names_its_reason(tmp_path, monkeypatch, ca
     with pytest.raises(Rejected) as caught:
         execute.apply(runtime, "lab", request(), expected_plan_sha256=approved)
     assert caught.value.reasons == reasons
+    if case in REFUSAL_CODES:
+        assert caught.value.reason_codes == [REFUSAL_CODES[case]]
     assert len(device.applied_blocks) == blocks
 
 
@@ -636,6 +661,7 @@ def test_an_undo_is_refused_when_the_object_moved_on_since_the_change(tmp_path):
     with pytest.raises(Rejected) as caught:
         execute.undo(runtime, record["change_id"], "restore")
     assert caught.value.reasons == ["the object differs from the state the undo was planned against"]
+    assert caught.value.reason_codes == ["device_state_changed"]
     assert len(device.applied_blocks) == blocks
 
 
@@ -659,8 +685,8 @@ def test_preview_shows_the_plan_the_apply_will_run(tmp_path):
         "firmware_support": plan["firmware_support"], "table": "firewall address", "op": "create", "key": "new-host", "predicted": plan["predicted"],
         "commands": plan["commands"], "inverse_commands": len(plan["inverse"]), "prechecks": plan["prechecks"],
         "rollback_evidence": plan["rollback_evidence"], "plan_sha256": plan["plan_sha256"],
-        "audit_findings_before": execute.audit_gate.finding_count(record["audit_before"]),
-        "audit_unevaluated": execute.audit_gate.unevaluated(record["audit_before"]), "audit_coverage": record["audit_coverage"],
+        "audit_findings_before": audit_gate.finding_count(record["audit_before"]),
+        "audit_unevaluated": audit_gate.unevaluated(record["audit_before"]), "audit_coverage": record["audit_coverage"],
         "safeguard_seconds": 180,
     }
     assert shown["firmware"] is not None and shown["audit_findings_before"] == 8
@@ -722,8 +748,8 @@ def test_only_a_confirmed_operation_is_undone_and_the_undo_names_it(tmp_path):
     assert "new-host" not in device.addresses
 
 
-@pytest.mark.parametrize("offset,waited", [(200, 0), (199, 1)])
-def test_the_expiry_wait_starts_the_proof_once_nothing_is_left_of_the_grace(offset, waited):
+@pytest.mark.parametrize("offset,waited", [(180, 0), (179, 1)])
+def test_the_expiry_wait_starts_the_proof_at_the_planned_end(offset, waited):
     clock = DeviceTime(0, offset, True)
     wait_for_expiry(clock)
     assert clock.now == waited
@@ -776,7 +802,7 @@ def schema_bench(tmp_path, monkeypatch):
     monkeypatch.setattr(exec_schema_fortios, "remove_safeguard",
                         lambda *arguments: calls["removed"].append(arguments) or removed(*arguments))
     for name in ("safeguard_absent", "safeguard_disarmed", "remove_safeguard", "remove_remaining"):
-        monkeypatch.setattr(execute.exec_fortios, name, lambda *arguments, name=name: calls["fortios"].append(name))
+        monkeypatch.setattr(exec_fortios, name, lambda *arguments, name=name: calls["fortios"].append(name))
     return runtime, fake, device, calls, audit_before
 
 
@@ -792,7 +818,7 @@ def test_a_schema_transaction_hands_the_auditor_its_plan_snapshots_and_policy(tm
     assert record["audit_coverage"] == {"phase": "after 2"}
     assert calls["access"] == [device]
     [(plan, before_text, policy, table, prior)] = calls["before"]
-    assert plan is record["plan"] and policy == device.audit_policy and (table, prior) == (None, execute.audit_gate.BASELINE)
+    assert plan is record["plan"] and policy == device.audit_policy and (table, prior) == (None, audit_gate.BASELINE)
     assert "source text" in before_text and "final" not in before_text
     assert [arguments[0] is record["plan"] and arguments[1] is audit_before and arguments[3] == device.audit_policy
             for arguments in calls["after"]] == [True, True]
@@ -823,7 +849,7 @@ def test_recover_goes_on_to_the_next_operation_after_settling_one_through_the_sa
     runtime = interrupted(tmp_path, device, killed_after_the_change())
     settled = execute.recover(runtime, "lab")
     assert [(record["result"], record["reason"], recovery_trail(record)) for record in settled] == [
-        ("reverted", "interrupted", [("recovery_start", None), ("safeguard_removed", None)]),
+        ("reverted", "interrupted", [("recovery_start", None)] + at_once("interrupted")),
         ("reverted", "interrupted", [("recovery_start", None)]),
     ]
     assert settled[1]["change_id"] == "f" * 32 and runtime.store.running("lab") == []
@@ -901,7 +927,7 @@ def test_the_switch_prechecks_read_the_prompt_of_the_snapshot_hostname(tmp_path)
 def test_preview_refuses_the_enrollment_namespace_like_apply(tmp_path):
     runtime, target, name = ready(tmp_path)
     shown = execute.preview(runtime, name, request(key="netops-enroll-example"))
-    assert shown == {"result": "rejected", "device": name, "reasons": ["the enrollment object namespace is reserved"], "reason_codes": ["unspecified_refusal"], "reason_details": []}
+    assert shown == {"result": "rejected", "device": name, "reasons": ["the enrollment object namespace is reserved"], "reason_codes": ["port_protected"], "reason_details": []}
 
 
 def transaction(operations, request_id):

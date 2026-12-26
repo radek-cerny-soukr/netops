@@ -337,6 +337,7 @@ def xt_prepare(case, run):
     case.as_role("admin", xt_enroll, config)
     files.write_private(WORK / "run", run.encode())
     files.write_private(WORK / "source-profiles.json", json.dumps(enrollment.profile_manifest()).encode())
+    files.write_private(WORK / "source-version", __version__.encode())
     return {"admin_devices": len(config.devices), "enrolled": 2}
 
 
@@ -359,15 +360,18 @@ def xt_changed_profiles(lines):
             break
     # The import table mirrors the declaration (test_admin_import_table_equals_the_declaration).
     # Use it only to label differences. The host independently checks against the release declaration.
-    expected = PREDECESSOR_PROFILES["1.0.24"].keys()
+    # For a source release outside the table the import lists nothing, so its summary must stay empty.
+    table = PREDECESSOR_PROFILES.get((WORK / "source-version").read_text())
+    expected = set(changed) if table is None else table.keys()
+    listed = [] if table is None else changed
     result = {"changed_profiles": changed}
     for field, names in (("extra_profiles", set(changed) - expected),
                          ("missing_profiles", expected - set(changed)),
-                         ("unreported_profiles", set(changed) - set(reported)),
-                         ("unexpected_profiles", set(reported) - set(changed))):
+                         ("unreported_profiles", set(listed) - set(reported)),
+                         ("unexpected_profiles", set(reported) - set(listed))):
         if names:
             result[field] = sorted(name.removesuffix(".json") for name in names)
-    if reported != changed:
+    if reported != listed:
         # Only a verified list can satisfy the non-empty XT declaration. Preserve the full
         # measurement for diagnosis even when the summary is missing, duplicated or reordered.
         result.update(changed_profiles=[], measured_profiles=[name.removesuffix(".json") for name in changed],

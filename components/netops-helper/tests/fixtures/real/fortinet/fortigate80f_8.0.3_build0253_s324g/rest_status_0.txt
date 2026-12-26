@@ -1,0 +1,1929 @@
+{
+ "http_method": "GET",
+ "results": [
+  {
+   "status": "Connected",
+   "os_version": "S324GN-v8.0.2-build107,261116 (GA)",
+   "connecting_from": "203.0.113.232",
+   "join_time": "Wed Dec 23 22:11:16 2026",
+   "image_download_progress": 0,
+   "config_sync_error": false,
+   "switch-id": "S000SSSS00000006",
+   "serial": "S000SSSS00000006",
+   "fgt_peer_intf_name": "fortilink",
+   "state": "Authorized",
+   "ports": [
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port1",
+     "fortilink_port": true,
+     "vlan": "_default",
+     "fgt_peer_port_name": "fortilink",
+     "fgt_peer_device_name": "SSS00SSS00000001",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port2",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port3",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port4",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port5",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port6",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port7",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port8",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port9",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port10",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port11",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port12",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port13",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port14",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port15",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port16",
+     "fortilink_port": false,
+     "vlan": "site0-iot",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port17",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port18",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port19",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port20",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port21",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port22",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port23",
+     "fortilink_port": true,
+     "vlan": "_default",
+     "fgt_peer_port_name": "fortilink",
+     "fgt_peer_device_name": "SSS00SSS00000001",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port24",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port25",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port26",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "S000SSSS00000005",
+     "isl_peer_port_name": "port26",
+     "isl_peer_trunk_name": "_FlInK1_ICL0_",
+     "mclag_icl": true,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "transceiver": {
+      "vendor_part_number": "FN-TRAN-LX",
+      "vendor": "FORTINET"
+     },
+     "stp_status": "forwarding",
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port27",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "S000SSSS00000005",
+     "isl_peer_port_name": "port27",
+     "isl_peer_trunk_name": "_FlInK1_ICL0_",
+     "mclag_icl": true,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "transceiver": {
+      "vendor_part_number": "FN-TRAN-LX",
+      "vendor": "FORTINET"
+     },
+     "stp_status": "forwarding",
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port28",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "S000SSSS00000005",
+     "isl_peer_port_name": "port28",
+     "isl_peer_trunk_name": "_FlInK1_ICL0_",
+     "mclag_icl": true,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "transceiver": {
+      "vendor_part_number": "P30047-01",
+      "vendor": "Fortinet"
+     },
+     "stp_status": "forwarding",
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    }
+   ],
+   "max_poe_budget": 0,
+   "igmp_snooping_supported": true,
+   "dhcp_snooping_supported": true,
+   "mc_lag_supported": true,
+   "led_blink_supported": true,
+   "vlan_segment_supported": true,
+   "vlan_segment_lite_supported": false,
+   "ptp_capable": false,
+   "type": "physical",
+   "faceplate_xml": "<model type=\"s324gn\">\n\t<portgroup id=\"portgroup1\" label=\"\" rows=\"2\">\n\t\t<port id=\"port\" start=\"1\" switch_name=\"fsw\" num=\"24\"/>\n\t</portgroup>\n\t<portgroup id=\"portgroup2\" label=\"SFP+\" rows=\"1\">\n\t\t<port id=\"port\" start=\"25\" switch_name=\"fsw\" type=\"fiber\" num=\"4\"/>\n\t</portgroup>\n</model>\n",
+   "vdom": "root",
+   "is_l2": true,
+   "is_l3": false,
+   "is_vxlan": false,
+   "is_tunnel": false,
+   "is_external": false,
+   "eos": false,
+   "forticare_registration_status": "registered"
+  },
+  {
+   "status": "Connected",
+   "os_version": "S324GN-v8.0.2-build107,261116 (GA)",
+   "connecting_from": "203.0.113.231",
+   "join_time": "Wed Dec 23 20:36:56 2026",
+   "image_download_progress": 0,
+   "config_sync_error": false,
+   "switch-id": "S000SSSS00000005",
+   "serial": "S000SSSS00000005",
+   "fgt_peer_intf_name": "fortilink",
+   "state": "Authorized",
+   "ports": [
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port1",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port2",
+     "fortilink_port": true,
+     "vlan": "_default",
+     "fgt_peer_port_name": "fortilink",
+     "fgt_peer_device_name": "SSS00SSS00000001",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port3",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port4",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port5",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port6",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port7",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port8",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port9",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port10",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port11",
+     "fortilink_port": false,
+     "vlan": "ap-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port12",
+     "fortilink_port": false,
+     "vlan": "ap-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 2500,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port13",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port14",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port15",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port16",
+     "fortilink_port": false,
+     "vlan": "site-office000",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port17",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port18",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port19",
+     "fortilink_port": false,
+     "vlan": "site0-mgmt",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port20",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port21",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port22",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port23",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "10half",
+      "10full",
+      "100half",
+      "100full",
+      "auto",
+      "1000auto",
+      "2500auto"
+     ],
+     "interface": "port24",
+     "fortilink_port": true,
+     "vlan": "_default",
+     "fgt_peer_port_name": "fortilink",
+     "fgt_peer_device_name": "SSS00SSS00000001",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port25",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "",
+     "isl_peer_port_name": "",
+     "isl_peer_trunk_name": "",
+     "mclag_icl": false,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port26",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "S000SSSS00000006",
+     "isl_peer_port_name": "port26",
+     "isl_peer_trunk_name": "_FlInK1_ICL0_",
+     "mclag_icl": true,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "transceiver": {
+      "vendor_part_number": "FN-TRAN-LX",
+      "vendor": "FORTINET"
+     },
+     "stp_status": "forwarding",
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port27",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "S000SSSS00000006",
+     "isl_peer_port_name": "port27",
+     "isl_peer_trunk_name": "_FlInK1_ICL0_",
+     "mclag_icl": true,
+     "mclag": false,
+     "status": "up",
+     "duplex": "full",
+     "speed": 1000,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "transceiver": {
+      "vendor_part_number": "FN-TRAN-LX",
+      "vendor": "FORTINET"
+     },
+     "stp_status": "forwarding",
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    },
+    {
+     "supported_port_speeds": [
+      "100full",
+      "1000full",
+      "10000full",
+      "1000auto",
+      "detect-by-module",
+      "2500auto",
+      "2500full",
+      "10000cr",
+      "10000sr"
+     ],
+     "interface": "port28",
+     "fortilink_port": false,
+     "vlan": "_default",
+     "fgt_peer_port_name": "",
+     "fgt_peer_device_name": "",
+     "isl_peer_device_name": "S000SSSS00000006",
+     "isl_peer_port_name": "port28",
+     "isl_peer_trunk_name": "_FlInK1_ICL0_",
+     "mclag_icl": true,
+     "mclag": false,
+     "status": "down",
+     "speed": 0,
+     "poe_capable": false,
+     "port_power": 0.0,
+     "power_status": 0,
+     "transceiver": {
+      "vendor_part_number": "P30047-01",
+      "vendor": "Fortinet"
+     },
+     "stp_status": "forwarding",
+     "igmp_snooping_group": {
+      "group_count": 0
+     },
+     "dhcp_snooping": {
+      "untrusted": 0
+     }
+    }
+   ],
+   "max_poe_budget": 0,
+   "igmp_snooping_supported": true,
+   "dhcp_snooping_supported": true,
+   "mc_lag_supported": true,
+   "led_blink_supported": true,
+   "vlan_segment_supported": true,
+   "vlan_segment_lite_supported": false,
+   "ptp_capable": false,
+   "type": "physical",
+   "faceplate_xml": "<model type=\"s324gn\">\n\t<portgroup id=\"portgroup1\" label=\"\" rows=\"2\">\n\t\t<port id=\"port\" start=\"1\" switch_name=\"fsw\" num=\"24\"/>\n\t</portgroup>\n\t<portgroup id=\"portgroup2\" label=\"SFP+\" rows=\"1\">\n\t\t<port id=\"port\" start=\"25\" switch_name=\"fsw\" type=\"fiber\" num=\"4\"/>\n\t</portgroup>\n</model>\n",
+   "vdom": "root",
+   "is_l2": true,
+   "is_l3": false,
+   "is_vxlan": false,
+   "is_tunnel": false,
+   "is_external": false,
+   "eos": false,
+   "forticare_registration_status": "registered"
+  }
+ ],
+ "vdom": "root",
+ "path": "switch-controller",
+ "name": "managed-switch",
+ "action": "status",
+ "status": "success",
+ "serial": "SSS00SSS00000001",
+ "version": "v8.0.3",
+ "build": 253
+}

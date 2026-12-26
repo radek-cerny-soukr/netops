@@ -5,7 +5,8 @@ import json
 from conftest import FORTIOS_STATUS, PASSWORD, _target
 import netops_helper.engine as engine
 from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
-from netops_helper.switch_dhcp import DHCP_BINDINGS_QUERY, summarize
+from netops_core.plugins.ft.read.dhcp_fortinet import DHCP_BINDINGS_QUERY
+from netops_helper.switch_dhcp import summarize
 
 A = "S224EPTF00000001"
 HEADER = ("Flags    MAC Address    VLAN      Client IP        Lease Time(D:H:M:S)      Expiry Time(D:H:M:S)"

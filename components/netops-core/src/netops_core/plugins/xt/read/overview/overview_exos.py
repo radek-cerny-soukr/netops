@@ -12,7 +12,7 @@ import re
 from netops_core import domain_schema as model
 
 from .. import exos_ports
-from ..switch_mlag_exos import summarize_peer, summarize_ports
+from ..switch_mlag_exos import finished_peer, summarize_peer, summarize_ports
 
 # Highest optical detail reads in one plan; enrolled ports only, never every port.
 MAX_OPTICS = 8
@@ -322,6 +322,7 @@ def _mlag(peer_text, ports_text):
     if not peer["peers"]:
         absent = peer["missing_fields"] == ["peer_details"] and measured and ports["configured_groups"] == 0
         return [], absent, absent or ports is None
+    peer = finished_peer(peer, peer_text)  # a reply cut inside its last line does not prove the list of peers
     entries = []
     peer_complete = peer["state"] == "measured"
     ports_complete = ports is None or measured

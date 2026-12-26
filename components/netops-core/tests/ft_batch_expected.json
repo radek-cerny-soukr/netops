@@ -323,7 +323,7 @@
  },
  "return_differs": {
   "codes": [
-   "unspecified_refusal"
+   "device_state_changed"
   ],
   "raised": "Rejected",
   "reasons": [
@@ -342,7 +342,7 @@
  },
  "return_wrong_uuid": {
   "codes": [
-   "unspecified_refusal"
+   "device_state_changed"
   ],
   "raised": "Rejected",
   "reasons": [

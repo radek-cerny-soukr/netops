@@ -18,6 +18,13 @@ from test_fortios_snmp_community import COMMUNITY, ID, VALUE, existing
 fortiadc_plan = plugin_host.capability("planning", "fortiadc")
 
 
+# Refusals recorded with unspecified_refusal in 1.0.23 and their shared code since 1.0.28.
+CODES_1_0_28 = {
+    "delete": errors.PRECONDITION_FAILED, "empty": errors.ANSWER_UNREADABLE, "incomplete": errors.ANSWER_UNREADABLE,
+    "access": errors.VALUE_INVALID, "stat": errors.ANSWER_UNREADABLE, "bad-input": errors.STATE_UNREADABLE,
+}
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
@@ -36,7 +43,11 @@ def replay(*, released=False):
         try:
             result = call()
         except errors.Rejected as exc:
-            result = [type(exc).__name__, vars(exc)]
+            result = [type(exc).__name__, dict(vars(exc))]
+            if not released and name in CODES_1_0_28:
+                # Only the reason code changed in 1.0.28. Check it, then compare the rest with the recording.
+                assert result[1]["reason_codes"] == [CODES_1_0_28[name]], name
+                result[1]["reason_codes"] = ["unspecified_refusal"]
         if VALUE in str(result):
             raise AssertionError("private attribute in public result")
         if not released and name in ("update", "masked"):

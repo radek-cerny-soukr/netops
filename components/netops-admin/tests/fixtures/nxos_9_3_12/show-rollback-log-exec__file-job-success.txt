@@ -1,0 +1,21 @@
+Operation            : Rollback to Checkpoint File
+Checkpoint file name : /netops-c6-5.chk
+Scheme               : bootflash
+Rollback done By     : netops-admin
+Rollback mode        : atomic
+Verbose              : disabled
+Start Time           : Sat, 03:16:06 26 Dec 2026
+Start Time UTC       : Sat, 03:16:06 26 Dec 2026
+End Time             : Sat, 03:16:16 26 Dec 2026
+End Time UTC         : Sat, 03:16:16 26 Dec 2026
+Rollback Status      : Success
+
+Executing Patch:
+----------------
+`config t `
+`interface Ethernet1/47`
+`no description netops-c6-e`
+`exit`
+`interface Ethernet1/47`
+`switchport access vlan 901`
+`exit`

@@ -565,12 +565,134 @@
     "--device repeats a name"
    ]
   },
-  {
-   "error": [
-    "ConfigError",
-    "--platform must be a platform identifier such as fortios (lower case letters, digits, _)"
-   ]
-  },
+  [
+   {
+    "command": "accept-firmware",
+    "document": {
+     "admin_gate_accept": [
+      {
+       "accepted": "2026-12-16T01:02:03Z",
+       "devices": [
+        "a"
+       ],
+       "firmware": "1",
+       "platform": "Fortios",
+       "reason": "r"
+      }
+     ]
+    }
+   },
+   {
+    "command": "accept-firmware",
+    "document": {
+     "admin_gate": "warn",
+     "admin_gate_accept": [
+      {
+       "accepted": "2026-12-16T01:02:03Z",
+       "devices": [
+        "a"
+       ],
+       "firmware": "1",
+       "platform": "Fortios",
+       "reason": "r"
+      }
+     ]
+    }
+   },
+   {
+    "command": "accept-firmware",
+    "document": {
+     "admin_gate_accept": [
+      {
+       "accepted": "2026-01-01T00:00:00Z",
+       "devices": [
+        "fw1",
+        "fw2"
+       ],
+       "firmware": "7.6.8 build1",
+       "platform": "fortios",
+       "reason": "z"
+      },
+      {
+       "accepted": "2026-01-01T00:00:00Z",
+       "all_devices": true,
+       "firmware": "7.4.1",
+       "platform": "fortios",
+       "reason": "z"
+      },
+      {
+       "accepted": "2026-12-16T01:02:03Z",
+       "devices": [
+        "a"
+       ],
+       "firmware": "1",
+       "platform": "Fortios",
+       "reason": "r"
+      }
+     ],
+     "devices": {
+      "fw1": {
+       "disclosure": "standard",
+       "reason": "q"
+      },
+      "fw2": {
+       "admin_gate": "warn",
+       "disclosure": "strict",
+       "reason": "w"
+      }
+     },
+     "disclosure": "standard"
+    }
+   },
+   {
+    "command": "accept-firmware",
+    "document": {
+     "admin_gate_accept": [
+      {
+       "accepted": "2026-01-01T00:00:00Z",
+       "devices": [
+        "fw1"
+       ],
+       "firmware": "7.6.8 build1",
+       "platform": "fortios",
+       "reason": "z"
+      },
+      {
+       "accepted": "2026-12-16T01:02:03Z",
+       "devices": [
+        "a"
+       ],
+       "firmware": "1",
+       "platform": "Fortios",
+       "reason": "r"
+      }
+     ]
+    }
+   },
+   {
+    "command": "accept-firmware",
+    "document": {
+     "admin_gate_accept": [
+      {
+       "accepted": "2026-01-01T00:00:00Z",
+       "all_devices": true,
+       "firmware": "7.4.1",
+       "platform": "fortios",
+       "reason": "z"
+      },
+      {
+       "accepted": "2026-12-16T01:02:03Z",
+       "devices": [
+        "a"
+       ],
+       "firmware": "1",
+       "platform": "Fortios",
+       "reason": "r"
+      }
+     ]
+    }
+   }
+  ],
   {
    "error": [
     "ConfigError",

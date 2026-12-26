@@ -1,6 +1,7 @@
 """Native Linux declaration: the Helper reads, the Auditor rules and the Admin write layers of the family."""
 
 from functools import partial
+from types import ModuleType
 
 from netops_core import __version__
 from netops_core.api import Capability, CapabilityKind, Family, OperatingSystem, PluginV1, TestedIdentity
@@ -20,6 +21,107 @@ ROLE_LAYERS = {
     Role.AUDITOR: ("identity", "audit"),
     Role.ADMIN: ("identity", "disclosure", "audit", "adapter", "plan"),
 }
+
+
+def module(name: str) -> ModuleType:
+    """A layer module of this package by its name relative to it, imported on first use (registry.layer).
+
+    The imports are literal, so the import checks see every module that the registry loads. An empty module is the
+    reserved target of a pending move.
+    """
+    if name == "adapter.linux_account_host":
+        import netops_core.plugins.lx.adapter.linux_account_host as found
+    elif name == "adapter.linux_admin":
+        import netops_core.plugins.lx.adapter.linux_admin as found
+    elif name == "adapter.linux_network_io":
+        import netops_core.plugins.lx.adapter.linux_network_io as found
+    elif name == "adapter.ntp_io":
+        import netops_core.plugins.lx.adapter.ntp_io as found
+    elif name == "adapter.reads":
+        import netops_core.plugins.lx.adapter.reads as found
+    elif name == "adapter.syslog_io":
+        import netops_core.plugins.lx.adapter.syslog_io as found
+    elif name == "adapter.transaction":
+        import netops_core.plugins.lx.adapter.transaction as found
+    elif name == "audit.audit_policy_linux":
+        import netops_core.plugins.lx.audit.audit_policy_linux as found
+    elif name == "audit.checks_linux":
+        import netops_core.plugins.lx.audit.checks_linux as found
+    elif name == "audit.l1_linux":
+        import netops_core.plugins.lx.audit.l1_linux as found
+    elif name == "audit.linux_collect":
+        import netops_core.plugins.lx.audit.linux_collect as found
+    elif name == "disclosure.sanitize_linux":
+        import netops_core.plugins.lx.disclosure.sanitize_linux as found
+    elif name == "identity.system":
+        import netops_core.plugins.lx.identity.system as found
+    elif name == "identity.tested_builds":
+        import netops_core.plugins.lx.identity.tested_builds as found
+    elif name == "plan.common":
+        import netops_core.plugins.lx.plan.common as found
+    elif name == "plan.linux_accounts":
+        import netops_core.plugins.lx.plan.linux_accounts as found
+    elif name == "plan.linux_firewall":
+        import netops_core.plugins.lx.plan.linux_firewall as found
+    elif name == "plan.linux_network":
+        import netops_core.plugins.lx.plan.linux_network as found
+    elif name == "plan.linux_network_files":
+        import netops_core.plugins.lx.plan.linux_network_files as found
+    elif name == "plan.linux_networkmanager":
+        import netops_core.plugins.lx.plan.linux_networkmanager as found
+    elif name == "plan.netplan":
+        import netops_core.plugins.lx.plan.netplan as found
+    elif name == "plan.ntp":
+        import netops_core.plugins.lx.plan.ntp as found
+    elif name == "plan.support":
+        import netops_core.plugins.lx.plan.support as found
+    elif name == "plan.syslog":
+        import netops_core.plugins.lx.plan.syslog as found
+    elif name == "read.linux_tables":
+        import netops_core.plugins.lx.read.linux_tables as found
+    elif name == "read.overview.overview_linux":
+        import netops_core.plugins.lx.read.overview.overview_linux as found
+    elif name == "read.query_catalog.catalog_linux":
+        import netops_core.plugins.lx.read.query_catalog.catalog_linux as found
+    elif name == "read.query_catalog.catalog_overview_linux":
+        import netops_core.plugins.lx.read.query_catalog.catalog_overview_linux as found
+    elif name == "read.read_policy_linux":
+        import netops_core.plugins.lx.read.read_policy_linux as found
+    elif name == "adapter.apply_linux":
+        import netops_core.plugins.lx.adapter.apply_linux as found
+    elif name == "adapter.cli_linux":
+        import netops_core.plugins.lx.adapter.cli_linux as found
+    elif name == "adapter.device_access_linux":
+        import netops_core.plugins.lx.adapter.device_access_linux as found
+    elif name == "adapter.dispatch_linux":
+        import netops_core.plugins.lx.adapter.dispatch_linux as found
+    elif name == "adapter.readiness_linux":
+        import netops_core.plugins.lx.adapter.readiness_linux as found
+    elif name == "adapter.recover_linux":
+        import netops_core.plugins.lx.adapter.recover_linux as found
+    elif name == "adapter.undo_linux":
+        import netops_core.plugins.lx.adapter.undo_linux as found
+    elif name == "audit.cli_role":
+        import netops_core.plugins.lx.audit.cli_role as found
+    elif name == "audit.collect_role":
+        import netops_core.plugins.lx.audit.collect_role as found
+    elif name == "audit.disclosure_role":
+        import netops_core.plugins.lx.audit.disclosure_role as found
+    elif name == "read.identity_linux":
+        import netops_core.plugins.lx.read.identity_linux as found
+    elif name == "read.ip_interfaces_linux":
+        import netops_core.plugins.lx.read.ip_interfaces_linux as found
+    elif name == "read.locate_linux":
+        import netops_core.plugins.lx.read.locate_linux as found
+    elif name == "read.page_linux":
+        import netops_core.plugins.lx.read.page_linux as found
+    elif name == "read.tables_hooks_linux":
+        import netops_core.plugins.lx.read.tables_hooks_linux as found
+    elif name == "read.transport_linux":
+        import netops_core.plugins.lx.read.transport_linux as found
+    else:
+        raise KeyError((FAMILY, name))
+    return found
 
 
 def snapshot_parsers():

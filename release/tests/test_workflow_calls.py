@@ -559,18 +559,19 @@ sudo() { return 0; }
         order = ["Mark that this job ran in this attempt", "Keep the mark of this attempt for the report",
                  "Check out source", "Identify the tested commit", "Check out the CI tools of this workflow revision",
                  "Describe the runner", "Set up Python 3.15.3", "Build the native product image for the transfer tests",
-                 "Run the transfer tests in the installed product as root", "Keep complete transfer test logs",
+                 "Run the transfer tests in the installed product as root", self.RESTORE_STEP,
+                 "Keep complete transfer test logs",
                  "Download the tooling logs of every attempt",
                  "Check the executed transfer and real pytest test IDs", "Record that this job passed on the tested commit",
                  "Keep the result of this job for the report"]
         self.assertEqual(list(steps), order)
         order = order[2:]
-        for name in order[5:7] + order[8:10]:
+        for name in order[5:7] + order[9:11]:
             with self.subTest(step=name):
                 self.assertTrue(steps[name].startswith(name + "\n" + condition), steps[name])
         # the steps shared with the unit job are the same text
         unit = {step.split("\n", 1)[0]: step for step in re.split(r"(?m)^      - name: ", jobs["unit"])[1:]}
-        for name in order[:5] + order[10:11]:
+        for name in order[:5] + order[11:12]:
             # (a comment before the next step belongs to the text of the previous one)
             self.assertEqual(re.sub(r"\n\n(?:      #.*\n)*$", "", steps[name] + "\n"), re.sub(r"\n\n(?:      #.*\n)*$", "", unit[name] + "\n"))
         # the transfer tests run alone in the product image of the tested commit, not beside the unit tests
@@ -624,6 +625,62 @@ sudo() { return 0; }
                 self.assertIn("--user 0:0", calls)
                 self.assertIn(" sha256:%s -B -m unittest -v test_export " % ("b" * 64), calls)
                 self.assertIn("transfer: exit=%d" % code, result.stdout)
+
+    RESTORE_STEP = "Run the backup restore test in the installed product as root"
+
+    def test_ci_transfer_job_runs_the_backup_restore_test_and_refuses_a_skip(self):
+        # the acceptance tooling leg skips the test (no installed product, no root); the transfer job runs it in its image
+        transfer = workflow_jobs("ci.yml")["transfer"]
+        step = transfer[transfer.index("      - name: " + self.RESTORE_STEP + "\n"):].split("\n      - name: ", 2)[0]
+        self.assertNotIn("continue-on-error", step)
+        condition = re.search(r"\n        if: \$\{\{ (.+) \}\}\n", step).group(1)
+        files = ("release/transfer-tests.json", "release/acceptance/tests/test_transfer_restore.py")
+        for name in files:
+            self.assertTrue(os.path.isfile(os.path.join(ROOT, name)), name)
+        # a manual run of an older tree without the image build or without the test skips the step
+        for event, present, runs in (("push", files, True), ("pull_request", files, True), ("push", (), True),
+                                     ("workflow_dispatch", files, True), ("workflow_dispatch", files[:1], False),
+                                     ("workflow_dispatch", files[1:], False)):
+            with self.subTest(event=event, present=present):
+                expression = condition.replace("&&", " and ").replace("||", " or ").replace("github.event_name", repr(event))
+                for name in files:
+                    expression = expression.replace("hashFiles('%s')" % name, repr("h" if name in present else ""))
+                self.assertRegex(expression, r"^[0-9a-z_' ()=!]+$")
+                self.assertEqual(eval(expression, {"__builtins__": {}}), runs, condition)
+        # the same privileges and temporary directories as the transfer tests
+        blocks = [workflow_run_block("ci.yml", name)
+                  for name in ("Run the transfer tests in the installed product as root", self.RESTORE_STEP)]
+        options = [re.findall(r"--(?:network|read-only|security-opt|cap-drop|user|cap-add|tmpfs)(?: [^-\s]\S*)?", block)
+                   for block in blocks]
+        self.assertEqual(options[0], options[1])
+        test = "test_operator_restores_archive (__main__.TransferRestore.test_operator_restores_archive) ... "
+        cases = {  # docker exit code, test output -> step passes
+            "ok": (0, test + "ok\n\nRan 1 test in 1.0s\n\nOK\n", True),
+            "skipped": (0, test + "skipped 'requires the installed transfer container'\n\n"
+                           "Ran 1 test in 0.0s\n\nOK (skipped=1)\n", False),
+            "failed": (1, test + "FAIL\n\nRan 1 test in 1.0s\n\nFAILED (failures=1)\n", False),
+            "failed after an OK line": (1, "OK\n", False),
+            "no result": (0, "", False),
+        }
+        for case, (code, output, passes) in cases.items():
+            with self.subTest(case=case), tempfile.TemporaryDirectory(prefix="ci-restore-") as directory:
+                tools = Path(directory, "bin")
+                tools.mkdir()
+                Path(directory, "runner-temp").mkdir()
+                Path(directory, "runner-temp", "netops-ci-transfer.iid").write_text("sha256:" + "d" * 64 + "\n", encoding="utf-8")
+                docker = tools / "docker"
+                docker.write_text("#!/bin/bash\nprintf '%s\\n' \"$*\" > calls\nprintf '%s' \"$OUTPUT\" >&2\nexit \"$CODE\"\n",
+                                  encoding="utf-8")
+                docker.chmod(0o700)
+                result = subprocess.run(
+                    ["bash", "-c", blocks[1]], cwd=directory, capture_output=True, text=True, timeout=60,
+                    env=dict(os.environ, CODE=str(code), OUTPUT=output, RUNNER_TEMP=str(Path(directory, "runner-temp")),
+                             PATH=str(tools) + os.pathsep + os.environ.get("PATH", os.defpath)))
+                self.assertEqual(result.returncode == 0, passes, result.stdout + result.stderr)
+                # the log is kept with the transfer logs
+                self.assertEqual(Path(directory, "test-logs", "transfer-restore.log").read_text(encoding="utf-8"), output)
+                self.assertTrue(Path(directory, "calls").read_text(encoding="utf-8").endswith(
+                    " --entrypoint python sha256:%s -B /repo/acceptance/tests/test_transfer_restore.py -v\n" % ("d" * 64)))
 
     TESTED = "1" * 40
     SOURCES = ["release/transfer-tests.json", "release/tests/test_engine_completion.py", "tests/test_export.py",

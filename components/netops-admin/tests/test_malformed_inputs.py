@@ -52,6 +52,7 @@ from fake_fortios import FakeFortiOS
 from netops_admin import audit, cli, engine, execute, notify, profiles, readiness
 from netops_admin import config as configuration
 from netops_admin.errors import Rejected
+from netops_admin.state import Store
 from netops_admin.request import parse_request
 
 COMPONENT = Path(__file__).resolve().parents[1]
@@ -1147,7 +1148,7 @@ def _operation_result(name, command, field, mutation):
     if field in OPERATION_SHAPES and mutation not in OPERATION_SHAPES[field]:
         return STATE_UNREADABLE
     if command == "undo" and field == "result":
-        return UNSPECIFIED_REFUSAL
+        return "undo_not_applicable"
     if name == "running operation" and (field == "device" or (field, mutation) == ("safeguard", "missing")):
         return 0  # No recoverable safeguard on this target.
     if command in ("undo", "recover") and (field == "plan" or field.startswith("plan/")):
@@ -1156,9 +1157,11 @@ def _operation_result(name, command, field, mutation):
         if field == "plan/admin_version":
             return "plan_changed"  # The version text of another Admin: undo and recovery require a new preview.
         if command == "undo" and field in ("plan/key", "plan/table"):
-            return UNSPECIFIED_REFUSAL
+            if (field, mutation) == ("plan/key", "long-digits"):
+                return "value_invalid"  # Longer than the key of a request may be.
+            return "object_missing" if field == "plan/key" else "action_unsupported"
     if command == "undo" and field == "device":
-        return UNSPECIFIED_REFUSAL
+        return "object_missing"
     return cli.EXIT_CONFIRMED_BLOCKED if name == "running operation" else 0
 
 
@@ -1177,7 +1180,7 @@ def _state_result(name, command, label, *, fingerprint_version=None):
             # admin_undo change of the release API change declaration).
             return "unknown_change_id"
         if command in ("status", "status by request", "notify-retry", "undo"):
-            return UNSPECIFIED_REFUSAL
+            return "object_missing"
         return 0
     if label in ("cr", "crlf", "root:extra-field") or (
         name in ("blocked", "running operation") and label in UNCHANGED_SINGLE_LINE
@@ -1313,7 +1316,7 @@ def test_a_repeated_key_is_refused_in_every_json_input(tmp_path, capsys, bench):
         for where, data in _duplicates(json.loads((template / relative).read_bytes())).items():
             bench.fresh(template)
             (bench.state / relative).write_bytes(data)
-            refused("%s %s" % (relative, where), lambda: read(execute.Store(bench.state)), Rejected)
+            refused("%s %s" % (relative, where), lambda: read(Store(bench.state)), Rejected)
     status = Path(bench.document["export_status_file"])
     limits = dict(configuration.DEFAULT_LIMITS)
     for where, data in _duplicates(export_document(bench.root)).items():

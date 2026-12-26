@@ -18,6 +18,8 @@ from netops_core.host import AdminHost
 from netops_core.session import SessionError
 from netops_core.validation import unprintable_character
 
+from . import fortios_cfg_save
+
 
 HA_ACTIONS = ("ha-failover", "ha-clear", "ha-return")
 RESTART_ACTIONS = ("restart", "restart-switch", "restart-ap")
@@ -269,10 +271,33 @@ def _require_own_session_only(access, sessions):
             "FortiOS reports another or an unidentified administrator session: " + "; ".join(named))
 
 
-def _guard_gate(access, state, *, firmware=False, image_size=None):
+def _save_mode(access):
     command = "get system global | grep cfg-save"
-    _require(_key_value(_read(access, command), "cfg-save", command) == "automatic",
-             "fortios_cfg_save_not_automatic", "FortiOS must be in automatic configuration save mode")
+    return _key_value(_read(access, command), "cfg-save", command)
+
+
+def _require_automatic_save(mode):
+    _require(mode == fortios_cfg_save.AUTOMATIC, fortios_cfg_save.NOT_AUTOMATIC,
+             fortios_cfg_save.refusal(mode) if mode in fortios_cfg_save.LOST
+             else "FortiOS must be in automatic configuration save mode")
+
+
+def save_warnings(access, *, undo=False) -> list:
+    """The preview warnings about cfg-save of a write that an unreadable mode does not refuse: the FortiAP upgrade,
+    which sets image-download in the FortiGate configuration, and the undo of a restore, which no mode refuses."""
+    describe = fortios_cfg_save.restore_undo_warnings if undo else fortios_cfg_save.mode_warnings
+    try:
+        mode = _save_mode(access)
+    except Rejected:
+        return describe(None)
+    if not undo:
+        _require_automatic_save(mode)
+    return describe(mode)
+
+
+def _guard_gate(access, state, *, firmware=False, image_size=None, undo=False):
+    if not undo:
+        _require_automatic_save(_save_mode(access))
     command = "get system global | grep revision-backup-on-logout"
     revision_output = _read(access, command)
     # Diskless FortiOS devices can omit this informational setting.
@@ -913,11 +938,15 @@ def _build(gate, devices, accesses, action, request, now):
             note = "Return the previous flash partition from the console and restore the pre-upgrade backup."
     else:
         image = None
-    gates = []
+    gates, warnings = [], []
     if action in ("restart", "firmware"):
         selected = range(len(accesses)) if action == "firmware" else range(1)
         gates = [_guard_gate(accesses[i], identities[i], firmware=action == "firmware",
                              image_size=image["bytes"] if image else None) for i in selected]
+    elif action == "firmware-ap":
+        warnings = save_warnings(access)
+        if warnings:
+            note = "The operation has no automatic undo. " + fortios_cfg_save.UNREADABLE_NOTE
     # Read evidence last so an expired proof cannot be used after long reads.
     require_console = action in FIRMWARE_ACTIONS or (action == "restart" and not cluster)
     evidence = [_evidence(member, state, checksum, now(), require_console=require_console)
@@ -947,6 +976,7 @@ def _build(gate, devices, accesses, action, request, now):
     if observed_impact:
         plan["observed_impact"] = observed_impact
     return {"result": "ready", "plan_sha256": plan["plan_sha256"], "plan": plan,
+            **({"warnings": warnings} if warnings else {}),
             "baseline": {"joined": joined, "uptime": _uptime(access) if action == "restart" else None},
             GATE: decision}
 

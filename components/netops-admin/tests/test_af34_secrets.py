@@ -290,7 +290,7 @@ def test_a_target_created_after_the_preview_is_a_conflict_without_a_write(lab, m
         runtime_.lab.store(current)
         return real(runtime_, adapter, access_, record, plan, device)
 
-    monkeypatch.setattr(execute.secret_object, "execute_create", concurrent)
+    monkeypatch.setattr(secret_object, "execute_create", concurrent)
     _preview, record = created(runtime)
     assert record["result"] == "rejected" and record["reason_codes"] == ["fortios_derived_object_conflict"]
     assert "change_start" in steps(record) and not runtime.lab.device.applied_blocks
@@ -413,6 +413,27 @@ def test_an_interrupted_create_is_unknown_and_recover_only_reads(lab, monkeypatc
     assert [item["result"] for item in settled] == ["unknown"] and runtime.store.blocked("lab") is not None
     assert runtime.lab.device.applied_blocks == written  # recover wrote nothing
     assert GATEWAY in runtime.lab.device.tables[PHASE1].objects  # nothing removed
+
+
+def test_a_create_whose_first_read_fails_names_the_unreadable_target(lab, monkeypatch):
+    runtime = lab()
+    preview = execute.preview(runtime, "lab", ask(PHASE1, GATEWAY, "create", PHASE1_CHANGES))
+    real = secret_object.execute_create
+
+    def unreadable(_self):
+        raise access.AccessError("snapshot collection failed: synthetic")
+
+    def meanwhile(*arguments):
+        with monkeypatch.context() as patch:
+            patch.setattr(access.DeviceAccess, "snapshot", unreadable)
+            return real(*arguments)
+
+    monkeypatch.setattr(secret_object, "execute_create", meanwhile)
+    record = execute.apply(runtime, "lab", ask(PHASE1, GATEWAY, "create", PHASE1_CHANGES),
+                           expected_plan_sha256=preview["plan_sha256"])
+    assert (record["result"], record["reason"]) == ("rejected", "the target could not be read before the write")
+    assert "target_read_failed" in steps(record) and not runtime.lab.device.applied_blocks
+    assert record["reason_codes"] == ["secret_target_read_unreadable"]
 
 
 def test_a_create_interrupted_before_its_write_recovers_as_rejected(lab, monkeypatch):

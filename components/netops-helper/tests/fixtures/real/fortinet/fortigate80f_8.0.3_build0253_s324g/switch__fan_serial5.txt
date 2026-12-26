@@ -1,0 +1,7 @@
+Vdom: root
+Managed Switch : S000SSSS00000005     0
+
+Module		Status
+___________________________________
+FAN1		Good(50.2 %)
+FAN2		Good(50.2 %)

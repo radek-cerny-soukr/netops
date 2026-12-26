@@ -36,7 +36,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "A single address next hop per [vrf:NAME:]PREFIX. Default VRF has no qualifier. Distance defaults to 1. NX-OS scheduler and configure replace protect the change. Readback uses the configured static route display and the running configuration for IPv4 distance. The scheduler job of the safeguard returns an unconfirmed change; undo applies the scoped inverse and the check account reads the object back.",
+  "rollback_evidence": "A single address next hop per [vrf:NAME:]PREFIX. Default VRF has no qualifier. Distance defaults to 1. NX-OS scheduler and rollback protect the change. Readback uses the configured static route display and the running configuration for IPv4 distance. The scheduler job of the safeguard returns an unconfirmed change; undo applies the scoped inverse and the check account reads the object back.",
   "measured": true,
   "measured_evidence": [
     {"platform": "Nexus 9000v", "version": "9.3(12)", "date": "2026-11-18", "operations": ["apply", "undo"]}

@@ -1,10 +1,12 @@
 """Scenario regressions using anonymized measured 80F event envelopes."""
 from copy import deepcopy
 
-from netops_helper import triage_wifi as t, wifi_parse
+from netops_helper import plugin_host, triage_wifi as t, wifi_parse
 from netops_core.plugins.ft.read import wifi_rest as r
 from test_wifi_rest import fixture
 from test_triage_wifi import CLIENT, AP2
+
+RULES = plugin_host.family_layer("fortinet", "read.wifi_events")
 
 
 def event(index, description, **changes):
@@ -21,7 +23,7 @@ def test_significant_history_keeps_failures_disconnect_ap_change_and_only_last_d
                event(4, 'Wireless client associated', ap='FAPEXAMPLE0000001', radioband='11NG'),
                event(5, 'WPA client key handshake completed', level='warning')]
     records += [event(i, 'DHCP server sent DHCP ACK') for i in range(6, 16)]
-    summary = t.significant_history(list(reversed(records)), {'complete': True})
+    summary = RULES.significant_history(list(reversed(records)), {'complete': True})
     assert [e['index'] for e in summary['timeline']] == [1, 3, 4, 5, 15]
     assert summary['authentication_failures'] == [1]
     assert summary['last_disconnect']['reason'] == 'idle timeout'
@@ -35,11 +37,11 @@ def test_significant_history_keeps_failures_disconnect_ap_change_and_only_last_d
 
 def test_no_auth_failure_is_explicit_and_coverage_is_not_overclaimed():
     handshake = event(1, 'WPA client key handshake completed', level='warning')
-    summary = t.significant_history([handshake], {'complete': True})
+    summary = RULES.significant_history([handshake], {'complete': True})
     assert summary['authentication_note'] == 'no authentication failure in retained history of this MAC'
     assert not summary['authentication_failures']
-    assert 'bounded or incomplete' in t.significant_history([], {'complete': False})['authentication_note']
-    assert 'unavailable' in t.significant_history([], None)['authentication_note']
+    assert 'bounded or incomplete' in RULES.significant_history([], {'complete': False})['authentication_note']
+    assert 'unavailable' in RULES.significant_history([], None)['authentication_note']
 
 
 def test_nonassociated_client_returns_history_and_cause_in_both_views():
@@ -78,7 +80,7 @@ def test_measured_primary_channels_supply_band_but_ambiguous_channels_stay_unkno
     records = [event(1, 'Wireless client associated', channel='124'),
                event(2, 'Wireless client authenticated', channel='0'),
                event(3, 'Wireless client associated', ap='FAPEXAMPLE0000001', channel='6')]
-    change = t.significant_history(list(reversed(records)), {'complete': True})['timeline'][0]['ap_change']
+    change = RULES.significant_history(list(reversed(records)), {'complete': True})['timeline'][0]['ap_change']
     assert (change['from_band'], change['to_band']) == ('5ghz', '24ghz')
 
 
@@ -96,7 +98,7 @@ def test_dhcp_failures_survive_classification_and_history_selection():
         failure = event(2, description)
         assert failure['class'] == 'client_error'
         assert failure['timeline_type'] == 'error'
-        assert failure['index'] in [e['index'] for e in t.significant_history([failure, event(1, 'DHCP server sent DHCP ACK')], {'complete': True})['timeline']]
+        assert failure['index'] in [e['index'] for e in RULES.significant_history([failure, event(1, 'DHCP server sent DHCP ACK')], {'complete': True})['timeline']]
         answer = {'ok': True, 'events': {'records': [failure]},
                   'sources': [{'endpoint': r.WIRELESS_LOG, 'content_sha256': 'a'*64}]}
         assert any(f['id'] == 'F-WIFI-CLIENT-ERROR' for f in triage(event_read=lambda mac: answer)['findings'])
@@ -108,7 +110,7 @@ def test_auth_failure_reasons_are_independent_of_disconnect_class():
             row = event(1, description, reason=reason)
             assert row['class'] == 'client_disconnect' and row['timeline_type'] == 'disconnect'
             assert row['authentication_failure']
-            assert t.significant_history([row], {'complete': True})['authentication_failures']
+            assert RULES.significant_history([row], {'complete': True})['authentication_failures']
     assert not event(1, 'Wireless client deauthenticated', reason='idle timeout')['authentication_failure']
     assert not event(1, 'WPA client key handshake completed', level='warning')['authentication_failure']
 
@@ -128,14 +130,14 @@ def test_flapping_history_is_bounded_with_omitted_and_repeat_counts():
     repeated = [event(i % 50 + 1, 'Wireless client disassociated', reason='idle timeout') for i in range(200)]
     for index, row in enumerate(repeated):
         row['index'] = index + 1
-    summary = t.significant_history(list(reversed(repeated)), {'complete': True})
+    summary = RULES.significant_history(list(reversed(repeated)), {'complete': True})
     assert len(summary['timeline']) == 1
     assert summary['timeline'][0]['repetitions'] == 200
     assert summary['timeline_aggregated'] == 199 and summary['timeline_omitted'] == 0
     flapping = [{**row, 'reason': 'idle timeout' if i % 2 else 'invalid credential',
                  'authentication_failure': i % 2 == 0} for i, row in enumerate(repeated)]
-    summary = t.significant_history(list(reversed(flapping)), {'complete': True})
-    assert len(summary['timeline']) == t.HISTORY_LIMIT
+    summary = RULES.significant_history(list(reversed(flapping)), {'complete': True})
+    assert len(summary['timeline']) == RULES.HISTORY_LIMIT
     assert summary['timeline_total'] == 200 and summary['timeline_omitted'] == 180
     assert summary['authentication_failure_count'] == 100
     assert len(summary['authentication_failures']) == 20 and summary['authentication_failures_omitted'] == 80

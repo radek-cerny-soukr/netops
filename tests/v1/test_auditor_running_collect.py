@@ -639,6 +639,26 @@ class RunningCollect(RunningCollectBase):
         self.assertEqual(result["run_id"], operator._latest_run_id(self.state / "auditor/store.sqlite"))
         self.assertEqual(list((self.state / "auditor").glob(".snapshot-*")), [])
 
+    def test_latest_run_id_is_unknown_for_a_store_with_a_foreign_object(self):
+        import sqlite3
+        from netops_auditor.store import Store
+        cases = {
+            "valid": ((), 7),
+            "virtual table": (("ALTER TABLE runs RENAME TO saved_runs", "CREATE VIRTUAL TABLE runs USING fts5(id)",
+                               "INSERT INTO runs (id) VALUES (9)"), None),
+            "trigger": (("CREATE TRIGGER extra AFTER INSERT ON runs BEGIN DELETE FROM findings; END",), None),
+            "unknown table": (("CREATE TABLE notes (text)",), None),
+        }
+        for name, (statements, expected) in cases.items():
+            with self.subTest(name), tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / "store.sqlite"
+                Store(path).close()
+                with contextlib.closing(sqlite3.connect(path)) as connection, connection:
+                    connection.execute("INSERT INTO runs VALUES (7, 't', 'd', '2026-01-01T00:00:00Z', 's', 's', 'r', 'standard')")
+                    for statement in statements:
+                        connection.execute(statement)
+                self.assertEqual(operator._latest_run_id(path), expected)
+
     def test_failed_collect_records_preflight_and_an_incomplete_result(self):
         self.start_instance("serve")
         with self.assertRaises(ValueError):

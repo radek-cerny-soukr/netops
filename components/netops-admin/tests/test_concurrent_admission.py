@@ -90,7 +90,7 @@ def test_changes_on_two_devices_at_once_share_the_daily_budget(tmp_path):
     assert sorted(outcome for outcome, _detail in outcomes.values()) == ["BudgetExhausted", "confirmed"]
     assert [detail for outcome, detail in outcomes.values() if outcome == "BudgetExhausted"] == [
         ["the budget of changes for this day is exhausted"]]
-    assert [record["result"] for record in execute.Store(config.state_dir).records()] == ["confirmed"]
+    assert [record["result"] for record in state.Store(config.state_dir).records()] == ["confirmed"]
 
 
 def test_one_request_id_on_two_devices_at_once_starts_one_operation(tmp_path):
@@ -102,7 +102,7 @@ def test_one_request_id_on_two_devices_at_once_starts_one_operation(tmp_path):
     [loser] = [name for name in shared if name != winner]
     change_id = outcomes[winner][1]
     assert outcomes[loser][1] == [execute.REUSED_REQUEST]
-    store = execute.Store(config.state_dir)
+    store = state.Store(config.state_dir)
     known = store.request("req-race-shared-01")
     assert (known["device"], known["change_id"]) == (winner, change_id)
     assert [record["change_id"] for record in store.records()] == [change_id]

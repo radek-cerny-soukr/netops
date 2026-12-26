@@ -4,7 +4,8 @@ debug restore, and the reads show aaa all and show ap all.
 
 The answers are the ones the vendor reference prints (tests/fixtures/ruckus_e23/vendor_cli_reference.txt, checked by
 test_ruckus_e23.test_fake_answers_are_documented_ones); the listings are measured ones (show config, show wlan all,
-show sysinfo of the measured fixtures and show ap all of the wireless inventory capture). Two answers have no example in the
+show sysinfo of the measured fixtures and show ap all of the wireless inventory capture). The answers and the listing
+lines of every WLAN tuning line are measured (cli_bss_minrate.out, show_wlan_bss_minrate.out); a line in a state that was not measured is refused (NOT_MEASURED). Two answers have no example in the
 reference and are modelled by analogy with the measured WLAN and DHCP relay entries: loading an existing AAA entry
 ("has been loaded") and leaving config-sys (no answer line).
 """
@@ -14,7 +15,7 @@ import copy
 import re
 from pathlib import Path
 
-from fake_ruckus import OK, UNRECOGNIZED, FakeRuckus
+from fake_ruckus import OK, UNRECOGNIZED, FakeRuckus, _block_values
 
 from netops_admin.access import AccessError
 
@@ -27,7 +28,24 @@ AAA_SAVED = "The AAA server '%s' has been updated and saved."
 RESTORE_PROGRESS = (" ** Checking if memory is sufficient**", " ** Downloading backup file **",
                     " ** Verifying the backup file **")
 RESTORE_FAILED = "Invalid backup file"
-TUNING = {"band-balancing": "Band Balancing", "load-balancing": "Load Balancing", "ofdm-only": "OFDM-Only State"}
+# measured (fixtures/ruckus_e23/cli_bss_minrate.out, show_wlan_bss_minrate.out): the AP announces the management frame rate
+# before it confirms the line, and changes that rate with the BSS minimum rate
+MINRATE_FOLLOWS = "The mgmt-tx-rate will be set to the same value as bss-minrate."
+MINRATE_RESET = "The mgmt-tx-rate will be set to 2Mbps due to bss-minrate change."
+MINRATE_LISTED = {None: ("Disabled", "2.0Mbps", "6.0Mbps"), "2": ("2.0 Mbps", "2.0Mbps", "6.0Mbps"),
+                  "5.5": ("5.5 Mbps", "5.5Mbps", "6.0Mbps"), "12": ("12.0 Mbps", "12.0Mbps", "12.0Mbps")}
+# measured (the same files): ofdm-only decides which rates the AP accepts and sets
+MINRATE_LISTED_OFDM = {None: ("Disabled", "6.0Mbps", "6.0Mbps"), "12": ("12.0 Mbps", "12.0Mbps", "12.0Mbps")}
+MINRATE_RESET_OFDM = "The mgmt-tx-rate will be set to 6Mbps due to bss-minrate change."
+MINRATE_REFUSED_OFDM = "The minimum transmission rate of the WLAN in the BSS should be like 12, 24 (Mbps)."
+OFDM_ENABLED = "The mgmt-tx-rate will be set to 6Mbps due to ofdm-only enable."
+OFDM_DISABLED = "The mgmt-tx-rate will be set to 2Mbps due to ofdm-only disable."
+OFDM_DISABLED_FOLLOWS = "The mgmt-tx-rate will be set to the same value as bss-minrate due to ofdm-only change."
+THRESHOLD_REFUSED = "The Directed MC/BC threshold must be a number between 1 and 10. 1 means disable MC/BC function"
+BAND_REFUSED = ("Must enable the Band-Balancing under config-band-balancing mode before setting Band-Balancing under"
+                " config-wlan mode.")
+NOT_MEASURED = "The simulated AP does not know the answer to this line: it was not measured in this state."
+MINRATE_FIELDS = ("BSS Minrate", "Tx. Rate of Management Frame(2.4GHz)", "Tx. Rate of Management Frame(5GHz)")
 
 
 class FakeRuckusE23(FakeRuckus):
@@ -52,6 +70,7 @@ class FakeRuckusE23(FakeRuckus):
         self.restart_polls = 0          # reads that fail after a restore before the controller answers again
         self.missing_aps_polls = 0      # reads after the restart that still list no AP
         self.restored = []
+        self.keep_management_rate = False  # bss-minrate leaves the management frame rate as it is (not measured)
         self.uptime = None              # the Uptime show sysinfo lists (None: the measured one)
         self.restart_on_restore = True  # a restore restarts the controller (its uptime starts again)
 
@@ -192,21 +211,49 @@ class FakeRuckusE23(FakeRuckus):
             return "", "enable", None, None
         return UNRECOGNIZED, mode, pending, name
 
+    def _minrate(self, block, rate, ofdm=False):
+        for field, value in zip(MINRATE_FIELDS, (MINRATE_LISTED_OFDM if ofdm else MINRATE_LISTED)[rate]):
+            if self.keep_management_rate and field != "BSS Minrate":
+                continue
+            self._set(block, field, value)
+
     def _tuning(self, words, block):
-        if len(words) == 1 and words[0] in TUNING:
-            self._set(block, TUNING[words[0]], "Enabled")
+        values = _block_values(block)
+        ofdm, listed = values["OFDM-Only State"] == "Enabled", values["BSS Minrate"]
+        if words in (["band-balancing"], ["no", "band-balancing"]):
+            return BAND_REFUSED  # band balancing is off for the whole AP
+        if words in (["load-balancing"], ["no", "load-balancing"]):
+            self._set(block, "Load Balancing", "Disabled" if words[0] == "no" else "Enabled")
             return OK
-        if len(words) == 2 and words[0] == "no" and words[1] in TUNING:
-            self._set(block, TUNING[words[1]], "Disabled")
-            return OK
+        if words == ["ofdm-only"]:
+            if ofdm or listed not in ("Disabled", "5.5 Mbps"):
+                return NOT_MEASURED
+            self._set(block, "OFDM-Only State", "Enabled")
+            self._minrate(block, None, ofdm=True)  # a minimum rate of 5.5 is dropped without a word
+            return OFDM_ENABLED + "\n" + OK
+        if words == ["no", "ofdm-only"]:
+            # the same answers while ofdm-only is already off
+            if listed not in ("Disabled", "12.0 Mbps"):
+                return NOT_MEASURED
+            self._set(block, "OFDM-Only State", "Disabled")
+            if listed == "12.0 Mbps":
+                return OFDM_DISABLED_FOLLOWS + "\n" + OK
+            self._minrate(block, None)
+            return OFDM_DISABLED + "\n" + OK
         if words == ["no", "bss-minrate"]:
-            self._set(block, "BSS Minrate", "Disabled")
-            return OK
-        if len(words) == 2 and words[0] == "bss-minrate" and re.fullmatch(r"[1-9][0-9]?(?:\.5)?", words[1]):
-            self._set(block, "BSS Minrate", "%.1f Mbps" % float(words[1]))
-            return OK
-        if len(words) == 2 and words[0] == "directed-threshold" and words[1].isdigit() and int(words[1]) <= 128:
-            self._set(block, "Directed MC/BC Threshold", str(int(words[1])))
+            if listed == "Disabled":
+                return NOT_MEASURED if ofdm else OK
+            self._minrate(block, None, ofdm)
+            return (MINRATE_RESET_OFDM if ofdm else MINRATE_RESET) + "\n" + OK
+        if len(words) == 2 and words[0] == "bss-minrate" and words[1] in MINRATE_LISTED:
+            if ofdm and words[1] not in MINRATE_LISTED_OFDM:  # measured with 5.5, derived for 2
+                return MINRATE_REFUSED_OFDM
+            self._minrate(block, words[1], ofdm)
+            return MINRATE_FOLLOWS + "\n" + OK
+        if len(words) == 2 and words[0] == "directed-threshold":
+            if words[1] not in map(str, range(1, 11)):
+                return THRESHOLD_REFUSED
+            self._set(block, "Directed MC/BC Threshold", words[1])
             return OK
         if words == ["no", "directed-threshold"]:
             self._set(block, "Directed MC/BC Threshold", "5")

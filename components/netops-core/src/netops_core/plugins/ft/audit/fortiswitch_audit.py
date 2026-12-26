@@ -117,19 +117,23 @@ PROVEN_PATHS = {
 # FortiSwitch model, FortiSwitchOS version and build read behind each proven controller build.
 PROVEN_SWITCHES = {
     ("FortiGate-60F", "7.6.9", "3752"): frozenset({("FortiSwitch-108E", "7.4.9", "0946")}),
-    ("FortiGate-80F", "8.0.3", "0253"): frozenset({("FortiSwitch-224E-POE", "8.0.2", "0107")}),
+    ("FortiGate-80F", "8.0.3", "0253"): frozenset({("FortiSwitch-224E-POE", "8.0.2", "0107"),
+                                                 ("FortiSwitch-324G", "8.0.2", "0107")}),
 }
 # FortiSwitch builds the Auditor was tested on (model, "<version> build<build>"), the replayed lab captures
 # behind the proven controller builds. release/tests/test_verified_firmware.py keeps them equal to the
 # FortiSwitch Auditor evidence of release/support-evidence.json. A switch outside this list is audited
 # like a tested one; the collection only reports a firmware warning.
-TESTED_SWITCH_FIRMWARE = (("FortiSwitch-108E", "7.4.9 build0946"), ("FortiSwitch-224E-POE", "8.0.2 build0107"))
+TESTED_SWITCH_FIRMWARE = (("FortiSwitch-108E", "7.4.9 build0946"), ("FortiSwitch-224E-POE", "8.0.2 build0107"),
+                          ("FortiSwitch-324G", "8.0.2 build0107"))
 # Port fields that a complete managed-switch record of the model does not print. The lab could not
-# separate model from release for `ip-source-guard` (108E only ran FortiSwitchOS 7.4.9); the PoE
-# fields are absent because the 108E has no PoE hardware (`poe-capable 0`).
+# separate model from release for `ip-source-guard` on the 108E (it only ran FortiSwitchOS 7.4.9); the
+# 324G omits it on the release on which the 224E-POE prints it. The PoE fields are absent because the
+# 108E and the 324G have no PoE hardware (`poe-capable 0`).
 ABSENT_PORT_FIELDS = {
     "FortiSwitch-108E": frozenset({"ip-source-guard", "poe-status", "poe-pre-standard-detection"}),
     "FortiSwitch-224E-POE": frozenset(),
+    "FortiSwitch-324G": frozenset({"ip-source-guard", "poe-status", "poe-pre-standard-detection"}),
 }
 
 COMPLETE = SectionVisibility(VISIBLE, "content")
@@ -162,7 +166,7 @@ STP_LEGEND = ("Flags: EN(STP enable), ED(Edge), LP(Loop Protection Triggered)",
               "MV(PVST Port Vlan Mismatch)")
 STP_FLAGS = ("EN", "ED", "LP", "RG", "BG", "IC", "MV")
 STP_WORD = re.compile(r"[A-Z][A-Z-]{0,31}")
-# `diagnose ... port-stats`: per port a header and nine fixed lines.
+# `diagnose ... port-stats`: per port a header, nine fixed lines and on some models a note.
 PORT_HEADER = re.compile(r"Port\(([^,()\s]{1,64})(?:, hwport [0-9]{1,4})?\) is HW Admin (?:up|down), "
                          r"SW Admin (up|down), line protocol is (up|down)")
 PORT_LINES = tuple(map(re.compile, (
@@ -174,8 +178,10 @@ PORT_LINES = tuple(map(re.compile, (
     r"[ \t]+[0-9]+ unicasts, [0-9]+ multicasts, [0-9]+ broadcasts, [0-9]+ unknowns",
     r"output : [0-9]+ bytes, .+",
     r"[ \t]+[0-9]+ unicasts, [0-9]+ multicasts, [0-9]+ broadcasts",
-    r"[0-9]+ fragments, [0-9]+ undersizes, [0-9]+ collisions, [0-9]+ jabbers",
+    r"[0-9]+ fragments, [0-9]+ undersizes, (?:[0-9]+|(n/a)) collisions, [0-9]+ jabbers",
 )))
+# The 324G prints `n/a collisions`, and this note may follow directly below that line (and only there).
+PORT_COLLISIONS_NOTE = re.compile(r"[ \t]+\(collisions are not counted by this switch ASIC\)")
 # `diagnose ... lldp neighbors-summary`: fixed-width columns under an underscore line.
 LLDP_HEADER = re.compile(r"[ \t]*Portname[ \t]+Status[ \t]+Device-name[ \t]+TTL[ \t]+Capability[ \t]+MED-type[ \t]+Port-ID[ \t]*")
 LLDP_RULE = re.compile(r"[ \t]*_+(?:[ \t]+_+){6}[ \t]*")
@@ -321,9 +327,13 @@ def _port_stats(lines, serial):
         return {"offline": True}
     if lines[1:3] != ["", f"{serial}:"]:
         return None
-    ports, current, position = {}, None, 0
+    ports, current, position, note_allowed = {}, None, 0, False
     for line in lines[3:]:
         if current is None:
+            if note_allowed and PORT_COLLISIONS_NOTE.fullmatch(line):
+                note_allowed = False
+                continue
+            note_allowed = False
             if not line.strip():
                 continue
             match = PORT_HEADER.fullmatch(line)
@@ -339,7 +349,7 @@ def _port_stats(lines, serial):
             current["mac"] = match[1]
         position += 1
         if position == len(PORT_LINES):
-            current = None
+            current, note_allowed = None, match[1] is not None
     # Every port block ends with its last fixed line; a block cut short is not a complete answer.
     if current is not None or not ports:
         return None

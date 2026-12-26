@@ -346,21 +346,19 @@ def test_snmp_host_preview_reports_the_retained_eos_session(tmp_path, state):
     assert not device.applied_blocks
 
 
-def test_unconfirmed_write_is_returned_by_the_switch_timer(tmp_path):
+def test_unconfirmed_write_is_returned_by_the_abort_of_its_session(tmp_path):
     # the switch applies the first changed line (broadcast) and stores nothing of the second (multicast): the readback
-    # differs from the plan and the commit timer returns the configuration. The applied first change is present in the
-    # running configuration until the timer fires and is gone after it (a return of a real change, not of nothing).
+    # differs from the plan and the abort of the timed session returns the configuration. The applied first change is
+    # present in the running configuration until the abort and is gone after it (a return of a real change, not of nothing).
     device = E21Device()
     device.ignore = r"storm-control multicast level .*"
     seen = {}
-    fire = device._fire
 
-    def watched_fire():
-        if device.timer is not None and device.epoch >= device.timer["expire"]:
-            seen["before_return"] = device.interface("Ethernet10")
-        fire()
+    def watched(fake, block):
+        if block[0].endswith(" abort"):
+            seen["before_return"] = fake.interface("Ethernet10")
 
-    device._fire = watched_fire
+    device.on_apply = watched
     req = request(table="storm-control", op="update", key="Ethernet10", changes={"broadcast": "20", "multicast": "30"},
                   endpoint_impact="Ethernet10")
     runtime, before, preview, record = run_change(tmp_path, device, req)
@@ -369,7 +367,8 @@ def test_unconfirmed_write_is_returned_by_the_switch_timer(tmp_path):
     assert record["result"] != "confirmed", record
     assert "storm-control broadcast level 20" in seen["before_return"], seen
     assert not any(line.startswith("storm-control multicast") for line in seen["before_return"]), seen
-    assert any("COMMIT_TIMER_TIMEDOUT" in line for line in device.log), device.log
+    assert any("COMMIT_REVERTED" in line for line in device.log), device.log
+    assert not any("COMMIT_TIMER_TIMEDOUT" in line for line in device.log), device.log
     assert not any(line.startswith("storm-control") for line in device.interface("Ethernet10"))
     assert device.snapshot() == before
 

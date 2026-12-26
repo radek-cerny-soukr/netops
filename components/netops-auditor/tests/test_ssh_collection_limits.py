@@ -19,6 +19,7 @@ from netops_core.plugins.ft.audit import collect_ssh as fortios_ssh
 
 from netops_auditor import cli, collect, engine, plugin_host
 from netops_core import session, ssh, ssh_collection
+from netops_core.plugins.ft.identity import dialog
 from test_channel_events_on_failure import (
     CONSOLE, DEVICE, DUMP, HOST, KEY_PIN, SHOW, TENANT, Credential, write_inventory, write_vault,
 )
@@ -108,7 +109,7 @@ def test_cli_reports_an_incomplete_fortios_snapshot(tmp_path, monkeypatch, capsy
 
 
 def _record_fortinet_reads(monkeypatch):
-    original = session._FortinetSession._read_output
+    original = dialog._FortinetSession._read_output
     reads = []
 
     def recorded(self, output, deadline, idle, budget, max_pages):
@@ -119,7 +120,7 @@ def _record_fortinet_reads(monkeypatch):
             if max_pages is not None:
                 reads.append((idle, budget, self.seen_bytes - before))
 
-    monkeypatch.setattr(session._FortinetSession, "_read_output", recorded)
+    monkeypatch.setattr(dialog._FortinetSession, "_read_output", recorded)
     return reads
 
 

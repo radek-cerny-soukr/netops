@@ -1,0 +1,158 @@
+{
+ "cpu_monitoring": {
+  "command": "show cpu-monitoring",
+  "lines": 96,
+  "rc": 0
+ },
+ "fans": {
+  "command": "show fans",
+  "lines": 3,
+  "rc": 0
+ },
+ "inline_power": {
+  "command": "show inline-power",
+  "lines": 9,
+  "rc": 0
+ },
+ "inline_power_port": {
+  "command": "show inline-power info ports 4",
+  "lines": 4,
+  "rc": 0
+ },
+ "interface_details": {
+  "command": "show port 4 information detail",
+  "lines": 69,
+  "rc": 250
+ },
+ "interface_rx_errors": {
+  "command": "show ports 4 rxerrors no-refresh",
+  "lines": 7,
+  "rc": 0
+ },
+ "interface_statistics": {
+  "command": "show ports 4 statistics no-refresh",
+  "lines": 8,
+  "rc": 0
+ },
+ "interface_transceiver": {
+  "command": "show ports 4 transceiver information detail",
+  "lines": 7,
+  "rc": 0
+ },
+ "interface_tx_errors": {
+  "command": "show ports 4 txerrors no-refresh",
+  "lines": 8,
+  "rc": 0
+ },
+ "lacp": {
+  "command": "show lacp",
+  "lines": 12,
+  "rc": 0
+ },
+ "lacp_member": {
+  "command": "show lacp member-port 4 detail",
+  "lines": 2,
+  "rc": 250
+ },
+ "lag_summary": {
+  "command": "show sharing",
+  "lines": 17,
+  "rc": 250
+ },
+ "lldp_interface": {
+  "command": "show lldp port 4 neighbors",
+  "lines": 8,
+  "rc": 0
+ },
+ "lldp_interface_details": {
+  "command": "show lldp port 4 neighbors detailed",
+  "lines": 13,
+  "rc": 0
+ },
+ "mac_interface": {
+  "command": "show fdb ports 4",
+  "lines": 13,
+  "rc": 0
+ },
+ "memory": {
+  "command": "show memory",
+  "lines": 98,
+  "rc": 0
+ },
+ "mlag_peer": {
+  "command": "show mlag peer",
+  "file": "peer_mlag.txt",
+  "lines": 22,
+  "rc": 0
+ },
+ "ntp": {
+  "command": "show ntp",
+  "lines": 4,
+  "rc": 0
+ },
+ "ntp_association": {
+  "command": "show ntp association",
+  "lines": 6,
+  "rc": 0
+ },
+ "port_qos_drops": {
+  "command": "show ports 4 qosmonitor congestion no-refresh",
+  "lines": 3,
+  "rc": 254
+ },
+ "ports_configuration": {
+  "command": "show ports configuration no-refresh",
+  "lines": 23,
+  "rc": 0
+ },
+ "power": {
+  "command": "show power",
+  "lines": 26,
+  "rc": 0
+ },
+ "sntp_client": {
+  "command": "show sntp-client",
+  "lines": 23,
+  "rc": 0
+ },
+ "stacking": {
+  "command": "show stacking",
+  "lines": 2,
+  "rc": 250
+ },
+ "stp_domain_ports": {
+  "command": "show stpd s0 ports",
+  "lines": 23,
+  "rc": 0
+ },
+ "stp_port_detail": {
+  "command": "show stpd s0 ports 4 detail",
+  "lines": 1,
+  "rc": 250
+ },
+ "stp_summary": {
+  "command": "show stpd",
+  "lines": 17,
+  "rc": 0
+ },
+ "switch": {
+  "command": "show switch",
+  "lines": 34,
+  "rc": 0
+ },
+ "temperature": {
+  "command": "show temperature",
+  "lines": 3,
+  "rc": 0
+ },
+ "version": {
+  "command": "show version",
+  "lines": 15,
+  "rc": 0
+ },
+ "vlan_detail": {
+  "command": "show vlan detail",
+  "lines": 334,
+  "rc": 250
+ }
+}

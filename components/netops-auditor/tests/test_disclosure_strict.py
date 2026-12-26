@@ -25,12 +25,13 @@ from netops_auditor.engine import load_catalog
 from netops_auditor.findings import fingerprint_of
 from netops_auditor import platforms
 from netops_auditor.platforms import PLATFORMS
-from netops_auditor.plugin_host import lx_layer, ru_layer
+from netops_auditor.plugin_host import family_layer, lx_layer, ru_layer
 from netops_auditor.store import Store
 from test_schema_checks import document as schema_document
 from test_schema_checks import invoke as schema_check
 from test_store import INSERT_FINDING, LEGACY_SCHEMA
 
+fortinet = family_layer("fortios", "audit.disclosure_role")
 l1_linux = lx_layer("audit.l1_linux")
 l1_ruckus = ru_layer("audit.l1_ruckus")
 RULE_FIXTURES = Path(__file__).parent / "fixtures" / "rules"
@@ -63,9 +64,9 @@ def test_every_evidence_field_of_every_catalog_declares_a_class():
 
 def test_every_forti_config_value_names_its_configuration_field():
     unsourced = [(platform, rule_id, field) for platform, rule_id, field in _catalog_fields()
-                 if platform in disclosure.FORTI_FIRMWARE
+                 if platform in fortinet.FORTI_FIRMWARE
                  and disclosure.evidence_class(platform, rule_id, field) == disclosure.CONFIG
-                 and field not in disclosure.FORTI_FIELDS.get(rule_id, {})]
+                 and field not in fortinet.FORTI_FIELDS.get(rule_id, {})]
     assert unsourced == []
 
 
@@ -74,7 +75,7 @@ def test_the_class_tables_name_only_declared_fields_of_existing_rules():
     fields = {(platform, field) for platform, _rule, field in declared}
     rules = {rule_id: platform for platform, rule_id, _field in declared}
     assert {(platform, field) for platform, table in disclosure.EVIDENCE_CLASSES.items() for field in table} == fields
-    for table in (disclosure.RULE_CLASSES, disclosure.FORTI_FIELDS):
+    for table in (disclosure.RULE_CLASSES, fortinet.FORTI_FIELDS):
         for rule_id, entries in table.items():
             for field in entries:
                 assert (rules.get(rule_id), rule_id, field) in declared, (rule_id, field)
@@ -226,7 +227,7 @@ def test_compare_projects_after_matching_the_two_runs(tmp_path):
         for before, after in zip(standard[group], strict[group], strict=True):
             assert {k: v for k, v in before.items() if k != "object_key"} == {
                 k: v for k, v in after.items() if k != "object_key"}
-            if before["rule_id"] == disclosure.DANGLING_REFERENCE:
+            if before["rule_id"] == fortinet.DANGLING_REFERENCE:
                 finding = raw_findings[before["fingerprint"]]
                 value = finding["evidence"]["value"]
                 projection = disclosure.project_value("fortios", finding, "value", value)

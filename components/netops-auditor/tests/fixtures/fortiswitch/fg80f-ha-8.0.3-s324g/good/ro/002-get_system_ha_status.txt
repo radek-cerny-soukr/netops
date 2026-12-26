@@ -1,0 +1,45 @@
+get system ha status
+HA Health Status: OK
+Model: FortiGate-80F
+Mode: HA A-P
+Group Name: site-w1
+Group ID: 20
+Debug: 0
+Cluster Uptime: 0 days 16h:12m:38s
+Cluster state change time: 2026-12-23 19:39:29
+Primary selected using:
+    <2026/12/23 19:39:29> vcluster-1: SSS00SSS00000001 is selected as the primary because its override priority is larger than peer member SSS00SSS00000002.
+    <2026/12/23 19:39:22> vcluster-1: SSS00SSS00000001 is selected as the primary because it's the only member in the cluster.
+ses_pickup: enable, ses_pickup_delay=disable
+override: disable
+Configuration Status:
+    SSS00SSS00000001(updated 5 seconds ago): in-sync
+    SSS00SSS00000001 chksum dump: 3f 38 4e fa 8d 5a c1 20 01 55 02 95 05 c3 ab ed 
+    SSS00SSS00000002(updated 4 seconds ago): in-sync
+    SSS00SSS00000002 chksum dump: 3f 38 4e fa 8d 5a c1 20 01 55 02 95 05 c3 ab ed 
+System Usage stats:
+    SSS00SSS00000001(updated 5 seconds ago):
+        sessions=80, average-cpu-user/nice/system/idle=0%/0%/0%/100%, memory=62%
+    SSS00SSS00000002(updated 4 seconds ago):
+        sessions=8, average-cpu-user/nice/system/idle=0%/0%/0%/100%, memory=59%
+HBDEV stats:
+    SSS00SSS00000001(updated 5 seconds ago):
+        internal5: physical/1000auto, up, rx-bytes/packets/dropped/errors=234247188/931359/0/0, tx=470296981/1037410/0/0
+        internal6: physical/1000auto, up, rx-bytes/packets/dropped/errors=132125742/292309/0/0, tx=132614691/292083/0/0
+    SSS00SSS00000002(updated 4 seconds ago):
+        internal5: physical/1000auto, up, rx-bytes/packets/dropped/errors=470304192/1037429/0/0, tx=234240241/931384/0/0
+        internal6: physical/1000auto, up, rx-bytes/packets/dropped/errors=132613828/292081/0/0, tx=132128454/292315/0/0
+MONDEV stats:
+    SSS00SSS00000001(updated 5 seconds ago):
+        wan1: physical/1000auto, up, rx-bytes/packets/dropped/errors=1121613285/1913861/0/0, tx=234741358/1294724/0/0
+    SSS00SSS00000002(updated 4 seconds ago):
+        wan1: physical/1000auto, up, rx-bytes/packets/dropped/errors=51840883/420791/0/0, tx=7049718/27334/0/0
+number of member: 2
+SSS00SSS00000001, SSS00SSS00000001, HA cluster index = 0
+SSS00SSS00000002, SSS00SSS00000002, HA cluster index = 1
+number of vcluster: 1
+vcluster 1: work 192.0.2.1
+Primary: SSS00SSS00000001, HA operating index = 0
+Secondary: SSS00SSS00000002, HA operating index = 1
+
+SSS00SSS00000001(Primary) $ 

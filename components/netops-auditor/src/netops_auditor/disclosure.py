@@ -25,116 +25,55 @@ strict mode.
 from __future__ import annotations
 
 from contextlib import contextmanager
-import json
 from typing import Any, Mapping
 
 from netops_core.disclosure_channels import (
     CLASSES, CONFIG, COVERAGE_ORDER, FACTS, LOG, MODES, OPAQUE, STANDARD, STRICT, UNCLASSIFIED,
-    Scope, annotate, opaque as _opaque, replaced as _replaced, requested_mode, same as _same, weakest as _weakest,
+    Scope, annotate, opaque as _opaque, requested_mode, same as _same, weakest as _weakest,
 )
+from netops_core.disclosure_channels import replaced as _replaced  # noqa: F401 (the channel primitives of the Auditor)
 from netops_core.disclosure_strict import Projection, markers, project
-from netops_core.disclosure_strict.projection import default_layer, split_lines
 from netops_core.platforms import MANIFEST
 
-from .plugin_host import lx_layer, ru_layer
+from .plugin_host import family_layer, lx_layer
 
 l1_linux = lx_layer("audit.l1_linux")
 
 NO_DEVICE_TEXT_TOOLS = frozenset({"audit_status", "list_rules", "rule_detail", "findings_summary"})
 STRICT_TOOLS = NO_DEVICE_TEXT_TOOLS | {"audit_collect", "list_findings", "finding_detail", "compare", "schema_report"}
 
-SCHEMA_REFERENCE = "fortios.schema.reference"
-DANGLING_REFERENCE = "fortios.ref.dangling"
-
 # The platform names of the strict layer for the Auditor catalogs (catalogue key -> the first inventory OS of that
 # catalogue in the one platform table).
 CORE_PLATFORMS = dict(sorted({spec.auditor: os for os, spec in reversed(MANIFEST.items()) if spec.auditor}.items()))
 
-# The class of every evidence field a catalog declares, per platform.
-EVIDENCE_CLASSES: dict[str, dict[str, str]] = {
+# What differs by vendor in the disclosure: the module of the plugin that serves the platform. None for a family without
+# a plugin. Every name of a module except its EVIDENCE_CLASSES is optional; the shared answer holds without it.
+DISCLOSURE_ROLE = {platform: family_layer(platform, "audit.disclosure_role") for platform in CORE_PLATFORMS}
+
+# The class of every evidence field a catalog declares, for the platforms without a plugin.
+_ROLE_CLASSES: dict[str, dict[str, str]] = {
     "arista-eos": dict.fromkeys(("count", "expected_vlan", "level", "reason", "vlan"), FACTS),
     "cisco-ios": dict.fromkeys(
         ("count", "expected", "level", "protocol", "seconds", "state", "storage_type", "version", "vlan"), FACTS),
     "cisco-nxos": dict.fromkeys(
         ("count", "expected", "level", "minutes", "port", "privacy", "protocols", "state", "vlan"), FACTS),
-    "exos": {
-        **dict.fromkeys(("code", "count", "dictionary", "field", "reason", "state"), FACTS),
-        "command": CONFIG,
-    },
-    "fabric-engine": {"code": FACTS},
-    "fortiadc": {
-        **dict.fromkeys(("admin", "binding_count", "bindings", "build", "expired", "expires_at", "group",
-                         "interface", "kind", "platform", "pool", "profile", "reason", "service", "vdoms",
-                         "version", "versions", "warning_days"), FACTS),
-        "trusted_hosts": CONFIG,
-    },
-    "fortios": {
-        **dict.fromkeys(("account", "admin", "aspect", "attempts", "attribute", "code", "community", "count",
-                         "enabled", "event_type", "interface", "ip6_trusthost_count", "issue", "kind", "minutes",
-                         "object", "origin", "policies", "policy", "profile", "reason", "required", "server",
-                         "services", "ssh_version", "target", "trusthost_count", "unrestricted", "vdoms",
-                         "versions", "wan_via"), FACTS),
-        **dict.fromkeys(("dstintf", "name", "security_level", "setting", "severity", "status", "value"), CONFIG),
-    },
-    "fortiswitch": {
-        **dict.fromkeys(("access_mode", "admin", "attribute", "bpdu_guard", "build", "command", "destination",
-                         "edge_port", "entry", "flag", "host", "hosts", "interface", "ip", "link", "med_policy",
-                         "minimum", "mode", "model", "policy", "port", "profile", "remote_log", "serial", "server",
-                         "source", "switch_log", "user", "value", "version", "vlan_id"), FACTS),
-        "body": CONFIG,
-        "description": OPAQUE,
-    },
     "juniper-junos": dict.fromkeys(("count", "state"), FACTS),
-    "linux": dict.fromkeys(("algorithms", "chains", "count", "mode", "owner", "process", "seconds", "service",
-                            "state", "tries", "uid", "value"), FACTS),
-    "ruckus": {"code": CONFIG},
 }
 
-# Rules whose field means something else than the platform default.
+# The class of every evidence field a catalog declares, per platform.
+EVIDENCE_CLASSES: dict[str, dict[str, str]] = {
+    platform: (_ROLE_CLASSES if role is None else role.EVIDENCE_CLASSES)[platform]
+    for platform, role in DISCLOSURE_ROLE.items()
+}
+
+# Rules whose field means something else than the platform default, from the plugins.
 RULE_CLASSES: dict[str, dict[str, str]] = {
-    # The name of a leftover NetOps safeguard object (its edit name, also in the object key).
-    "fortios.mgmt.netops-safeguard-leftover": {"name": FACTS},
-    # The name of the antivirus setting; its value is the config field "value".
-    "fortios.av.detection-disabled": {"setting": FACTS},
+    rule_id: fields for role in dict.fromkeys(DISCLOSURE_ROLE.values())
+    for rule_id, fields in getattr(role, "RULE_CLASSES", {}).items()
 }
 
-# The configuration field a Forti config value comes from, per rule and evidence field: a field name, or
-# ("evidence", key) for the field the evidence names, ("object_key",) for the field the object key names, or
-# ("aspect", {aspect: field}).  The configuration context is the section of the finding.
-FORTI_FIELDS: dict[str, dict[str, Any]] = {
-    DANGLING_REFERENCE: {"value": ("evidence", "attribute")},
-    "fortios.policy.utm-without-ssl": {"name": "name"},
-    "fortios.policy.service-all": {"name": "name"},
-    "fortios.policy.logging-disabled": {"name": "name"},
-    "fortios.crypto.static-key-ciphers": {"setting": "ssl-static-key-ciphers"},
-    "fortios.crypto.strong-crypto-disabled": {"setting": "strong-crypto"},
-    "fortios.auth.ldap-without-tls": {"setting": "secure"},
-    "fortios.mgmt.password-policy": {"value": ("aspect", {"status": "status", "scope": "apply-to",
-                                                          "length": "minimum-length"})},
-    "fortios.logging.single-cpu-high": {"value": ("object_key",)},
-    "fortios.mgmt.gui-display-hostname": {"value": ("object_key",)},
-    "fortios.logging.faz-unencrypted": {"value": ("aspect", {"reliable": "reliable",
-                                                             "enc-algorithm": "enc-algorithm"})},
-    "fortios.vpn.ssl-legacy-tls": {"value": ("aspect", {"min-version": "ssl-min-proto-ver",
-                                                        "max-version": "ssl-max-proto-ver",
-                                                        "algorithm": "algorithm"})},
-    "fortios.av.detection-disabled": {"value": ("evidence", "setting")},
-    "fortios.policy.wan-missing-profile": {"dstintf": "dstintf"},
-    "fortios.snmp.v3-auth-priv": {"security_level": "security-level"},
-    "fortios.logging.syslog-level": {"severity": "severity"},
-    "fortios.ports.unused-up": {"status": "status"},
-    "fortiadc.mgmt.trusted-hosts-open": {"trusted_hosts": "trusted-hosts"},
-}
-
-# Forti firmware whose field policy decides a value: a value stays only when every tested policy of the platform
-# shows it (the firmware of a stored run is not recorded).
-_FORTIOS_MODEL = "FortiGate-60F"
-FORTI_TABLES = {os: default_layer().grammars[os].tables["policy"] for os in ("fortios", "fortiadc")}
-FORTI_FIRMWARE = {
-    "fortios": tuple((_FORTIOS_MODEL, version, build)
-                     for version, build in sorted(FORTI_TABLES["fortios"]["builds"].items())),
-    "fortiadc": (tuple(FORTI_TABLES["fortiadc"]["supported_firmware"]),),
-}
+# The references between configuration objects (the schema report and the comparison) are findings of FortiOS.
+_references = DISCLOSURE_ROLE["fortios"]
 
 _MODE = Scope("netops_auditor_disclosure", default=STRICT)
 
@@ -149,56 +88,20 @@ def mode() -> str:
     return _MODE.current()
 
 
-def evidence_class(platform: str, rule_id: str, field: str) -> str | None:
-    """The declared class of an evidence field; None for a field without one."""
-    if platform == "linux" and field == l1_linux.RAW_FILE_EVIDENCE:
-        return OPAQUE
-    if platform == "fortios" and rule_id.startswith("fortios.schema."):
-        return {"attribute": FACTS, "reason": FACTS, "vdom": FACTS, "value": CONFIG}.get(field)
+def _own(platform: str, name: str):
+    """What the plugin of the platform has under the name in its disclosure_role module; None without it."""
+    return getattr(DISCLOSURE_ROLE.get(platform), name, None)
+
+
+def _declared_class(platform: str, rule_id: str, field: str) -> str | None:
     override = RULE_CLASSES.get(rule_id, {}).get(field)
     return override if override is not None else EVIDENCE_CLASSES.get(platform, {}).get(field)
 
 
-def _forti_field(source: Any, finding: Mapping[str, Any], evidence: Mapping[str, Any]) -> str | None:
-    if isinstance(source, str):
-        return source
-    if source[0] == "evidence":
-        value = evidence.get(source[1])
-        return value if isinstance(value, str) else None
-    if source[0] == "object_key":
-        value = finding.get("object_key")
-        return value if isinstance(value, str) else None
-    if source[0] == "aspect":
-        aspect = evidence.get("aspect")
-        return source[1].get(aspect) if isinstance(aspect, str) else None
-    return None
-
-
-def _forti_line(field: str, value: str) -> str | None:
-    words = value.split(" ")
-    if not field or any(character.isspace() for character in field) or not all(words):
-        return None
-    return "set %s %s" % (field, " ".join(json.dumps(word) for word in words))
-
-
-def _forti_value(platform: str, section: Any, field: str | None, value: str) -> Projection:
-    """The value of a Forti configuration field: unchanged when the field policy of every tested firmware keeps
-    the value of the field in its context, else the marker the policy put in its place."""
-    marker = markers.FORTI_UNCLASSIFIED
-    line = None if field is None else _forti_line(field, value)
-    if (line is None or not isinstance(section, str) or not section.strip() or "\n" in value or "\r" in value
-            or "\n" in section or "\r" in section):
-        return _replaced(value, marker)
-    stream = "config %s\n    %s\nend\n" % (section.strip(), line)
-    for firmware in FORTI_FIRMWARE[platform]:
-        projected = project(CORE_PLATFORMS[platform], "config", stream, {"firmware": firmware})
-        shown = split_lines(projected.text)[1][0] if projected.refused is None else None
-        if shown != "    " + line:
-            prefix = "    set %s " % field
-            if shown is not None and shown.startswith(prefix) and shown[len(prefix):] in markers.markers(platform):
-                marker = shown[len(prefix):]
-            return _replaced(value, marker)
-    return _same(value, "allowlist", "allowlist")
+def evidence_class(platform: str, rule_id: str, field: str) -> str | None:
+    """The declared class of an evidence field; None for a field without one."""
+    own = _own(platform, "evidence_class")
+    return _declared_class(platform, rule_id, field) if own is None else own(platform, rule_id, field, _declared_class)
 
 
 def project_value(platform: str, finding: Mapping[str, Any], field: str, value: str) -> Projection:
@@ -209,17 +112,10 @@ def project_value(platform: str, finding: Mapping[str, Any], field: str, value: 
     if visibility == FACTS:
         return _same(value, FACTS, FACTS)
     if visibility == CONFIG:
-        if platform == "ruckus":
-            return ru_layer("audit.disclosure_ruckus")._ruckus_value(finding, value, CORE_PLATFORMS)
-        if platform in FORTI_FIRMWARE:
-            rule = finding.get("rule_id", "")
-            source = ("evidence", "attribute") if rule == SCHEMA_REFERENCE else FORTI_FIELDS.get(rule, {}).get(field)
-            evidence = finding.get("evidence") or {}
-            # Scoped catalog findings wrap the rule's original key with its VDOM.
-            if source == ("object_key",) and (key := _key_parts(finding, 2)) is not None:
-                finding = {**finding, "object_key": key[1]}
-            name = None if source is None else _forti_field(source, finding, evidence)
-            return _forti_value(platform, finding.get("section"), name, value)
+        own = _own(platform, "config_value")
+        shown = None if own is None else own(platform, finding, field, value, CORE_PLATFORMS)
+        if shown is not None:
+            return shown
         return project(CORE_PLATFORMS.get(platform, platform), "config", value)
     return _opaque(value, OPAQUE if visibility in (OPAQUE, LOG) else UNCLASSIFIED)
 
@@ -249,34 +145,9 @@ def annotate_entries(result: dict, coverages: list) -> dict:
     return annotate(result, _weakest(coverages))
 
 
-def _key_parts(finding, size):
-    try:
-        parts = json.loads(finding["object_key"])
-    except (ValueError, KeyError, TypeError):
-        return None
-    return parts if isinstance(parts, list) and len(parts) == size else None
-
-
-def _reference_key(finding, value):
-    """Project a configuration value repeated in a reference finding's display key."""
-    if finding["rule_id"] == SCHEMA_REFERENCE:
-        parts = _key_parts(finding, 5)
-        if parts is not None:
-            return json.dumps([*parts[:-1], value], ensure_ascii=False, separators=(",", ":"))
-    else:
-        evidence = finding["evidence"]
-        prefix = "%s/%s/%s/" % (finding["section"], evidence.get("policy"), evidence.get("attribute"))
-        parts = _key_parts(finding, 2)
-        key = finding["object_key"] if parts is None else parts[1]
-        if isinstance(key, str) and key.startswith(prefix):
-            shown = prefix + value
-            return shown if parts is None else json.dumps([parts[0], shown], separators=(",", ":"))
-    return _opaque(finding["object_key"], UNCLASSIFIED).text
-
-
 def compare_entry(finding: dict, entry: dict, coverages: list) -> dict:
     """The comparison carries no evidence, but a dangling reference key embeds its value."""
-    if finding["rule_id"] != DANGLING_REFERENCE:
+    if finding["rule_id"] != _references.DANGLING_REFERENCE:
         return entry
     value = finding["evidence"].get("value")
     if not isinstance(value, str):
@@ -284,7 +155,7 @@ def compare_entry(finding: dict, entry: dict, coverages: list) -> dict:
         return {**entry, "object_key": _opaque(entry["object_key"], UNCLASSIFIED).text}
     projected = project_value("fortios", finding, "value", value)
     coverages.append(projected.coverage)
-    return {**entry, "object_key": _reference_key(finding, projected.text)}
+    return {**entry, "object_key": _references._reference_key(finding, projected.text)}
 
 
 def project_schema_report(report: dict) -> dict:
@@ -297,10 +168,11 @@ def project_schema_report(report: dict) -> dict:
     items = []
     for item in report["items"]:
         entry = _projected_entry("fortios", item, coverages)
-        if item.get("rule_id") in (SCHEMA_REFERENCE, DANGLING_REFERENCE) and "object_key" in item:
+        if (item.get("rule_id") in (_references.SCHEMA_REFERENCE, _references.DANGLING_REFERENCE)
+                and "object_key" in item):
             shown = (entry.get("evidence") or {}).get("value")
             value = shown if isinstance(shown, str) else markers.OPAQUE_LINE
-            entry = {**entry, "object_key": _reference_key(item, value)}
+            entry = {**entry, "object_key": _references._reference_key(item, value)}
         items.append(entry)
     return annotate_entries({**report, "items": items}, coverages)
 

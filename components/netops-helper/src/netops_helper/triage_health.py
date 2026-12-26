@@ -4,9 +4,8 @@ from functools import cache
 from types import SimpleNamespace
 import re
 
-from netops_core import api, platforms
-from netops_core.identity import image_banners
-from netops_core.read.triage_health import (
+from netops_core import api
+from netops_core.read.triage_health import (  # noqa: F401
     REASONS, VERDICTS, _keep_unparsed, _key, _lines, _nonblank_lines, _once as _core_once, _utc, missing_read,
 )
 
@@ -41,6 +40,9 @@ def __getattr__(name):
     if name in {"STEPS", "PLANNED_READS", "REQUIRED", "IDENTITIES", "SDWAN_NOT_RUNNING", "CRASH_LOG_QUERY",
                 "_NEXT", "_CRASH_ENTRY", "_CRASH_INTERVAL", "_CRASH_MAX", "_CRASH_KILLED"}:
         return _health_rule(name.lstrip("_"))
+    if name in {"EXOS_HEALTH_QUERIES", "EXOS_LOG_TESTED", "_exos_match", "_exos_memory", "_exos_cpu",
+                "_exos_temperatures", "_exos_hardware", "_exos_stacking"}:
+        return getattr(_exos(), name)
     raise AttributeError(name)
 
 
@@ -48,44 +50,75 @@ class UnsupportedPlatform(ValueError):
     pass
 
 
-def vdom_scope(text):
-    """The VDOM scope the status names: vdom_mode and vdom; an unverified status gives vdom None.
-
-    A status without exactly one VDOM mode and current VDOM line is unverified (never taken for no-VDOM).
-    """
-    from . import plugin_host
-    try:
-        return plugin_host.plugin_call("vdom.scope", "fortinet", dict(status=text), services=_NO_HOST)
-    except plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()) as refused:
-        return refused.scope or {"vdom_mode": "unverified", "vdom": None}
-
-
-def in_vdom(found, answer):
-    return _health_rule("in_vdom")(found, answer)
-
-
-def vdom_fields(found):
-    return _health_rule("vdom_fields")(found)
-
-
-def multi_vdom(found):
-    return _health_rule("multi_vdom")(found)
-
-
-def ports_of_vdom(ports, answer, vdom):
-    return _health_rule("ports_of_vdom")(ports, answer, vdom)
-
-
 class Unparsed(ValueError):
     pass
 
 
-def _parse(function, *args):
+def _parse(function, *args, **keywords):
     """Keep the exceptions caught by Helper callers on the outside of the plugin boundary."""
     try:
-        return function(*args)
+        return function(*args, **keywords)
     except api.Unparsed as error:
         raise Unparsed(*error.args) from error
+    except api.UnsupportedPlatform as error:
+        raise UnsupportedPlatform(*error.args) from error
+
+
+# The FortiOS rules are in the Fortinet plugin, the Switch Engine rules in the Extreme plugin; both load on first use.
+def _fortios():
+    from . import plugin_host
+    return plugin_host.family_layer("fortinet", "read.health_parsers")
+
+
+def _exos(name="read.triage_health_exos"):
+    """A Switch Engine triage module of the Extreme plugin; triage_port reaches its module here as well."""
+    from . import plugin_host
+    return plugin_host.xt_layer(name)
+
+
+def vdom_scope(text):
+    return _parse(_fortios().vdom_scope, text)
+
+
+def identity(text):
+    return _parse(_fortios().identity, text)
+
+
+def firmware_support(ident, tested, function):
+    return _parse(_fortios().firmware_support, ident, tested, function)
+
+
+def performance(text):
+    return _parse(_fortios().performance, text)
+
+
+def ha_status(text):
+    return _parse(_fortios().ha_status, text)
+
+
+def autoupdate_versions(text):
+    return _parse(_fortios().autoupdate_versions, text)
+
+
+def physical_interfaces(text, *, identity=None):
+    return _parse(_fortios().physical_interfaces, text, identity=identity)
+
+
+def sdwan_health(text):
+    return _parse(_fortios().sdwan_health, text)
+
+
+def hardware_sensors(text, start, end):
+    return _parse(_fortios().hardware_sensors, text, start, end)
+
+
+def crash_log(text, start, end):
+    return _parse(_fortios().crash_log, text, start, end)
+
+
+def run(read, clock):
+    from . import plugin_host
+    return _parse(_fortios().run, read, clock, call=plugin_host.plugin_call)
 
 
 def _junos_alarms(text):
@@ -228,292 +261,8 @@ def _once(pattern, text):
     return _parse(_core_once, pattern, text)
 
 
-def identity(text):
-    """The FortiOS identity of the status read; only an unreadable identity or another product is refused."""
-    try:
-        found = tuple(platforms.version_record(text))
-    except platforms.VersionRecordError:
-        raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required") from None
-    from . import plugin_host
-    if not plugin_host.read_catalogue().well_formed(found):
-        raise UnsupportedPlatform("config_platform_not_supported: one exact FortiOS identity is required")
-    if not found[0].startswith(platforms.PRODUCT_HARDWARE["fortios"]):
-        raise UnsupportedPlatform("config_platform_not_supported: the target is not a FortiOS product")
-    return {"product": found[0], "version": found[1], "build": found[2]}
-
-
-def firmware_support(ident, tested, function):
-    """firmware_support of a triage identity against its tested identities (netops_core.tested; never a refusal)."""
-    from . import plugin_host
-    family = plugin_host.capability("proxy.family", "fortios")
-    identity = (ident["product"], ident["version"], ident["build"])
-    return family.diagnostics(plugin_host.host()).fortios_support(identity, tested, function)
-
-
 def firmware_fields(support):
     return {"firmware_support": support}
-
-
-_CONSERVE = {
-    "mode": r"^memory conserve mode:\s+(on|off)\s*$",
-    "used": r"^memory used:\s+\d+ MB\s+(\d+)% of total RAM\s*$",
-    "freeable": r"^memory freeable:\s+\d+ MB\s+(\d+)% of total RAM\s*$",
-    "extreme": r"^memory used \+ freeable threshold extreme:\s+\d+ MB\s+(\d+)% of total RAM\s*$",
-    "red": r"^memory used threshold red:\s+\d+ MB\s+(\d+)% of total RAM\s*$",
-    "green": r"^memory used threshold green:\s+\d+ MB\s+(\d+)% of total RAM\s*$",
-}
-_CONSERVE_OTHER = re.compile(r"^total RAM:\s+\d+ MB\s*$")
-
-
-def conserve(text):
-    values = {name: _once(pattern, text) for name, pattern in _CONSERVE.items()}
-    known = [re.compile(p) for p in _CONSERVE.values()] + [_CONSERVE_OTHER]
-    for line in _lines(text):
-        if line.strip() and not any(p.match(line) for p in known):
-            raise Unparsed()
-    result = {"memory_conserve_mode": values["mode"]}
-    for name in ("used", "freeable", "extreme", "red", "green"):
-        result[name + "_percent"] = int(values[name])
-    return result
-
-
-def performance(text):
-    cpu = _once(r"^CPU states:\s+\d+% user\s+\d+% system\s+\d+% nice\s+(\d+)% idle\b", text)
-    memory = _once(r"^Memory:\s+\d+k total,\s+\d+k used \(([\d.]+)%\)", text)
-    return {"cpu_idle_percent": int(cpu), "memory_used_percent": float(memory)}
-
-
-def session_stats(text):
-    result = {}
-    for name in ("session_count", "setup_rate", "memory_tension_drop", "extreme_low_mem"):
-        result[name] = int(_once(r"(?<![\w])" + name + r"=(\d+)\b", text))
-    return result
-
-
-def ha_status(text):
-    lines = _lines(text)
-    heads = [index for index, line in enumerate(lines) if line.startswith("HA Health Status:")]
-    if len(heads) != 1:
-        raise Unparsed()
-    value = lines[heads[0]].split(":", 1)[1].strip()
-    warnings = []
-    for line in lines[heads[0] + 1:]:
-        if not line[:1].isspace():
-            break
-        if line.strip():
-            warnings.append(line.strip())
-    if not value and not warnings:
-        raise Unparsed()
-    mode = _once(r"^Mode:[ \t]*(\S[^\n]*?)\s*$", text)
-    return {"mode": mode, "health_status": value if value else None, "warnings": warnings}
-
-
-def ha_checksum(text):
-    return _parse(_health_rule("ha_checksum"), text)
-
-
-def ntp_status(text):
-    return _parse(_health_rule("ntp_status"), text)
-
-
-def _expiry(value):
-    return _parse(_health_rule("expiry"), value)
-
-
-def autoupdate_versions(text):
-    lines = _lines(text)
-    packages = []
-    for index, line in enumerate(lines):
-        if re.fullmatch(r"-{3,}", line.strip()) and index and lines[index - 1].strip():
-            packages.append({"package": lines[index - 1].strip(), "start": index + 1})
-    if not packages:
-        raise Unparsed()
-    result = []
-    for number, item in enumerate(packages):
-        end = packages[number + 1]["start"] - 2 if number + 1 < len(packages) else len(lines)
-        body = "\n".join(lines[item["start"]:end])
-        fields = {}
-        for key, label in (("version", "Version"), ("contract_expiry", "Contract Expiry Date"),
-                           ("last_update_attempt", "Last Update Attempt"), ("result", "Result")):
-            matches = re.findall(r"(?m)^" + label + r":[ \t]*(\S[^\n]*?)\s*$", body)
-            if len(matches) > 1:
-                raise Unparsed()
-            fields[key] = matches[0] if matches else None
-        if item["package"] == "FDS Address" and fields["version"] is None:
-            continue
-        if fields["contract_expiry"] is not None:
-            _expiry(fields["contract_expiry"])
-        result.append({"package": item["package"], **fields})
-    return result
-
-
-def physical_interfaces(text, *, identity: platforms.DeviceIdentity | None = None):
-    if identity is not None and identity.os != "fortios":
-        raise Unparsed()
-    ports = []
-    for line in _lines(text):
-        stripped = line.strip()
-        name = re.fullmatch(r"==\[([^\]]+)\]", stripped)
-        if name:
-            ports.append({"name": name.group(1), "status": None, "speed": None})
-            continue
-        if not ports:
-            continue
-        status = re.fullmatch(r"status: (up|down)", stripped)
-        if status:
-            if ports[-1]["status"] is not None:
-                raise Unparsed()
-            ports[-1]["status"] = status.group(1)
-        speed = re.fullmatch(r"speed: (.+)", stripped)
-        if speed:
-            ports[-1]["speed"] = speed.group(1)
-    if not ports or any(port["status"] is None for port in ports):
-        raise Unparsed()
-    return ports
-
-
-def _metric(name, rest):
-    return _health_rule("metric")(name, rest)
-
-
-def sdwan_health(text):
-    return _parse(_health_rule("sdwan_health"), text)
-
-
-PARSERS = {
-    "conserve_state": conserve, "performance": performance, "session_stats": session_stats,
-    "ha_status": ha_status, "ha_checksum": ha_checksum, "ntp_status": ntp_status,
-    "autoupdate_versions": autoupdate_versions, "physical_interfaces": physical_interfaces,
-    "sdwan_health": sdwan_health,
-}
-
-
-def findings_for(parsed, sources, captured):
-    found = []
-
-    def add(rule, query, obj, fact):
-        found.append({"id": rule, "layer": "runtime", "object": obj, "fact": fact, "sources": [sources[query]]})
-
-    data = parsed.get("conserve_state")
-    if data:
-        if data["memory_conserve_mode"] == "on":
-            add("F-CONSERVE-ON", "conserve_state", "memory", "memory conserve mode: on")
-        if data["used_percent"] >= data["red_percent"]:
-            add("F-MEM-RED", "conserve_state", "memory",
-                "memory used %d%% >= threshold red %d%%" % (data["used_percent"], data["red_percent"]))
-        if data["used_percent"] + data["freeable_percent"] >= data["extreme_percent"]:
-            add("F-MEM-EXTREME", "conserve_state", "memory",
-                "memory used + freeable %d%% >= threshold extreme %d%%" % (
-                    data["used_percent"] + data["freeable_percent"], data["extreme_percent"]))
-    data = parsed.get("ha_status")
-    if data and (data["health_status"] != "OK" or data["warnings"]):
-        add("F-HA-STATUS", "ha_status", "ha",
-            "HA Health Status: " + "; ".join(([data["health_status"]] if data["health_status"] else []) + data["warnings"]))
-    data = parsed.get("ha_checksum")
-    if data:
-        members = data["members"]
-        for row in ("global", "all"):
-            values = {name: rows[row] for name, rows in members.items()}
-            if len(set(values.values())) > 1:
-                add("F-HA-CHECKSUM", "ha_checksum", "ha:" + row,
-                    "checksum %s differs between members %s" % (row, ", ".join(sorted(values))))
-    data = parsed.get("ntp_status")
-    if data and data["ntpsync"] == "enabled" and data["synchronized"] == "no":
-        add("F-NTP-UNSYNC", "ntp_status", "ntp", "synchronized: no, ntpsync: enabled")
-    for item in parsed.get("autoupdate_versions") or ():
-        expiry = item["contract_expiry"]
-        if expiry is not None and expiry != "n/a" and _expiry(expiry) < captured["autoupdate_versions"].date():
-            add("F-UPDATE-EXPIRED", "autoupdate_versions", "update:" + item["package"],
-                "Contract Expiry Date: " + expiry)
-    for member in parsed.get("sdwan_health") or ():
-        if member["state"] == "dead":
-            add("F-SDWAN-DEAD", "sdwan_health", "sdwan:%s:%d" % (member["health_check"], member["seq"]),
-                "state(dead)")
-    return found
-
-
-def run(read, clock):
-    from . import plugin_host
-
-    request = dict(read=read, clock=clock, conserve=plugin_host._api_errors(conserve),
-                   session_stats=plugin_host._api_errors(session_stats),
-                   findings_for=plugin_host._api_errors(findings_for))
-    try:
-        return _parse(plugin_host.plugin_call, "triage_health", "fortios", request)
-    except api.UnsupportedPlatform as error:
-        raise UnsupportedPlatform(*error.args) from error
-
-
-# --- FortiGate hardware sensors and crash log ---------------------------------------------------------
-# These standalone reads were measured on FortiGate-80F 8.0.2 build0251 with a read-only account.
-SENSORS_QUERY = "hardware_sensors"
-_SENSOR_HEAD = re.compile(r"[ \t]*\[HW monitor sensors\][ \t]*")
-_SENSOR_LINE = re.compile(r"[ \t]*(\d+)[ \t]+(\S.*?)[ \t]*\.{2,}[ \t]+(\S.*?)[ \t]*")
-_SENSOR_READING = re.compile(r"(-?\d+(?:\.\d+)?)[ \t]+([A-Za-z%]+)")
-# Linear form (verification): the label ends on a non-blank character and the value starts and ends on a character that
-# is not space/tab, so no neighbouring unbounded quantifiers share characters (was lazy label + lazy value).
-_SENSOR_DETAIL = re.compile(r"[ \t]+([A-Za-z](?:[A-Za-z /-]*[A-Za-z/-])?)[ \t]*:[ \t]*((?:[^ \t\n](?:[^\n]*[^ \t\n])?)?)[ \t]*")
-
-
-def hardware_sensors(text, start, end):
-    """Parse `execute sensor detail` (80F / FortiOS 8.0.2 build0251).
-
-    `[HW monitor sensors]`, then per sensor `<n> <name> ....  <reading>` and indented `<label> : <value>` lines
-    (Type, Sensor status, Alarm, Value, thresholds such as Upper critical). Only the sensors the model reports are
-    listed. Sensors whose line starts in [start, end) of the UTF-8 output are returned; counts cover the whole
-    output. A line of another shape or a missing header make the state incomplete; a sensor the device prints
-    without an Alarm line keeps alarm null (counted in sensors_without_alarm_line).
-    """
-    sensors, page, current, unreadable, position, header = [], [], None, 0, 0, False
-    for raw in text.splitlines(keepends=True):
-        line_start, position = position, position + len(raw.encode("utf-8"))
-        line = raw.rstrip("\r\n")
-        if not line.strip():
-            continue
-        if _SENSOR_HEAD.fullmatch(line):
-            header = True
-            continue
-        head = _SENSOR_LINE.fullmatch(line)
-        detail = _SENSOR_DETAIL.fullmatch(line) if head is None and current is not None else None
-        if head:
-            reading = _SENSOR_READING.fullmatch(head[3])
-            current = {"index": int(head[1]), "name": head[2], "reading": head[3],
-                       "value": float(reading[1]) if reading else None, "unit": reading[2] if reading else None,
-                       "absent": head[3].upper().startswith("ABSENT"),
-                       "type": None, "sensor_status": None, "alarm": None, "thresholds": {}}
-            sensors.append(current)
-            if start <= line_start < end:
-                page.append(current)
-        elif detail:
-            key, value = _key(detail[1]), detail[2].rstrip(" \t")
-            if key == "type":
-                current["type"] = value
-            elif key == "sensor_status":
-                current["sensor_status"] = value
-            elif key == "alarm" and value.lower() in ("yes", "no"):
-                current["alarm"] = value.lower() == "yes"
-            elif "critical" in key or "threshold" in key:
-                try:
-                    current["thresholds"][key] = float(value)
-                except ValueError:
-                    unreadable += 1
-            elif key != "value":
-                unreadable += 1
-        else:
-            unreadable += 1
-    # Measured: the 80F prints no Alarm line for two of its temperature sensors; alarm stays null there.
-    no_alarm_line = sum(1 for sensor in sensors if sensor["alarm"] is None)
-    state = "incomplete" if unreadable or (sensors and not header) else "ok" if sensors else "empty"
-    return {"state": state, "total_sensors": len(sensors), "unreadable_lines": unreadable,
-            "unparsed_lines_text": [],  # The device text is already available through ssh_read pages.
-            "sensors_without_alarm_line": no_alarm_line,
-            "alarms": [sensor["name"] for sensor in sensors if sensor["alarm"]],
-            "absent": [sensor["name"] for sensor in sensors if sensor["absent"]],
-            "sensors": page}
-
-
-def crash_log(text, start, end):
-    return _health_rule("crash_log")(text, start, end)
 
 
 # IOS and IOS XE health counters and operational detail. The process commands include a
@@ -755,194 +504,13 @@ def run_ios_health(profile, read, clock, *, check_c9800_ha=False):
             "verdict": "incomplete" if missing else "fault_found" if findings else "no_fault_in_checked_data"}
 
 
-EXOS_HEALTH_QUERIES = ("version", "switch", "memory", "cpu_monitoring", "temperature",
-                       "fans", "power", "stacking", "mlag_peer", "ntp")
-# Match the sensor label by words so malformed whitespace is scanned only once per separator.
-_EXOS_TEMPERATURE = re.compile(
-    r"(\S++(?:\s++\S++)*?\s++:\s++\S++)\s+(-?\d+(?:\.\d+)?)\s+(\w+)\s+-?\d+\s+-?\d+\s*-\s*-?\d+\s+-?\d+")
-_EXOS_STACK_ROW = re.compile(r"(\*?)([\da-f:]{17})\s+(\d+|-)\s+(\S+)\s+(\S+)\s+([C-][A-][O-])", re.I)
-
-
-def _exos_match(pattern, text):
-    matches = list(re.finditer(pattern, text, re.M))
-    return matches[0] if len(matches) == 1 else None
-
-
-def _exos_memory(text):
-    fields = {}
-    for key, label in (("total", "Total DRAM"), ("system", "System"), ("user", "User"), ("free", "Free")):
-        matches = re.findall(rf"(?m)^\s*{label}[ \t]+\(KB\):[ \t]*(\d+)[ \t]*$", text)
-        if len(matches) != 1:
-            return None
-        fields[key + "_kb"] = int(matches[0])
-    total = fields["total_kb"]
-    if not total or total != fields["system_kb"] + fields["user_kb"] + fields["free_kb"]:
-        return None
-    return {**fields, "used_percent": round(100 * (total - fields["free_kb"]) / total, 2)}
-
-
-def _exos_cpu(text):
-    row = _exos_match(r"(?m)^System[ \t]+([\d.]+(?:[ \t]+[\d.]+){9})[ \t]*$", text)
-    if row is None:
-        return None
-    try:
-        values = [float(value) for value in row[1].split()[:8]]
-    except ValueError:
-        return None
-    if any(not 0 <= value <= 100 for value in values):
-        return None
-    return dict(zip(("five_seconds_percent", "ten_seconds_percent", "thirty_seconds_percent",
-                     "one_minute_percent", "five_minutes_percent", "thirty_minutes_percent",
-                     "one_hour_percent", "max_percent"), values))
-
-
-def _exos_temperatures(text, unparsed=None):
-    raw_lines = _nonblank_lines(text)
-    lines = [line.strip() for line in raw_lines]
-    if len(lines) < 3 or not lines[0].startswith("Field Replaceable Units") or not lines[1].startswith("---"):
-        if unparsed is not None:
-            unparsed.extend(raw_lines)
-        return [], False
-    rows = [_EXOS_TEMPERATURE.fullmatch(line) for line in lines[2:]]
-    if unparsed is not None:
-        unparsed.extend(line for line, row in zip(raw_lines[2:], rows) if row is None)
-    return [{"sensor": row[1], "celsius": float(row[2]), "state": row[3]} for row in rows if row], all(rows)
-
-
-def _exos_hardware(text, header, unparsed=None):
-    blocks = re.split(rf"(?m)^({header}) information:[ \t]*$", text)
-    entries = []
-    if unparsed is not None:
-        unparsed.extend(_nonblank_lines(blocks[0]))
-    for name, block in zip(blocks[1::2], blocks[2::2]):
-        state = _exos_match(r"(?m)^[ \t]*State[ \t]*:[ \t]*(\S[^\n]*)$", block)
-        if state:
-            entries.append({"name": name, "state": state[1].strip()})
-        elif unparsed is not None:
-            unparsed.extend(_nonblank_lines(block))
-    return entries, bool(entries) and len(entries) == len(blocks) // 2 and not blocks[0].strip()
-
-
-def _exos_stacking(text, unparsed=None):
-    setting = _exos_match(r"(?m)^stacking-support:[ \t]+(Enabled|Disabled)[ \t]+(Enabled|Disabled)[ \t]*$", text)
-    if setting and setting[2] == "Disabled":
-        return {"configured": setting[1], "enabled": False}, "Flags:" in text
-    topology = _exos_match(r"(?m)^Active Topology is a (.+)$", text)
-    raw_lines = _nonblank_lines(text)
-    lines = [line.strip() for line in raw_lines]
-    if not topology or len(lines) < 6 or not lines[2].startswith("Node MAC Address") or not lines[3].startswith("--"):
-        return None, False
-    end = next((index for index, line in enumerate(lines[4:], 4) if line.startswith("* - Indicates")), len(lines))
-    rows = [_EXOS_STACK_ROW.fullmatch(line) for line in lines[4:end]]
-    if unparsed is not None:
-        unparsed.extend(line for line, row in zip(raw_lines[4:end], rows) if row is None)
-    nodes = [{"mac": row[2], "slot": int(row[3]) if row[3] != "-" else None, "state": row[4],
-              "role": row[5], "flags": row[6], "local": bool(row[1])} for row in rows if row]
-    complete = end < len(lines) and all(rows) and sum(node["local"] for node in nodes) == 1
-    return {"enabled": True, "active_topology": topology[1], "nodes": nodes}, complete
-
-
-# ExtremeXOS builds of the health, overview and log reads.
-EXOS_HEALTH_TESTED = ("33.6.1.14", "33.7.1.6-patch1-11")
-# ssh_read log_history also ran live on universal hardware (1.0.18 catalogue runs of 2026-12-06): the model is the
-# System Type of show switch, which the log read takes for its clock.
-EXOS_LOG_TESTED = EXOS_HEALTH_TESTED + (("5320-48T-8XE-SwitchEngine", "33.7.1.6-patch1-32"),
-                                        ("4220-12P-4X-SwitchEngine", "33.7.1.6-patch1-32"))
-
-
-def exos_firmware(identity, version_text, function, builds=EXOS_HEALTH_TESTED):
-    from netops_core import tested
-
-    version = identity["os_version"]
-    # The image banner through the Core identity interface: exactly one banner of this version with a patch build.
-    patches = [banner for banner in image_banners(api.Family.EXTREME, version_text)
-               if banner.version == version and banner.build]
-    return firmware_fields(tested.support(
-        "Switch Engine", f"{version}-{patches[0].build}" if len(patches) == 1 else version, builds,
-        model=identity["model"], function=function,
-    ))
+def exos_firmware(identity, version_text, function, *builds):
+    return _exos().exos_firmware(identity, version_text, function, *builds)
 
 
 def run_exos(read, clock):
-    from . import normalization, plugin_host
-
-    captured_at = _utc(clock())
-    fields, sources, missing, findings = {}, [], [], []
-    coverage = {}
-    identity = None
-
-    def record(query, condition, rule):
-        if condition:
-            findings.append({"query": query, "rule": rule})
-
-    for query in EXOS_HEALTH_QUERIES:
-        answer = read(query)
-        if not answer.get("ok"):
-            missing.append(missing_read(query, answer))
-            if query == "version":
-                break
-            continue
-        text = answer["text"]
-        complete = True
-        unparsed = []
-        if query == "version":
-            try:
-                identity = normalization.parse_identity("exos", text)
-            except normalization.IdentityError:
-                missing.append({"step": query, "reason": "unparsed"})
-                _keep_unparsed(coverage, query, _nonblank_lines(text))
-                break
-            version_text = text
-            sources.append(normalization.source_record(query, text, "ok"))
-            continue
-        if query == "switch":
-            try:
-                normalization.supplement_identity(identity, query, text)
-            except normalization.IdentityError:
-                complete = False
-            state = _exos_match(r"(?m)^Current State:[ \t]*(\S+)[ \t]*$", text)
-            data = {"state": state[1]} if state else None
-            complete = complete and bool(identity["model"] and identity["uptime"])
-            record(query, state and state[1] != "OPERATIONAL", "switch_not_operational")
-        elif query == "memory":
-            data = _exos_memory(text)
-            record(query, data and data["used_percent"] >= 90, "memory_utilization_high")
-        elif query == "cpu_monitoring":
-            data = _exos_cpu(text)
-            record(query, data and data["five_minutes_percent"] >= 90, "sustained_cpu_utilization_high")
-        elif query == "temperature":
-            data, complete = _exos_temperatures(text, unparsed)
-            record(query, any(sensor["state"] != "Normal" for sensor in data), "temperature_alarm")
-        elif query in {"fans", "power"}:
-            header = r"Slot-\d+ FanTray" if query == "fans" else r"PowerSupply \d+"
-            data, complete = _exos_hardware(text, header, unparsed)
-            normal = {"Empty", "Operational" if query == "fans" else "Powered On"}
-            record(query, any(device["state"] not in normal for device in data), "hardware_alarm")
-        elif query == "stacking":
-            data, complete = _exos_stacking(text, unparsed)
-            record(query, data and any(node["state"] != "Active" or "O" in node["flags"]
-                                       for node in data.get("nodes", [])), "stack_node_outside_active_topology")
-        elif query == "mlag_peer":
-            data = plugin_host.xt_layer("read.switch_mlag_exos").summarize_peer(text)
-            complete = data["state"] == "measured"
-            record(query, any(peer["checkpoint_status"] == "Down" for peer in data["peers"]), "mlag_checkpoint_down")
-        else:  # show ntp reports the global administrative state only.
-            state = _exos_match(r"(?m)^NTP[ \t]*:[ \t]*(Enabled|Disabled)[ \t]*$", text)
-            data = {"enabled": state[1] == "Enabled", "synchronized": None} if state else None
-            if state and data["enabled"]:
-                missing.append({"step": query, "reason": "ntp_synchronization_unreported"})
-            record(query, state and not data["enabled"], "ntp_disabled")
-        if data is not None:
-            fields[query] = data
-        _keep_unparsed(coverage, query, _nonblank_lines(text) if data is None else unparsed)
-        sources.append(normalization.source_record(query, text, "ok" if data is not None and complete else "incomplete"))
-        if data is None or not complete:
-            missing.append({"step": query, "reason": "unparsed"})
-
-    support = exos_firmware(identity, version_text, "triage_health") if identity else {}
-    return {"ok": identity is not None, "captured_at": captured_at, "identity": identity, **fields, **support,
-            "sources": sources, "missing": missing, "coverage": coverage, "complete": not missing, "findings": findings,
-            "verdict": "incomplete" if missing else "fault_found" if findings else "no_fault_in_checked_data"}
+    from . import normalization
+    return _exos().run_exos(read, clock, normalization=normalization)
 
 
 _TOP_LOAD = re.compile(r"top - \S+ up .*load average: ([\d.]+), ([\d.]+), ([\d.]+)\s*")

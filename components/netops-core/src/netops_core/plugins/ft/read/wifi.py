@@ -19,6 +19,10 @@ from netops_core.read.wifi import (_MAC, _MAC_RE, _int, _lines, _local_time, _re
 
 # --- wtp-status grammar and radio fields ---
 
+# FortiOS can report retries above 100 %: its CLI showed 125 % in a live run on FortiOS 8.0.3 (2026-12-25), but that
+# output was not stored and no REST answer above 100 was captured. The bound, an unsigned 32-bit number, is our choice.
+MAX_RETRY_PERCENT = 2**32 - 1
+
 _WTP_HEADER = re.compile(r"WTP: (\S+) +(\d+)-(\S+):(\d+)")
 _WTP_WITHOUT_ENDPOINT = re.compile(r"WTP: (\S+) +N/A")
 _AP_KEYS = {
@@ -84,7 +88,7 @@ def _radio_value(radio: dict[str, Any], key: str, value: str) -> None:
         radio["tx_power_dbm"], radio["tx_power_max_dbm"] = int(found.group(1)), int(found.group(2))
     elif key == "tx-retries":
         found = re.fullmatch(r"(\d+)%", value)
-        if found is None:
+        if found is None or int(found.group(1)) > MAX_RETRY_PERCENT:
             raise ValueError(value)
         radio["tx_retries_percent"] = int(found.group(1))
     elif key == "antenna RSSI":

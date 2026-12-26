@@ -22,6 +22,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
@@ -168,7 +169,7 @@ def history(tmp_path, monkeypatch):
             if command not in fortinet:
                 raise AssertionError("unexpected FortiOS command " + command)
             text = fortinet[command]
-            return engine.core_session.FortinetResult(0, text.encode(), "", "", "")
+            return fortinet_dialog.FortinetResult(0, text.encode(), "", "", "")
 
     @contextmanager
     def terminal(*args, **kwargs):

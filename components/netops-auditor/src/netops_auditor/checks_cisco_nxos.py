@@ -695,8 +695,12 @@ def unused_up(a):
     for name, _, header, local in a.ports(lambda p: p["role"] == "unused", PHYSICAL):
         row = _last(local, "shutdown")
         shutdown = _enabled(row)
-        if shutdown is None and a.full("interface") and _switch_mode(a, local) in {"access", "trunk"}:
-            shutdown = _system_default(a, "shutdown")
+        if shutdown is None and a.full("interface"):
+            mode = _switch_mode(a, local)
+            if mode in {"access", "trunk"}:
+                shutdown = _system_default(a, "shutdown")
+            elif mode == "routed" and a.release_93:
+                shutdown = True  # 9.3 prints no shutdown line for a routed port that is down by default
         if shutdown is False:
             yield _hit("interface", row or header, name, state="admin-up")
         elif shutdown is None:

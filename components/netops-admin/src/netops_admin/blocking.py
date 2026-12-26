@@ -6,8 +6,12 @@ import json
 from netops_admin.errors import SNAPSHOT_CATEGORIES
 
 BLOCKING_RESULTS = ("unknown", "revert-failed")
-BLOCKING_REASONS = ("administrator table", "foreign change", "not persisted", "foreign change during save",
-                    "saved configuration unverified", "postcheck rejected") + SNAPSHOT_CATEGORIES
+# The snapshot after the write differs outside the planned object: a change of someone else or a side effect of the own
+# change that the plan does not know. Admin cannot tell which, so the reason names nobody.
+CHANGED_OUTSIDE_PLAN = "the configuration also changed outside the plan"
+BLOCKING_REASONS = ("administrator table", "foreign change", CHANGED_OUTSIDE_PLAN, "not persisted",
+                    "foreign change during save", "saved configuration unverified",
+                    "postcheck rejected") + SNAPSHOT_CATEGORIES
 # MCP admin_unblock lifts only the block of an operation that ended with one of these results; every
 # other block (administrator table, foreign change, not persisted, ...) stays the operator command admin unblock.
 # revert-failed is not among them, a failed return needs a person (admin recover,

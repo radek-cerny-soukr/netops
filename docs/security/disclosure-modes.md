@@ -99,7 +99,7 @@ Two deliberate differences from 1.0.17:
 
 The standard configuration snapshot of Fabric Engine (`ssh_read` `snapshot` and `snapshot_vlan`) is one JSON record per configuration line. The strict view keeps what the 1.0.17 projection published:
 
-- a typed record whose command, also after `no` or `default`, belongs to one of the 109 public command families stays, and so do the designated management commands in their management context;
+- a typed record whose command, also after `no` or `default`, belongs to one of the 110 public command families (the 109 of 1.0.17 and `ip-source-address`) stays, and so do the designated management commands in their management context;
 - its path keeps port, numeric and fixed context keys; VRF, route-map, logical IS-IS, port-selector, application and OVSDB names become `[redacted]`;
 - typed arguments (VLAN creation and members, numeric values, duplex, interface addresses) stay; a quoted VLAN name becomes `[redacted]` and any other argument list becomes `["[redacted]"]`;
 - every other record (`unparsed` and `comment` lines, commands outside the families, other contexts) is left out.

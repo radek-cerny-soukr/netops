@@ -131,7 +131,7 @@ class RecordedSwitch:
 
 def build(table, *, changes=None, snapshot=None):
     switch = RecordedSwitch(table)
-    _, firmware = engine.ADAPTERS["exos"].image_versions(switch.query("show version"))
+    _, firmware = engine._adapters()["exos"].image_versions(switch.query("show version"))
     assert firmware == "33.7.1.6-patch1-32"
     raw = (snapshot if snapshot is not None else switch.query("show configuration")).encode()
     key, values, *impact = CASES[table]
@@ -215,8 +215,7 @@ def test_profile(table):
 
 def test_planner_identity_and_coverage():
     exos = plugin_host.xt_layer("plan.exos")
-    assert exos is plugin_host.xt_layer("plan.exos") is engine.ADAPTERS["exos"]
-    assert plugin_host.xt_layer("plan.membership") is engine.membership
+    assert exos is plugin_host.xt_layer("plan.exos") is engine._adapters()["exos"]
     from netops_admin import endpoint_neighbors
     assert plugin_host.host().endpoint_neighbors.field.__wrapped__ is endpoint_neighbors.field
     assert not hasattr(exos, "endpoint_neighbors")

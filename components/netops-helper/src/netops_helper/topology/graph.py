@@ -8,6 +8,7 @@ from functools import cache
 import ipaddress
 import re
 
+from .. import plugin_host
 from ..history.store import parse_utc
 from ..normalization import normalize_port
 
@@ -15,8 +16,11 @@ PROTOCOLS = ("lldp", "cdp", "edp")
 SKEW_SECONDS = 15 * 60
 MAX_OBSERVATIONS = 2048
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,127}")
-_EXOS_PORT = re.compile(r"[1-9][0-9]*(?::[1-9][0-9]*){0,2}")
 _MAC = re.compile(r"(?i)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}")
+
+
+def _extreme():
+    return plugin_host.family_layer("exos", "read.topology_exos")
 
 
 def _name(value):
@@ -35,9 +39,10 @@ def _ip(value):
 def _port(node, value, *, remote=False, protocol=None, ifname=False):
     if _name(value) is None or _MAC.fullmatch(value) or _ip(value) is not None:
         return None
-    if value.isascii() and value.isdecimal() and node.platform != "exos":
+    extreme = _extreme()
+    if value.isascii() and value.isdecimal() and node.platform not in extreme.PLATFORMS:
         return None  # LLDP ifIndex is not a port name.
-    if _EXOS_PORT.fullmatch(value) and remote and protocol != "edp" and ":" not in value and not ifname:
+    if extreme._EXOS_PORT.fullmatch(value) and remote and protocol != "edp" and ":" not in value and not ifname:
         # Without a verified ifName subtype, a bare number could be an ifIndex.
         return None
     if "_" in value:
@@ -123,11 +128,7 @@ def _observations(nodes, check):
                     peer_ports = ports.get(peer, {})
                     ifname = protocol == "lldp" and row.get("neighbor_port_subtype") == "ifName"
                     remote_name = _port(peer_node, remote_id, remote=True, protocol=protocol, ifname=ifname)
-                    if (protocol == "edp" and peer_node.platform == "exos"
-                            and remote_name is not None and re.fullmatch(r"1:[1-9][0-9]*", remote_name)
-                            and remote_name not in peer_ports and all(name.isdecimal() for name in peer_ports)):
-                        # Standalone EXOS may advertise its implicit slot 1 over EDP.
-                        remote_name = remote_name.removeprefix("1:")
+                    remote_name = _extreme().edp_remote_port(protocol, peer_node.platform, remote_name, peer_ports)
                     if remote_name in peer_ports:
                         remote = Endpoint(peer, remote_name)
                 reason = ("ambiguous" if len(candidates) > 1 else
@@ -138,8 +139,8 @@ def _observations(nodes, check):
 
 
 def _speed(value, platform):
-    if platform == "exos" and isinstance(value, str) and re.fullmatch(r"[1-9][0-9]{0,6}", value):
-        return int(value)  # The EXOS port summary reports actual speed in Mb/s.
+    if (speed := _extreme().port_speed(value, platform)) is not None:
+        return speed
     match = re.fullmatch(r"([0-9]{1,7}(?:\.[0-9]{1,3})?)\s*([MGT])(?:bps)?", value, re.I) if isinstance(value, str) else None
     if match:
         return float(match[1]) * {"M": 1, "G": 1000, "T": 1000000}[match[2].upper()]

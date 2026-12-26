@@ -1,8 +1,16 @@
 """Cross-platform hostname evidence and LLDP peer classification."""
 import re
 
+from .policy import normalize_platform
+
 # FortiAP system names ("FortiAP-231K", "FAP-221E"); the LLDP tables carry no system description.
 AP_NAME = re.compile(r'(?:fortiap|fap)(?![a-z])', re.IGNORECASE)
+
+
+def profile_of(target):
+    """The catalogue name of the platform of an enrolled target, None without one."""
+    platform = target.ssh_platform
+    return None if platform is None else normalize_platform(platform)
 
 
 def resolve_name(evidence, leases):

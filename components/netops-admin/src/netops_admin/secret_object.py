@@ -35,8 +35,11 @@ import secrets
 import time
 
 from netops_admin import plugin_host
-from netops_admin import admin_accounts, engine
-from netops_admin.errors import Rejected, SnapshotRejected, StateUnreadable
+from netops_admin import admin_accounts, audit, engine
+from netops_admin.access import operation
+from netops_admin.errors import (
+    DEVICE_STATE_CHANGED, OBJECT_MISSING, OPERATION_UNFINISHED, Rejected, SnapshotRejected, StateUnreadable,
+)
 from netops_admin.profiles import find_profile
 from netops_admin.slots import RESULT_NOT_REMOVED, RESULT_REMOVED, SECRET_CREATE, SECRET_REMOVE
 
@@ -263,7 +266,7 @@ def execute_create(runtime, adapter, access, record, plan, device):
     except Exception as exc:
         ex._step(runtime, record, "target_read_failed", type(exc).__name__)
         return ex._finish(runtime, record, "rejected", "the target could not be read before the write",
-                          reason_code=getattr(exc, "reason_codes", [None])[0] if isinstance(exc, Rejected) else None)
+                          reason_code=exc.reason_codes[0] if isinstance(exc, Rejected) else TARGET_UNREADABLE)
     if current.entry is not None or current.derived is not None:
         ex._step(runtime, record, "derived_object_conflict")
         return ex._finish(runtime, record, "rejected", "the target or its interface exists already", reason_code=CONFLICT)
@@ -334,7 +337,8 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
         source = "administrator accounts"
         accounts = admin_accounts.observe(runtime, adapter, access, device, text)
         if not admin_accounts.match(record, accounts):
-            raise Rejected(["the administrator accounts changed during the operation"])
+            raise Rejected(["the administrator accounts changed during the operation"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         source = "write account object"
         after = Observation(text, plan)
         state, unsupported = after.state()
@@ -395,7 +399,7 @@ def recover_create(ex, runtime, device, record):
     plan = ex._stored_plan(runtime, record)
     try:
         fortios_write_scope.require_plan(device, plan)
-        with ex.operation(runtime.access_factory(device)) as access:
+        with operation(runtime.access_factory(device)) as access:
             observation = Observation(access.snapshot(), plan)
             check_state, _marks, check_derived, _answer = _check_read(access, plan)
     except Exception as exc:
@@ -510,7 +514,7 @@ def _original(runtime, original):
     from netops_admin import execute as ex
 
     if original is None or original.get("status") != "finished" or original.get("result") != "confirmed":
-        raise Rejected(["only a confirmed operation can be undone"])
+        raise Rejected(["only a confirmed operation can be undone"], reason_codes=["undo_not_applicable"])
     if not isinstance(original.get("identity"), dict):
         raise Rejected(["the create journaled no identity of the object; " + MANUAL], reason_codes=[CHANGED])
     return ex._stored_plan(runtime, original)
@@ -529,7 +533,7 @@ def remove_plan(runtime, original, stored, text, request_id, reason, user_reques
 def _device(runtime, original):
     device = runtime.config.devices.get(original["device"])
     if device is None:
-        raise Rejected(["device %s is not configured" % original["device"]])
+        raise Rejected(["device %s is not configured" % original["device"]], reason_codes=[OBJECT_MISSING])
     return device
 
 
@@ -540,7 +544,8 @@ def _prepared_remove(ex, runtime, device, access, original, stored, request_id, 
     accounts = ex._check_accounts(runtime, adapter, access, device, text, preview=preview)
     leftovers = adapter.leftovers(access)
     if leftovers:
-        raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(leftovers)])
+        raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(leftovers)],
+                       reason_codes=[OPERATION_UNFINISHED])
     hostname = adapter.hostname(access, text)
     user_request = "undo of operation %s" % original["change_id"]
     plan = remove_plan(runtime, original, stored, text, request_id, reason, user_request,
@@ -549,8 +554,8 @@ def _prepared_remove(ex, runtime, device, access, original, stored, request_id, 
         adapter.plan_prechecks(access, device, plan, text)
     from netops_admin import enrollment
     enrollment.require(runtime, device, accounts, plan["firmware"])
-    target = ex.actions.measurement_target(text, "undo") if measurement else None
-    return plan, accounts, hostname, target
+    target = plugin_host.exports("actions").measurement_target(text, "undo") if measurement else None
+    return plan, accounts, hostname, target, text
 
 
 def preview_undo(runtime, original, reason, issue=False, *, allow_lab=False) -> dict:
@@ -567,21 +572,23 @@ def preview_undo(runtime, original, reason, issue=False, *, allow_lab=False) -> 
         if issue:
             runtime.store.withdraw_preview(device.name, "undo")
         try:
-            with ex.operation(runtime.access_factory(device)) as access:
-                plan, _accounts, _hostname, _target = _prepared_remove(ex, runtime, device, access, original, stored,
-                                                                       request_id, reason, preview=True,
-                                                                       measurement=measurement)
+            with operation(runtime.access_factory(device)) as access:
+                plan, _accounts, _hostname, _target, text = _prepared_remove(
+                    ex, runtime, device, access, original, stored, request_id, reason, preview=True,
+                    measurement=measurement)
         except Rejected as exc:
             return {"result": "rejected", "device": device.name, "reasons": list(exc.reasons),
                     "reason_codes": list(exc.reason_codes), "reason_details": list(exc.reason_details),
                     "undo_of": original["change_id"], "request_id": request_id, "kind": SECRET_REMOVE}
         if issue:
             ex._issue_preview(runtime, device.name, "undo", original["change_id"], plan["plan_sha256"])
+    warnings = plugin_host.family_layer("fortios", "adapter.apply_fortinet").preview_warnings(plan, text)
     return {"result": "ready", "reasons": [], "reason_codes": [], "reason_details": [], "device": device.name,
             "platform": "fortios", "firmware": plan["firmware"], "firmware_support": plan.get("firmware_support"),
             "table": plan["table"], "op": "delete", "key": plan["key"], "predicted": plan["predicted"],
             "commands": list(plan["commands"]), "inverse_commands": 0, "prechecks": list(plan["prechecks"]),
-            "rollback_evidence": plan["rollback_evidence"], "plan_sha256": plan["plan_sha256"],
+            "rollback_evidence": plan["rollback_evidence"], **({"warnings": warnings} if warnings else {}),
+            "plan_sha256": plan["plan_sha256"],
             "safeguard_seconds": None, "return_mechanism": "irreversible", "kind": SECRET_REMOVE,
             **({"lab_measurement": True} if measurement else {}),
             "undo_of": original["change_id"], "request_id": request_id}
@@ -607,9 +614,10 @@ def undo(runtime, original, reason, expected_plan_sha256, *, allow_lab=False) ->
         attempt = _next_attempt(runtime, original)
         request_id = _request_id(original["change_id"], attempt)
         ex._write_preflight(runtime, device)
-        with ex.operation(runtime.access_factory(device)) as access:
-            plan, accounts, hostname, target = _prepared_remove(ex, runtime, device, access, original, stored, request_id,
-                                                                reason, preview=False, measurement=measurement)
+        with operation(runtime.access_factory(device)) as access:
+            plan, accounts, hostname, target, _text = _prepared_remove(
+                ex, runtime, device, access, original, stored, request_id, reason, preview=False,
+                measurement=measurement)
             ex._redeem_preview(runtime, device.name, "undo", original["change_id"], expected, "plan_changed")
             if plan["plan_sha256"] != expected:
                 raise Rejected([ex.PLAN_CHANGED], reason_codes=["plan_changed"],
@@ -618,7 +626,7 @@ def undo(runtime, original, reason, expected_plan_sha256, *, allow_lab=False) ->
             record = {
                 "change_id": change_id, "request_id": request_id, "request_sha256": plan["request_sha256"],
                 "device": device.name, "status": "running", "result": None, "hostname": hostname, "plan": plan,
-                "steps": [], "created_at": ex.audit.now_utc(), "created_at_epoch": time.time(),
+                "steps": [], "created_at": audit.now_utc(), "created_at_epoch": time.time(),
                 "budget_at_epoch": runtime.store.budget_now(), "kind": SECRET_REMOVE, "budget_changes": 1,
                 "audit_before": {}, "audit_policy": device.audit_policy, "audit_coverage": {},
                 **admin_accounts.journal_fields(accounts),
@@ -658,7 +666,7 @@ def _execute_remove(ex, runtime, access, record, plan, original, stored, reason)
                           " nothing was written")
     except Rejected as exc:
         ex._step(runtime, record, "removal_refused", ", ".join(exc.reason_codes) or "refused")
-        return ex._finish(runtime, record, "rejected", exc.reasons[0], reason_code=(exc.reason_codes or [None])[0])
+        return ex._finish(runtime, record, "rejected", exc.reasons[0], reason_code=exc.reason_codes[0])
     except Exception as exc:
         ex._step(runtime, record, "removal_read_failed", type(exc).__name__)
         return ex._finish(runtime, record, "unknown", "the configuration could not be read before the delete;"
@@ -741,7 +749,7 @@ def recover_remove(ex, runtime, device, record):
     original = runtime.store.operation(plan["undo_of"])
     try:
         stored = _original(runtime, original)
-        with ex.operation(runtime.access_factory(device)) as access:
+        with operation(runtime.access_factory(device)) as access:
             found = _removal_state(access, record, plan, original, stored, "recover")
     except Exception as exc:
         ex._step(runtime, record, "recovery_read_failed", type(exc).__name__)

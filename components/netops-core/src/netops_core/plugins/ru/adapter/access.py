@@ -1,18 +1,23 @@
-"""Ruckus sessions of the Admin device access: the ZoneFlex CLI shell, one Unleashed read, the login of a new user.
+"""Ruckus sessions of the Admin device access: the ZoneFlex CLI shell, the Unleashed session of an operation and its reads,
+the login of a new user.
 
 The role passes its time limits.
 """
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 import re
+import time
 
 from netops_core import firmware_warnings, session
-from netops_core.api import AccessError
+from netops_core.api import AccessError, Rejected
 
 from . import exec_ruckus
 from ..plan import zoneflex_admin
+
+BUSY_RETRY_SECONDS = 1.0
 
 
 class ZoneFlexAdminShell:
@@ -72,16 +77,89 @@ def check_ruckus_user_password(access, name, password, *, login_seconds):
         return False
 
 
+class Operation(dict):
+    """An Unleashed operation: its open session by address and login, and what its commands need from the slow reads.
+
+    firmware (show sysinfo) is read once, before the first write, and holds for the whole operation: every later login
+    reaches the same pinned host key. configuration (show config) holds until the next write. written: the first write
+    has ended, so a login waits for a busy privileged mode. check_reads: the check account reads the configuration that
+    verifies that write."""
+
+    firmware = None
+    configuration = None
+    written = False
+    check_reads = False
+
+
+@contextmanager
+def ruckus_session(access, credential, address, *, login_seconds):
+    """The privileged session of an account; yields its shell, whether an earlier command used it, and keep().
+
+    Outside an operation it ends with the block. Within an operation keep() leaves it open for the next command of the
+    same account and address. The AP admits one privileged user at a time (measured on an R610 with 200.15.6.212
+    build 27: "A privileged user is already logged in."), so another account waits until the kept session is closed.
+    A block that fails, or does not call keep(), closes the session: the next command logs in again.
+
+    Before the first write a busy privileged mode is refused at once. After it the change is on the AP, so the login
+    alone is repeated for login_seconds: a short session of another user must not stop the readback or the return."""
+    idle, key = access._ruckus_idle, (address, credential.login)
+    kept, shell = (idle or {}).pop(key, (None, None))
+    if kept is None:
+        close_ruckus_session(access)
+    with kept or ExitStack() as stack:
+        if kept is None:
+            shell = _log_in(access, credential, address, stack, login_seconds, wait=idle is not None and idle.written)
+        wanted = []
+        yield shell, kept is not None, lambda: wanted.append(True)
+        if wanted and idle is not None:
+            idle[key] = (stack.pop_all(), shell)
+
+
+def _log_in(access, credential, address, stack, login_seconds, *, wait):
+    """A new privileged session on the stack. wait: a login that finds the privileged mode busy is closed and repeated."""
+    deadline = time.monotonic() + login_seconds
+    while True:
+        with ExitStack() as attempt:
+            shell = attempt.enter_context(session.Session(
+                address, access.device.port, None, credential, access._host_key(address),
+                legacy_ssh=access.device.legacy_ssh, timeout_seconds=login_seconds))
+            try:
+                exec_ruckus.login(shell, credential, login_seconds)
+            except Rejected as exc:
+                if not wait or exc.reason_codes != ["ruckus_privileged_session_busy"]:
+                    raise
+            else:
+                stack.push(attempt.pop_all())
+                return shell
+        if time.monotonic() + BUSY_RETRY_SECONDS >= deadline:
+            raise AccessError("another user stayed in the privileged mode (enable) of the access point")
+        time.sleep(BUSY_RETRY_SECONDS)
+
+
+def close_ruckus_session(access):
+    """Close the session that the operation keeps, if any: the next command logs in again."""
+    while access._ruckus_idle:
+        _key, (stack, _shell) = access._ruckus_idle.popitem()
+        stack.close()
+
+
 def _ruckus_query(access, credential, address, command, with_status=False, *, login_seconds, query_seconds):
-    """One read in a fresh interactive session (Unleashed has no exec channel): login, enable, the command."""
+    """One read in the privileged session of the account (Unleashed has no exec channel).
+
+    The session is kept only after an answer that starts with the echo of the command and ends with the prompt line, so
+    no part of it can be left for the next command. A kept session whose answer lacks the echo is out of step."""
     user_listing = command.casefold().split()[:2] == ["show", "user"]
     seconds = query_seconds if access.read_seconds is None else min(query_seconds, access.read_seconds)
     try:
-        with session.Session(address, access.device.port, None, credential, access._host_key(address),
-                             legacy_ssh=access.device.legacy_ssh, timeout_seconds=login_seconds) as shell:
-            exec_ruckus.login(shell, credential, login_seconds)
+        with ruckus_session(access, credential, address, login_seconds=login_seconds) as (shell, used, keep):
             shell.send(command)
             _index, data = shell.expect([exec_ruckus.ENABLE_PROMPT], seconds)
+            rows = data.replace(b"\r", b"").split(b"\n")
+            echoed = rows[0].strip() == command.encode("utf-8")
+            if used and not echoed:
+                raise session.SessionError("the answer does not belong to the command")
+            if echoed and rows[-1] == exec_ruckus.ENABLE_PROMPT:
+                keep()
     except session.SessionError as exc:
         if user_listing:
             raise AccessError("Ruckus user listing did not return a complete answer") from None

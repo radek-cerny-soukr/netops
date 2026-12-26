@@ -1,0 +1,37 @@
+name: HUB-O1
+version: 2
+interface: wan1 5
+addr: 203.0.113.253:4500 -> 203.0.113.230:4500
+tun_id: 203.0.113.230/::203.0.113.230
+remote_location: 0.0.0.0
+network-id: 0
+transport: UDP
+virtual-interface-addr: local: 203.0.113.218
+virtual-interface-addr: remote: 203.0.113.221
+created: 58225s ago
+peer-id: 203.0.113.194
+peer-id-auth: no
+nat: me peer
+pending-queue: 0
+PPK: no
+IKE SA: created 1/1  established 1/1  time 870/870/870 ms
+IPsec SA: created 1/2  established 1/2  time 30/450/870 ms
+
+  id/spi: 0 1000000000000003/1000000000000004
+  direction: initiator
+  status: established 58225-58224s ago = 870ms
+  proposal: aes256gcm-ecp384
+  addke: ml-kem-768
+  child: no
+  SK_ei: <REDACTED>
+  SK_er: <REDACTED>
+  SK_ai: <REDACTED>
+  SK_ar: <REDACTED>
+  PPK: no
+  message-id sent/recv: 6/0
+  QKD: no
+  PQC-KEM (IKE): yes
+  PQC-KEM (all IPsec): yes
+  lifetime/rekey: 86400/27875
+  DPD sent/recv: 00000000/00000000
+  peer-id: 203.0.113.194

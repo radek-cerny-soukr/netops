@@ -597,9 +597,11 @@ never present zero noise as a measurement. PHY mode alone does not prove client
 Wi-Fi generation or DFS state. Full detail retains AP serial/ID and LLDP.
 
 `rf_verdict` is `incomplete` when deciding RF values are missing: client RSSI/SNR,
-AP/radio/band/channel/width, utilisation, retry, noise, interference count and radio
-sample time. Station and AP channels must agree. A missing background RF scan row
-or neighbor scan alone does not make these operating-radio measurements incomplete.
+AP/radio/band/channel/width, utilisation, retry, noise, interference count and
+radio sample time. The `detail` of the `rf_data` step in `missing` names the
+absent fields of the radio and of the client. Station and AP channels must agree.
+A missing background RF scan row or neighbor scan alone does not make these
+operating-radio measurements incomplete.
 When the RF table omits the operating channel, `chain.rf` uses the selected
 `managed_ap` radio counters and names their source; the optional scan gap remains
 explicit with `required_for_rf_verdict: false`. No other AP's channel row is used.

@@ -13,7 +13,7 @@ import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project, record, strict_layer
 from netops_core.disclosure_strict import projection as projection_module
-from netops_core.plugins.xt.disclosure import grammar_fabric_engine as fabric_engine
+from netops_core.plugins.xt.disclosure import config_fabric_engine_adapter, grammar_fabric_engine as fabric_engine
 from netops_core.plugins.xt.disclosure.tables.table_fabric_engine import TABLES as GENERATED
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "fabric_engine"
@@ -255,6 +255,20 @@ def test_a_masked_value_never_reaches_a_record():
     assert not markers.contains_placeholder(result.text)
 
 
+def test_the_isis_source_address_is_shown_like_the_other_source_address():
+    text = (FIXTURES.parents[1] / "fabric-engine-9.3.1.0/running-isis-source-address.txt").read_text(encoding="utf-8")
+    text = text.replace("router isis enable\n", "ip source-address 203.0.113.2\nrouter isis enable\n", 1)
+    standard, _ = config_fabric_engine_adapter.project(text, "snapshot", transport_complete=True)
+    assert standard.count("203.0.113.2") == 2
+    result = _strict(standard)
+    rows = {entry["command"]: entry for entry in _records(result.text) if entry["command"].endswith("source-address")}
+    assert set(rows) == {"ip-source-address", "ip source-address"}
+    assert rows["ip-source-address"]["arguments"] == rows["ip source-address"]["arguments"] == [REDACTED]
+    assert rows["ip-source-address"]["path"] == [{"key": "isis", "kind": "router"}]
+    assert "203.0.113.2" not in result.text
+    _assert_subset(standard, result)
+
+
 # -- field types and shapes ------------------------------------------------------------------------------------
 
 
@@ -337,16 +351,16 @@ def test_the_grammar_is_registered_for_the_snapshot_reads_only():
     assert fabric_engine.GRAMMAR in projection_module.default_grammars()
 
 
-# strict_layer() of the released 1.0.24 tree, measured again before and after the Fortinet grammars moved to the
-# plugin (the default layer then lists them after the Core grammars): the tables are unchanged, so is the id.
-RELEASED_LAYER = "strict-allowlist-1:743076527869"
+# strict_layer() of the released 1.0.24 to 1.0.27 was strict-allowlist-1:743076527869. NetOps 1.0.28 added the public
+# command "ip-source-address" to the Fabric Engine table; the other tables are unchanged.
+CURRENT_LAYER = "strict-allowlist-1:ddd506aa88f0"
 
 
-def test_the_layer_id_is_the_released_one_and_independent_of_the_grammar_order():
+def test_the_layer_id_is_the_recorded_one_and_independent_of_the_grammar_order():
     grammars = projection_module.default_grammars()
-    assert strict_layer() == RELEASED_LAYER
+    assert strict_layer() == CURRENT_LAYER
     reordered = Layer(tuple(reversed(grammars)))
-    assert reordered.strict_layer == RELEASED_LAYER
+    assert reordered.strict_layer == CURRENT_LAYER
     # No (platform, kind) is covered twice, so the order does not change which grammar a projection uses either.
     covered = [(platform, kind) for grammar in grammars for platform in grammar.platforms for kind in grammar.kinds]
     assert len(covered) == len(set(covered))

@@ -33,7 +33,11 @@ def test_server_declares_read_only_untrusted_boundary() -> None:
 
 
 def test_route_trace_is_absent_from_phase1_surface() -> None:
-    engine = (ROOT / "src/netops_helper/engine.py").read_text()
+    source = ROOT / "src/netops_helper"
+    parts = [source / "engine.py", *source.glob("engine_*.py"), *source.glob("family_*_engine.py"),
+             *source.glob("family_*_page.py")]
+    assert len(parts) > 1
+    engine = "\n".join(path.read_text() for path in parts)
     server = (ROOT / "src/netops_helper/server.py").read_text()
     assert "def route_trace(" not in engine
     assert "def route_trace(" not in server

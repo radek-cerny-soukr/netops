@@ -1,0 +1,13 @@
+list route policy info(vf=root):
+
+id=2140733442(0x7f990002) vwl_service=2(Site_overlay) vwl_mbr_seq=11 12 13 dscp_tag=0xfc 0xfc flags=0x0 tos=0x00 tos_mask=0x00 protocol=0 port=src(0->0):dst(0->0) iif=0(any) 
+path(3): oif=45(HUB-O1) path_last_used=2026-12-24 11:47:10, oif=46(HUB-O2), oif=44(HUB-O3)
+source(1): 0.0.0.0-255.255.255.255 
+destination(1): 203.0.113.248-203.0.113.247  
+hit_count=4520 rule_last_used=2026-12-24 11:47:10
+
+id=2140733441(0x7f990001) vwl_service=1(Internet_wan1_LTE) vwl_mbr_seq=1 2 3 dscp_tag=0xfc 0xfc flags=0x0 tos=0x00 tos_mask=0x00 protocol=0 port=src(0->0):dst(0->0) iif=0(any) 
+path(3): oif=5(wan1) path_last_used=2026-12-24 11:50:43, oif=22(LTE-OP1), oif=23(LTE-OP2)
+source(1): 0.0.0.0-255.255.255.255 
+destination(1): 0.0.0.0-255.255.255.255 
+hit_count=42691 rule_last_used=2026-12-24 11:50:43

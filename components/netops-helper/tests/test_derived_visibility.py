@@ -372,6 +372,83 @@ def test_exos_port_triage_of_facts_reads_is_the_standard_result(monkeypatch):
     check(standard, exception, strict, platform="exos", coverage="facts")
 
 
+MEANING = "Cumulative counters do not prove an ongoing fault; compare another measurement."
+
+
+def _errors_on_switch_engine(monkeypatch):
+    outputs = exos_ports.ordinary_port_outputs()
+    line = "1         A        0 "
+    assert line in outputs["ports_rx_errors"]
+    outputs["ports_rx_errors"] = outputs["ports_rx_errors"].replace(line, "1         A        7 ", 1)
+    return exos_ports.transport(monkeypatch, outputs)[0], "1"
+
+
+def _errors_on_eos(monkeypatch):
+    keys = ["stp_interface_detail", "mac_table_interface", "lldp_neighbors_interface", "lacp_peer_interface",
+            "interface_poe", "interface_optics"]
+    text = eos.text("interfaces_counters_errors_ro")
+    line = "Et2                  0 "
+    assert line in text
+    command = eos.INDEX["interfaces_counters_errors_ro"]["command"]
+    return eos.transport(monkeypatch, eos.TRIAGE_COMMON + keys,
+                         overrides={command: (0, text.replace(line, "Et2                  7 ", 1))})[0], "Ethernet2"
+
+
+@pytest.mark.parametrize("device", [_errors_on_switch_engine, _errors_on_eos])
+def test_the_explanation_of_the_error_counters_stays_in_the_strict_mode(monkeypatch, device):
+    auth, port = device(monkeypatch)
+    call = _derived(engine.triage_port, auth.alias)
+    standard, _, strict = _modes(monkeypatch, lambda: call(auth, port), auth.alias)
+    for result in (standard, strict):
+        [finding] = [item for item in result["findings"] if item["code"] == "cumulative_errors_present"]
+        assert finding["meaning"] == MEANING and finding["counters"]["crc"] == 7
+
+
+@pytest.mark.parametrize("forged", [
+    "username ops-admin privilege 15", MEANING + " username ops-admin privilege 15", MEANING + "\nops-admin",
+    MEANING.lower(), "The port is healthy.", [MEANING + " ops-admin"], {"text": "username ops-admin privilege 15"}])
+def test_only_the_fixed_explanation_of_the_product_stays(forged):
+    def tool(auth):
+        derived_visibility.record_redacted("username ops-admin privilege 15\n")
+        return {"findings": [{"code": "cumulative_errors_present", "meaning": meaning} for meaning in (MEANING, forged)],
+                "comment": MEANING}
+
+    with disclosure.use(STRICT):
+        strict = derived_visibility.call("router-1", tool, object())
+    kept, replaced = (item["meaning"] for item in strict["findings"])
+    assert kept == MEANING and strict["comment"] == markers.OPAQUE_LINE
+    assert replaced != forged and "ops-admin" not in repr(strict)
+
+
+@pytest.mark.parametrize("forged", [
+    "username ops-admin privilege 15", "security_mode_unverified ops-admin", "security_mode_unverified\nops-admin",
+    "SECURITY_MODE_UNVERIFIED", "security_mode", {"text": "username ops-admin privilege 15"}])
+def test_only_the_warning_of_the_unverified_security_mode_stays(forged):
+    def tool(auth):
+        derived_visibility.record_redacted("username ops-admin privilege 15\n")
+        return {"warnings": ["security_mode_unverified", forged], "comment": "security_mode_unverified"}
+
+    with disclosure.use(STRICT):
+        strict = derived_visibility.call("router-1", tool, object())
+    kept, replaced = strict["warnings"]
+    assert kept == "security_mode_unverified" and strict["comment"] == markers.OPAQUE_LINE
+    assert replaced != forged and "ops-admin" not in repr(strict)
+
+
+@pytest.mark.parametrize("state", ["incomplete", "timeout", "transport_error", "truncated"])
+def test_the_warning_of_a_session_lost_at_the_logout_stays(state):
+    code = "logout_source_" + state
+
+    def tool(auth):
+        derived_visibility.record_redacted("username ops-admin privilege 15\n")
+        return {"warnings": [code, code + " ops-admin", "logout_source_ops-admin"], "comment": code}
+
+    with disclosure.use(STRICT):
+        strict = derived_visibility.call("router-1", tool, object())
+    assert strict["warnings"][0] == code and strict["comment"] == markers.OPAQUE_LINE
+    assert "ops-admin" not in repr(strict)
+
+
 def test_junos_port_triage_masks_optics_lacp_and_poe(monkeypatch):
     replies = {
         'show interfaces ge-0/0/0 extensive': junos.output('details'),

@@ -7,31 +7,75 @@ those of the Helper engine without the leading underscore. `services.host` is th
 
 from __future__ import annotations
 
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import re
 from types import SimpleNamespace
 from typing import Any
 
-from netops_core import firmware_warnings, tested
+from netops_core import firmware_warnings, session, tested
 from netops_core.formats import ContentBuilder, ContentLimitError, HiddenRecords
 from netops_core.read.normalization import source_record
+from netops_core.transport_read import erase_backspaces
 
 from ..disclosure.sanitize_ruckus import redact_zoneflex_security, ruckus_config_allowlist
 from ..identity import ruckus_zoneflex, ruckus_zoneflex_ssh
 from ..identity.tested_builds import RUCKUS_ZONEFLEX_CORE_BUILDS
 from . import triage_wifi_ruckus as triage, wifi_parse_ruckus as wifi_parse, zoneflex_reads
 from .query_catalog import catalog_ruckus_zoneflex as queries
-from .ruckus_profile import REDACTION_VERSION, RUCKUS_PROFILE
+from .ruckus_profile import IDENTITY_READ_AT, REDACTION_VERSION, RUCKUS_PROFILE
 
 _RUCKUS_LOGIN_PROMPT = b"Please login:"
 _RUCKUS_PASSWORD_PROMPT = b"assword"
 _RUCKUS_USER_PROMPT = b"ruckus>"
 _RUCKUS_ENABLE_PROMPT = b"ruckus#"
 _RUCKUS_ENABLE_COMMAND = "enable"
+_RUCKUS_ENABLE_BUSY = b"A privileged user is already logged in"
+# An answer ends with the prompt on a line of its own; the same word inside a text does not end it.
+_RUCKUS_ANSWER_END = re.compile(rb"(?:\A|\n)ruckus#[ \t]*\Z")
 _RUCKUS_CLI_UNRECOGNIZED = re.compile(r"(?mi)^[ \t]*The command is either unrecognized or incomplete\.[^\r\n]*$")
 _RUCKUS_WLAN_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
 # wireless network services: the Unleashed identity the reads were checked on (R610, wireless inventory-wireless network services live runs).
 TESTED_RUCKUS = (("r610", "%s build %s" % (wifi_parse.RUCKUS_R610_RELEASE, wifi_parse.RUCKUS_R610_BUILD)),)
+
+
+class PrivilegedUserActive(Exception):
+    """Unleashed admits one privileged CLI user at a time and another session holds that place."""
+
+    code = "privileged_user_active"
+
+    def __init__(self):
+        super().__init__("Another user is logged in to the privileged CLI of the access point, which admits one such "
+                         "user at a time; end that session or repeat the read later")
+
+
+class UnleashedLogin:
+    """The login that the reads of one operation share, with the connection lane it holds in `stack`."""
+
+    def __init__(self, auth):
+        self.auth, self.stack = auth, ExitStack()
+        self.endpoint = self.session = self.failure = None
+
+    @contextmanager
+    def guarded(self):
+        """Close the login when a step fails: the rest of an answer would reach the next command."""
+        try:
+            yield self.stack
+        except BaseException as exc:
+            self.failure = exc
+            self.stack.close()
+            raise
+
+    def check(self):
+        if self.failure is not None:
+            raise self.failure.with_traceback(None)
+
+
+def require_echo(answered, command):
+    """An answer begins with the echo of its own command; anything else belongs to another one."""
+    text = erase_backspaces(answered.decode("utf-8", "replace").replace("\r", ""))
+    if next((line.strip() for line in text.split("\n") if line.strip()), None) != command:
+        raise session.SessionError("the answer does not begin with the echo of its command")
 
 
 def _ruckus_wifi_payload(auth: Any, query: str, text: str, *, services: Any) -> dict[str, Any]:
@@ -68,11 +112,24 @@ def _read_ruckus_identity(auth, *, read=None, services):
     return None, None
 
 
-def _ruckus_firmware_fields(auth, model, version, *, services):
+def firmware_identity(auth, *, services):
+    """(model, version, read_at) for `firmware_support` of a read that does not depend on them.
+
+    `read_at` is the time of `show sysinfo` when an earlier call sent it, None when this call did. A read that verifies
+    or stores the identity takes `_read_ruckus_identity`."""
+    if "system_info" in auth.enabled_queries and (known := services.remembered_identity(auth)) is not None:
+        firmware_warnings.observe(auth.alias, "ruckus_unleashed", known.version, known.model)
+        return known.model, known.version, known.read_at
+    return *_read_ruckus_identity(auth, services=services), None
+
+
+def _ruckus_firmware_fields(auth, model, version, read_at=None, *, services):
     support = tested.support("Ruckus Unleashed", version, TESTED_RUCKUS, model=model,
                              function="Ruckus Unleashed reads")
     if support["status"] == tested.UNKNOWN and "system_info" not in auth.enabled_queries:
         support["message"] = "Ruckus Unleashed identity was skipped because system_info is not enabled for this target."
+    if read_at is not None:
+        support["read_at"] = read_at
     return services.firmware_fields(support)
 
 
@@ -86,7 +143,9 @@ def _zoneflex_capture(auth, query, command, *, services):
 
     def evidence(cli, output, state, *, answer=None, snmp_projection=False):
         nonlocal capture_bytes, stopped
-        security_read = queries.SECURITY_READ.fullmatch(cli) is not None
+        # the service states carry no credential field, so they take the general rules like the other reads
+        security_read = (queries.SECURITY_READ.fullmatch(cli) is not None
+                         and cli not in (queries.TELNET, queries.HTTP))
         if security_read:
             safe = redact_zoneflex_security(output, services.redaction_secret_forms(auth), host=services.host)
         elif snmp_projection:
@@ -278,10 +337,13 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
             if not configuration.snapshot_redaction_current(snapshot, forbidden):
                 raise services.pagination_refused(services.CONFIG_REDACTION_CHANGED)
             model, version = snapshot.firmware
+            read_at = dict(snapshot.metadata).get(IDENTITY_READ_AT)
             text = snapshot.text
         else:
             try:
                 rc, output = services.verified_read(auth, platform, command)
+            except PrivilegedUserActive as busy:
+                return {**response, 'ok': False, 'complete': False, 'error_code': busy.code, 'error': str(busy)}
             except Exception as exc:
                 return {**response, 'ok': False, 'complete': False, **services.read_failure(exc, auth)}
             if rc not in (0, None) or services.cli_refused(platform, output, command=command):
@@ -293,12 +355,14 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
                         'error': 'The configuration output exceeds its capture limit'}
             cleaned = ruckus_config_allowlist(output, forbidden, host=services.host)
             parsed = wifi_parse.parse_ruckus_config(cleaned)
-            model, version = _read_ruckus_identity(auth, services=services)
+            # A backup keeps the identity for good, so it is always measured.
+            model, version, read_at = ((*_read_ruckus_identity(auth, services=services), None) if persist
+                                       else firmware_identity(auth, services=services))
             if parsed["incomplete"] or parsed["unparsed_count"]:
                 return {**response, 'ok': False, 'complete': False, 'error_code': 'incomplete_output',
                         'error': 'The device did not return all recognized configuration sections',
                         'missing_sections': parsed["missing_sections"], 'unparsed_count': parsed["unparsed_count"],
-                        **_ruckus_firmware_fields(auth, model, version, services=services)}
+                        **_ruckus_firmware_fields(auth, model, version, read_at, services=services)}
             if persist and (not model or not version):
                 return {**response, 'ok': False, 'error_code': 'configuration_identity_unverifiable'}
             builder = ContentBuilder(byte_limit, forbidden, serialized_markers=False)
@@ -311,7 +375,8 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
             finally:
                 builder.close()
             metadata = {'config_scope': 'device-account-visible', 'configuration_complete': False,
-                        'visibility_limitations': ['account-rights-not-verified']}
+                        'visibility_limitations': ['account-rights-not-verified'],
+                        **({IDENTITY_READ_AT: read_at} if read_at is not None else {})}
             snapshot_id = configuration.store(
                 auth, text, HiddenRecords(), 0, section, (model, version),
                 platform=platform, profile=profile, metadata=metadata, response_secrets=forbidden)
@@ -326,8 +391,9 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
                     'redaction': 'full', 'redaction_profile': snapshot.profile,
                     'redaction_version': snapshot.redaction_version,
                     'include_defaults': False,
-                    **configuration.snapshot_metadata(snapshot),
-                    **_ruckus_firmware_fields(auth, model, version, services=services), **page}
+                    **{key: value for key, value in configuration.snapshot_metadata(snapshot).items()
+                       if key != IDENTITY_READ_AT},
+                    **_ruckus_firmware_fields(auth, model, version, read_at, services=services), **page}
         except BaseException:
             if fresh:
                 configuration.discard_snapshot(snapshot_id)

@@ -2,10 +2,12 @@
 
 import base64
 from dataclasses import replace
+import json
+from pathlib import Path
 
 import pytest
 
-from conftest import FORTIADC_STATUS, FORTIOS_STATUS, KEYSCAN_CLIENT, _target, _write_client
+from conftest import FORTIADC_STATUS, FORTIOS_STATUS, KEYSCAN_CLIENT, PASSWORD, _target, _write_client
 from netops_core.hostkey import fingerprint_of
 from netops_helper import engine
 from netops_core.plugins.ft.read import fortigate_tables
@@ -99,6 +101,84 @@ def test_ssh_read(replay, platform, query):
     result = engine.ssh_read(auth, platform, query, {}, 0, 16000)
     assert result["ok"], result
     assert verify() == ["get system status"] + ([command] if extra else [])
+
+
+@pytest.mark.parametrize("query, name, reason", [
+    ("managed_switch_stacking", "switch__stacking_status_serial5",
+     "Error: Switch S000SSSS00000005 is not a stacking switch"),
+    ("switch_source_guard", "switch__ip_source_guard_violations_serial5",
+     "command parse error before 'ip-source-guard-violations'"),
+])
+def test_managed_switch_refusal_keeps_the_masked_reason(replay, query, name, reason):
+    directory = (Path(__file__).parent / "fixtures" / "real" / "fortinet"
+                 / "fortigate80f_8.0.3_build0253_s324g")
+    command = json.loads((directory / "index.json").read_text())[name]["command"]
+    text = (directory / (name + ".txt")).read_text()
+    # DERIVED: one line with the account password, to show that the kept text is masked like any device text.
+    install, verify = replay
+    auth = install("fortinet", {command: f"note {PASSWORD}\n" + text}, {"managed_switches": ("S000SSSS00000005",)})
+    result = engine.ssh_read(auth, "fortinet", query, {"managed_switch": "S000SSSS00000005"}, 0, 16000)
+    assert (result["ok"], result["error_code"]) == (False, "device_cli_error"), result
+    assert "refused the command" in result["error"]
+    output = result["untrusted_device_output"]
+    assert reason in output and "Command fail. Return code -" in output
+    assert "note " in output and PASSWORD not in json.dumps(result)
+    assert verify() == ["get system status", command]
+
+
+# Captured for `diagnose` (fixtures/real/fortinet/*_triage/triage_flow_ro_sa__*.txt); DERIVED for every `get`.
+DENIED = "Unknown action 0\n"
+# The answer to a command outside the profile, and also to one that the model or the build does not have.
+AMBIGUOUS = "command parse error before 'x'\nCommand fail. Return code -61\n"
+SINGLE_VDOM = (Path(__file__).parent / "fixtures" / "real" / "fortinet" / "fortigate80f_8.0.3_build0253_triage"
+               / "system_status.txt").read_text()
+
+
+def _refusing(install, queries, refusal, inventory=None):
+    """The target and the answers of a device that refuses every listed query with the same words."""
+    commands = [engine.READ_QUERIES["fortinet"][query].command for query in queries]
+    return install("fortinet", {"get system status": SINGLE_VDOM, **dict.fromkeys(commands, refusal)}, inventory)
+
+
+HEALTH = ("conserve_state", "performance", "session_stats", "ha_status", "ha_checksum", "ntp_status",
+          "autoupdate_versions", "physical_interfaces", "sdwan_health")
+
+
+@pytest.mark.parametrize("refusal, reason", [
+    (DENIED, "permission_denied"), (AMBIGUOUS, "device_cli_error"), ("", "empty")])
+def test_health_names_the_missing_right_only_when_the_answer_proves_it(replay, refusal, reason):
+    install, _ = replay
+    result = engine.triage_health(_refusing(install, HEALTH, refusal))
+    assert result["verdict"] == "incomplete"
+    reasons = {item["step"]: item["reason"] for item in result["missing"]}
+    assert set(reasons) == set(HEALTH)
+    if not refusal:
+        # a completed empty answer is no refusal; an empty SD-WAN answer means that it is not in use
+        assert reasons.pop("sdwan_health") == "not_applicable"
+    assert set(reasons.values()) == {reason}
+    assert "Unknown action" not in json.dumps(result) and "parse error" not in json.dumps(result)
+
+
+@pytest.mark.parametrize("refusal, reason", [(DENIED, "permission_denied"), (AMBIGUOUS, "device_cli_error")])
+def test_routing_names_the_missing_right_only_when_the_answer_proves_it(replay, refusal, reason):
+    install, _ = replay
+    queries = ("policy_routes_ipv4", "sdwan_health")
+    result = engine.triage_routing(_refusing(install, queries, refusal, {"addresses": ("192.0.2.1",)}), "192.0.2.1")
+    assert {item["step"]: item["reason"] for item in result["missing"]}.items() >= dict.fromkeys(queries, reason).items()
+
+
+@pytest.mark.parametrize("refusal, reason", [(DENIED, "permission_denied"), (AMBIGUOUS, "device_cli_error")])
+def test_vpn_names_the_missing_right_only_when_the_answer_proves_it(replay, refusal, reason):
+    install, _ = replay
+    result = engine.triage_vpn(
+        _refusing(install, ("ike_errors",), refusal, {"ipsec_tunnels": ("tunnel-a01",)}), "tunnel-a01")
+    assert {"step": "ike_errors", "reason": reason} in result["missing"]
+
+
+def test_a_denied_read_keeps_its_code_outside_the_diagnostics(replay):
+    install, _ = replay
+    result = engine.ssh_read(_refusing(install, ("sdwan_health",), DENIED), "fortinet", "sdwan_health", {}, 0, 16000)
+    assert (result["ok"], result["error_code"]) == (False, "device_cli_error"), result
 
 
 def test_interface_list_uses_one_connection_for_telemetry(replay):

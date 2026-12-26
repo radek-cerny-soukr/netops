@@ -17,7 +17,7 @@ from pathlib import Path
 
 from netops_admin import plugin_host
 from netops_admin.config import DEVICE_NAME
-from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable
+from netops_admin.errors import DeviceBusy, OPERATION_RUNNING, Rejected, STATE_UNREADABLE, StateUnreadable, VALUE_INVALID
 from netops_admin.jsontext import parse
 from netops_core.inputs import InputError, read_regular
 
@@ -388,7 +388,7 @@ class Store:
 
     def lock(self, device: str):
         if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None:
-            raise Rejected(["the device name of the journal cannot name a lock"])
+            raise Rejected(["the device name of the journal cannot name a lock"], reason_codes=[VALUE_INVALID])
         return DeviceLock(self.locks / ("%s.lock" % device), self._held, device)
 
     def admission(self):
@@ -593,7 +593,8 @@ class Store:
             return record
         with _atomic_lock(self.operations):
             if _revision(path) != revision:
-                raise Rejected(["the journal record %s changed during the update; nothing was saved" % change_id])
+                raise Rejected(["the journal record %s changed during the update; nothing was saved" % change_id],
+                               reason_codes=[OPERATION_RUNNING])
             _write_atomic(path, record)
         return record
 
@@ -761,7 +762,8 @@ class Store:
                     _write_atomic(path, {"active": sorted(active), "pending": transition})
                     finish(transition)
         except OSError:
-            raise Rejected(["the lab measurement transition could not be recorded durably"]) from None
+            raise Rejected(["the lab measurement transition could not be recorded durably"],
+                           reason_codes=[STATE_UNREADABLE]) from None
 
     def _enrollment_path(self, device, oneshot):
         # Configured aliases start with a letter or digit.
@@ -820,7 +822,7 @@ class Store:
 
     def _restore_points_path(self, device: str) -> Path:
         if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None:
-            raise Rejected(["the device name cannot name a restore point record"])
+            raise Rejected(["the device name cannot name a restore point record"], reason_codes=[VALUE_INVALID])
         return _directory(self.root / "restore-points") / ("%s.exos.json" % device)
 
     def exos_restore_points(self, device: str) -> list:
@@ -844,7 +846,8 @@ class Store:
     # Keep one preview record per device and kind. Taking it removes it unless the caller keeps it under the same lock.
     def _preview_path(self, device: str, kind: str) -> Path:
         if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None or kind not in PREVIEW_KINDS:
-            raise Rejected(["the device name or the preview kind cannot name a preview record"])
+            raise Rejected(["the device name or the preview kind cannot name a preview record"],
+                           reason_codes=[VALUE_INVALID])
         return _directory(self.root / "previews") / ("%s.%s.json" % (device, kind))
 
     def issue_preview(self, device: str, kind: str, ticket: dict) -> None:
@@ -873,7 +876,8 @@ class Store:
             if current != expected:
                 raise Rejected(["the block of device %s changed while it was being lifted (now: %s, operation %s);"
                                 " nothing was removed, a person must check the new block"
-                                % (device, current.get("reason"), current.get("change_id") or "none")])
+                                % (device, current.get("reason"), current.get("change_id") or "none")],
+                               reason_codes=["device_blocked"])
             return self._removed(path)
 
 
@@ -917,5 +921,6 @@ class AdmissionLock(DeviceLock):
                 if time.monotonic() >= deadline:
                     os.close(self.descriptor)
                     self.descriptor = None
-                    raise Rejected(["another operation holds the admission lock of the journal"]) from None
+                    raise Rejected(["another operation holds the admission lock of the journal"],
+                                   reason_codes=[OPERATION_RUNNING]) from None
             time.sleep(ADMISSION_POLL_SECONDS)

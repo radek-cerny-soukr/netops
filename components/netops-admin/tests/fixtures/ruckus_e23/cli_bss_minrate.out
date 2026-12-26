@@ -1,0 +1,555 @@
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-minrate-test
+The WLAN service 'netops-minrate-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 5.5
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-minrate-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-minrate-test
+The WLAN service 'netops-minrate-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The mgmt-tx-rate will be set to 2Mbps due to bss-minrate change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-minrate-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-minrate-test
+The WLAN service 'netops-minrate-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 12
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-minrate-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-minrate-test
+The WLAN service 'netops-minrate-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The mgmt-tx-rate will be set to 2Mbps due to bss-minrate change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-minrate-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-minrate-test
+The WLAN service 'netops-minrate-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 2
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-minrate-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-minrate-test
+The WLAN service 'netops-minrate-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The mgmt-tx-rate will be set to 2Mbps due to bss-minrate change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-minrate-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== WLAN tuning =====
+
+===== band-balancing =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+band-balancing
+Must enable the Band-Balancing under config-band-balancing mode before setting Band-Balancing under config-wlan mode.
+ruckus(config-wlan)# 
+abort
+No changes have been saved.
+ruckus(config)# 
+
+===== no band-balancing =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no band-balancing
+Must enable the Band-Balancing under config-band-balancing mode before setting Band-Balancing under config-wlan mode.
+ruckus(config-wlan)# 
+abort
+No changes have been saved.
+ruckus(config)# 
+
+===== load-balancing =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+load-balancing
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no load-balancing =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no load-balancing
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== ofdm-only =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+ofdm-only
+The mgmt-tx-rate will be set to 6Mbps due to ofdm-only enable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no ofdm-only =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no ofdm-only
+The mgmt-tx-rate will be set to 2Mbps due to ofdm-only disable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== directed-threshold 64 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+directed-threshold 64
+The Directed MC/BC threshold must be a number between 1 and 10. 1 means disable MC/BC function
+ruckus(config-wlan)# 
+abort
+No changes have been saved.
+ruckus(config)# 
+
+===== directed-threshold 5 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+directed-threshold 5
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== ofdm-only; bss-minrate 5.5 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+ofdm-only
+The mgmt-tx-rate will be set to 6Mbps due to ofdm-only enable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 5.5
+The minimum transmission rate of the WLAN in the BSS should be like 12, 24 (Mbps).
+ruckus(config-wlan)# 
+abort
+No changes have been saved.
+ruckus(config)# 
+
+===== no ofdm-only; no bss-minrate =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no ofdm-only
+The mgmt-tx-rate will be set to 2Mbps due to ofdm-only disable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== ofdm-only; bss-minrate 12 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+ofdm-only
+The mgmt-tx-rate will be set to 6Mbps due to ofdm-only enable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 12
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no ofdm-only; no bss-minrate =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no ofdm-only
+The mgmt-tx-rate will be set to the same value as bss-minrate due to ofdm-only change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The mgmt-tx-rate will be set to 2Mbps due to bss-minrate change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== directed-threshold 1 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+directed-threshold 1
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== directed-threshold 10 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+directed-threshold 10
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== directed-threshold 0 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+directed-threshold 0
+The Directed MC/BC threshold must be a number between 1 and 10. 1 means disable MC/BC function
+ruckus(config-wlan)# 
+abort
+No changes have been saved.
+ruckus(config)# 
+
+===== directed-threshold 5 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+directed-threshold 5
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== bss-minrate 5.5 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 5.5
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== ofdm-only =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+ofdm-only
+The mgmt-tx-rate will be set to 6Mbps due to ofdm-only enable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no ofdm-only; no bss-minrate =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no ofdm-only
+The mgmt-tx-rate will be set to 2Mbps due to ofdm-only disable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== ofdm-only; bss-minrate 12 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+ofdm-only
+The mgmt-tx-rate will be set to 6Mbps due to ofdm-only enable.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 12
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no bss-minrate =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The mgmt-tx-rate will be set to 6Mbps due to bss-minrate change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== bss-minrate 12 =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+bss-minrate 12
+The mgmt-tx-rate will be set to the same value as bss-minrate.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no ofdm-only =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no ofdm-only
+The mgmt-tx-rate will be set to the same value as bss-minrate due to ofdm-only change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 
+
+===== no ofdm-only; no bss-minrate =====
+config
+You have all rights in this mode.
+ruckus(config)# 
+wlan netops-tuning-test
+The WLAN service 'netops-tuning-test' has been loaded. To save the WLAN service, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no ofdm-only
+The mgmt-tx-rate will be set to the same value as bss-minrate due to ofdm-only change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+no bss-minrate
+The mgmt-tx-rate will be set to 2Mbps due to bss-minrate change.
+The command was executed successfully. To save the changes, type 'end' or 'exit'.
+ruckus(config-wlan)# 
+end
+The WLAN service 'netops-tuning-test' has been updated and saved.
+Your changes have been saved.
+ruckus(config)# 
+exit
+Your changes have been saved.
+ruckus# 

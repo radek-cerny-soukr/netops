@@ -18,11 +18,13 @@ PROFILES = ('arista_eos', 'cisco_ios', 'cisco_nxos', 'cisco_xe', 'exos',
             'fortiadc', 'fortinet', 'juniper_junos', 'juniper_junos_els', 'linux',
             'ruckus_unleashed', None)
 DEFAULT_REVISION = 'v1.0.7'
+# The profile was called extreme_exos until 1.0.25; the historical classifier knows only that name.
+HISTORICAL_NAMES = {'exos': 'extreme_exos'}
 
 
 def real_captures(root: Path) -> dict:
     captures = {}
-    aliases = {'exos': 'extreme_exos', 'ceos': 'arista_eos', 'iosv': 'cisco_ios',
+    aliases = {'extreme_exos': 'exos', 'ceos': 'arista_eos', 'iosv': 'cisco_ios',
                'iosvl2': 'cisco_ios', 'iolxe': 'cisco_xe', 'nxos': 'cisco_nxos', 'vjunos': 'juniper_junos_els'}
     for path in sorted(root.rglob('*.txt')):
         name = path.relative_to(root).as_posix()
@@ -56,7 +58,7 @@ def real_captures(root: Path) -> dict:
     for path in sorted((root / 'tables').glob('*.json')):
         for table, output in json.loads(path.read_text()).items():
             assert isinstance(output, str)
-            captures['tables/' + path.name + '#' + table] = (path.stem, output, None, 0)
+            captures['tables/' + path.name + '#' + table] = (aliases.get(path.stem, path.stem), output, None, 0)
     v1 = root.parents[3] / 'tests/v1/fixtures'
     for pattern, profile in (('fortiadc*.conf', 'fortiadc'), ('fortiadc*.txt', 'fortiadc'),
                              ('ruckus*.txt', 'ruckus_unleashed')):
@@ -90,11 +92,12 @@ def historical_matrix(repository, revision=DEFAULT_REVISION):
     for name, (native, output, command, rc) in real_captures(root).items():
         groups = {}
         for profile in PROFILES:
-            signature = (tuple(norm.output_status(output, rc=code, profile=profile) for code in (0, 1, 250)),
-                         bool(profile and refused(profile, output)),
-                         bool(profile and norm.permission_refused(profile, output)),
-                         bool(profile and norm.template_refused(profile, output)),
-                         norm.refusal_hint(profile, output))
+            known = HISTORICAL_NAMES.get(profile, profile)
+            signature = (tuple(norm.output_status(output, rc=code, profile=known) for code in (0, 1, 250)),
+                         bool(known and refused(known, output)),
+                         bool(known and norm.permission_refused(known, output)),
+                         bool(known and norm.template_refused(known, output)),
+                         norm.refusal_hint(known, output))
             groups.setdefault(signature, []).append(profile)
         baseline[name] = {'profile': native, 'rc': rc,
                           'matrix': [dict(profiles=profiles, status=list(signature[0]),

@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import cli, execute, mcp_server, readiness
+from netops_admin import audit, cli, execute, mcp_server, plugin_host, readiness
 from netops_core.plugins.ft.plan import fortios
 from netops_admin.config import load_config
 from netops_admin.errors import Rejected
@@ -173,7 +173,8 @@ def _lab_permission_values(node):
 
 
 def _check_lab_permissions(tree, path, admin_root):
-    forwarding = {admin_root / name for name in ("execute.py", "secret_object.py", "readiness.py")}
+    forwarding = {admin_root / name for name in ("execute.py", "execute_apply.py", "execute_preview.py", "execute_undo.py",
+                                                 "secret_object.py", "readiness.py")}
     for node in ast.walk(tree):
         location = f"{path}:{getattr(node, 'lineno', 0)}"
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -353,12 +354,14 @@ def test_a_lab_secret_create_and_undo_record_only_verified_measurements(lab, tmp
     assert stale.value.reason_codes == ["plan_changed"]
     assert not runtime.lab.device.applied_blocks and not runtime.store.records()
 
+    day = audit.now_utc()[:10]
     applied = execute.apply(runtime, "lab", change, expected_plan_sha256=preview["plan_sha256"], allow_lab=True)
     assert applied["result"] == "confirmed"
     change_id = applied["change_id"]
     evidence, = applied["measured_evidence"]
+    assert evidence["date"] in {day, audit.now_utc()[:10]}  # the day may change during the apply
     assert evidence == {"platform": "FortiGate-60F", "version": "7.6.8 build3744",
-                        "date": execute.audit.now_utc()[:10], "operations": ["apply"],
+                        "date": evidence["date"], "operations": ["apply"],
                         "change_id": change_id, "device": "lab", "plan_sha256": preview["plan_sha256"], "lab": True}
     assert runtime.store.operation(change_id)["measured_evidence"] == [evidence]
     repeated = execute.apply(runtime, "lab", change, expected_plan_sha256=preview["plan_sha256"], allow_lab=True)
@@ -376,9 +379,12 @@ def test_a_lab_secret_create_and_undo_record_only_verified_measurements(lab, tmp
     # the refused attempt used the issued preview; the person previews the lab undo again
     ready = execute.preview_undo(runtime, change_id, "return the lab change", issue=True, allow_lab=True)
     assert ready["result"] == "ready" and ready["lab_measurement"] is True
+    day = audit.now_utc()[:10]
     undone = execute.undo(runtime, change_id, "return the lab change", ready["plan_sha256"], allow_lab=True)
     assert undone["result"] == "removed"
-    returned = {**evidence, "date": execute.audit.now_utc()[:10], "operations": ["undo"],
+    undone_on = undone["measured_evidence"][0]["date"]
+    assert undone_on in {day, audit.now_utc()[:10]}
+    returned = {**evidence, "date": undone_on, "operations": ["undo"],
                 "change_id": undone["change_id"], "plan_sha256": ready["plan_sha256"]}
     assert undone["measured_evidence"] == [returned]
     assert [row["measured_evidence"] for row in audit_lines(tmp_path) if row["event"] == "result"] == [
@@ -512,7 +518,7 @@ def test_lab_safeguarded_recovery_can_confirm_without_creating_evidence(tmp_path
                                                      ("FGR60F", "FortiGate-Rugged-60F")])
 def test_measurement_normalizes_fortios_model_prefixes(header, platform):
     snapshot = f"#config-version={header}-7.6.8-FW-build3744-123:opmode=0:vdom=0"
-    assert execute.actions.measurement_target(snapshot, "apply") == {
+    assert plugin_host.exports("actions").measurement_target(snapshot, "apply") == {
         "platform": platform, "version": "7.6.8 build3744", "operation": "apply"}
 
 
@@ -668,8 +674,9 @@ def test_lab_lock_order_and_release_across_processes(tmp_path):
             raise OSError("interrupted checkpoint")
 
         log.event = interrupt_after_append
-        with pytest.raises(Rejected, match="could not be recorded durably"):
+        with pytest.raises(Rejected, match="could not be recorded durably") as caught:
             store.audit_lab_measurement(log, {"lab": "unused"})
+        assert caught.value.reason_codes == ["state_unreadable"]
 
     def second():
         fd = os.open(store.root, os.O_RDONLY | os.O_DIRECTORY)

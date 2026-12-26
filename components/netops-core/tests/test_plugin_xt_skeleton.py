@@ -76,7 +76,7 @@ def test_native_catalogue_and_disclosures(role):
     from netops_core.domain import Operation
     from netops_core.registry import Registry
 
-    counts = {Role.HELPER: (120, 98), Role.AUDITOR: (28, 25), Role.ADMIN: (96, 43)}
+    counts = {Role.HELPER: (120, 106), Role.AUDITOR: (28, 25), Role.ADMIN: (96, 43)}
     view = Registry(role)
     for os, count in zip(("exos", "fabric_engine"), counts[role], strict=True):
         system = view.systems[os]
@@ -311,7 +311,6 @@ def test_collect_split(tree, original, target, error):
     assert error is None or len(errors) == 1
 
 
-def test_repository_tip_passes_without_complete_write():
+def test_repository_tip_has_no_waiting_move():
     errors, pending = gates.xt_removal(CORE)
-    assert errors == []
-    assert set(pending) <= set(gates.XT_READ) | set(gates.XT_WRITE)
+    assert errors == [] and pending == []

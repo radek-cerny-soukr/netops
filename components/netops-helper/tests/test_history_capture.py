@@ -8,6 +8,7 @@ import json
 
 import pytest
 
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_helper import registry
 from netops_helper.history import capture, kinds, store
 from history_support import (CEOS_COUNTERS, EOS_IDENTITY, EXOS_ANSWERS, FG80F_SERIALS, FIXTURES,  # noqa: F401
@@ -325,7 +326,7 @@ def _multi_vdom_replay(monkeypatch, *names, override=None):
         def run(self, command, **options):
             self.device.sent.append(command)
             assert command == "get system status", command
-            return engine.core_session.FortinetResult(0, ROOT_STATUS.encode(), "", "", "")
+            return fortinet_dialog.FortinetResult(0, ROOT_STATUS.encode(), "", "", "")
 
     class Replay(Device):
         def session(self, *args, **kwargs):

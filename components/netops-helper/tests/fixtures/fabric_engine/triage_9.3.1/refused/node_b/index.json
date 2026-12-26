@@ -1,0 +1,42 @@
+{
+ "io_resources": {
+  "command": "show io resources l3-entry-count",
+  "lines": 2,
+  "rc": 1
+ },
+ "ntp": {
+  "command": "show ntp",
+  "lines": 2,
+  "rc": 1
+ },
+ "ntp_servers": {
+  "command": "show ntp server",
+  "lines": 2,
+  "rc": 1
+ },
+ "ntp_statistics": {
+  "command": "show ntp statistics",
+  "lines": 2,
+  "rc": 1
+ },
+ "sys_power": {
+  "command": "show sys power",
+  "lines": 2,
+  "rc": 1
+ },
+ "sys_power_supply": {
+  "command": "show sys power power-supply",
+  "lines": 2,
+  "rc": 1
+ },
+ "sys_stats": {
+  "command": "show sys stats",
+  "lines": 2,
+  "rc": 1
+ },
+ "system_software": {
+  "command": "show sys software",
+  "lines": 2,
+  "rc": 1
+ }
+}

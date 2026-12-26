@@ -24,7 +24,7 @@ def test_adapter_owner(name):
 def test_no_admin_import_in_execution():
     from netops_admin import execute
 
-    tree = ast.parse(Path(execute.exec_exos.__file__).read_text())
+    tree = ast.parse(Path(execute._adapters()["exos"].__file__).read_text())
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             assert (node.module or "").split(".")[0] != "netops_admin"
@@ -35,22 +35,36 @@ def test_no_admin_import_in_execution():
 # The frozen branch line of the original dispatch, before switching to platform and table keys, and its count there.
 ORIGINAL = "if adapter is exec_exos_acl:"
 ORIGINAL_BRANCHES = 5
+# The functions of the plugin that hold these branches now.
+BRANCHES = [("return_extreme.py", "writes_file"), ("prepare_extreme.py", "file_access"), ("apply_extreme.py", "bind_file_plan"),
+            ("recover_extreme.py", "transfers_file"), ("undo_extreme.py", "file_access")]
+
+
+def comparisons(name, function):
+    """The comparisons that select a policy file: by the adapter key, in recover by the table of the plan."""
+    tree = ast.parse((Path(__file__).resolve().parents[2] / "src/netops_core/plugins/xt/adapter" / name).read_text(encoding="utf-8"))
+    body = next(node for node in tree.body if getattr(node, "name", None) == function)
+    return [node for node in ast.walk(body) if isinstance(node, ast.Compare) and isinstance(node.ops[0], ast.Eq)
+            and (ast.unparse(node.comparators[0]) == "exos_acl.POLICY"
+                 or ast.unparse(node.left).startswith("adapter_key") and ast.literal_eval(node.comparators[0]) == "exec_exos_acl")]
 
 
 def test_file_adapter_identity():
     from netops_admin import execute, plugin_host
 
-    source = Path(execute.__file__).read_text()
-    current = [node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Compare)
-               and isinstance(node.ops[0], ast.Eq) and ast.unparse(node.left).startswith(("adapter_key", "_adapter_key(plan"))
-               and ast.literal_eval(node.comparators[0]) == "exec_exos_acl"]
-    assert len(current) == ORIGINAL_BRANCHES
+    current = [branch for branch in BRANCHES if len(comparisons(*branch)) == 1]
+    assert current == BRANCHES and len(current) == ORIGINAL_BRANCHES
+    policy, binding = (dict(platform="exos", table=table) for table in (
+        plugin_host.xt_layer("plan.exos_acl").POLICY, plugin_host.xt_layer("plan.exos_acl").BINDING))
+    for layer, name in (("adapter.return_extreme", "writes_file"), ("adapter.recover_extreme", "transfers_file")):
+        asked = getattr(plugin_host.xt_layer(layer), name)
+        assert asked(policy) and not asked(binding) and not asked(dict(policy, platform="eos"))
     node = ast.parse(ORIGINAL + " pass").body[0].test
     assert isinstance(node, ast.Compare) and ast.unparse(node) == "adapter is exec_exos_acl"
-    assert execute._adapter_key("exos", execute.acl.POLICY) == node.comparators[0].id
-    selected = execute._adapter("exos", table=execute.acl.POLICY)
-    assert selected is getattr(execute, node.comparators[0].id) is plugin_host.xt_layer("adapter.exec_exos_acl")
-    assert execute._adapter("exos", table=execute.acl.BINDING) is execute.exec_exos
+    assert execute._adapter_key("exos", plugin_host.xt_layer("plan.exos_acl").POLICY) == node.comparators[0].id
+    selected = execute._adapter("exos", table=plugin_host.xt_layer("plan.exos_acl").POLICY)
+    assert selected is plugin_host.xt_layer("adapter." + node.comparators[0].id)
+    assert execute._adapter("exos", table=plugin_host.xt_layer("plan.exos_acl").BINDING) is execute._adapters()["exos"]
 
 
 def acl_operations(path, patch):
@@ -100,7 +114,8 @@ def archive_operations(path, patch):
     from test_exos_maintenance import audit, make_runtime
     import test_exos_acl as acl
     from netops_admin import cli, config
-    from netops_core import hostkey, sftp
+    from netops_core import hostkey
+    from netops_core.plugins.xt.adapter import sftp_exos
 
     switch = FakeExosBoot()
     runtime = make_runtime(path, switch)
@@ -112,7 +127,7 @@ def archive_operations(path, patch):
     transport, _ = acl.runtime_for(patch, path / "transfer", "x440")
     transport.files["primary.cfg"] = saved_xml()
 
-    def download(h, p, c, key, *args, descriptor=None):
+    def download(h, p, c, key, *args, descriptor=None, session=None):
         assert key == switch._host_key()
         result = transport.transfer(h, p, c, transport._host_key(), *args, descriptor=descriptor)
         if descriptor is not None:
@@ -120,7 +135,7 @@ def archive_operations(path, patch):
             os.lseek(descriptor, 0, os.SEEK_SET)
         return result
 
-    patch.setattr(sftp, "_exos_batch", download)
+    patch.setattr(sftp_exos, "_exos_batch", download)
 
     def call(*args, expected=0):
         with redirect_stdout(StringIO()) as output:

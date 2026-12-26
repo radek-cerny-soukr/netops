@@ -1,20 +1,23 @@
 from __future__ import annotations
 
 
-from netops_admin import audit_gate, engine, enrollment, execute, gate, oneshot, prediction, privileges
+from netops_admin import audit_gate, engine, enrollment, execute, gate, nxos, oneshot, prediction, privileges
 from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, observed_model, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
-from netops_admin.errors import Rejected, StateUnreadable, shown
+from netops_admin.errors import OBJECT_MISSING, PRECONDITION_FAILED, Rejected, StateUnreadable, shown
 from netops_admin.profiles import firmware_support, load_profiles
 from netops_core import api, readiness as core
 
 from netops_admin import family_linux, family_ruckus, plugin_host
 from netops_core.disclosure_strict.reporting import disclosure_report
 
-fortiadc = plugin_host.exports("fortiadc", "fortiadc")
 fortios = plugin_host.exports("fortios")
 
 _ft = plugin_host.exports("readiness")
+_fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
+_extreme = plugin_host.xt_layer("adapter.readiness_extreme")
+# The role's links to the families whose doctor has steps in the role.
+_LINKS = {"linux": family_linux, "ruckus_zoneflex": family_ruckus}
 
 OK = "ok"
 MISSING = "missing"
@@ -89,13 +92,14 @@ def _profiles(platform):
 
 
 def _operations(platform, firmware, *, lab_measurement=False) -> dict:
-    if platform in ("fortios", "fortiadc"):
-        return _ft._operations(platform, firmware, _profiles(platform), lab_measurement=lab_measurement)
+    table_operations = audit_gate.own(platform, "table_operations")
+    if table_operations is not None:
+        return table_operations(platform, firmware, _profiles(platform), lab_measurement=lab_measurement)
     tables = {}
     for table, profile in _profiles(platform):
         operations = profile.action or " ".join(profile.ops)
         one_shot = oneshot.kind(profile, platform)
-        nxos_bounce = platform == "nxos" and table == engine.nxos.BOUNCE_TABLE
+        nxos_bounce = platform == "nxos" and table == nxos.BOUNCE_TABLE
         if one_shot or nxos_bounce:
             safeguard = "with a safeguard" if nxos_bounce else "one-shot, without a safeguard"
             tables[table] = "%s (%s)" % (operations, safeguard)
@@ -107,20 +111,9 @@ def _operations(platform, firmware, *, lab_measurement=False) -> dict:
         from . import junos_maintenance
 
         tables[junos_maintenance.TABLE] = "reboot (without a safeguard)"
-    if platform == "fabric_engine":
-        PAIR_PROFILES = plugin_host.xt_layer("plan.fabric_engine_fabric").PAIR_PROFILES
-        from .profiles import fabric_engine_domain
-
-        for table in tables:
-            if table == "startup-config":
-                tables[table] = "save (separate approval)"
-            else:
-                domain = fabric_engine_domain(table)
-                enabled = getattr(domain, "ADMIN_LIVE_OPERATIONS", {}).get(table, ())
-                tables[table] = " ".join(enabled) if enabled else "automated tests only"
-                if enabled and table in PAIR_PROFILES:
-                    tables[table] += " (paired approval)"
-        tables["fabric-engine-restore"] = "guarded running restore or maintenance preview (operator CLI)"
+    enabled_operations = audit_gate.own(platform, "enabled_operations")
+    if enabled_operations is not None:
+        return enabled_operations(platform, tables)
     return tables
 
 
@@ -133,17 +126,16 @@ _listed_support = core._listed_support
 
 def _clear_versions(platform) -> dict:
     """The scoped clears whose plans carry the tested versions of their own module (engine clear plans)."""
-    from netops_admin import eos_clear, ios, junos_clear, nxos_clear
-    exos = plugin_host.xt_layer("plan.exos")
+    from netops_admin import eos_clear, ios, nxos_clear
 
-    if platform in ("fortios", "fortiadc"):
-        return _ft._clear_versions(platform)
+    clear_versions = audit_gate.own(platform, "clear_versions")
+    if clear_versions is not None:
+        return clear_versions(platform)
 
     if platform in ios.PLATFORMS:
         return {**{"clear " + table: versions for table, versions in ios.CLEAR_FIRMWARE.items()},
                 "clear " + ios.WIRELESS_CLIENT: ios.WIRELESS_FIRMWARE}
-    lists = {"eos": ("clear", eos_clear.FIRMWARE), "nxos": ("clear", nxos_clear.FIRMWARE),
-             "exos": ("clear", exos.CLEAR_FIRMWARE), "junos": ("clear", junos_clear.FIRMWARE)}
+    lists = {"eos": ("clear", eos_clear.FIRMWARE), "nxos": ("clear", nxos_clear.FIRMWARE)}
     return dict([lists[platform]]) if platform in lists else {}
 
 
@@ -152,8 +144,6 @@ def gate_operations(platform, firmware, model=None) -> dict:
     a live measurement (PoE and the like), a key family without one (Junos IPv6 static routes), a one-shot action (port bounce, PoE cycle), the Switch Engine port admin
     state and a scoped clear. The doctor reports the gate of each next to the gate of each table. model is the System
     Type of an ExtremeXOS device (show switch): it selects the builds of universal hardware with live Admin evidence."""
-    exos = plugin_host.xt_layer("plan.exos")
-
     operations = {}
     for table, profile in _profiles(platform):
         for field in sorted(engine.unmeasured_fields(platform, table)):
@@ -166,8 +156,8 @@ def gate_operations(platform, firmware, model=None) -> dict:
         if oneshot.kind(profile, platform):
             name = table if table == profile.action else "%s %s" % (table, profile.action)
             operations[name] = (gate.ONESHOT, firmware_support(profile, firmware, model=model))
-        elif platform == "exos" and table in engine.PORT_TABLES:
-            operations["%s admin-state" % table] = (gate.CHANGE, exos.port_action_support(firmware, table, model))
+        elif platform in _extreme.port_actions and table in engine._port_tables():
+            operations["%s admin-state" % table] = (gate.CHANGE, _extreme.port_action_support(firmware, table, model))
     for name, versions in _clear_versions(platform).items():
         operations[name] = (gate.CLEAR, _listed_support(platform, firmware, versions))
     return operations
@@ -177,7 +167,7 @@ def doctor(runtime, device_name: str, *, local=False, oneshot=False, allow_lab=F
     if oneshot:
         device = runtime.config.devices.get(device_name)
         if device is None:
-            raise Rejected(["device %s is not configured" % shown(device_name)])
+            raise Rejected(["device %s is not configured" % shown(device_name)], reason_codes=[OBJECT_MISSING])
         result, _ = oneshot_report(runtime, device)
     else:
         result = _doctor(runtime, device_name, local=local, allow_lab=allow_lab)
@@ -190,7 +180,9 @@ def doctor(runtime, device_name: str, *, local=False, oneshot=False, allow_lab=F
                               {table: support for table, support in supports.items() if isinstance(support, dict)},
                               None if firmware is None else gate_operations(
                                   device.platform, firmware,
-                                  observed_model(device.name) if device.platform == "exos" else None)))
+                                  _system_type(device)),
+                              listed=result.get("operations")
+                              if audit_gate.has(device.platform, "listed_operations") else None))
     modes_input = gate.current()
     result.update(disclosure_report(modes_input.config(), device.name, device.platform, firmware,
                                     header=modes_input.header))
@@ -243,7 +235,7 @@ def oneshot_report(runtime, device, *, enrolling=False):
 def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
     device = runtime.config.devices.get(device_name)
     if device is None:
-        raise Rejected(["device %s is not configured" % shown(device_name)])
+        raise Rejected(["device %s is not configured" % shown(device_name)], reason_codes=[OBJECT_MISSING])
     report = _Report(allow_lab and lab_device_enabled(runtime.config.lab_measurement, device))
     if report.lab_measurement:
         report.add("lab-measurement", OK, "enabled")
@@ -254,20 +246,11 @@ def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
         result = _result(report, device, None)
         result.update(scope="local", local_ready=result["ready"], remote_readiness="unverified", ready=False)
         return result
-    if device.platform == "fabric_engine":
-        return _fabric_engine_doctor(runtime, device, report)
-    if device.platform == "linux":
-        return family_linux.operations().doctor(runtime, device, report)
-    if device.platform == "ruckus_zoneflex":
-        return family_ruckus._zoneflex_doctor(runtime, device, report)
+    if audit_gate.has(device.platform, "own_doctor"):
+        return audit_gate.own(device.platform, "doctor")(runtime, device, report, _LINKS.get(device.platform))
     adapter = execute._adapter(device.platform)
-    if device.schema is not None:
-        schema_runtime = plugin_host.exports("schema_runtime")
-        firmware,operations=schema_runtime.doctor(runtime,device,report,
-                                host=plugin_host.host(), engine=plugin_host.native("schema.engine"))
-        result=_result(report,device,firmware)
-        result["operations"]=operations
-        result["firmware_support"]={}  # schema workflow: the library is bound to its exact build
+    result = _fortinet.schema_doctor(runtime, device, report, lambda: plugin_host.native("schema.engine"))
+    if result is not None:
         return result
     preflight = getattr(adapter, "safeguard_preflight", None)
     rights = RIGHTS if device.platform in RIGHTS_CHECKS else ()
@@ -282,45 +265,20 @@ def _doctor(runtime, device_name: str, *, local=False, allow_lab=False) -> dict:
         return _remote_checks(runtime, device, report, adapter, access, remote, rights, preflight)
 
 
-def _fabric_engine_doctor(runtime, device, report):
-    from . import enrollment
-
-    fabric_engine_save = plugin_host.xt_layer("adapter.fabric_engine_save")
-
-    def inspect():
-        with execute._fabric_engine_session(runtime, device) as (writer, checker):
-            proof = enrollment.fabric_engine_evidence(runtime, device, writer, checker, enrolled=False)
-            report.attempt("enrollment", lambda: enrollment.fabric_engine_evidence(runtime, device, writer, checker))
-            configs = fabric_engine_save.snapshot(writer)
-            if execute._fabric_engine_status(writer) is not None or execute._fabric_engine_status(checker) is not None:
-                raise Rejected(["Fabric Engine already has a scheduled reset"],
-                               reason_codes=["fabric_engine_foreign_timer"])
-            if configs.running_sha256 != configs.startup_sha256:
-                report.add("guarded baseline", REFUSED, "running and startup differ; review the separate save preview")
-            else:
-                report.add("guarded baseline", OK)
-            if device.audit_policy is not None:
-                report.attempt("audit policy", lambda: execute._fabric_engine_audit(
-                    device, proof.identity, configs.running_text, configs.running_text))
-            return proof
-
-    reached, proof = report.attempt("Fabric Engine identity, roles and reset status", inspect)
-    if not reached and device.audit_policy is not None:
-        report.skip("audit policy")
-    return _result(report, device, proof.identity.version if reached else None)
-
-
 def _remote_checks(runtime, device, report, adapter, access, remote, rights, preflight):
+    from netops_admin.fortinet_execution import adc_step
+
     def snapshot():
         try:
             return access.snapshot()
         except AuditSessionLost as exc:
             raise fortiadc_audit_rejected(exc.failure) from None
 
+    session_audit = audit_gate.has(device.platform, "session_audit")
     reached, text = report.attempt(remote[0], snapshot)
     if not reached:
-        if device.platform == "fortiadc":
-            report.checks.extend(_ft.skipped_checks(report.checks[-1], remote[1:]))
+        if session_audit:
+            report.checks.extend(_fortinet.skipped_checks(report.checks[-1], remote[1:]))
         else:
             report.skip(*remote[1:])
         return _result(report, device, None)
@@ -331,7 +289,7 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
         # The ExtremeXOS snapshot does not name the image: the value is the configured one, which device prechecks
         # compare with show version.
         lambda value: ("%s (from the configuration, not read from the switch)" % value.firmware
-                       if device.platform == "exos" else value.firmware))
+                       if audit_gate.has(device.platform, "configured_firmware") else value.firmware))
     firmware = snapshot.firmware if reached else None
 
     def accounts():
@@ -351,7 +309,7 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
         report.rights(RIGHTS[1], lambda: check_rights(access))
     report.attempt("leftover safeguards", lambda: _no_leftovers(adapter, access))
     report.attempt("device prechecks", lambda: _prechecks(adapter, access, device, text),
-                   str if device.platform == "fortiadc" else None)
+                   str if session_audit else None)
     if preflight is not None:
         if firmware:
             report.attempt("webhook safeguard", lambda: preflight(access, device, text, firmware), str)
@@ -359,8 +317,9 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
             report.skip("webhook safeguard")
     if getattr(adapter, "AUDIT_RULES", True) is False:
         report.add("audit policy", UNVERIFIED, adapter.AUDIT_NOT_RUN[2])
-    elif device.platform == "fortiadc":
-        report.attempt("audit policy", lambda: _fortiadc_baseline(access, device), audit_gate.summary)
+    elif session_audit:
+        report.attempt("audit policy", lambda: _fortinet._fortiadc_baseline(
+            access, device, adc_step=adc_step, baseline=audit_gate.baseline), audit_gate.summary)
     else:
         report.attempt("audit policy", lambda: audit_gate.baseline(device.platform, _audited(adapter, access, device, text),
                                                                    device.name, device.audit_policy),
@@ -394,13 +353,6 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
     return result
 
 
-def _fortiadc_baseline(access, device):
-    """the eight rules on the export read with the write account in the session of the doctor;
-    an unreadable export or a lost session refuses with fortiadc_audit_unreadable."""
-    audited = execute.adc_step("compensation.fortiadc_audit_read", access)
-    return audit_gate.baseline(device.platform, audited.text, device.name, None, context=audited.context)
-
-
 def _audited(adapter, access, device, text):
     ports = adapter.ports(access, "vlan-membership")
     if ports is None:
@@ -419,31 +371,30 @@ def _no_leftovers(adapter, access):
 
 
 def _prechecks(adapter, access, device, text):
-    if device.platform == "fortiadc":
-        role = fortiadc.require_ha_write(plugin_host.as_api(access))
-        return _ft._prechecks(role)
+    if audit_gate.has(device.platform, "session_audit"):
+        return _fortinet.prechecks(plugin_host.as_api(access))
     reasons = adapter.prechecks(access, device, text, adapter.prompt_spec(adapter.hostname(access, text)))
     if reasons:
-        codes = ["unsaved_configuration"] if any("has unsaved configuration changes" in reason for reason in reasons) else None
-        raise Rejected(reasons, reason_codes=codes)
+        raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
+
+
+def _system_type(device):
+    """The System Type that the reads of this call observed, where the live evidence depends on it."""
+    return observed_model(device.name) if device.platform in _extreme.observed_system_type else None
 
 
 def _result(report, device, firmware, *, junos_model="") -> dict:
     operations = {} if firmware is None else _operations(
         device.platform, firmware, lab_measurement=report.lab_measurement)
     versions = {} if firmware is None else _firmware_support(
-        device.platform, firmware, observed_model(device.name) if device.platform == "exos" else None)
+        device.platform, firmware, _system_type(device))
     if firmware is not None and device.platform == "junos" and junos_model.lower().startswith(("srx", "vsrx")):
         from .junos_srx import FAILOVER
 
         operations[FAILOVER] = "failover (one-shot, without a safeguard)"
-    if device.platform in ("fortios", "fortiadc"):
-        operations, versions = _ft._result(device, firmware, operations, versions)
-    if device.platform == "exos" and (model := observed_model(device.name)) is not None:
-        # the profiles name no model (show version names none): the System Type of show switch that this doctor read,
-        # as in the preview, apply and undo replies (execute._support_model)
-        versions = {table: dict(support, model=model) if isinstance(support, dict) and support.get("model") is None
-                    else support for table, support in versions.items()}
+    report_result = audit_gate.own(device.platform, "report_result")
+    if report_result is not None:
+        operations, versions = report_result(device, firmware, operations, versions, _system_type(device))
     return {
         "device": device.name,
         "platform": device.platform,

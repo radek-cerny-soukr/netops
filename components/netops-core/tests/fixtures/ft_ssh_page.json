@@ -470,12 +470,12 @@
     "expected": {
       "ok": true,
       "firmware_support": {
-        "status": "untested",
+        "status": "tested",
         "platform": "FortiOS",
         "device_version": "8.0.3 build0253",
         "model": "FortiGate-80F",
         "tested_versions": [
-          "FortiGate-60F 7.6.8 build3744"
+          "FortiGate-60F 7.6.8 build3744", "FortiGate-60F 7.6.9 build3752", "FortiGate-80F 8.0.3 build0253"
         ],
         "message": null
       },

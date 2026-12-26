@@ -243,7 +243,7 @@
         "snapshot does not identify its firmware: the #config-version header is missing"
       ],
       [
-        "unspecified_refusal"
+        "device_answer_unreadable"
       ],
       []
     ],

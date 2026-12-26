@@ -16,7 +16,7 @@ import fortiadc_audit_fixture
 from netops_admin import access, plugin_host
 from netops_admin.access import AuditSessionLost, DeviceAccess
 from netops_admin.errors import Rejected
-from netops_core import session
+from netops_core.plugins.ft.identity import dialog
 
 _SPEC = importlib.util.spec_from_file_location(
     "u1b_fortiadc_fake", Path(__file__).resolve().parents[2] / "netops-auditor" / "tests" / "fortiadc_fake.py")
@@ -42,13 +42,13 @@ def wired(tmp_path, monkeypatch):
     monkeypatch.setattr(access.vault, "load",
                         lambda *_args, **_kw: SimpleNamespace(credential=credentials.__getitem__))
     runs = []
-    original = session._FortinetSession.run
+    original = dialog._FortinetSession.run
 
     def spy(self, command, **kwargs):
         runs.append((command, kwargs, self.seen_bytes))
         return original(self, command, **kwargs)
 
-    monkeypatch.setattr(session._FortinetSession, "run", spy)
+    monkeypatch.setattr(dialog._FortinetSession, "run", spy)
 
     def install(answers=None, **options):
         answers = {STATUS: fake.status_body(), EXPORT: fortiadc_audit_fixture.export(WRITE), **(answers or {})}
@@ -95,8 +95,8 @@ def test_read_reuses_the_write_session_and_counts_only_its_own_bytes(wired):
     assert at_identity == before
     # the per-call limits bind the borrowed session: pages 0 then 1024, idle 30 s, the remaining time and bytes
     assert identity["max_pages"] == 0 and export["max_pages"] == 1024
-    assert identity["capture_max_bytes"] == access.FORTIADC_AUDIT_BYTES
-    assert export["capture_max_bytes"] == access.FORTIADC_AUDIT_BYTES - (at_export - at_identity)
+    assert identity["capture_max_bytes"] == plugin_host.family_layer("fortios", "adapter.device_access_fortinet").FORTIADC_AUDIT_BYTES
+    assert export["capture_max_bytes"] == plugin_host.family_layer("fortios", "adapter.device_access_fortinet").FORTIADC_AUDIT_BYTES - (at_export - at_identity)
     assert identity["idle_timeout_seconds"] == 30.0
     assert 0 < export["timeout_seconds"] <= identity["timeout_seconds"] <= access.SNAPSHOT_TIMEOUT_SECONDS
 
@@ -258,7 +258,7 @@ class _Shell:
 @pytest.mark.parametrize("continuation,context", [(True, ""), (False, "(pool)")])
 def test_answer_outside_the_original_context_closes_the_shell(wired, continuation, context):
     reader = DeviceAccess(device())
-    result = session.FortinetResult(2 if continuation else 0, fake.status_body(), "", None, None,
+    result = dialog.FortinetResult(2 if continuation else 0, fake.status_body(), "", None, None,
                                     context=context, continuation=continuation)
     shell = _Shell(result)
     with reader.operation():

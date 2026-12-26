@@ -24,7 +24,7 @@ ERRORS = Record(redaction_changed=lambda: Rejected([CHANGED], reason_codes=["red
 REDACTED = "the plan target or the requested changes hold attributes that Admin treats as secrets (passwd)"
 
 
-def refused(call, text, code="unspecified_refusal", error=Rejected):
+def refused(call, text, code="state_unreadable", error=Rejected):
     with pytest.raises(error) as caught:
         call()
     assert type(caught.value) is error

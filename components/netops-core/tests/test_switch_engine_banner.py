@@ -77,7 +77,7 @@ def _outcome(call):
     return list(found) if isinstance(found, tuple) else found
 
 
-READERS = ("firmware_warnings.exos_version", "admin.exos.image_versions",
+READERS = ("xt.identity.firmware_extreme.exos_version", "admin.exos.image_versions",
            "xt.audit.exos_collect._exos_metadata integrity_reason, complete, identity version, model",
            "xt.disclosure.config_exos_adapter.version_identity", "helper.normalization.parse_identity os_version",
            "helper.triage_health.exos_firmware device_version, status")
@@ -94,8 +94,8 @@ def readers(output):
     from netops_admin import plugin_host as admin_host
     from netops_auditor import collect, plugin_host
     exos = admin_host.xt_layer("plan.exos")
-    from netops_core import firmware_warnings
     from netops_core.plugins.xt.disclosure import config_exos_adapter
+    from netops_core.plugins.xt.identity import firmware_extreme
     from netops_helper import normalization, triage_health
 
     def auditor():
@@ -113,7 +113,7 @@ def readers(output):
         found = triage_health.exos_firmware({"os_version": version, "model": None}, output, "triage_health")
         support = [found["firmware_support"]["device_version"], found["firmware_support"]["status"]]
     return [
-        _outcome(lambda: firmware_warnings.exos_version(output)),
+        _outcome(lambda: firmware_extreme.exos_version(output)),
         _outcome(lambda: exos.image_versions(output)),
         _outcome(auditor),
         _outcome(lambda: config_exos_adapter.version_identity(output)),
@@ -148,8 +148,8 @@ SWITCH_ENGINE = EXOS / "switch-engine_33.7.1.6-patch1-32"
 
 @pytest.mark.parametrize("profile", ["exos", "extreme_exos", "extreme_switch_engine"])
 def test_switch_engine_firmware_observation_stays_for_every_profile(profile):
-    # observe_cli reads the generic version records (_VERSION_RECORDS.get(platform)) for the other platforms; the
-    # Switch Engine profiles keep their observed release and patch.
+    # observe_cli asks the plugin (registry.firmware_records) for every profile name of Switch Engine; the profiles keep
+    # their observed release and patch.
     from netops_core import firmware_warnings as warnings
 
     outputs = {"x435": FILES["x435-33.7.1.6-version"], "5320": SWITCH_ENGINE / "5320-version.out",

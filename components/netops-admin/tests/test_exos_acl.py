@@ -11,7 +11,7 @@ import pytest
 from fake_exos import FakeExos
 from netops_admin import plugin_host
 from netops_admin.config import DEFAULT_LIMITS
-from netops_core import sftp
+from netops_core.plugins.xt.adapter import sftp_exos
 from test_exos_switch_vlan_admin import args, preview_apply, setup, undo
 from test_mcp_server import call
 
@@ -39,7 +39,7 @@ class Lab(FakeExos):
         self.fail_install_check = False
         self.fail_remove_once = False
         self.device = None
-        monkeypatch.setattr(sftp, "_exos_batch", self.transfer)
+        monkeypatch.setattr(sftp_exos, "_exos_batch", self.transfer)
 
     def _host_key(self):
         return "pinned transport"
@@ -64,7 +64,7 @@ class Lab(FakeExos):
         elif verb == "get":
             os.write(descriptor, self.files[operands[0]])
         elif verb == "put":
-            self.files[operands[1]] = os.pread(descriptor, sftp.EXOS_POLICY_MAX_BYTES, 0)
+            self.files[operands[1]] = os.pread(descriptor, sftp_exos.EXOS_POLICY_MAX_BYTES, 0)
         elif verb == "rename":
             self.files[operands[1]] = self.files.pop(operands[0])
         elif verb == "rm":
@@ -133,16 +133,19 @@ def attachment(op="create", **fields):
                 op=op, request_id=f"switch-ospf-vlan-{op}", **fields)
 
 
-def runtime_for(monkeypatch, path, fixture="vm", **options):
-    path.mkdir(parents=True, exist_ok=True)
-
+def policy_descriptors(monkeypatch, path):
     def temporary_descriptor(name, flags):
         # The test sandbox resolves fchmod descriptors to a path under tmp_path.
         fd, _ = tempfile.mkstemp(prefix=name, dir=path)
         os.fchmod(fd, 0o644)
         return fd
 
-    monkeypatch.setattr(sftp.os, "memfd_create", temporary_descriptor)
+    monkeypatch.setattr(sftp_exos.os, "memfd_create", temporary_descriptor)
+
+
+def runtime_for(monkeypatch, path, fixture="vm", **options):
+    path.mkdir(parents=True, exist_ok=True)
+    policy_descriptors(monkeypatch, path)
     device = Lab(monkeypatch, fixture)
     runtime = setup(monkeypatch, path, device, **options)
     device.device = runtime.config.devices["sw"]

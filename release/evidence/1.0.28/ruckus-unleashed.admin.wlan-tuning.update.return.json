@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "4aed0c281a31ee968c8677c885a35a46d55f1378",
+  "controller": null,
+  "date": "2026-12-25",
+  "device": {
+    "build": null,
+    "model": "R610",
+    "os": "ruckus_unleashed",
+    "version": "200.15.6.212 build 27"
+  },
+  "digest": null,
+  "function": "wlan-tuning",
+  "id": "ruckus-unleashed.admin.wlan-tuning.update.return",
+  "kind": "return",
+  "limits": null,
+  "operation": "update",
+  "origin": "device",
+  "release": "1.0.28",
+  "result": "success",
+  "role": "Admin",
+  "run": "unleashed-20261225",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

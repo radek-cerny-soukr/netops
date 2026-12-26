@@ -48,7 +48,7 @@ Names use the first 12 characters of the change ID: accprofile `netops-sg-ID12-p
 2. **verify**: read back all five objects (the action through `show full-configuration system automation-action NAME`). The action must match method, URI, port, body and header name; the header value is compared with the token in memory and never copied into a message. Any difference or read failure removes everything and ends `reverted` with `safeguard not verified` (or `unknown` when the removal cannot be proven), before the change.
 3. **apply**: unchanged.
 4. **confirm**: unchanged checks, then remove stitch, trigger, action, API user and accprofile in this order and read back that all five are gone.
-5. **expire**: unchanged wait until `fire_at` plus 20 seconds, then compare with the before state; then remove all five objects as in confirm.
+5. **expire**: wait until five seconds after `fire_at`, then compare with the previous state. If necessary, retry every two seconds for up to 20 seconds. Remove all five objects as in confirm.
 6. **recover** (`admin recover`): as today, with the API user and accprofile added to the readback and to the removal. Recover deletes the API user and accprofile and proves their absence by readback; until then the token stays valid. Recover also removes what is left of the safeguard of the operation that blocks the device when it ended `unknown` with `safeguard not verified` before `change_start` (a partial installation whose own cleanup was not proven): it deletes the remaining `netops-sg-ID12-…` objects of that change ID, reads them back and appends `safeguard_removed` (or `safeguard_removal_unverified`); the result stays `unknown` and the block stays for `admin unblock`.
 
 ### Webhook did not fire or failed
@@ -88,7 +88,7 @@ The access profile `-p` gets `read-write` only for the group of the table and `n
 
 - It exists from `generate-key` until the API user is deleted.
 - It lives only in the memory of the running apply call. It is sent to the device only inside the interactive SSH session; it is never in a process argument list, the plan, the preview, the operation record, its steps, the Admin audit log, a notification, an error text or a NetOps log.
-- Firing the webhook does not revoke the token. It is revoked only by deleting the API user: at confirm, after expiry, on failed installation, in the firing-not-proven case (section 4) and in recover.
+- Firing the webhook does not revoke the token. It is revoked only by deleting the API user: at confirm, after a verified immediate return, after expiry, on failed installation, in the firing-not-proven case (section 4) and in recover.
 - When NetOps stops during the window, the device may keep up to five objects. The trigger still fires once at `fire_at`; the token stays valid until `admin recover` or a person deletes the API user. Manual cleanup:
 
 ~~~

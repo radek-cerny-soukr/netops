@@ -261,5 +261,6 @@ def test_prechecks_take_the_marker_as_saved_only_with_an_empty_comparison():
     device.unsaved = True
     assert exec_exos.prechecks(device, SimpleNamespace(firmware=BUILD), "", spec) == []
     device.vlans["foreign"] = {"tag": "77"}
-    assert exec_exos.prechecks(device, SimpleNamespace(firmware=BUILD), "", spec) == [
-        exec_exos.UNSAVED]
+    with pytest.raises(Rejected) as refused:
+        exec_exos.prechecks(device, SimpleNamespace(firmware=BUILD), "", spec)
+    assert (refused.value.reasons, refused.value.reason_codes) == ([exec_exos.UNSAVED], ["unsaved_configuration"])

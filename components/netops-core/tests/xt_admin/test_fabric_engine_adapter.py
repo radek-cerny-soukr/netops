@@ -101,7 +101,7 @@ def test_backup_and_unseal(replay, monkeypatch, tmp_path, capsys):
 
     saved = command("backup-fabric-engine", "--config", str(source), "--device", "example",
                     "--directory", str(wire.directory))
-    assert saved["result"] == "confirmed" and wire.calls == ["list", "get"]
+    assert saved["result"] == "confirmed" and wire.calls == ["get"]
     archive = wire.directory / saved["artifact"]
     assert marker not in archive.read_bytes()
     inspected = command("backup-fabric-engine-inspect", "--input", str(archive))
@@ -301,3 +301,139 @@ def test_restore_callbacks_do_not_affect_equality():
     restore = plugin_host.xt_layer("adapter.fabric_engine_restore")
     for kind, args in ((restore.GuardedVlanRestore, ("device", 1, 20)), (restore.RestartRestore, ("device",))):
         assert kind(*args, lambda: 1, lambda: 2) == kind(*args, lambda: 3, lambda: 4)
+
+
+IDENTITY = ("show software", "show sys-info | include SysDescr", "show cli info",
+            "show boot config flags | include enhancedsecure")
+
+
+class Counted:
+    """The logins and commands of one Admin operation on the recorded wire."""
+
+    def __init__(self, workflow, wire):
+        self.wire, self.workflow, self.logins = wire, workflow, 0
+        original = wire.fabric_engine_shell
+
+        def shell(*, check=False):
+            self.logins += 1
+            return original(check=check)
+
+        wire.fabric_engine_shell = shell
+
+    def __call__(self, operation):
+        self.logins, start, written = 0, len(self.wire.commands), len(self.wire.writes)
+        result = operation()
+        self.commands = [command for _, command in self.wire.commands[start:]]
+        self.accounts = self.wire.commands[start:]
+        self.writes = self.wire.writes[written:]
+        return result
+
+    def reads(self):
+        save = self.workflow.fabric_engine_save
+        return {"logins": self.logins, "software": self.commands.count("show software"),
+                "identity": sum(command in IDENTITY or command.startswith("show cli username")
+                                for command in self.commands),
+                "boot": self.commands.count(save.BOOT_CHOICE), "running": self.commands.count(save.RUNNING),
+                # Each read of the saved configuration is one SFTP login (test_1028_sftp).
+                "startup": self.commands.count(self.workflow.STARTUP)}
+
+
+def test_one_change_reads_each_fact_once_per_phase(replay):
+    from netops_admin import enrollment, execute
+
+    workflow, runtime, wire, _ = replay
+    wire.running = workflow.fixture("running-derived")
+    wire.configure_profile = lambda command: workflow.configure_vlan(wire, command)
+    enrollment.run(runtime, "example", None, fabric_engine=True)
+    counted = Counted(workflow, wire)
+    previewed = {"logins": 2, "software": 2, "identity": 9, "boot": 2, "running": 1, "startup": 1}
+    guarded = {"logins": 2, "software": 6, "identity": 14, "boot": 4, "running": 5, "startup": 3}
+
+    def change(body):
+        request = workflow.parse_request(json.dumps(body).encode())
+        plan = counted(lambda: execute.preview(runtime, "example", request))
+        assert counted.reads() == previewed and counted.writes == []
+        return counted(lambda: execute.apply(runtime, "example", request, expected_plan_sha256=plan["plan_sha256"]))
+
+    created = change(workflow.vlan_body())
+    assert created["result"] == "confirmed" and counted.reads() == guarded
+    assert counted.writes == ["reset -in 1", 'vlan create 3999 name "Guarded" type port-mstprstp 0', "reset -cancel"]
+    # The writer reads the configuration again right before arming. The countdown is read between arming
+    # and the write, and by the check account right before the cancel.
+    commands = counted.commands
+    armed, written, canceled = (commands.index(command) for command in counted.writes)
+    assert counted.accounts[armed - 2:armed] == [("example-writer", workflow.fabric_engine_save.RUNNING),
+                                                 ("example-writer", "show software")]
+    assert commands[armed + 1:written] == ["show software"]
+    assert counted.accounts[canceled - 2:canceled] == [("example-reader", "show software"),
+                                                       ("example-reader", IDENTITY[1])]
+    assert commands[canceled + 1:].count("show software") == 1 and commands[-1] == "show software"
+
+    assert change(workflow.save_body())["result"] == "confirmed"
+    assert counted.writes == ["save config"]
+    assert counted.reads() == {"logins": 2, "software": 4, "identity": 11, "boot": 4, "running": 3, "startup": 3}
+
+    inverse = counted(lambda: execute.preview_undo(runtime, created["change_id"], "Restore baseline", issue=True))
+    assert counted.reads() == previewed
+    undone = counted(lambda: execute.undo(runtime, created["change_id"], "Restore baseline", inverse["plan_sha256"]))
+    assert undone["result"] == "confirmed" and counted.reads() == guarded
+    assert counted.writes == ["reset -in 1", "vlan delete 3999", "reset -cancel"]
+
+
+@pytest.mark.parametrize("moment,phase,reason,writes", [
+    # Before arming nothing has been sent, so a foreign reset only refuses the change.
+    ("plan", "refused", "fabric_engine_foreign_timer", 0),
+    ("baseline", "refused", "plan_changed", 0),
+    ("write", "recovery_pending", "fabric_engine_prediction_mismatch", 2),
+    ("check", None, "fabric_engine_check_unverified", 2),
+    ("cancel", "unknown", "fabric_engine_cancel_unknown", 3),
+])
+def test_a_foreign_change_in_any_phase_is_never_confirmed(replay, monkeypatch, moment, phase, reason, writes):
+    workflow, runtime, wire, _ = replay
+    foreign = b"config terminal\nvlan create 3998 name \"Foreign\" type port-mstprstp 0"
+
+    def alter():
+        wire.running = wire.running.replace(b"config terminal", foreign, 1)
+
+    if moment == "plan":
+        original = runtime.store.save
+
+        def save(record):
+            original(record)
+            if record.get("fabric_engine_transaction", {}).get("phase") == "arming":
+                wire.armed = True
+        monkeypatch.setattr(runtime.store, "save", save)
+    elif moment == "write":
+        configure = workflow.configure_vlan
+        monkeypatch.setitem(workflow.applied_vlan.__globals__, "configure_vlan",
+                            lambda *args: (configure(*args), alter())[0])
+    else:
+        after = {"baseline": "arming", "check": "verified", "cancel": "canceling"}[moment]
+        original = runtime.store.save
+
+        def save(record):
+            original(record)
+            if record.get("fabric_engine_transaction", {}).get("phase") == after:
+                monkeypatch.setattr(runtime.store, "save", original)
+                alter()
+        monkeypatch.setattr(runtime.store, "save", save)
+    _, _, result = workflow.applied_vlan(runtime, wire)
+    record = runtime.store.operation(result["change_id"])
+    assert result["result"] != "confirmed" and result["reason_codes"] == [reason]
+    assert phase is None or record["fabric_engine_transaction"]["phase"] == phase
+    assert len(wire.writes) == writes
+    if moment == "baseline":
+        assert result["result"] == "rejected" and not wire.armed and b'"Foreign"' in wire.running
+
+
+def test_an_old_countdown_is_read_again_before_the_next_command(replay, monkeypatch):
+    from netops_core.plugins.xt.adapter import exec_fabric_engine
+
+    workflow, runtime, wire, _ = replay
+    monkeypatch.setattr(exec_fabric_engine, "_FRESH_SECONDS", -1)
+    counted = Counted(workflow, wire)
+    _, _, result = counted(lambda: workflow.applied_vlan(runtime, wire))
+    assert result["result"] == "confirmed"
+    armed, written, canceled = (counted.commands.index(command) for command in counted.writes)
+    assert counted.commands[armed + 1:written] == ["show software"] * 3
+    assert counted.accounts[canceled - 2:canceled] == [("example-writer", "show software")] * 2

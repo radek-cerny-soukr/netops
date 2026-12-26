@@ -410,7 +410,9 @@ def operate(runtime, requests, *, apply=False, expected=None, original=None, iss
         if not apply:
             if issue:
                 execute.issue_preview(runtime, names[0], TICKET, subject, plan["plan_sha256"])
-            return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"]}
+            profile = host.profiles.find_profile("fabric_engine", table, plan["firmware"])
+            return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"],
+                    "rollback_evidence": profile.rollback_evidence}
         if expected != plan["plan_sha256"]:
             raise persistence.reject("plan_changed", "The fresh pair plan differs from the approved one")
         execute.redeem_preview(runtime, names[0], TICKET, subject, expected, "plan_changed")

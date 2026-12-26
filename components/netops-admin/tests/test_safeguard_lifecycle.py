@@ -144,7 +144,7 @@ def test_clock_forward_does_not_reset_budget_even_across_runtime_restart(tmp_pat
         approved_apply(restarted, "lab", request(key="second-host", request_id="req-second-clock"))
 
 
-def test_transient_foreign_change_still_blocks_after_a_clean_return(tmp_path):
+def test_transient_foreign_change_still_blocks_after_a_clean_return(tmp_path, timed_return):
     from test_execute import foreign_comment
     device = FakeFortiOS()
     runtime = make_runtime(tmp_path, device)
@@ -164,7 +164,7 @@ def test_transient_foreign_change_still_blocks_after_a_clean_return(tmp_path):
     device.check_query = checking
     runtime.sleep = returning
     record = execute.apply(runtime, "lab", request(), expected_plan_sha256=approved)
-    assert record["result"] == "reverted" and record["reason"] == "foreign change"
+    assert record["result"] == "reverted" and record["reason"] == "the configuration also changed outside the plan"
     assert runtime.store.blocked("lab") is not None
     assert "new-host" not in device.addresses
     assert device.addresses["srv-web"]["comment"] == previous

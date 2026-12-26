@@ -1,0 +1,25 @@
+================== SSS00SSS00000001 ==================
+
+is_manage_primary()=1, is_root_primary()=1
+debugzone
+global: 30 6f 35 f8 37 80 c7 ce b6 0f 97 ef 61 4f 7b fc 
+root: 98 be fa df 8e c4 26 d6 09 21 e2 8a 50 4d 3a db 
+all: 3f 38 4e fa 8d 5a c1 20 01 55 02 95 05 c3 ab ed 
+
+checksum
+global: 30 6f 35 f8 37 80 c7 ce b6 0f 97 ef 61 4f 7b fc 
+root: 98 be fa df 8e c4 26 d6 09 21 e2 8a 50 4d 3a db 
+all: 3f 38 4e fa 8d 5a c1 20 01 55 02 95 05 c3 ab ed 
+
+================== SSS00SSS00000002 ==================
+
+is_manage_primary()=0, is_root_primary()=0
+debugzone
+global: 30 6f 35 f8 37 80 c7 ce b6 0f 97 ef 61 4f 7b fc 
+root: 98 be fa df 8e c4 26 d6 09 21 e2 8a 50 4d 3a db 
+all: 3f 38 4e fa 8d 5a c1 20 01 55 02 95 05 c3 ab ed 
+
+checksum
+global: 30 6f 35 f8 37 80 c7 ce b6 0f 97 ef 61 4f 7b fc 
+root: 98 be fa df 8e c4 26 d6 09 21 e2 8a 50 4d 3a db 
+all: 3f 38 4e fa 8d 5a c1 20 01 55 02 95 05 c3 ab ed 

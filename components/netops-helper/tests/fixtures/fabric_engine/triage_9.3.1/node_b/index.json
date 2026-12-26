@@ -1,0 +1,279 @@
+{
+ "captured_from": {
+  "model": "5520-24T (virtual)",
+  "software": "Fabric Engine version 9.3.1.0"
+ },
+ "clock": {
+  "command": "show clock",
+  "lines": 5,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:29 2026 UTC\n************************************************************************************\n\nThu Dec 24 10:34:29 2026 UTC\n"
+ },
+ "isid_port": {
+  "command": "show interfaces gigabitethernet i-sid 1/1",
+  "lines": 18,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:09 2026 UTC\n************************************************************************************\n\n==================================================================================================================================\n                                                          PORT Isid Info\n==================================================================================================================================\n                ISID                   ISID                                 ISID                                        MAC     \nPORTNUM IFINDEX ID       VLANID C-VID  TYPE     ORIGIN                      NAME                             BPDU       SUNI    \n----------------------------------------------------------------------------------------------------------------------------------\n----------------------------------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of i-sid endpoints displayed\n\nORIGIN Legend:\nC: manually configured; D: discovered by FA or EPT; M: FA management; E: discovered by EAP\nA: auto-sense; R: multi-area redist; RV: radius created vlan; S: static routed multicast\nl: discover by local switch  r: discover by remote VIST switch\n"
+ },
+ "khi_performance_buffer_pool": {
+  "command": "show khi performance buffer-pool",
+  "lines": 26,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:32 2026 UTC\n************************************************************************************\n    Slot:1   \n      CPP:\n         UsedFBuffs: 0 \n         FreeFBuffs: 3072 \n         HighPriorityRxQFBuffs: 0 \n         MediumPriorityRxQFBuffs: 0 \n         LowPriorityRxQFBuffs: 0 \n         TxQueueFBuffs: 0 \n         NoFbuff: 0 \n\n      Network stack system:\n         UsedMbuf: 42 \n         FreeMbuf: 46808 \n         SocketMbuf: 5 \n\n      Network stack data:\n         UsedMbuf: 1 \n         FreeMbuf: 10911 \n\n      Letter API message queue:\n         QHigh: 0 \n         QNormal: 0 \n         FreeQEntries: 51199 \n"
+ },
+ "khi_performance_cpu": {
+  "command": "show khi performance cpu",
+  "lines": 7,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:30 2026 UTC\n************************************************************************************\n    Slot:1   \n         Current utilization: 15  \n         5-minute average utilization: 16  \n         5-minute high water mark: 29 (12/24/26 10:31:23)\n"
+ },
+ "khi_performance_memory": {
+  "command": "show khi performance memory",
+  "lines": 16,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:31 2026 UTC\n************************************************************************************\n    Slot:1   \n         Used: 1444104 (KB)\n         Free: 583660 (KB)\n         Current utilization: 71 %\n         5-minute average utilization: 70 %\n         5-minute high water mark: 70 (%) \n         10-minute average utilization: 65 %\n         1-Hour average utilization: 0 %\n         1-Day average utilization: 0 %\n         1-Month average utilization: 0 %\n         1-Year average utilization: 0 %\n\nSMLT socket buffer memory usage 0 KB on 0 blocks\n"
+ },
+ "khi_resource_scaling": {
+  "command": "show khi resource-scaling",
+  "lines": 51,
+  "pages": 2,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:33 2026 UTC\n************************************************************************************\n\n================================================================================================\n\t KHI resource-scaling \n================================================================================================\nResource                                     Current      Maximum      Available    Usage       \n                                                         (theoretical)\n-------------------------------------------- ----------- ------------- ------------ ------------\n\nSPBM nodes                                  \n------------------------------------------------------------------------------------------------\nTotal SPBM nodes                             2             800           798             1 % \n\nBMACs                                       \n------------------------------------------------------------------------------------------------\nNodal SYS Id BMACs (*N1)                     2             800           798             1 % \nVIST virtual BMACs                           0             N/A           -               -            \nMCoSPB source BMACs (*N1, *N2)               0             800           798             0 % \nTotal BMACs                                  2             N/A           -               -            \n\nISIS                                        \n\n------------------------------------------------------------------------------------------------\nPhysical ISIS interfaces                     1             N/A           -               -            \nL2FE ISIS interfaces                         0             N/A           -               -            \nL3FE ISIS interfaces                         0             128           127             0 % \nTotal ISIS interfaces                        1             128           127             1 % \n\nServices                                    \n------------------------------------------------------------------------------------------------\nMulticast-fib entries                        5             10000         9995            1 % \nL2VSNs                                       2             3580          3578            1 % \nTransparent UNIs                             0             27            27              0 % \nSwitched UNIs                                0             4900          4900            0 % \nPrivate VLANs                                1             200           199             1 % \nL3VSNs                                       0             256           256             0 % \n\nServices - IP multicast                     \n------------------------------------------------------------------------------------------------\nMulticast ingress streams (received on UNI)  0             2700          2700            0 % \nMulticast egress streams (received on NNI)   0             4000          4000            0 % \nTotal multicast streams                      0             4000          4000            0 % \n\n                                            \n------------------------------------------------------------------------------------------------\n\n** Details:\n *N1 - physical nodes & MA virtual nodes\n *N2 - BEBs sending traffic to this node\n"
+ },
+ "lacp_actor_admin": {
+  "command": "show lacp actor-admin interface gigabitethernet 1/1",
+  "lines": 11,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:01 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                  Actor Admin\n====================================================================================================\nINDEX SYS   SYS               KEY   PORT    PORT  STATE\n      PRIO  ID                              PRIO  \n-----------------------------------------------------------------------------------------------------------\n1/1      32768 00:00:5e:00:53:02 1216  0xc0    32768 act long indi                     \n"
+ },
+ "lacp_actor_port": {
+  "command": "show lacp actor-oper interface gigabitethernet 1/1",
+  "lines": 11,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:02 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Actor Oper\n====================================================================================================\nINDEX KEY   SELECTED ATTACHED AGGR  STATE\n            AGGR ID  AGGR ID        \n-----------------------------------------------------------------------------------------------------------\n1/1      1216  0        0        false act long indi                     \n"
+ },
+ "lacp_partner_port": {
+  "command": "show lacp partner-oper interface gigabitethernet 1/1",
+  "lines": 11,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:03 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              Partner Operational\n====================================================================================================\nINDEX SYS   SYS               KEY   PORT    PORT  STATE\n      PRIO  ID                              PRIO  \n-----------------------------------------------------------------------------------------------------------\n1/1      0     00:00:00:00:00:00 0     0x0     0     pas long indi                     \n"
+ },
+ "lacp_statistics": {
+  "command": "show interfaces gigabitethernet statistics lacp 1/1",
+  "lines": 10,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:02 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                Port Stats Lacp\n====================================================================================================\nPORT     TX       RX       TX         RX         TX              RX              RX         RX        \nNUM      LACPDU   LACPDU   MARKERPDU  MARKERPDU  MARKERRESPPDU   MARKERRESPPDU   UNKNOWN    ILLEGAL   \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "lag": {
+  "command": "show mlt",
+  "lines": 36,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:04 2026 UTC\n************************************************************************************\n\n==========================================================================================================================================================================\n                                                                                 Mlt Info\n==========================================================================================================================================================================\n                                     PORT    MLT   MLT       PORT                                                  VLAN \nMLTID IFINDEX NAME                   TYPE   ADMIN CURRENT   MEMBERS                                   ORIGIN        IDS \n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n512   6655    AUTO-MLT-512          trunk   norm   norm     1/1-1/2                                   AUTO-SENSE    4051 4052\n\nAll 1 out of 1 Total Num of mlt displayed\n\n               DESIGNATED   LACP      LACP\nMLTID IFINDEX  PORTS        ADMIN     OPER\n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n512    6655    1/1          disable   down\n\nAll 1 out of 1 Total Num of mlt displayed\n\n                                                                                                                         WHICH PORTS\n                             WHERE     LOCAL                                    REMOTE                                   PROGRAMMED\n\nMLTID NAME                  CREATED    PORT MEMBERS                             PORT MEMBERS                             IN DATA PATH\n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n512   AUTO-MLT-512          LOCAL      1/1-1/2                                                                           LOCAL         \n\nAll 1 out of 1 Total Num of mlt displayed\n\n               ENCAP                          PVLAN        VID\nMLTID IFINDEX  DOT1Q     LOSSLESS   PVLAN     TYPE         TYPE         FLEX-UNI\n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n512   6655     enable    disable    disable   -            -            disable  \n\nAll 1 out of 1 Total Num of mlt displayed\n"
+ },
+ "lldp_neighbors": {
+  "command": "show lldp neighbor",
+  "lines": 36,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:00 2026 UTC\n************************************************************************************\n\n==========================================================================================\n                                      LLDP Neighbor\n==========================================================================================\n\nPort: 1/1       Index    : 1    \n                Protocol : LLDP\n                ChassisId: MAC Address        00:00:5e:00:53:01\n                PortId   : IfName             1/1\n                SysName  : host02\n                SysCap   : Br / Br            \n                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/1\n                SysDescr : 5520-24T-FabricEngine (9.3.1.0)\n                Address  : 203.0.113.188\n           IPv6 Address  : 0:0:0:0:0:0:0:0\n\nPort: 1/2       Index    : 2    \n                Protocol : LLDP\n                ChassisId: MAC Address        00:00:5e:00:53:01\n                PortId   : IfName             1/2\n\n                SysName  : host02\n                SysCap   : Br / Br            \n                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/2\n                SysDescr : 5520-24T-FabricEngine (9.3.1.0)\n                Address  : 203.0.113.188\n           IPv6 Address  : 0:0:0:0:0:0:0:0\n------------------------------------------------------------------------------------------\nTotal Neighbors : 2\n------------------------------------------------------------------------------------------\nCapabilities Legend: (Supported/Enabled)\nB= Bridge,    D= DOCSIS,    O= Other,     R= Repeater,\nS= Station,   T= Telephone, W= WLAN,      r= Router\n"
+ },
+ "lldp_neighbors_port": {
+  "command": "show lldp neighbor port 1/1",
+  "lines": 24,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:59 2026 UTC\n************************************************************************************\n\n==========================================================================================\n                                      LLDP Neighbor\n==========================================================================================\n\nPort: 1/1       Index    : 1    \n                Protocol : LLDP\n                ChassisId: MAC Address        00:00:5e:00:53:01\n                PortId   : IfName             1/1\n                SysName  : host02\n                SysCap   : Br / Br            \n                PortDescr: Extreme Networks 5520-24T-FabricEngine - 1000BaseTX Port 1/1\n                SysDescr : 5520-24T-FabricEngine (9.3.1.0)\n                Address  : 203.0.113.188\n           IPv6 Address  : 0:0:0:0:0:0:0:0\n------------------------------------------------------------------------------------------\nTotal Neighbors : 1\n------------------------------------------------------------------------------------------\nCapabilities Legend: (Supported/Enabled)\nB= Bridge,    D= DOCSIS,    O= Other,     R= Repeater,\nS= Station,   T= Telephone, W= WLAN,      r= Router\n"
+ },
+ "mac_table": {
+  "command": "show vlan mac-address-entry",
+  "lines": 27,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:10 2026 UTC\n************************************************************************************\n\n=======================================================================================================\n                                               Vlan Fdb\n=======================================================================================================\nVLAN            MAC                                   SMLT                       \nID   STATUS     ADDRESS            INTERFACE          REMOTE   TUNNEL            \n-------------------------------------------------------------------------------------------------------\n4051 self       01:00:5e:90:10:05  Port-cpp           false    -                 \n4051 self       00:00:5e:00:53:03  Port-cpp           false    -                 \n4051 self       00:00:5e:00:53:04  MLT-512            false    -                 \n4051 self       00:00:5e:00:53:05  Port-cpp           false    -                 \n4051 self       00:00:5e:00:53:06  MLT-512            false    -                 \n4052 self       01:00:5e:90:10:05  Port-cpp           false    -                 \n4052 self       00:00:5e:00:53:03  Port-cpp           false    -                 \n4052 self       00:00:5e:00:53:04  MLT-512            false    -                 \n4052 self       00:00:5e:00:53:05  Port-cpp           false    -                 \n4052 self       00:00:5e:00:53:06  MLT-512            false    -                 \n\nc: customer vid   u: untagged-traffic\n\n10 out of 10 entries in all fdb(s) displayed.\n\n\nTotal peer MAC move count : 0\n"
+ },
+ "optics_basic": {
+  "command": "show pluggable-optical-modules basic 1/1",
+  "lines": 10,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:05 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                         Pluggable Optical Module Info\n====================================================================================================\nPORT                  DDM               \nNUM    TYPE           SUPPORTED          VENDOR NAME        PART NUMBER        SKU               \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "optics_detail": {
+  "command": "show pluggable-optical-modules detail 1/1",
+  "lines": 3,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:06 2026 UTC\n************************************************************************************\n"
+ },
+ "optics_temperature": {
+  "command": "show pluggable-optical-modules temperature 1/1",
+  "lines": 10,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:07 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                    Pluggable Optical Module Temperature(C)\n====================================================================================================\nPORT          LOW_ALARM LOW_WARN    ACTUAL  HIGH_WARN HIGH_ALARM THRESHOLD   \nNUM           THRESHOLD THRESHOLD   VALUE   THRESHOLD THRESHOLD  STATUS      \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "optics_voltage": {
+  "command": "show pluggable-optical-modules voltage 1/1",
+  "lines": 10,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:08 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                      Pluggable Optical Module Voltage(V)\n====================================================================================================\nPORT          LOW_ALARM LOW_WARN    ACTUAL  HIGH_WARN HIGH_ALARM THRESHOLD   \nNUM           THRESHOLD THRESHOLD   VALUE   THRESHOLD THRESHOLD  STATUS      \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "poe_port": {
+  "command": "show poe-port-status",
+  "lines": 5,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:29:05 2026 UTC\n************************************************************************************\n\nInfo: Device is not a POE device\n"
+ },
+ "port_autosense": {
+  "command": "show interfaces gigabitethernet auto-sense 1/1",
+  "lines": 12,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:57 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                Port Auto-sense\n====================================================================================================\n-----------------------------------------------------------------------------------------------------------\nPORT     AUTO-SENSE   AUTO-SENSE         AUTO-SENSE       AUTO-SENSE         AUTO-SENSE  \nNUM      STATUS       STATE              PORT-DATA-ISID   PORT-WAIT-INTERVAL NO-NNI      \n-----------------------------------------------------------------------------------------------------------\n1/1      Enable       NNI-MLT-ISIS-UP    --               35                 Disable     \n"
+ },
+ "port_errors": {
+  "command": "show interfaces gigabitethernet error 1/1",
+  "lines": 11,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:55 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              Port Ethernet Error\n====================================================================================================\nPORT     ERROR   ERROR   FRAMES  TOO     LINK    CARRIER CARRIER SQETEST IN      RATE-LIMIT  \nNUM      ALIGN   FCS     LONG    SHORT   FAILURE SENSE   ERRORS  ERRORS  DISCARD DROP-COUNTER\n-----------------------------------------------------------------------------------------------------------\n1/1      0       0       0       0       0       0       0       0       0       0           \n"
+ },
+ "port_errors_all": {
+  "command": "show interfaces gigabitethernet error",
+  "lines": 37,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:36:13 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              Port Ethernet Error\n====================================================================================================\nPORT     ERROR   ERROR   FRAMES  TOO     LINK    CARRIER CARRIER SQETEST IN      RATE-LIMIT  \nNUM      ALIGN   FCS     LONG    SHORT   FAILURE SENSE   ERRORS  ERRORS  DISCARD DROP-COUNTER\n-----------------------------------------------------------------------------------------------------------\n1/1      0       0       0       0       0       0       0       0       0       0           \n1/2      0       0       0       0       0       0       0       0       0       0           \n1/3      0       0       0       0       0       0       0       0       0       0           \n1/4      0       0       0       0       0       0       0       0       0       0           \n1/5      0       0       0       0       0       0       0       0       0       0           \n1/6      0       0       0       0       0       0       0       0       0       0           \n1/7      0       0       0       0       0       0       0       0       0       0           \n1/8      0       0       0       0       0       0       0       0       0       0           \n1/9      0       0       0       0       0       0       0       0       0       0           \n1/10     0       0       0       0       0       0       0       0       0       0           \n1/11     0       0       0       0       0       0       0       0       0       0           \n1/12     0       0       0       0       0       0       0       0       0       0           \n1/13     0       0       0       0       0       0       0       0       0       0           \n\n1/14     0       0       0       0       0       0       0       0       0       0           \n1/15     0       0       0       0       0       0       0       0       0       0           \n1/16     0       0       0       0       0       0       0       0       0       0           \n1/17     0       0       0       0       0       0       0       0       0       0           \n1/18     0       0       0       0       0       0       0       0       0       0           \n1/19     0       0       0       0       0       0       0       0       0       0           \n1/20     0       0       0       0       0       0       0       0       0       0           \n1/21     0       0       0       0       0       0       0       0       0       0           \n1/22     0       0       0       0       0       0       0       0       0       0           \n1/23     0       0       0       0       0       0       0       0       0       0           \n1/24     0       0       0       0       0       0       0       0       0       0           \n1/25     0       0       0       0       0       0       0       0       0       0           \n1/26     0       0       0       0       0       0       0       0       0       0           \n"
+ },
+ "port_l1": {
+  "command": "show interfaces gigabitethernet l1-config 1/1",
+  "lines": 11,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:53 2026 UTC\n************************************************************************************\n\n==================================================================================================================================\n                                                          Port Config L1\n==================================================================================================================================\nPORT     AUTO  OPERATE  CUSTOM AUTO NEGOTIATION              CANA            ADMIN       OPERATE     ADMIN         OPERATE      \nNUM      NEG.  AUTO-NEG ADVERTISEMENTS                       ORIGIN          DPLX SPD    DPLX SPD    TX-FLW-CTRL   TX-FLW-CTRL  \n----------------------------------------------------------------------------------------------------------------------------------\n1/1      true  true     10F 10H 100F 100H 1000F              CONFIG          half 100    full 1000   disable       disable      \n"
+ },
+ "port_name": {
+  "command": "show interfaces gigabitethernet name 1/1",
+  "lines": 11,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:54 2026 UTC\n************************************************************************************\n\n==============================================================================================================\n                                                  Port Name\n==============================================================================================================\nPORT                                                        OPERATE  OPERATE  OPERATE        \nNUM      NAME                           DESCRIPTION         STATUS   DUPLEX   SPEED    VLAN  \n--------------------------------------------------------------------------------------------------------------\n1/1                                     1000BaseTX          up       full     1000     Tagged\n"
+ },
+ "port_state": {
+  "command": "show interfaces gigabitethernet state",
+  "lines": 36,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:49 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Port State\n====================================================================================================\nPORT NUM   ADMINSTATUS  PORTSTATE   REASON        DATE               FA/Flex UNI\n-----------------------------------------------------------------------------------------------------------\n1/1        up           up          --            12/24/26 10:28:33  disable    \n1/2        up           up          --            12/24/26 10:28:33  disable    \n1/3        up           down        --            12/24/26 10:28:18  disable    \n1/4        up           down        --            12/24/26 10:28:18  disable    \n1/5        up           down        --            12/24/26 10:28:18  disable    \n1/6        up           down        --            12/24/26 10:28:18  disable    \n1/7        up           down        --            12/24/26 10:28:18  disable    \n1/8        up           down        --            12/24/26 10:28:18  disable    \n1/9        up           down        --            12/24/26 10:28:18  disable    \n1/10       up           down        --            12/24/26 10:28:18  disable    \n1/11       up           down        --            12/24/26 10:28:18  disable    \n1/12       up           down        --            12/24/26 10:28:18  disable    \n1/13       up           down        --            12/24/26 10:28:18  disable    \n1/14       up           down        --            12/24/26 10:28:18  disable    \n\n1/15       up           down        --            12/24/26 10:28:18  disable    \n1/16       up           down        --            12/24/26 10:28:18  disable    \n1/17       up           down        --            12/24/26 10:28:18  disable    \n1/18       up           down        --            12/24/26 10:28:18  disable    \n1/19       up           down        --            12/24/26 10:28:18  disable    \n1/20       up           down        --            12/24/26 10:28:18  disable    \n1/21       up           down        --            12/24/26 10:28:18  disable    \n1/22       up           down        --            12/24/26 10:28:18  disable    \n1/23       up           down        --            12/24/26 10:28:18  disable    \n1/24       up           down        --            12/24/26 10:28:18  disable    \n1/25       up           down        --            12/24/26 10:28:18  disable    \n1/26       up           down        --            12/24/26 10:28:18  disable    \n"
+ },
+ "port_statistics": {
+  "command": "show interfaces gigabitethernet statistics verbose 1/1",
+  "lines": 12,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:56 2026 UTC\n************************************************************************************\n\nPlease widen the terminal for optimal viewing of data.\n\n==================================================================================================================\n                                          Port Stats Interface Extended\n==================================================================================================================\nPORT_NUM IN_UNICST  OUT_UNICST IN_MULTICST  OUT_MULTICST IN_BRDCST  OUT_BRDCST   IN_LSM       OUT_LSM     \n------------------------------------------------------------------------------------------------------------------\n1/1      0          0          121          122          0          0            0            0           \n"
+ },
+ "port_vlan": {
+  "command": "show interfaces gigabitethernet vlan 1/1",
+  "lines": 14,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:58 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Port Vlans\n====================================================================================================\nPORT             DISCARD DISCARD   DEFAULT VLAN         PORT     UNTAG    DYNAMIC UNTAG  FA/     \nNUM      TAGGING TAGFRAM UNTAGFRAM VLANID  IDS          TYPE     DEFVLAN  VLANS   VLANS  Flex UNI\n-----------------------------------------------------------------------------------------------------------\n1/1      enable  false   false     0       4051,4052    normal   disable  P              disable \n----------------------------------------------------------------------------------------------------\nDYNAMIC VLAN Legend:\nP=Protocol enabled.\n"
+ },
+ "software": {
+  "command": "show software",
+  "lines": 12,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:41 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                    software releases in /intflash/release/\n====================================================================================================\nFEGNS3.9.3.1.0.GA             (Primary Release)             (Signed Release)              \n\n-----------------------------------------------------------------------------------------------------------\nAuto Commit     : enabled\nCommit Timeout  : 10 minutes\n"
+ },
+ "software_detail": {
+  "command": "show software detail",
+  "lines": 18,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:42 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                    software releases in /intflash/release/\n====================================================================================================\nFEGNS3.9.3.1.0.GA             (Primary Release)             (Signed Release)              \n    KERNEL                           5.10                            \n    ROOTFS                           no_version                      \n    APP_FS                           FEGNS3.9.3.1.0                  \n  AVAILABLE ENCRYPTION MODULES\n    No Modules Added\n\n\n-----------------------------------------------------------------------------------------------------------\nAuto Commit     : enabled\nCommit Timeout  : 10 minutes\n"
+ },
+ "sys_info": {
+  "command": "show sys-info",
+  "lines": 162,
+  "pages": 6,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:35 2026 UTC\n************************************************************************************\n\nGeneral Info :\n\n\tSysDescr     : 5520-24T-FabricEngine (9.3.1.0)\n\tSysName      : host01\n\tSysUpTime    : 0 day(s), 00:11:22\n\tSysContact   : http://www.extremenetworks.com/contact/\n\tSysLocation  : \n\nChassis Info:\n\n\tChassis            : 5520-24T-FabricEngine\n\tModelName          : 5520-24T-FabricEngine\n\tBrandName          : Extreme Networks.\n\tSerial#            : SIMB7C8-0000\n\tH/W Revision       : 1\n\tH/W Config         : \n\tPart Number        : DSGDPM624\n\tSysBuildTime       : Tue Nov 25 13:59:02 EST 2025\n\tNumSlots           : 2\n\n\tNumPorts           : 27\n\tBaseMacAddr        : 00:00:5e:00:53:02\n\tMacAddrCapacity    : 1024\n\tMgmtMacAddr        : 00:00:5e:00:53:08\n\tSystem MTU         : 1950\n\nCard Info :\n\n\tSlot#                CardType          Serial#            Part#             Oper   Admin  Power\n\t                                                                          Status  Status  State\n\t    1   5520-24T-FabricEngine     SIMB7C8-0000        DSGDPM624               up      up     on\n\nTemperature Info : \n\n                        Sensor                  Warning   Critical\n                   Description   Temperature  Threshold  Threshold\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n\n\n\nPower Supply Info :\n\n\tPs#1 Status       : UP\n\tPs#1 Type         : AC\n\tPs#1 Description  : 1100W AC Power Supply\n\tPs#1 Serial Number: \n\tPs#1 Version      : 02\n\tPs#1 Part Number  : XN-ACPWR-1100W-FB\n\n\tPs#2 Status       : UP\n\tPs#2 Type         : AC\n\tPs#2 Description  : 1100W AC Power Supply\n\tPs#2 Serial Number: \n\tPs#2 Version      : 02\n\tPs#2 Part Number  : XN-ACPWR-1100W-FB\n\n\tTotal Power Available : 2200 watts\n\tTotal Power Usage     : 0 watts\n\nFan Info :\n\n\t    Description   OperStatus       OperSpeed OperSpeed(Rpm)   AirflowDir\n\n\t   Tray 1 Fan 1           up        lowSpeed           0   back-front\n\t   Tray 1 Fan 2           up        lowSpeed           0   back-front\n\nLED Info : \n\n\tLED#1 Label  : SYS\n\tLED#1 Status : GreenSteady\n\n\tLED#2 Label  : SPD\n\tLED#2 Status : Off\n\n\tLED#3 Label  : STK\n\tLED#3 Status : Off\n\n\tLED#4 Label  : BT\n\tLED#4 Status : Off\n\n\tLED#5 Label  : P1\n\tLED#5 Status : GreenSteady\n\n\tLED#6 Label  : P2\n\tLED#6 Status : GreenSteady\n\n\tLED#7 Label  : F1\n\n\tLED#7 Status : GreenSteady\n\n\tLED#8 Label  : F2\n\tLED#8 Status : GreenSteady\n\n\tLED#9 Label  : LOC\n\tLED#9 Status : GreenSteady\n\nSystem Error Info : \n\n\tSend Login Success Trap   : false\n\tSend Authentication Trap  : false\n\tError Code                : 0\n\tError Severity            : 0\n\nPort Lock Info :\n\n\tStatus       : off\n\tLockedPorts  : \n\nMessage Control Info : \n\n\tAction                 : suppress-msg\n\n\tControl-Interval       : 5\n\tMax-msg-num            : 5\n\tStatus                 : disable\n\n\nConfiguration Operation Info Since Boot Up: \n         Last Change: 0 day(s), 00:10:23   (0 day(s), 00:01:00 ago)\n    Last Vlan Change: 0 day(s), 00:09:23   (0 day(s), 00:02:00 ago)\nLast Statistic Reset: 0 day(s), 00:00:00\n\nU-Boot Info :\n-----------------------------------------------------------------------------------------------------------\n\n\tDefault Version         : \n\n\tAlternate Version       : \n\n\tBoot Version Used       : Alternate\n\n\tTrusted Delivery Status : \n\n\n\nAdvanced Feature Bandwidth Reservation:\n\n-----------------------------------------------------------------------------------------------------------\n\n\tReservation Mode : vim\n\tPort Usage Info  : 2/1, 2/2, 2/3, 2/4 are not available to use\n\n\nCurrent CPLD Info :\n\n         MODULE                  VERSION\n\n         MAIN CPLD               : 0.0.01\n         uC APP Image            : 0.0.01\n         uC BOOT Image           : 0.0.01\n         PORT1 PLD               : 0.0.01\n         PORT2 PLD               : 0.0.01\n"
+ },
+ "sys_info_card": {
+  "command": "show sys-info card",
+  "lines": 18,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:41 2026 UTC\n************************************************************************************\n\nCard Info : \n\n  Slot 1 : \n\n\tCardType          : 5520-24T-FabricEngine\n\tCardDescription   : 5520-24T-FabricEngine\n\tCardSerial#       : SIMB7C8-0000\n\tCardPart#         : DSGDPM624\n\tCardAssemblyDate  : \n\tCardHWRevision    : 1\n\tCardHWConfig      : \n\tAdminStatus       : up\n\tOperStatus        : up\n\tPowerStatus       : on\n"
+ },
+ "sys_info_fan": {
+  "command": "show sys-info fan",
+  "lines": 6,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:38 2026 UTC\n************************************************************************************\nTray      Unit      Oper Speed      Oper Speed (Rpm) Airflow Type      Status      \n1         1         LOW             0                B2F               OK          \n1         2         LOW             0                B2F               OK          \n"
+ },
+ "sys_info_led": {
+  "command": "show sys-info led",
+  "lines": 17,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:40 2026 UTC\n************************************************************************************\n\nLED Info : \n\nLED Id     LED Label       LED Status          \n-----------------------------------------------------------------------------------------------------------\n1          SYS             GreenSteady         \n2          SPD             Off                 \n3          STK             Off                 \n4          BT              Off                 \n5          P1              GreenSteady         \n6          P2              GreenSteady         \n7          F1              GreenSteady         \n8          F2              GreenSteady         \n9          LOC             GreenSteady         \n"
+ },
+ "sys_info_power": {
+  "command": "show sys-info power",
+  "lines": 16,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:34:39 2026 UTC\n************************************************************************************\n\n\nPower Info : \nPower  Type    Input    Serial           Part                     Oper   Max      Fan      Hardware\nSupply         Voltage  Num              Num                      Status Power    FlowType Revision\n-----------------------------------------------------------------------------------------------------------\nPS#1   AC      110/220                   XN-ACPWR-1100W-FB        UP     1100     front-back 02      \nPS#2   AC      110/220                   XN-ACPWR-1100W-FB        UP     1100     front-back 02      \n\n-----------------------------------------------------------------------------------------------------------\nPower            Voltage    Voltage          Current    Current          Power      Power            \nSupply           in[V]      out[V]           in[A]      out[A]           in[W]      out[W]           \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "temperature": {
+  "command": "show sys-info temperature",
+  "lines": 15,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:44 2026 UTC\n************************************************************************************\n\nTemperature Info : \n\n                        Sensor                  Warning   Critical\n                   Description   Temperature  Threshold  Threshold\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n                                           0        N/A        N/A\n"
+ },
+ "version": {
+  "command": "show sys-info | include SysDescr",
+  "lines": 4,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:40 2026 UTC\n************************************************************************************\n\tSysDescr     : 5520-24T-FabricEngine (9.3.1.0)\n"
+ },
+ "vist": {
+  "command": "show virtual-ist",
+  "lines": 15,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:47 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                    IST Info\n====================================================================================================\nPEER-IP              VLAN     ENABLE   IST     \nADDRESS              ID       IST      STATUS  \n-----------------------------------------------------------------------------------------------------------\n\n\nNEGOTIATED                                    MASTER/ \nDIALECT      IST STATE                        SLAVE   \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "vist_statistics": {
+  "command": "show virtual-ist stat",
+  "lines": 59,
+  "pages": 2,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:48 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                             IST Message Statistics\n====================================================================================================\nPROTOCOL MESSAGE            COUNT       \n-----------------------------------------------------------------------------------------------------------\n\nIst Down                 :  0           \nHello Sent               :  0           \nHello Recv               :  0           \nLearn MAC Address Sent   :  0           \nLearn MAC Address Recv   :  0           \nMAC Address AgeOut Sent  :  0           \nMAC Address AgeOut Recv  :  0           \nMAC Address Expired Sent :  0           \nMAC Address Expired Recv :  0           \nDelete Mac Address Sent  :  0           \nDelete Mac Address Recv  :  0           \nSmlt Down Sent           :  0           \nSmlt Down Recv           :  0           \n\nSmlt Up Sent             :  0           \nSmlt Up Recv             :  0           \nSend MAC Address Sent    :  0           \nSend MAC Address Recv    :  0           \nIGMP Sent                :  0           \nIGMP Recv                :  0           \nPort Down Sent           :  0           \nPort Down Recv           :  0           \nRequest MAC Table Sent   :  0           \nRequest MAC Table Recv   :  0           \nUnknown Msg Type Recv    :  0           \nMlt Table Sync Req Sent  :  0           \nMlt Table Sync Req Recv  :  0           \nMlt Table Sync Sent      :  0           \nMlt Table Sync Recv      :  0           \nPort Update Sent         :  0           \nPort Update Recv         :  0           \nEntry Update Sent        :  0           \nEntry Update Recv        :  0           \nDialect Negotiate Sent   :  0           \nDialect Negotiate Recv   :  0           \nUpdate Response Sent     :  0           \nUpdate Response Recv     :  0           \n\nTransaction Que HiWaterM :  0           \nPoll Count Hi Water Mark :  0           \n\n-------------------------------------------\nMacTable Exchange Sent        :  0           \nPortMacTable Exchange Sent    :  0           \nFLEXMacTable Exchange Sent    :  0           \nTUNIMacTable Exchange Sent    :  0           \nRemote-Remote MAC cleaned     :  0           \n\nRemote-Remote MAC Enabled     :  0           \n"
+ },
+ "vlan_members_port": {
+  "command": "show vlan members port 1/1",
+  "lines": 13,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:28:58 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Vlan Port\n====================================================================================================\nVLAN PORT               ACTIVE             STATIC             NOT_ALLOW         \nID   MEMBER             MEMBER             MEMBER             MEMBER            \n-----------------------------------------------------------------------------------------------------------\n4051 1/1-1/2            1/1-1/2                                                  \n\n4052 1/1-1/2            1/1-1/2                                                  \n"
+ }
+}

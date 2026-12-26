@@ -71,6 +71,18 @@ PRODUCT_TEXT_FIELDS = frozenset({
     "pagination_source", "counter_kind", "layer", "cpu_sample", "address_family", "nat", "arp", "selection",
     "distribution", "offset_status", "relation", "type", "rib_status", "band",
 })
+# The explanations that the product writes in the field ``meaning`` of a finding (`cumulative_errors_present` of the port
+# triages). Only these whole texts stay; any other value of the field is projected like any other string.
+PRODUCT_MEANINGS = frozenset({
+    "Cumulative counters do not prove an ongoing fault; compare another measurement.",
+})
+# The codes that the Fabric Engine triages write in the field ``warnings``: the switch does not show its security mode,
+# or the session was lost at the logout. Only these whole values stay; any other value of the field is projected like
+# any other string.
+PRODUCT_WARNINGS = frozenset({
+    "security_mode_unverified", "logout_source_incomplete", "logout_source_timeout", "logout_source_transport_error",
+    "logout_source_truncated",
+})
 # Mappings whose string values the Helper writes itself (the data scope of each read it names).
 PRODUCT_MAPPINGS = frozenset({"data_scopes"})
 # The Helper profile IDs (canonical, from the one platform table) are names the Helper writes: a short one such as exos
@@ -332,7 +344,8 @@ def is_identifier(key: str | None, value: str, index: Index) -> bool:
 
 def project_value(value: Any, index: Index, key: str | None, product: bool = False) -> Any:
     if isinstance(value, str):
-        if is_identifier(key, value, index) or key == "profile" and value in HELPER_PROFILES:
+        if (is_identifier(key, value, index) or key == "profile" and value in HELPER_PROFILES
+                or key == "meaning" and value in PRODUCT_MEANINGS or key == "warnings" and value in PRODUCT_WARNINGS):
             return value
         return project_text(value, index, product or key in PRODUCT_TEXT_FIELDS).text
     if isinstance(value, dict):

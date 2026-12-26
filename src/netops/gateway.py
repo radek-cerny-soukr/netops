@@ -30,10 +30,11 @@ from uvicorn.protocols.http.h11_impl import H11Protocol
 from . import __version__
 from . import access_tokens, auditor_delegation
 from .audit import (Audit, AuditUnavailable, READ_CALLER, SMALL_AUDIT_MESSAGE, eviction_snapshot, invalid_constant,
-                    live_incomplete_tail, oldest_queued_age, queue_names, queued_bytes, strict_pairs)
+                    live_incomplete_tail, oldest_queued_age, queue_names, queued_bytes)
 from .files import MAX_MESSAGE, STATE, UIDS, read_private
 from .ipc import RoleUnavailable, rpc
 from .launcher import StartupStopped, handoff_stop, stop_requested
+from .strict_json import strict_pairs
 
 MAX_CONCURRENT_REQUESTS = 16
 # The read token and the Auditor delegations together hold at most this many of the request slots; the rest stays

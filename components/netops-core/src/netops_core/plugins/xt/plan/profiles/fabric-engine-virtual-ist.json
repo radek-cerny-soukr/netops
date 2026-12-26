@@ -53,7 +53,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Requires an isolated fabric, a verifiable local IS-IS system ID on each peer, configured or read from show isis, an isolated IST VLAN with I-SID and SVI, and coordinated changes on both peers. Update supports peer IP and VLAN. Use delete and create to change the peer system ID or virtual B-MAC. Update and delete require an established vIST session at preflight.",
+  "rollback_evidence": "The delayed reset guards both peers: Admin schedules it on each peer before the first write and cancels it only after the readback of both. If the change fails, Admin tries to return each changed peer with the inverse commands under its delayed reset and verifies the original state of the pair. A delayed reset that is not canceled restarts its peer with the saved configuration. Requires an isolated fabric, a verifiable local IS-IS system ID on each peer, configured or read from show isis, an isolated IST VLAN with I-SID and SVI, and coordinated changes on both peers. Update supports peer IP and VLAN. Use delete and create to change the peer system ID or virtual B-MAC. Update and delete require an established vIST session at preflight.",
   "measured": false,
   "table_scoped_key": true
 }

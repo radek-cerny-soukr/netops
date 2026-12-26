@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import access
+from netops_admin import access, plugin_host
 from netops_admin.access import DeviceAccess, SchemaAccess
 from netops_admin.errors import Rejected
 
@@ -73,8 +73,8 @@ def context(monkeypatch, inventory="known", current="root", bad_exit=False):
             shell.close()
 
     monkeypatch.setattr(access.session, "fortinet_session", open_shell)
-    monkeypatch.setattr(access.fortinet_cli, "has_hostname", lambda _shell, _name: True)
-    monkeypatch.setattr(access.fortinet_cli, "dialog", lambda shell, command, *_args, **_options: shell.run(command))
+    monkeypatch.setattr(plugin_host.native("admin.fortinet_cli"), "has_hostname", lambda _shell, _name: True)
+    monkeypatch.setattr(plugin_host.native("admin.fortinet_cli"), "dialog", lambda shell, command, *_args, **_options: shell.run(command))
     return value, sent, created, opened
 
 

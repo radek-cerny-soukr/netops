@@ -37,7 +37,7 @@ import ipaddress
 import json
 import re
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, OUTSIDE_PROFILE, Rejected, VALUE_INVALID
 
 from . import ruckus_users
 
@@ -46,6 +46,8 @@ SNMP_TABLE = "snmpv2-agent"
 TRAP_TABLE = "snmp-trap"
 CREATED_WITH_REFERENCE = {ruckus_users.TABLE: "password-ref", TRAP_TABLE: "community-ref"}
 TABLES = (AAA_TABLE, SNMP_TABLE, *CREATED_WITH_REFERENCE)
+# the tables whose object only show config lists
+CONFIG_TABLES = (SNMP_TABLE, TRAP_TABLE)
 SNMP_KEY = "agent"
 REFUSED = {
     "snmpv3-agent": "the Unleashed 200.15 CLI reference shows no command that enables the SNMPv3 agent; Admin does"
@@ -167,16 +169,17 @@ class Management:
         if (not isinstance(data, dict) or not isinstance(data.get("config"), list) or not isinstance(data.get("aaa"), str)
                 or any(not isinstance(block, list) or not block or any(not isinstance(row, str) for row in block)
                        for block in data["config"])):
-            raise Rejected(["the management section of the snapshot is not readable"])
+            raise Rejected(["the management section of the snapshot is not readable"],
+                           reason_codes=[ANSWER_UNREADABLE])
         self.community_tag = data.get("community_tag")
         self.trap_community_tag = data.get("trap_community_tag")
         if any(tag is not None and not (isinstance(tag, str) and re.fullmatch(r"[0-9a-f]{64}", tag))
                for tag in (self.community_tag, self.trap_community_tag)):
-            raise Rejected(["the management section of the snapshot is not readable"])
+            raise Rejected(["the management section of the snapshot is not readable"],
+                           reason_codes=[ANSWER_UNREADABLE])
         self.blocks = data["config"]
         self.aaa_text = data["aaa"]
         self.agent = self._agent()
-        self.admin_mode, self.admin_name = self._admin()
         self.servers = parse_aaa(self.aaa_text)
         self.users = data.get("users")
         self.roles = data.get("roles")
@@ -199,16 +202,6 @@ class Management:
             return None
         return values
 
-    def _admin(self):
-        block = self._block("Administrator Name/Password:")
-        if block is None:
-            return None, None
-        values = {found.group(1): found.group(2) for found in map(FIELD.match, block[1:]) if found}
-        return values.get("Mode"), values.get("Name")
-
-    def admin_local(self) -> bool:
-        return bool(self.admin_name) and self.admin_mode == "Authenticate using the %s name and password" % self.admin_name
-
     def digest_rows(self, table: str, key: str) -> list:
         rows = []
         for block in self.blocks:
@@ -228,13 +221,29 @@ class Management:
         return rows
 
 
+def require_administrator(config: str, table: str, key: str) -> None:
+    """The administrator section of show config, checked before a write that could reach the access of Admin: an AAA
+    server changes only while the login is the local name and password, and a local user is never the built-in one."""
+    block = next((block for block in config_sections(config) if block[0] == "Administrator Name/Password:"), [])
+    values = {found.group(1): found.group(2) for found in map(FIELD.match, block[1:]) if found}
+    name = values.get("Name")
+    if table == ruckus_users.TABLE:
+        if not name or key.casefold() == name.casefold():
+            raise Rejected(["the built-in administrator account is protected"],
+                           reason_codes=["ruckus_admin_access_protected"])
+    elif not name or values.get("Mode") != "Authenticate using the %s name and password" % name:
+        raise Rejected(["the administrator login is not the local name and password; Admin does not change an AAA"
+                        " server that may carry its own access"],
+                       reason_codes=[OUTSIDE_PROFILE if name else ANSWER_UNREADABLE])
+
+
 def parse_aaa(text: str) -> dict:
     """The RADIUS entries of show aaa all: name -> {type, ip-addr, port, lines, rest, unsupported}."""
     rows = [line.rstrip() for line in text.replace("\r", "").split("\n") if line.strip()]
     if rows and rows[0].strip() == AAA_QUERY:
         rows = rows[1:]
     if not rows or rows[0].strip() != "AAA:":
-        raise Rejected(["the AAA listing is not complete"])
+        raise Rejected(["the AAA listing is not complete"], reason_codes=[ANSWER_UNREADABLE])
     blocks, current = [], None
     for row in rows[1:]:
         if row.strip() == "ID:":
@@ -243,7 +252,7 @@ def parse_aaa(text: str) -> dict:
             current = []
             blocks.append(current)
         elif current is None:
-            raise Rejected(["the AAA listing has a line outside an entry"])
+            raise Rejected(["the AAA listing has a line outside an entry"], reason_codes=[ANSWER_UNREADABLE])
         else:
             current.append(row)
     servers = {}
@@ -255,7 +264,7 @@ def parse_aaa(text: str) -> dict:
                 values[found.group(1)] = found.group(2)
         name = values.get("Name")
         if not name or name in servers:
-            raise Rejected(["the AAA listing has an entry without a unique name"])
+            raise Rejected(["the AAA listing has an entry without a unique name"], reason_codes=[ANSWER_UNREADABLE])
         kind = AAA_TYPES.get(values.get("Type", ""))
         server = {"type": kind, "lines": list(block), "rest": [], "unsupported": []}
         if kind is not None:
@@ -354,9 +363,6 @@ def prechecks(snapshot, table: str, op: str, key: str, before, after, changes: d
         return ["%s is only updated: the reference documents no reversible create or delete" % table]
     management = snapshot.management
     if table == AAA_TABLE:
-        if not management.admin_local():
-            reasons.append("the administrator login is not the local name and password; Admin does not change an AAA"
-                           " server that may carry its own access")
         if set(changes) - {"ip-addr", "port"}:
             reasons.append("an AAA server changes only its address and port")
         port = changes.get("port")
@@ -406,7 +412,7 @@ def render_update(table: str, key: str, assign: dict, remove: list) -> list:
         lines = ["ip-addr %s" % assign["ip-addr"]] if "ip-addr" in assign else []
         lines += ["port %s" % assign["port"]] if "port" in assign else []
         if not lines:
-            raise Rejected(["the AAA change names no address or port"])
+            raise Rejected(["the AAA change names no address or port"], reason_codes=[VALUE_INVALID])
         return ["config", "aaa %s" % key] + lines + ["end", "exit"]
     agent = []
     for name in ("contact", "location"):

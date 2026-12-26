@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from .errors import Rejected
+from .errors import Rejected, VALUE_INVALID
 
 FILTER = "firewall-filter"
 BINDING = "filter-binding"
@@ -68,7 +68,7 @@ def canonical_changes(table, key, changes):
                 if changes.get(direction) is not None and not re.fullmatch(NAME, changes[direction]):
                     raise ValueError("invalid filter name")
     except ValueError as exc:
-        raise Rejected(["invalid Junos firewall attribute: %s" % exc]) from None
+        raise Rejected(["invalid Junos firewall attribute: %s" % exc], reason_codes=[VALUE_INVALID]) from None
     return result
 
 
@@ -265,7 +265,8 @@ def prechecks(snapshot, table, key, before, after, protected, impact, undo):
     if after is not None:
         interface, unit = re.fullmatch(LOGICAL, name).groups()
         if not any(after.get(direction) for direction in DIRECTIONS):
-            raise Rejected(["a binding needs an input or output filter; delete the binding to remove it"])
+            raise Rejected(["a binding needs an input or output filter; delete the binding to remove it"],
+                           reason_codes=[VALUE_INVALID])
         filters = entries(snapshot, FILTER)
         for direction in DIRECTIONS:
             used = after.get(direction)

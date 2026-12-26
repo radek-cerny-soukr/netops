@@ -6,6 +6,7 @@ import re
 import pytest
 
 from netops_core import api
+from netops_core.api import ANSWER_UNREADABLE
 from netops_core.disclosure_strict import assert_projection
 from netops_core.plugins.ft.disclosure import fortios_redact as plugin
 from netops_core.plugins.ft.identity.fortios import parse
@@ -87,6 +88,10 @@ def test_refusals(pinned, index):
     raw = INVALID[index]
     with pytest.raises(api.SnapshotRejected) as error:
         plugin.public_bytes(raw, configuration=service)
+    if raw == b"\xff":
+        # recorded with unspecified_refusal, the only one here without a code of its own
+        assert error.value.reason_codes == [ANSWER_UNREADABLE]
+        error.value.reason_codes = ["unspecified_refusal"]
     assert refusal(error.value) == pinned["errors"][index]
     if isinstance(raw, str):
         assert digest(plugin.scrub("synthetic", raw, configuration=service)) == pinned["scrub"][index]

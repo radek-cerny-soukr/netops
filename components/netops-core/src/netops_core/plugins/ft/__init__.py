@@ -5,9 +5,11 @@ operations take the role's keyword arguments. Service arguments come from the
 current operation context and cannot be overridden by request fields.
 """
 
+from collections.abc import Mapping
 from functools import partial
 from importlib.resources import files
 import json
+from types import ModuleType
 
 from netops_core import __version__, domain_schema, platforms
 from netops_core.api import Capability, CapabilityKind as Kind, Family, OperatingSystem, PluginV1, TestedIdentity
@@ -16,6 +18,125 @@ from netops_core.rules import Catalog, RuleEngine
 
 # Declaration field: this package is the native plugin of its family (read by the registry).
 FAMILY = Family.FORTINET
+
+# The layer subpackages, in the order of the plugin layout. module() serves the modules that the roles and Core take
+# as a layer; the named operations of the declaration below reach the others.
+LAYERS = ("identity", "read", "disclosure", "audit", "adapter", "plan")
+
+
+def module(name: str) -> ModuleType:
+    """A layer module of this package by its name relative to it, imported on first use (registry.layer).
+
+    The imports are literal, so the import checks see every module that the registry loads. An empty module is the
+    reserved target of a pending move.
+    """
+    if name == "adapter.apply_fortinet":
+        import netops_core.plugins.ft.adapter.apply_fortinet as found
+    elif name == "adapter.change_fortinet":
+        import netops_core.plugins.ft.adapter.change_fortinet as found
+    elif name == "adapter.clear_fortinet":
+        import netops_core.plugins.ft.adapter.clear_fortinet as found
+    elif name == "adapter.cli_fortinet":
+        import netops_core.plugins.ft.adapter.cli_fortinet as found
+    elif name == "adapter.device_access_fortinet":
+        import netops_core.plugins.ft.adapter.device_access_fortinet as found
+    elif name == "adapter.dispatch_fortinet":
+        import netops_core.plugins.ft.adapter.dispatch_fortinet as found
+    elif name == "adapter.prepare_fortinet":
+        import netops_core.plugins.ft.adapter.prepare_fortinet as found
+    elif name == "adapter.readiness_fortinet":
+        import netops_core.plugins.ft.adapter.readiness_fortinet as found
+    elif name == "adapter.recover_fortinet":
+        import netops_core.plugins.ft.adapter.recover_fortinet as found
+    elif name == "adapter.return_fortinet":
+        import netops_core.plugins.ft.adapter.return_fortinet as found
+    elif name == "adapter.undo_fortinet":
+        import netops_core.plugins.ft.adapter.undo_fortinet as found
+    elif name == "audit.cli_role":
+        import netops_core.plugins.ft.audit.cli_role as found
+    elif name == "audit.collect_role":
+        import netops_core.plugins.ft.audit.collect_role as found
+    elif name == "audit.disclosure_role":
+        import netops_core.plugins.ft.audit.disclosure_role as found
+    elif name == "audit.inventory_role":
+        import netops_core.plugins.ft.audit.inventory_role as found
+    elif name == "disclosure.failed_login_fortios":
+        import netops_core.plugins.ft.disclosure.failed_login_fortios as found
+    elif name == "disclosure.stream_redactor":
+        import netops_core.plugins.ft.disclosure.stream_redactor as found
+    elif name == "identity.dialog":
+        import netops_core.plugins.ft.identity.dialog as found
+    elif name == "identity.firmware_fortinet":
+        import netops_core.plugins.ft.identity.firmware_fortinet as found
+    elif name == "plan.build_commands_fortinet":
+        import netops_core.plugins.ft.plan.build_commands_fortinet as found
+    elif name == "plan.build_document_fortinet":
+        import netops_core.plugins.ft.plan.build_document_fortinet as found
+    elif name == "plan.build_input_fortinet":
+        import netops_core.plugins.ft.plan.build_input_fortinet as found
+    elif name == "plan.build_state_fortinet":
+        import netops_core.plugins.ft.plan.build_state_fortinet as found
+    elif name == "plan.operations_fortinet":
+        import netops_core.plugins.ft.plan.operations_fortinet as found
+    elif name == "plan.profile_rules_fortinet":
+        import netops_core.plugins.ft.plan.profile_rules_fortinet as found
+    elif name == "plan.state_fortinet":
+        import netops_core.plugins.ft.plan.state_fortinet as found
+    elif name == "plan.stored_fortinet":
+        import netops_core.plugins.ft.plan.stored_fortinet as found
+    elif name == "plan.verify_fortinet":
+        import netops_core.plugins.ft.plan.verify_fortinet as found
+    elif name == "read.config_rules_fortinet":
+        import netops_core.plugins.ft.read.config_rules_fortinet as found
+    elif name == "read.dhcp_fortinet":
+        import netops_core.plugins.ft.read.dhcp_fortinet as found
+    elif name == "read.enrolment_fortinet":
+        import netops_core.plugins.ft.read.enrolment_fortinet as found
+    elif name == "read.flow_parsers":
+        import netops_core.plugins.ft.read.flow_parsers as found
+    elif name == "read.health_parsers":
+        import netops_core.plugins.ft.read.health_parsers as found
+    elif name == "read.ip_interfaces_fortinet":
+        import netops_core.plugins.ft.read.ip_interfaces_fortinet as found
+    elif name == "read.locate":
+        import netops_core.plugins.ft.read.locate as found
+    elif name == "read.overview_run_fortinet":
+        import netops_core.plugins.ft.read.overview_run_fortinet as found
+    elif name == "read.page_fortinet":
+        import netops_core.plugins.ft.read.page_fortinet as found
+    elif name == "read.routing_parsers":
+        import netops_core.plugins.ft.read.routing_parsers as found
+    elif name == "read.sources_fortinet":
+        import netops_core.plugins.ft.read.sources_fortinet as found
+    elif name == "read.tables_fortinet":
+        import netops_core.plugins.ft.read.tables_fortinet as found
+    elif name == "read.topology_fortinet":
+        import netops_core.plugins.ft.read.topology_fortinet as found
+    elif name == "read.triage_slb_run":
+        import netops_core.plugins.ft.read.triage_slb_run as found
+    elif name == "read.wifi_events":
+        import netops_core.plugins.ft.read.wifi_events as found
+    elif name == "read.wifi_live":
+        import netops_core.plugins.ft.read.wifi_live as found
+    elif name == "read.wifi_parsers":
+        import netops_core.plugins.ft.read.wifi_parsers as found
+    else:
+        raise KeyError((FAMILY, name))
+    return found
+
+
+def login_patterns() -> Mapping[str, object]:
+    """The login lines and account readers of the family by OS (LOGIN_PATTERNS of the module below); empty until the module holds them."""
+    from .disclosure import failed_login_fortios
+
+    return getattr(failed_login_fortios, "LOGIN_PATTERNS", {})
+
+
+def firmware_records() -> Mapping[str, object]:
+    """The version commands and readers of the family by OS (FIRMWARE_RECORDS of the module below); empty until the module holds them."""
+    from .identity import firmware_fortinet
+
+    return getattr(firmware_fortinet, "FIRMWARE_RECORDS", {})
 
 
 def snapshot_parsers():

@@ -46,6 +46,7 @@ def test_unblock_keeps_a_newer_block_written_between_its_read_and_its_removal(tm
         execute.unblock(runtime, "lab", "checked operation " + OLD)
     del runtime.store.blocked
     assert NEW in caught.value.reasons[0] and "nothing was removed" in caught.value.reasons[0]
+    assert caught.value.reason_codes == ["device_blocked"]
     assert runtime.store.blocked("lab") == {"device": "lab", "change_id": NEW, "reason": "revert-failed"}
     assert runtime.store.baseline("lab") == "accounts-of-the-newer-apply"
     assert not [event for event in audit_events(runtime) if event.get("action") == "unblock"]
@@ -190,8 +191,9 @@ def test_an_update_refuses_a_record_replaced_between_its_read_and_its_write(tmp_
         current["notification"] = "waived"
         return True
 
-    with pytest.raises(Rejected, match="changed during the update"):
+    with pytest.raises(Rejected, match="changed during the update") as caught:
         runtime.store.update(change, change_after_a_foreign_save)
+    assert caught.value.reason_codes == ["operation_running"]
     assert runtime.store.operation(change)["notification"] == "sent"
 
 
@@ -494,7 +496,7 @@ def test_the_command_line_refuses_both_forms_the_same_way(tmp_path, capsys, name
     why = REQUIRED if named == "unnamed" else "the export status covers another audit file"
     assert code == cli.EXIT_REJECTED
     assert answer == {"result": "rejected", "reasons": ["audit export is blocked: " + why],
-                      "reason_codes": ["unspecified_refusal"], "reason_details": [], "strict_layer": None}
+                      "reason_codes": ["admin_configuration_invalid"], "reason_details": [], "strict_layer": None}
 
 
 @pytest.mark.parametrize("require", [False, True])

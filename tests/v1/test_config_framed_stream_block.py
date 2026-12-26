@@ -1,6 +1,7 @@
 import json,contextlib
 from types import SimpleNamespace
 from unittest import TestCase,mock
+from netops_core.plugins.ft.identity.dialog import FortinetResult
 from netops_helper import engine,configuration
 from test_config_block import enrolled,STATUS,fixture,A
 
@@ -13,11 +14,11 @@ class FramedConfigurationBlock(TestCase):
  def execute(self,wire,chunk=7):
   def command(requested,**kwargs):
    if requested=='get system status':
-    return engine.core_session.FortinetResult(0, STATUS.encode(), '', '', '')
+    return FortinetResult(0, STATUS.encode(), '', '', '')
    self.assertEqual(requested,'show system interface')
    consumer=kwargs['stdout_consumer']
    for pos in range(0,len(wire),chunk):consumer(wire[pos:pos+chunk])
-   return engine.core_session.FortinetResult(0, b'', '', '', '')
+   return FortinetResult(0, b'', '', '', '')
   terminal = SimpleNamespace(run=command)
   with mock.patch.object(engine,'record'), mock.patch.object(engine,'_paced_connection'), \
        mock.patch.object(engine.core_session,'fortinet_session', return_value=contextlib.nullcontext(terminal)):

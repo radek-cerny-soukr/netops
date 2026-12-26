@@ -65,7 +65,7 @@ def _without_target(lines, platform, table, key):
 
 
 def rest_digest(platform, snapshot, table, key, volatile, *, safeguard=None):
-    lines = [line for line in snapshot.lines if not line.startswith(volatile)]
+    lines = ports.digest_lines(snapshot.lines, volatile)
     if safeguard:
         kept, skipping = [], False
         for line in lines:

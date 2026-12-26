@@ -1,0 +1,33 @@
+WLAN: site-w1
+    name             : site-w1
+    vdom             : root
+    ssid             : site-w1
+    downup_oper      : up
+    mesh backhaul    : no
+    local bridging   : no
+    local switching  : yes
+    ip               : 203.0.113.231
+    mac              : 00:00:5e:00:53:13
+    station info     : 1/0
+WLAN: site-w1-6Ghz
+    name             : site-w1-6Ghz
+    vdom             : root
+    ssid             : site-w1-6Ghz
+    downup_oper      : up
+    mesh backhaul    : no
+    local bridging   : no
+    local switching  : yes
+    ip               : 203.0.113.189
+    mac              : 00:00:5e:00:53:5f
+    station info     : 0/0
+WLAN: site-w1-demo
+    name             : site-w1-demo
+    vdom             : root
+    ssid             : site-w1-demo
+    downup_oper      : up
+    mesh backhaul    : no
+    local bridging   : no
+    local switching  : yes
+    ip               : 0.0.0.0
+    mac              : 00:00:5e:00:53:60
+    station info     : 0/0

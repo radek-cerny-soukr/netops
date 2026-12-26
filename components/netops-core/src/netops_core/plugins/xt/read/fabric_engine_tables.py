@@ -21,12 +21,15 @@ BINDINGS = {
     "port_packets": "port_statistics", "lag_member": "lacp_actor_port",
 }
 
-_PORT = re.compile(FABRIC_ENGINE_PORT)
+# The Insight ports 1/s1 and 1/s2 of a 7720-32C appear in tables only, never as a selector or a write target.
+_PORT = re.compile(FABRIC_ENGINE_PORT + r"|[1-9][0-9]{0,3}/s[1-9][0-9]{0,3}")
 _TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:/-]{0,80}")
 _SEPARATOR = re.compile(r"[-=* ]{3,}")
 EXECUTION_TIMESTAMP = re.compile(r"Command Execution Time: .*")
 _TUNNEL = re.compile(r"(?i)(?:spbm(?:[ -]tunnel)?|tunnel)[- ]?(?:[0-9]+|n/a)?")
 _SMLT_REMOTE = {"true": True, "false": False}
+# The second number of 9.3.1 counts the entries of every router, the first those of the router that was asked for.
+ARP_DISPLAY_COUNT = re.compile(r"(\d+) out of (\d+) ARP entries displayed", re.I)
 MAC_DISPLAY_COUNT = re.compile(r"(\d+) out of (\d+) entries in all fdb\(s\) displayed\.", re.I)
 _FDB_AGING_ROW = re.compile(r"(\d{1,4})\s+\d+")
 _FOOTERS = (
@@ -48,11 +51,16 @@ _MULTICAST_FIB_HEADER = re.compile(
     r" +(?P<incoming>INCOMING) +(?P<area>AREA) +AREA-NAME *", re.I,
 )
 _ISID_SOURCE_HEADER = re.compile(r" *ISID +(?P<source>SOURCE NAME) +(?P<vlan>VLAN) +SYSID +TYPE +HOST_NAME\b.*", re.I)
+_ACCESS_HEADER = re.compile(r".* (?P<access>ACCESS) +(?P<encap>ENCAP) .*")
 _BGP_SECTION = re.compile(r"BGP (NETWORK|NEIGHBOR|CONFEDERATION) INFO :", re.I)
 _VIST_SESSION = re.compile(
     r"(NONE|v\d+\.\d+)\s+(Up|Down|MLT Table Sync In-progress|Dialect Negotiate In-progress)\s+(Master|Slave)",
     re.I,
 )
+
+# Columns that 9.4.1.0 (7720-32C) prints and 9.3 does not. The rows below them are longer, a shorter one is cut.
+_ADDED_COLUMNS = frozenset(("ACCESS", "ALLOCATED", "SEGMENTED"))
+_VLAN_ROW = r"(\d+)\s+(.+?)\s+(\S+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+)"
 
 # A table is recognized only after its platform-specific heading or an explicit count.
 _HEADINGS = {
@@ -62,7 +70,7 @@ _HEADINGS = {
     "port_errors": (r"Port Ethernet Error", r"PORT +ERROR +ERROR.*", r"NUM +ALIGN +FCS.*"),
     "port_vlan": (r"Port Vlans", r"PORT +DISCARD +DISCARD.*", r"NUM +TAGGING TAGFRAM.*",
                   r"DYNAMIC VLAN Legend:", r"P=Protocol enabled\."),
-    "vlan_summary": (r"Vlan Basic", r"VLAN +MSTP", r"ID +NAME +TYPE.*"),
+    "vlan_summary": (r"Vlan Basic", r"VLAN +MSTP(?: +L3)?", r"ID +NAME +TYPE.*"),
     "vlan_members": (r"Vlan Port", r"VLAN PORT +ACTIVE +STATIC +NOT_ALLOW",
                      r"ID +MEMBER +MEMBER +MEMBER +MEMBER"),
     "mac_table": (r"Vlan Fdb", r"VLAN +MAC +SMLT", r"ID +STATUS +ADDRESS +INTERFACE +REMOTE +TUNNEL",
@@ -86,7 +94,8 @@ _HEADINGS = {
             r"IP Arp Extn - (?:VRF )?\S+", r"MULTICAST-MAC-FLOODING +AGING\(Minutes\) +ARP-THRESHOLD",
             r"(?:enable|disable|N/A) +\d+ +(?:\d+|N/A)", r"c: customer vid +u: untagged-traffic",
             r"ARPs on TX-NNI: Current = \d+, re-ARP count = \d+"),
-    "ip_interfaces": (r"INTERFACE +IP +NET +ADMIN +OPER +VLAN +BROUTER +IPSEC +IP", r"ADDRESS +MASK +STATUS +STATE +ID +PORT +STATE +NAME"),
+    "ip_interfaces": (r"INTERFACE +IP +NET +ADMIN +OPER +VLAN +BROUTER +IPSEC +(?:ACCESS +)?IP",
+                      r"ADDRESS +MASK +STATUS +STATE +ID +PORT +STATE +NAME"),
     "ipv6_interfaces": (r"IF +Descr +VLAN PHYSICAL +ADMIN +OPER.*", r"INDX +ADDRESS +STATE.*",
                         r"Legend: NA - Information not available"),
     "route_table": (r"NH +INTER", r"DST +MASK +NEXT +VRF/ISID.*", r"TYPE Legend:", r"PROTOCOL Legend:",
@@ -101,8 +110,8 @@ _HEADINGS = {
     "ospf_neighbors": (r"INTERFACE +NBRROUTERID +NBRIPADDR +PRIO +STATE.*", r"STATUS +AGE +EXIT REASON"),
     "ospfv3_neighbors": (r"IFINDX\(VID/BRT/CLIP\) +NBRROUTERID.*", r"NBRAREAID +NBRROUTERID.*",
                          r"INTERFACE +NBRROUTERID +NBRIPADDR +STATE", r"H = Helping a Restarting neighbor"),
-    "vrfs": (r"VRF INFORMATION", r"VRF +VLAN +ARP +RIP +OSPF.*", r"COUNT(?: +COUNT)+",
-             r"\d+(?: +\d+){10}", r"VRF +VRF +VLAN +ARP.*", r"NAME +ID +COUNT +COUNT.*"),
+    "vrfs": (r"VRF INFORMATION", r"VRF +VLAN +ARP +RIP +OSPF.*", r"COUNT(?: +COUNT)+(?: +ALLOCATED)?",
+             r"\d+(?: +\d+){10,11}", r"VRF +VRF +VLAN +ARP.*", r"NAME +ID +COUNT +COUNT.*"),
     "isis_neighbors": (r"ISIS Adjacencies", r"INTERFACE +L STATE +UPTIME PRI HOLDTIME.*"),
     "isis_spbm_fib": (r"SPBM UNICAST FIB ENTRY INFO", r"DESTINATION +BVLAN +SYSID.*", r"ADDRESS +INTERFACE"),
     "isis_spbm_multicast_fib": (r"SPBM MULTICAST FIB ENTRY INFO", r"INTERFACE"),
@@ -126,8 +135,8 @@ _HEADINGS = {
              r"NEGOTIATED +MASTER/", r"DIALECT +IST STATE +SLAVE"),
     "vist_statistics": (r"IST Message Statistics", r"PROTOCOL MESSAGE +COUNT"),
     "isid_vlan": (r"Vlan I-SID", r"VLAN_ID +I-SID +VLAN NAME +I-SID NAME"),
-    "vlan_advanced": (r"Vlan Advance", r"VLAN +IF +AGING MAC +USER",
-                      r"ID +NAME +INDEX TIME +ADDRESS +DEFINEPID ENCAP +DSAP/SSAP"),
+    "vlan_advanced": (r"Vlan Advance", r"VLAN +IF +AGING MAC +USER(?: +L3)?",
+                      r"ID +NAME +INDEX TIME +ADDRESS +DEFINEPID (?:ACCESS +)?ENCAP +DSAP/SSAP"),
     "bgp_networks": (r"BGP Networks - (?:VRF )?\S+", r"NETWORK +MASK.*"),
     "port_autosense": (r"Port Auto-sense", r"PORT +AUTO-SENSE +AUTO-SENSE.*", r"NUM +STATUS +STATE +PORT-DATA-ISID.*"),
     "lacp_statistics": (r"Port Stats Lacp", r"PORT +TX +RX.*", r"NUM +LACPDU +LACPDU.*"),
@@ -265,7 +274,16 @@ def _isid_source_row(line, columns, *, normalize_mac):
             "system_id": normalize_mac(system), "type": kind, "neighbor": host}
 
 
-def _row(query, line, vrf, *, normalize_mac):
+def _without_access(line, columns):
+    """The row of ``show vlan advance`` without its L3 ACCESS cell, whose place the header gives."""
+    start, end = columns
+    if (len(line[:start].split()) != 6 or line[start - 1] != " " or len(line[start:end].split()) != 1
+            or line[end - 1:end].strip()):
+        raise ValueError
+    return line[:start] + line[end:]
+
+
+def _row(query, line, vrf, *, normalize_mac, added=frozenset()):
     cells = line.split()
     if query == "ports":
         port, index, *description, trap, locked, mtu, mac, admin, oper = cells
@@ -300,7 +318,7 @@ def _row(query, line, vrf, *, normalize_mac):
                 "vlan_ids": [int(v) for v in vlans.split(",") if int(v)],
                 "discard_tagged": discard_tag == "true", "discard_untagged": discard_untag == "true"}
     if query == "vlan_summary":
-        match = re.fullmatch(r"(\d+)\s+(.+?)\s+(\S+)\s+(\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\d+)\s+(\S+)", line)
+        match = re.fullmatch(_VLAN_ROW + (r"\s+\S+" if "ACCESS" in added else ""), line)
         if not match:
             raise ValueError
         vid, name, kind, mstp, protocol, _, _, vrf_id, origin = match.groups()
@@ -311,15 +329,19 @@ def _row(query, line, vrf, *, normalize_mac):
     if query in {"mac_table", "mac_table_remote", "isid_mac_table"}:
         return _forwarding(query, cells, normalize_mac=normalize_mac)
     if query == "arp":
-        address, mac, vlan, endpoint, kind, ttl, tunnel = cells
+        # 9.3.1 leaves the TUNNEL cell blank for an entry without a tunnel and prints no VLAN for a loopback.
+        address, mac, vlan, endpoint, kind, ttl, tunnel = cells if len(cells) != 6 else (*cells, "-")
         return {"ip": str(ipaddress.IPv4Address(address)), "mac": normalize_mac(mac),
-                "interface": _port(endpoint) if tunnel == "-" else None, "vlan_id": int(vlan),
+                "interface": _port(endpoint) if tunnel == "-" else None, "vlan_id": None if vlan == "-" else int(vlan),
                 "vrf": vrf, "type": kind, "ttl_10s": int(ttl), "tunnel": None if tunnel == "-" else tunnel}
     if query == "ip_interfaces":
-        name, address, mask, admin, oper, vlan, *_ = cells
+        name, address, mask, admin, oper, vlan, *rest = cells
+        if "ACCESS" in added and len(rest) < 2:  # ACCESS and the name can be blank, BROUTER PORT and IPSEC STATE not
+            raise ValueError
         network = ipaddress.IPv4Network("0.0.0.0/" + mask)
         return {"interface": name, "ip": str(ipaddress.IPv4Address(address)), "prefix_length": network.prefixlen,
-                "admin_status": admin, "oper_status": oper, "vlan_id": int(vlan), "vrf": vrf}
+                "admin_status": admin, "oper_status": oper,
+                "vlan_id": None if vlan == "--" else int(vlan), "vrf": vrf}  # a loopback has no VLAN
     if query in {"route_table", "ipv6_routes"}:
         if query == "route_table":
             destination, mask, hop, next_vrf, cost, interface, protocol, *_ = cells
@@ -342,8 +364,8 @@ def _row(query, line, vrf, *, normalize_mac):
                 "interface": _port(interface) or interface, "state": state, "vrf": vrf}
     if query == "vrfs":
         name, vrf_id, vlan_count, arp_count, *_ = cells
-        # 9.3.1.0 and 9.3.3.0 print 15 cells when the LOCAL BREAKOUT column is blank.
-        if len(cells) not in (15, 16) or not _TOKEN.fullmatch(name):
+        # 9.3.1.0 and 9.3.3.0 print 15 cells when the LOCAL BREAKOUT column is blank, 9.4.1.0 adds SEGMENTED.
+        if len(cells) not in ((16,) if "SEGMENTED" in added else (15, 16)) or not _TOKEN.fullmatch(name):
             raise ValueError
         return {"name": name, "vrf_id": int(vrf_id), "vlan_count": int(vlan_count), "arp_count": int(arp_count)}
     if query == "isis_neighbors":
@@ -490,20 +512,29 @@ def _lag_detail(line, records, section, member_columns):
                    vid_type=vid_type, flex_uni=flex)
 
 
+# The switch prints the identifier type in a padded column before the value. The atomic group keeps a type of two words
+# whole when its value is missing.
+_LLDP_IDENTIFIER = re.compile(
+    r"((?>MAC Address|Network Address|Interface Name|Interface Alias|Local Assigned|Port Component|Chassis Component"
+    r"|Agent Circuit Id|\S*))\s*(.*)", re.I)
+
+
 def _lldp_line(line, current):
-    start = re.fullmatch(r"Port: (" + FABRIC_ENGINE_PORT + r")\s+Index\s*:\s*\d+", line)
+    start = re.fullmatch(r"Port: (" + _PORT.pattern + r")\s+Index\s*:\s*\d+", line)
     if start:
         return {"local_port": start[1]}
     if current is None or not (field := re.fullmatch(r"(\S+(?: Address)?)\s*:\s*(.*)", line)):
         raise ValueError
     name, value = field.groups()
     if name == "PortId":
-        subtype, port = value.split(None, 1)
+        subtype, port = _LLDP_IDENTIFIER.fullmatch(value).groups()
+        if not port:
+            raise ValueError
         current.update(neighbor_port=port, neighbor_port_subtype=subtype)
     elif name == "SysName":
         current["neighbor"] = value
     elif name == "ChassisId":
-        current["chassis_id"] = value.removeprefix("MAC Address").strip()
+        current["chassis_id"] = _LLDP_IDENTIFIER.fullmatch(value)[2]
     elif name == "Address" and value:
         current["management_ip"] = str(ipaddress.ip_address(value))
     elif name == "SysCap":
@@ -732,6 +763,8 @@ def parse(query, text, parameters, *, normalize_mac):
     member_columns = ()
     multicast_columns = ()
     isid_columns = ()
+    access_columns = ()
+    added = frozenset()
     fdb_extension = False
     bgp_network_section = False
     vist_session_section = False
@@ -755,6 +788,11 @@ def parse(query, text, parameters, *, normalize_mac):
             continue
         if any(heading.fullmatch(value) for heading in headings):
             seen = True
+            added |= _ADDED_COLUMNS.intersection(value.split())
+            if base == "vrfs" and value[0].isdecimal() and len(value.split()) != (12 if "ALLOCATED" in added else 11):
+                unknown.append({"line": number})
+            if base == "vlan_advanced" and (header := _ACCESS_HEADER.fullmatch(line)):
+                access_columns = (header.start("access"), header.start("encap"))
             if base == "bgp_summary" and (section := _BGP_SECTION.fullmatch(value)):
                 bgp_network_section = section[1].casefold() == "network"
             if base == "vist" and re.fullmatch(r"DIALECT +IST STATE +SLAVE", value, re.I):
@@ -811,7 +849,8 @@ def parse(query, text, parameters, *, normalize_mac):
             elif base in {"isid_config", "isid_discovery"}:
                 row = _isid_source_row(line, isid_columns, normalize_mac=normalize_mac)
             else:
-                row = _row(base, value, vrf, normalize_mac=normalize_mac)
+                cells = _without_access(line, access_columns) if access_columns else value
+                row = _row(base, cells, vrf, normalize_mac=normalize_mac, added=added)
             if row is not None:
                 if requested_vlan is not None and str(row["vlan_id"]) != requested_vlan:
                     raise ValueError

@@ -349,13 +349,45 @@ class Privacy(unittest.TestCase):
                 text = json.dumps({"lldp_details": {"output": value}}, indent=2)
                 self.assertEqual(gate.privacy_text(self.rules, path, text), ["network or domain material in " + path])
 
+    def test_fortinet_ike_counter_exception_matches_only_the_counter_line(self):
+        folder = "components/netops-helper/tests/fixtures/real/fortinet/"
+        relative = folder + "fortigate60f_7.6.9_build3752_triage/triage_vpn__vpn_ike_errors.txt"
+        counter = "conn.auto.discovery.reply.nat.me: 0"
+        text = "isakmp.local-addr-mismatch: 0\n" + counter + "\nconn.auto.discovery.reply.ha.sync: 0\n"
+        self.assertEqual(gate.privacy_text(self.rules, relative, text), [])
+
+        for path, value in (
+            ("docs/example.txt", counter),
+            (folder + "fortios_8.0.2_operational/other.txt", counter),
+            (relative, "router.local: 0"),
+            (relative, "isakmp.local: 0"),
+            (relative, text + "router.local: 0\n"),
+            (relative, "x." + counter),
+            (relative, "reply.nat.me: 0"),
+            (relative, counter + " router.local"),
+        ):
+            with self.subTest(path=path, value=value):
+                self.assertEqual(gate.privacy_text(self.rules, path, value), ["network or domain material in " + path])
+
     def test_protocol_constants_and_derived_solicited_node_groups_are_accepted(self):
         # constants of the Admin fixtures and tests that are not site material
         for sample in ("ff:ff:ff:ff:ff:ff", "FF:FF:FF:FF:FF:FF", "01:00:5e:90:10:01", "01:00:5E:90:10:FF",
-                       "firmware 200.15.6.212 build 27", "ExtremeXOS 31.7.1.4-patch1-56", "permit ip 203.0.113.176 0.0.0.254 any",
+                       "firmware 200.15.6.212 build 27", "Fabric Engine 9.4.1.0", "ExtremeXOS 31.7.1.4-patch1-56",
+                       "permit ip 203.0.113.176 0.0.0.254 any",
                        "FF02::1:FF00:1", "ff02::1:ff00:12", "ff02::1:ff00:0", "FF02::1:FF00:5300"):
             with self.subTest(sample=sample):
                 self.assertEqual(gate.privacy_text(self.rules, "fixtures/sample.txt", sample), [])
+
+    def test_the_patched_exos_release_is_accepted_only_with_its_suffix(self):
+        release = "31.7." + "1.4"
+        for sample in ("ExtremeXOS 31.7.1.4-patch1-56", "ExtremeXOS version 31.7.1.4 31.7.1.4-patch1-56 by release-manager"):
+            with self.subTest(sample=sample):
+                self.assertEqual(gate.privacy_text(self.rules, "fixtures/sample.txt", sample), [])
+        for sample in ("management address " + release, "version " + release, release + "-patch1-5",
+                       release + "\n31.7.1.4-patch1-56", release + "  31.7.1.4-patch1-56"):
+            with self.subTest(sample=sample):
+                self.assertEqual(gate.privacy_text(self.rules, "fixtures/sample.txt", sample),
+                                 ["network or domain material in fixtures/sample.txt"])
 
     def test_other_multicast_versions_masks_and_solicited_node_tails_stay_refused(self):
         # a solicited-node group keeps the low 24 bits of the unicast address: groups whose 24-bit suffix has a

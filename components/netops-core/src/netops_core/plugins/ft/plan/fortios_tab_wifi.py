@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 
 from . import fortios_ap, fortios_secrets
-from netops_core.api import Rejected, SnapshotRejected
+from netops_core.api import Rejected, SnapshotRejected, VALUE_INVALID
 from .fortios_tables import TableHooks
 
 VAP = "wireless-controller vap"
@@ -42,7 +42,8 @@ def prechecks(snapshot, profile, op, key, before, after, protected, impact, undo
         return []
     allowed = ("enable",) if after["security"] == "wpa3-sae" else ("enable", "optional")
     if after.get("pmf") not in allowed:
-        raise Rejected(["security %s requires pmf %s" % (after["security"], " or ".join(allowed))])
+        raise Rejected(["security %s requires pmf %s" % (after["security"], " or ".join(allowed))],
+                       reason_codes=[VALUE_INVALID])
     return []
 
 TABLES = {

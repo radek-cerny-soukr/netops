@@ -16,8 +16,11 @@ import ipaddress
 import re
 
 from netops_admin import cisco_identity, cisco_port_settings, cisco_routing
-from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
-                                 SnapshotRejected)
+from netops_admin.errors import (
+    ACTION_UNSUPPORTED, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, OBJECT_EXISTS, OBJECT_MISSING, OUTSIDE_PROFILE,
+    Rejected, SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, SnapshotRejected,
+    VALUE_INVALID,
+)
 from netops_admin.ios import vlan_numbers, vlan_text
 
 PLATFORM = "nxos"
@@ -240,8 +243,6 @@ class Snapshot:
                 continue
             if table == "interface" and line.startswith("description "):
                 _once(entry, "description", line[len("description "):], block)
-            elif table == "interface" and line == "shutdown":
-                _once(entry, "admin-state", "disabled", block)
             elif table == MEMBERSHIP_TABLE:
                 for attribute, command in MEMBERSHIP_LINES.items():
                     if line.startswith(command + " "):
@@ -250,6 +251,8 @@ class Snapshot:
                             value = vlan_text(trunk_vlans(value))
                         _once(entry, attribute, value, block)
                         break
+        if table == "interface" and interface_disabled(self, name, block):
+            entry.attributes["admin-state"] = "disabled"
         return entry
 
     def entry_state(self, entry, lists=()):
@@ -693,16 +696,16 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str) -> str:
     if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value cannot be written safely"])
+        raise Rejected(["the value cannot be written safely"], reason_codes=[VALUE_INVALID])
     return value
 
 
 def render_create(profile, key: str, attributes: dict) -> list:
-    raise Rejected(["NX-OS %s objects are only updated" % profile.table])
+    raise Rejected(["NX-OS %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def render_delete(profile, key: str) -> list:
-    raise Rejected(["NX-OS %s objects are only updated" % profile.table])
+    raise Rejected(["NX-OS %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def _line(name: str, value) -> str:
@@ -710,20 +713,20 @@ def _line(name: str, value) -> str:
         return "no description" if value is None else "description %s" % _text(value)
     if name == "admin-state":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["admin-state must be enabled or disabled"])
+            raise Rejected(["admin-state must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return "shutdown" if value == "disabled" else "no shutdown"
     if name == "access-vlan":
         if value is None or value == DEFAULT_VLAN:
             return "no switchport access vlan"
         if not str(value).isdigit():
-            raise Rejected(["access-vlan must be a VLAN number"])
+            raise Rejected(["access-vlan must be a VLAN number"], reason_codes=[VALUE_INVALID])
         return "switchport access vlan %s" % value
     if name == "mode":
         return "switchport mode " + (value or "access")
     if name in ("allowed-vlans", "native-vlan"):
         command = MEMBERSHIP_LINES[name]
         return "no " + command if value is None else command + " " + value
-    raise Rejected(["attribute %s is not known on NX-OS" % name])
+    raise Rejected(["attribute %s is not known on NX-OS" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
 
 
 def render_update(profile, key: str, assign: dict, remove: list) -> list:
@@ -870,11 +873,16 @@ def snapshot_after(text: str, plan) -> str:
     if table == VLAN_TABLE:
         return vlan_snapshot_after(text, plan)
     own = OWN_LINES.get(table, ())
+    planned = [_line(name, value) for name, value in sorted(state.items()) if name != "admin-state"]
+    disabled = state.get("admin-state") == "disabled"
+    if table == "interface" and disabled != _shutdown_by_default(load(text, plan["firmware"]), key):
+        # NX-OS prints only the state that is not the default one of the port
+        planned.insert(0, _line("admin-state", "disabled" if disabled else "enabled"))
     result, inside = [], False
     for line in text.replace("\r", "").split("\n"):
         if line and not line.startswith(" "):
             if inside:
-                result.extend(INDENT + _line(name, value) for name, value in sorted(state.items()))
+                result.extend(INDENT + line for line in planned)
             inside = line.rstrip() == "interface %s" % key
             result.append(line)
             continue
@@ -905,11 +913,12 @@ def canonical_address(name: str, value) -> str:
                                                                         network.broadcast_address):
             # measured: "All 0s host part is invalid" / "All 1s host part is invalid" (nxos routing admin r3)
             raise Rejected(["%s %s is not a host address of its subnet (all 0s or all 1s host part)"
-                            % (name, value)])
+                            % (name, value)], reason_codes=[VALUE_INVALID])
         return str(address)
     except ValueError:
         raise Rejected(["%s must be a usable unicast %s" %
-                        (name, "address" if name == "next-hop" else "address/prefix-length")]) from None
+                        (name, "address" if name == "next-hop" else "address/prefix-length")],
+                       reason_codes=[VALUE_INVALID]) from None
 
 
 def route_name(vrf, network) -> str:
@@ -921,13 +930,15 @@ def route_key(key: str) -> tuple:
     if key.startswith("vrf:"):
         _, vrf, network = key.split(":", 2)
         if not VRF.fullmatch(vrf) or vrf.casefold() == "default":
-            raise Rejected(["use an unqualified key for the default VRF"])
+            raise Rejected(["use an unqualified key for the default VRF"], reason_codes=[VALUE_INVALID])
     try:
         network = ipaddress.ip_network(network)
     except ValueError:
-        raise Rejected(["the route destination must be a network prefix without host bits"]) from None
+        raise Rejected(["the route destination must be a network prefix without host bits"],
+                       reason_codes=[VALUE_INVALID]) from None
     if route_name(vrf, network) != key:
-        raise Rejected(["write the route key in canonical form: %s" % route_name(vrf, network)])
+        raise Rejected(["write the route key in canonical form: %s" % route_name(vrf, network)],
+                       reason_codes=[VALUE_INVALID])
     return vrf, network
 
 
@@ -976,8 +987,7 @@ def static_routes(snapshot) -> dict:
 def l3_entry(snapshot, key: str, block) -> Entry:
     entry = Entry(key)
     children = snapshot.interface_lines(key)
-    if ETHERNET.fullmatch(key) and ("no switchport" in children or (
-            "switchport" not in children and "no system default switchport" in snapshot.lines)):
+    if routed_port(snapshot, key):
         entry.attributes["mode"] = "routed"
     for line in children:
         words = line.split()
@@ -992,10 +1002,29 @@ def l3_entry(snapshot, key: str, block) -> Entry:
             _once(entry, name, canonical_address(name, words[2]), block)
         except (ValueError, Rejected):
             entry.unsupported.append("line %d: %s is outside the single-address profile" % (block.line, name))
-    if ("shutdown" in children or ("no shutdown" not in children
-                                   and interface_shutdown_default(snapshot, key, entry.attributes))):
+    if interface_disabled(snapshot, key, block):
         entry.attributes["admin-state"] = "disabled"
     return entry
+
+
+def routed_port(snapshot, key) -> bool:
+    lines = snapshot.interface_lines(key)
+    return bool(ETHERNET.fullmatch(key) and ("no switchport" in lines or (
+        "switchport" not in lines and "no system default switchport" in snapshot.lines)))
+
+
+def interface_disabled(snapshot, key, block) -> bool:
+    """The admin state of an interface; NX-OS prints neither shutdown nor no shutdown when it is the default one.
+
+    Only lines of the interface itself count: a nested block (VRRPv3) has its own shutdown."""
+    own = [child.rstrip() for child in block.children]
+    if INDENT + "shutdown" in own:
+        return True
+    return INDENT + "no shutdown" not in own and _shutdown_by_default(snapshot, key)
+
+
+def _shutdown_by_default(snapshot, key) -> bool:
+    return interface_shutdown_default(snapshot, key, {"mode": "routed"} if routed_port(snapshot, key) else {})
 
 
 def interface_shutdown_default(snapshot, key, state):
@@ -1052,7 +1081,7 @@ def _check_vrf(snapshot, vrf):
     if vrf.casefold() == "management":
         raise Rejected(["the management VRF is protected"], reason_codes=["port_management_interface"])
     if "vrf context " + vrf not in snapshot.lines:
-        raise Rejected(["VRF %s does not exist" % vrf])
+        raise Rejected(["VRF %s does not exist" % vrf], reason_codes=[OBJECT_MISSING])
 
 
 def state_prechecks(snapshot, table, op, key, after) -> list:
@@ -1065,14 +1094,14 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
             # Either half can redirect management traffic even before the other half exists.
             raise Rejected(["the split default route is protected"], reason_codes=["port_management_interface"])
         if after is not None and ipaddress.ip_address(after["next-hop"]).version != network.version:
-            raise Rejected(["the next hop and route must use the same IP version"])
+            raise Rejected(["the next hop and route must use the same IP version"], reason_codes=[VALUE_INVALID])
         if after is not None:
             hop = ipaddress.ip_address(after["next-hop"])
             for name, other_vrf, address in interface_addresses(snapshot):
                 if other_vrf == (vrf or None) and address.ip == hop:
                     # measured: "ipv4 Nexthop: cannot be local address in same VRF" (nxos routing admin r3)
                     raise Rejected(["the next hop %s is the own address of interface %s in the same VRF"
-                                    % (hop, name)])
+                                    % (hop, name)], reason_codes=[VALUE_INVALID])
         if (vrf or "default") == (_interface_vrf(snapshot, "mgmt0") or "default"):
             for line in snapshot.interface_lines("mgmt0"):
                 words = line.split()
@@ -1086,7 +1115,7 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
                 if (SVI.fullmatch(name) or LOOPBACK.fullmatch(name)) and other_vrf == vrf \
                         and connected.version == network.version and network.subnet_of(connected):
                     raise Rejected(["the route %s overlaps %s of interface %s in the same VRF"
-                                    % (network, connected, name)])
+                                    % (network, connected, name)], reason_codes=[OBJECT_EXISTS])
         return []
 
     vid = SVI.fullmatch(key.split(":", 1)[0])
@@ -1098,14 +1127,15 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
     if table == RELAY_TABLE:
         interface, server = key.split(":")
         if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", server):
-            raise Rejected(["the relay server must be an IPv4 address"])
+            raise Rejected(["the relay server must be an IPv4 address"], reason_codes=[VALUE_INVALID])
         canonical_address("next-hop", server)
         if interface not in snapshot.interfaces:
-            raise Rejected(["the SVI does not exist"])
+            raise Rejected(["the SVI does not exist"], reason_codes=[OBJECT_MISSING])
         _check_vrf(snapshot, _interface_vrf(snapshot, interface))
         if str((after or {}).get("vrf") or "").casefold() == "default":
             # measured: NX-OS stores "use-vrf default" as a relay without VRF (nxos routing admin r3)
-            raise Rejected(["omit vrf for the default VRF; NX-OS stores use-vrf default as a relay without VRF"])
+            raise Rejected(["omit vrf for the default VRF; NX-OS stores use-vrf default as a relay without VRF"],
+                           reason_codes=[VALUE_INVALID])
         current = snapshot.entries(table).get(key)
         if current is not None:
             _check_vrf(snapshot, current.attributes.get("vrf"))
@@ -1114,10 +1144,10 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
 
     port = ETHERNET.fullmatch(key)
     if port and op != "update":
-        raise Rejected(["an Ethernet port can only be updated"])
+        raise Rejected(["an Ethernet port can only be updated"], reason_codes=[ACTION_UNSUPPORTED])
     loopback = LOOPBACK.fullmatch(key)
     if loopback and int(loopback[1]) > 1023:
-        raise Rejected(["loopback number must be between 0 and 1023"])
+        raise Rejected(["loopback number must be between 0 and 1023"], reason_codes=[VALUE_INVALID])
     previous = snapshot.entries(table).get(key)
     before = previous.attributes if previous else {}
     _check_vrf(snapshot, before.get("vrf"))
@@ -1125,12 +1155,14 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
     if after is None:
         if key == "Vlan1" or any(not L3_OWN.match(line) for line in snapshot.interface_lines(key)):
             raise Rejected(["the interface cannot be deleted because it is reserved or has configuration "
-                            "outside the L3 interface profile"])
+                            "outside the L3 interface profile"], reason_codes=[OUTSIDE_PROFILE])
         return []
     if not port and "mode" in after:
-        raise Rejected(["the mode attribute applies only to physical Ethernet ports"])
+        raise Rejected(["the mode attribute applies only to physical Ethernet ports"],
+                       reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if port and "mode" not in after and any(name in after for name in (*IP_ATTRIBUTES, "vrf")):
-        raise Rejected(["select routed mode before setting IP addresses or using a VRF on a switchport"])
+        raise Rejected(["select routed mode before setting IP addresses or using a VRF on a switchport"],
+                       reason_codes=[VALUE_INVALID])
     if port and before != after and any(LAG.match(line) for line in snapshot.interface_lines(key)):
         raise Rejected(["the port is a link aggregation member"], reason_codes=["port_lag_member"])
     if port and before.get("mode") != after.get("mode"):
@@ -1138,9 +1170,11 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
         if any(TRUNK.match(line) for line in lines):
             raise Rejected(["the port is a trunk"], reason_codes=["port_uplink"])
         if any(not L3_OWN.match(line) for line in lines):
-            raise Rejected(["the port has configuration that a mode change could discard"])
+            raise Rejected(["the port has configuration that a mode change could discard"],
+                           reason_codes=[OUTSIDE_PROFILE])
         if "no system default switchport" in snapshot.lines or L2_SHUTDOWN_DEFAULT in snapshot.lines:
-            raise Rejected(["the switch has different Ethernet defaults from the measured mode conversion"])
+            raise Rejected(["the switch has different Ethernet defaults from the measured mode conversion"],
+                           reason_codes=[OUTSIDE_PROFILE])
     # measured: NX-OS refuses an overlapping subnet in the same VRF and accepts it in another VRF (nxos routing admin r3)
     vrf = after.get("vrf")
     for name in IP_ATTRIBUTES:
@@ -1151,7 +1185,7 @@ def state_prechecks(snapshot, table, op, key, after) -> list:
             if other_vrf == (None if vrf in (None, "default") else vrf) and network.version == mine.version \
                     and network.overlaps(mine.network):
                 raise Rejected(["the address %s of %s overlaps %s of interface %s in the same VRF"
-                                % (after[name], key, network, other)])
+                                % (after[name], key, network, other)], reason_codes=[OBJECT_EXISTS])
     return []
 
 
@@ -1642,7 +1676,7 @@ def service_prechecks(snapshot, table, key, before, after, protected, impact=Non
     if table in SERVICE_SERVER_PREFIX:
         scope, address = service_key(table, key)
         if service_address(address) != address:
-            raise Rejected(["the service key must use a canonical IP address"])
+            raise Rejected(["the service key must use a canonical IP address"], reason_codes=[VALUE_INVALID])
     else:
         scope = key if table == DNS_DOMAIN and key != "default" else None
     if table == DNS_DOMAIN and after and "domain" not in after:
@@ -1816,7 +1850,7 @@ def unreadable(what: str):
 def nxos_version(text: str) -> str:
     found = NXOS_VERSION.findall(text)
     if len(found) != 1:
-        raise Rejected(["the device does not report its NX-OS version"])
+        raise Rejected(["the device does not report its NX-OS version"], reason_codes=[ANSWER_UNREADABLE])
     return found[0]
 
 
@@ -1824,7 +1858,7 @@ def clock(text: str):
     """Hour, minute, second, zone, month, day and year of show clock (a leading NTP warning line is ignored)."""
     found = CLOCK.findall(text.replace("\r", ""))
     if len(found) != 1 or found[0][4] not in MONTHS:
-        raise Rejected(["the device clock answer is not recognised"])
+        raise Rejected(["the device clock answer is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     hour, minute, second, zone, month, day, year = found[0]
     return int(year), MONTHS.index(month) + 1, int(day), int(hour), int(minute), int(second), zone
 
@@ -1838,13 +1872,13 @@ def vlan_exists(text: str, vlan: str) -> bool:
     missing = VLAN_MISSING.search(text)
     if missing is not None:
         if missing.group(1) != vlan:
-            raise Rejected(["the VLAN answer names another VLAN"])
+            raise Rejected(["the VLAN answer names another VLAN"], reason_codes=[ANSWER_UNREADABLE])
         return False
     for line in text.split("\n"):
         words = line.split()
         if words[:1] == [vlan] and len(words) >= 3:
             return True
-    raise Rejected(["the answer about VLAN %s is not recognised" % vlan])
+    raise Rejected(["the answer about VLAN %s is not recognised" % vlan], reason_codes=[ANSWER_UNREADABLE])
 
 
 def vlan_status(text: str, key: str):
@@ -1878,9 +1912,9 @@ def switchport(text: str, key: str) -> dict:
     mode = OPERATIONAL_MODE.search(text)
     vlan = ACCESS_VLAN.search(text)
     if name is None or enabled is None or mode is None or vlan is None:
-        raise Rejected(["the switchport answer about %s is not recognised" % key])
+        raise Rejected(["the switchport answer about %s is not recognised" % key], reason_codes=[ANSWER_UNREADABLE])
     if name.group(1) != key:
-        raise Rejected(["the switchport answer names another interface"])
+        raise Rejected(["the switchport answer names another interface"], reason_codes=[ANSWER_UNREADABLE])
     return {"switchport": enabled.group(1), "mode": mode.group(1), "access-vlan": vlan.group(1)}
 
 
@@ -2038,7 +2072,7 @@ def users(text: str) -> tuple:
     """Own and other sessions of show users: the own row ends with '*'."""
     lines = text.replace("\r", "").split("\n")
     if not lines or not any(line.split()[:2] == ["NAME", "LINE"] for line in lines):
-        raise Rejected(["the session list is not readable"])
+        raise Rejected(["the session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
     rows = [line for line in lines if line.strip() and line.split()[:2] != ["NAME", "LINE"]]
     own = sum(1 for row in rows if row.rstrip().endswith("*"))
     return own, len(rows) - own

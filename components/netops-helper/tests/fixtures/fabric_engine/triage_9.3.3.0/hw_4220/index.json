@@ -1,0 +1,502 @@
+{
+ "arp": {
+  "command": "show ip arp",
+  "rc": 0,
+  "lines": 23,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:44Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:17 2026 UTC\n************************************************************************************\n\n==========================================================================================\n                                  IP Arp - GlobalRouter\n==========================================================================================\nIP_ADDRESS      MAC_ADDRESS        VLAN  PORT                 TYPE    TTL(10 Sec) TUNNEL            \n------------------------------------------------------------------------------------------\n\n====================================================================================================\n                           IP Arp Extn - GlobalRouter\n====================================================================================================\nMULTICAST-MAC-FLOODING    AGING(Minutes)       ARP-THRESHOLD       \n-----------------------------------------------------------------------------------------------------------\ndisable                   360                  500                 \n\nc: customer vid   u: untagged-traffic\n\n0 out of 0 ARP entries displayed\n\n\nARPs on TX-NNI: Current = 0, re-ARP count = 0\n"
+ },
+ "bgp_networks": {
+  "command": "show ip bgp networks",
+  "rc": 0,
+  "lines": 7,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:49Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:22 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                          BGP Networks - GlobalRouter\n====================================================================================================\n"
+ },
+ "bgp_summary": {
+  "command": "show ip bgp summary",
+  "rc": 0,
+  "lines": 32,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:48Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:21 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                           BGP Summary - GlobalRouter\n====================================================================================================\n\n\t                             BGP version - 4\n\t                                local-as - 0\n\t                              Identifier - 0.0.0.0\n\t                          Decision state - Idle\n\t           The total number of routes is   0\n\n\nBGP NEIGHBOR INFO :\n\n   NEIGHBOR       RMTAS     STATE    HLDTM  KPALV  HLDCFG KPCFG   WGHT  CONRTY ADVINT UPTime\n-----------------------------------------------------------------------------------------------------------------\nTotal bgp neighbors: 0\n\nBGP CONFEDERATION INFO :\nrcIpBgpConfederationGrp not found! \n\n\n\n\nBGP NETWORK INFO :\n\n====================================================================================================\n                          BGP Networks - GlobalRouter\n====================================================================================================\n"
+ },
+ "clock": {
+  "command": "show clock",
+  "rc": 0,
+  "lines": 5,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:21Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:54 2026 UTC\n************************************************************************************\n\nThu Dec 24 10:56:54 2026 UTC\n"
+ },
+ "ip_interfaces": {
+  "command": "show ip interface",
+  "rc": 0,
+  "lines": 13,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:46Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:19 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                          IP Interface - GlobalRouter\n====================================================================================================\nINTERFACE    IP               NET              ADMIN      OPER     VLAN  BROUTER    IPSEC   IP                               \n             ADDRESS          MASK             STATUS     STATE    ID    PORT       STATE   NAME                             \n-----------------------------------------------------------------------------------------------------------\n\n\nAll 0 out of 0 Total Num of IP interfaces displayed\n"
+ },
+ "ipv6_routes": {
+  "command": "show ipv6 route",
+  "rc": 0,
+  "lines": 14,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:44Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:17 2026 UTC\n************************************************************************************\n============================================================================================================================================\n                                               IPv6 Routing Table Information - GlobalRouter\n============================================================================================================================================\nDestination Address/PrefixLen               NEXT HOP                                NH VRF/ISID      VID/BID/TID  PROTO   COST  AGE   TYPE PREF\n--------------------------------------------------------------------------------------------------------------------------------------------\n--------------------------------------------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of Route Entries displayed.\n--------------------------------------------------------------------------------------------------------------------------------------------\nTYPE Legend:\nA=Alternative Route, B=Best Route, E=Ecmp Route, R=Remote SPBM Route \n"
+ },
+ "isid_port": {
+  "command": "show interfaces gigabitethernet i-sid 1/11",
+  "rc": 0,
+  "lines": 18,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:42Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:16 2026 UTC\n************************************************************************************\n\n==================================================================================================================================\n                                                          PORT Isid Info\n==================================================================================================================================\n                ISID                   ISID                                 ISID                                        MAC     \nPORTNUM IFINDEX ID       VLANID C-VID  TYPE     ORIGIN                      NAME                             BPDU       SUNI    \n----------------------------------------------------------------------------------------------------------------------------------\n----------------------------------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of i-sid endpoints displayed\n\nORIGIN Legend:\nC: manually configured; D: discovered by FA or EPT; M: FA management; E: discovered by EAP\nA: auto-sense; R: multi-area redist; RV: radius created vlan; S: static routed multicast\nl: discover by local switch  r: discover by remote VIST switch\n"
+ },
+ "khi_performance_buffer_pool": {
+  "command": "show khi performance buffer-pool",
+  "rc": 0,
+  "lines": 26,
+  "pages": 1,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:22Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:55 2026 UTC\n************************************************************************************\n    Slot:1   \n      CPP:\n         UsedFBuffs: 0 \n         FreeFBuffs: 3072 \n         HighPriorityRxQFBuffs: 0 \n         MediumPriorityRxQFBuffs: 0 \n         LowPriorityRxQFBuffs: 0 \n         TxQueueFBuffs: 0 \n         NoFbuff: 0 \n\n      Network stack system:\n         UsedMbuf: 25 \n         FreeMbuf: 46825 \n         SocketMbuf: 4 \n\n      Network stack data:\n         UsedMbuf: 1 \n         FreeMbuf: 10911 \n\n      Letter API message queue:\n         QHigh: 0 \n         QNormal: 0 \n         FreeQEntries: 51200 \n"
+ },
+ "khi_performance_cpu": {
+  "command": "show khi performance cpu",
+  "rc": 0,
+  "lines": 7,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:22Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:55 2026 UTC\n************************************************************************************\n    Slot:1   \n         Current utilization: 6   \n         5-minute average utilization: 5   \n         5-minute high water mark: 11 (12/22/26 15:00:40)\n"
+ },
+ "khi_performance_memory": {
+  "command": "show khi performance memory",
+  "rc": 0,
+  "lines": 19,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:22Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:55 2026 UTC\n************************************************************************************\n    Slot:1   \n         Used: 925832 (KB)\n         Free: 1103944 (KB)\n         Current utilization: 45 %\n         5-minute average utilization: 45 %\n         5-minute high water mark: 45 (%) \n         10-minute average utilization: 45 %\n         10-minute high water mark: 45 (%) \n         1-Hour average utilization: 45 %\n         1-Hour high water mark: 45 (%) \n         1-Day average utilization: 45 %\n         1-Day high water mark: 45 (%) \n         1-Month average utilization: 44 %\n         1-Year average utilization: 0 %\n\nSMLT socket buffer memory usage 0 KB on 0 blocks\n"
+ },
+ "khi_resource_scaling": {
+  "command": "show khi resource-scaling",
+  "rc": 0,
+  "lines": 51,
+  "pages": 2,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:23Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:56 2026 UTC\n************************************************************************************\n\n================================================================================================\n\t KHI resource-scaling \n================================================================================================\nResource                                     Current      Maximum      Available    Usage       \n                                                         (theoretical)\n-------------------------------------------- ----------- ------------- ------------ ------------\n\nSPBM nodes                                  \n------------------------------------------------------------------------------------------------\nTotal SPBM nodes                             1             128           127             1 % \n\nBMACs                                       \n------------------------------------------------------------------------------------------------\nNodal SYS Id BMACs (*N1)                     1             128           127             1 % \nVIST virtual BMACs                           0             N/A           -               -            \nMCoSPB source BMACs (*N1, *N2)               0             128           127             0 % \nTotal BMACs                                  1             N/A           -               -            \n\nISIS                                        \n\n------------------------------------------------------------------------------------------------\nPhysical ISIS interfaces                     0             N/A           -               -            \nL2FE ISIS interfaces                         0             N/A           -               -            \nL3FE ISIS interfaces                         0             12            12              0 % \nTotal ISIS interfaces                        0             12            12              0 % \n\nServices                                    \n------------------------------------------------------------------------------------------------\nMulticast-fib entries                        1             10000         9999            0 % \nL2VSNs                                       2             64            62              3 % \nTransparent UNIs                             0             17            17              0 % \nSwitched UNIs                                0             300           300             0 % \nPrivate VLANs                                1             5             4              20 % \nL3VSNs                                       0             1             1               0 % \n\nServices - IP multicast                     \n------------------------------------------------------------------------------------------------\nMulticast ingress streams (received on UNI)  0             64            64              0 % \nMulticast egress streams (received on NNI)   0             64            64              0 % \nTotal multicast streams                      0             128           128             0 % \n\n                                            \n------------------------------------------------------------------------------------------------\n\n** Details:\n *N1 - physical nodes & MA virtual nodes\n *N2 - BEBs sending traffic to this node\n"
+ },
+ "lacp_actor_admin": {
+  "command": "show lacp actor-admin interface gigabitethernet 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:37Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:10 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                  Actor Admin\n====================================================================================================\nINDEX SYS   SYS               KEY   PORT    PORT  STATE\n      PRIO  ID                              PRIO  \n-----------------------------------------------------------------------------------------------------------\n1/11     32768 00:00:5e:00:53:02 1226  0xca    32768 act long indi                     \n"
+ },
+ "lacp_actor_port": {
+  "command": "show lacp actor-oper interface gigabitethernet 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:37Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:10 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Actor Oper\n====================================================================================================\nINDEX KEY   SELECTED ATTACHED AGGR  STATE\n            AGGR ID  AGGR ID        \n-----------------------------------------------------------------------------------------------------------\n1/11     1226  0        0        false act long indi                     \n"
+ },
+ "lacp_partner_port": {
+  "command": "show lacp partner-oper interface gigabitethernet 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:38Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:11 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              Partner Operational\n====================================================================================================\nINDEX SYS   SYS               KEY   PORT    PORT  STATE\n      PRIO  ID                              PRIO  \n-----------------------------------------------------------------------------------------------------------\n1/11     0     00:00:00:00:00:00 0     0x0     0     pas long indi                     \n"
+ },
+ "lacp_statistics": {
+  "command": "show interfaces gigabitethernet statistics lacp 1/11",
+  "rc": 0,
+  "lines": 10,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:37Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:10 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                Port Stats Lacp\n====================================================================================================\nPORT     TX       RX       TX         RX         TX              RX              RX         RX        \nNUM      LACPDU   LACPDU   MARKERPDU  MARKERPDU  MARKERRESPPDU   MARKERRESPPDU   UNKNOWN    ILLEGAL   \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "lag": {
+  "command": "show mlt",
+  "rc": 0,
+  "lines": 32,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:38Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:11 2026 UTC\n************************************************************************************\n\n==========================================================================================================================================================================\n                                                                                 Mlt Info\n==========================================================================================================================================================================\n                                     PORT    MLT   MLT       PORT                                                  VLAN \nMLTID IFINDEX NAME                   TYPE   ADMIN CURRENT   MEMBERS                                   ORIGIN        IDS \n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n\nAll 0 out of 0 Total Num of mlt displayed\n\n               DESIGNATED   LACP      LACP\nMLTID IFINDEX  PORTS        ADMIN     OPER\n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n\nAll 0 out of 0 Total Num of mlt displayed\n\n                                                                                                                         WHICH PORTS\n                             WHERE     LOCAL                                    REMOTE                                   PROGRAMMED\nMLTID NAME                  CREATED    PORT MEMBERS                             PORT MEMBERS                             IN DATA PATH\n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n\n\nAll 0 out of 0 Total Num of mlt displayed\n\n               ENCAP                          PVLAN        VID\nMLTID IFINDEX  DOT1Q     LOSSLESS   PVLAN     TYPE         TYPE         FLEX-UNI\n--------------------------------------------------------------------------------------------------------------------------------------------------------------------------\n\nAll 0 out of 0 Total Num of mlt displayed\n"
+ },
+ "lldp_neighbors": {
+  "command": "show lldp neighbor",
+  "rc": 0,
+  "lines": 36,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:36Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:09 2026 UTC\n************************************************************************************\n\n==========================================================================================\n                                      LLDP Neighbor\n==========================================================================================\n\nPort: 1/11      Index    : 2    \n                Protocol : LLDP\n                ChassisId: MAC Address        00:00:5e:00:53:03\n                PortId   : MAC Address        00:00:5e:00:53:04\n                SysName  : host01\n                SysCap   : BWr / BW           \n                PortDescr: eth0\n                SysDescr : Ruckus 7055 Multimedia Hotzone Wireless AP/SW Version: 104.0.0.0.1347\n                Address  : 192.0.2.1\n           IPv6 Address  : 0:0:0:0:0:0:0:0\n\nPort: 1/12      Index    : 1    \n                Protocol : LLDP\n                ChassisId: MAC Address        00:00:5e:00:53:05\n                PortId   : IfName             gigabitEthernet 1/0/19\n\n                SysName  : host02\n                SysCap   : Br / Br            \n                PortDescr: gigabitEthernet 1/0/19\n                SysDescr : JetStream 24-Port Gigabit L2+ Managed Switch with 4 10GE SFP+ Slots\n                Address  : 198.51.100.6\n           IPv6 Address  : 0:0:0:0:0:0:0:0\n------------------------------------------------------------------------------------------\nTotal Neighbors : 2\n------------------------------------------------------------------------------------------\nCapabilities Legend: (Supported/Enabled)\nB= Bridge,    D= DOCSIS,    O= Other,     R= Repeater,\nS= Station,   T= Telephone, W= WLAN,      r= Router\n"
+ },
+ "lldp_neighbors_port": {
+  "command": "show lldp neighbor port 1/11",
+  "rc": 0,
+  "lines": 24,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:36Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:09 2026 UTC\n************************************************************************************\n\n==========================================================================================\n                                      LLDP Neighbor\n==========================================================================================\n\nPort: 1/11      Index    : 2    \n                Protocol : LLDP\n                ChassisId: MAC Address        00:00:5e:00:53:03\n                PortId   : MAC Address        00:00:5e:00:53:04\n                SysName  : host01\n                SysCap   : BWr / BW           \n                PortDescr: eth0\n                SysDescr : Ruckus 7055 Multimedia Hotzone Wireless AP/SW Version: 104.0.0.0.1347\n                Address  : 192.0.2.1\n           IPv6 Address  : 0:0:0:0:0:0:0:0\n------------------------------------------------------------------------------------------\nTotal Neighbors : 1\n------------------------------------------------------------------------------------------\nCapabilities Legend: (Supported/Enabled)\nB= Bridge,    D= DOCSIS,    O= Other,     R= Repeater,\nS= Station,   T= Telephone, W= WLAN,      r= Router\n"
+ },
+ "mac_table": {
+  "command": "show vlan mac-address-entry",
+  "rc": 0,
+  "lines": 22,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:43Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:16 2026 UTC\n************************************************************************************\n\n=======================================================================================================\n                                               Vlan Fdb\n=======================================================================================================\nVLAN            MAC                                   SMLT                       \nID   STATUS     ADDRESS            INTERFACE          REMOTE   TUNNEL            \n-------------------------------------------------------------------------------------------------------\n3995 learned    00:00:5e:00:53:03  Port-1/11          false    -                 \n3995 learned    00:00:5e:00:53:06  Port-1/12          false    -                 \n4051 self       01:00:5e:90:10:01  Port-cpp           false    -                 \n4051 self       00:00:5e:00:53:07  Port-cpp           false    -                 \n4052 self       01:00:5e:90:10:01  Port-cpp           false    -                 \n4052 self       00:00:5e:00:53:07  Port-cpp           false    -                 \n\nc: customer vid   u: untagged-traffic\n\n6 out of 6 entries in all fdb(s) displayed.\n\nTotal peer MAC move count : 0\n"
+ },
+ "optics_basic": {
+  "command": "show pluggable-optical-modules basic 1/13",
+  "rc": 0,
+  "lines": 10,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:41Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:14 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                         Pluggable Optical Module Info\n====================================================================================================\nPORT                  DDM               \nNUM    TYPE           SUPPORTED          VENDOR NAME        PART NUMBER        SKU               \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "optics_basic_all": {
+  "command": "show pluggable-optical-modules basic",
+  "rc": 0,
+  "lines": 10,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:41Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:14 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                         Pluggable Optical Module Info\n====================================================================================================\nPORT                  DDM               \nNUM    TYPE           SUPPORTED          VENDOR NAME        PART NUMBER        SKU               \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "optics_detail": {
+  "command": "show pluggable-optical-modules detail 1/13",
+  "rc": 0,
+  "lines": 3,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:41Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:15 2026 UTC\n************************************************************************************\n"
+ },
+ "optics_temperature": {
+  "command": "show pluggable-optical-modules temperature 1/13",
+  "rc": 0,
+  "lines": 10,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:42Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:15 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                    Pluggable Optical Module Temperature(C)\n====================================================================================================\nPORT          LOW_ALARM LOW_WARN    ACTUAL  HIGH_WARN HIGH_ALARM THRESHOLD   \nNUM           THRESHOLD THRESHOLD   VALUE   THRESHOLD THRESHOLD  STATUS      \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "optics_voltage": {
+  "command": "show pluggable-optical-modules voltage 1/13",
+  "rc": 0,
+  "lines": 10,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:42Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:15 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                      Pluggable Optical Module Voltage(V)\n====================================================================================================\nPORT          LOW_ALARM LOW_WARN    ACTUAL  HIGH_WARN HIGH_ALARM THRESHOLD   \nNUM           THRESHOLD THRESHOLD   VALUE   THRESHOLD THRESHOLD  STATUS      \n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "ospf_interfaces": {
+  "command": "show ip ospf interface",
+  "rc": 0,
+  "lines": 17,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:47Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:20 2026 UTC\n************************************************************************************\n-----------------------------------------------------------------------------------------------------------\n\nTotal ospf areas: 1\n\nTotal ospf interfaces: 0\n\n========================================================================================================================\n                                             OSPF Interface - GlobalRouter\n========================================================================================================================\nINTERFACE      AREA           ADM IFST  MET PRI DR/            DR  ID/        TYPE AUTH            MTU      LSA        LSA CKSUM \n                ID                              BDR            BDR ID              TYPE            IGNO     COUNT      SUM       \n------------------------------------------------------------------------------------------------------------------------\n\nDR_O = DR_OTHER\n"
+ },
+ "ospf_neighbors": {
+  "command": "show ip ospf neighbor",
+  "rc": 0,
+  "lines": 12,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:46Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:19 2026 UTC\n************************************************************************************\n\n========================================================================================================================\n                                             OSPF Neighbors - GlobalRouter\n========================================================================================================================\nINTERFACE       NBRROUTERID     NBRIPADDR       PRIO    STATE    RTXQLEN PERM  TTL  HELPER      HELPER   HELPER \n                                                                                    STATUS      AGE      EXIT REASON \n------------------------------------------------------------------------------------------------------------------------\n\nTotal ospf neighbors: 0\n"
+ },
+ "ospfv3_neighbors": {
+  "command": "show ipv6 ospf neighbor",
+  "rc": 0,
+  "lines": 30,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:48Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:21 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                          OSPF Neighbor - GlobalRouter\n====================================================================================================\nIFINDX(VID/BRT/CLIP) NBRROUTERID     NBRIPADDR                                STATE     TTL\n-----------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of Neighbor Entries displayed.\n\n====================================================================================================\n                      OSPF Virtual Neighbor - GlobalRouter\n====================================================================================================\nNBRAREAID       NBRROUTERID     VIRTINTFID NBRIPV6ADDR                             STATE   \n-----------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of Virtual Neighbor Entries displayed.\n\n====================================================================================================\n                       OSPF NBMA Neighbor - GlobalRouter\n====================================================================================================\n\nINTERFACE NBRROUTERID     NBRIPADDR                                STATE     \n-----------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of NBMA Neighbor Entries displayed.\n\nH = Helping a Restarting neighbor\n"
+ },
+ "poe_main": {
+  "command": "show poe-main-status",
+  "rc": 0,
+  "lines": 19,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:39Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:12 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                         PoE Main Status - Stand-alone\n====================================================================================================\nAvailable DTE Power        : 124 Watts\nDTE Power Status           : NORMAL\nDTE Power Consumption      : 3 Watts\nDTE Power Usage Threshold  : 80\nPD Detect Type             : 802.3at and Legacy\nPower Source Present       : AC Only\nPrimary Power Status       : Present and operational\nRedundant Power Status     : Not Present\nFast POE Status            : Disabled\nPerpetual POE Status       : Disabled\nPOE Firmware Version       : 1.0.1.9\n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "poe_port": {
+  "command": "show poe-port-status",
+  "rc": 0,
+  "lines": 38,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:38Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:12 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                POE Port Status\n====================================================================================================\n      ADMIN   CURRENT                        LIMIT            FAST       PERPETUAL  PD DETECTION\nPORT  STATUS  STATUS          CLASSIFICATION (Watts) PRIORITY POE        POE        TYPE        \n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort mgmt does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n1/1   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/2   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/3   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/4   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/5   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/6   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/7   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/8   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/9   Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n1/10  Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n\n1/11  Enable  DeliveringPower Class4         32      Low      Disable    Disable    802.3at and Legacy\n1/12  Enable  Searching       Class0         32      Low      Disable    Disable    802.3at and Legacy\n-----------------------------------------------------------------------------------------------------------\nPort 1/13 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort 1/14 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort 1/15 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort 1/16 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "poe_power_measurement": {
+  "command": "show poe-power-measurement",
+  "rc": 0,
+  "lines": 37,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:39Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:13 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              POE Port Measurement\n====================================================================================================\nPORT  Volt(V)  CURRENT (mA)  POWER(Watt) \n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort mgmt does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n1/1   0.0      0             0.000       \n1/2   0.0      0             0.000       \n1/3   0.0      0             0.000       \n1/4   0.0      0             0.000       \n1/5   0.0      0             0.000       \n1/6   0.0      0             0.000       \n1/7   0.0      0             0.000       \n1/8   0.0      0             0.000       \n1/9   0.0      0             0.000       \n1/10  0.0      0             0.000       \n1/11  54.5     57            3.100       \n\n1/12  0.0      0             0.000       \n-----------------------------------------------------------------------------------------------------------\nPort 1/13 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort 1/14 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort 1/15 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n-----------------------------------------------------------------------------------------------------------\nPort 1/16 does not support DTE power\n-----------------------------------------------------------------------------------------------------------\n"
+ },
+ "port_autosense": {
+  "command": "show interfaces gigabitethernet auto-sense 1/11",
+  "rc": 0,
+  "lines": 12,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:35Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:08 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                Port Auto-sense\n====================================================================================================\n-----------------------------------------------------------------------------------------------------------\nPORT     AUTO-SENSE   AUTO-SENSE         AUTO-SENSE       AUTO-SENSE         AUTO-SENSE  \nNUM      STATUS       STATE              PORT-DATA-ISID   PORT-WAIT-INTERVAL NO-NNI      \n-----------------------------------------------------------------------------------------------------------\n1/11     Disable      OFF                --               35                 Disable     \n"
+ },
+ "port_errors": {
+  "command": "show interfaces gigabitethernet error 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:34Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:07 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              Port Ethernet Error\n====================================================================================================\nPORT     ERROR   ERROR   FRAMES  TOO     LINK    CARRIER CARRIER SQETEST IN      RATE-LIMIT  \nNUM      ALIGN   FCS     LONG    SHORT   FAILURE SENSE   ERRORS  ERRORS  DISCARD DROP-COUNTER\n-----------------------------------------------------------------------------------------------------------\n1/11     0       0       0       0       1       0       0       0       19      0           \n"
+ },
+ "port_errors_all": {
+  "command": "show interfaces gigabitethernet error",
+  "rc": 0,
+  "lines": 27,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:33Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:06 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                              Port Ethernet Error\n====================================================================================================\nPORT     ERROR   ERROR   FRAMES  TOO     LINK    CARRIER CARRIER SQETEST IN      RATE-LIMIT  \nNUM      ALIGN   FCS     LONG    SHORT   FAILURE SENSE   ERRORS  ERRORS  DISCARD DROP-COUNTER\n-----------------------------------------------------------------------------------------------------------\n1/1      0       0       0       0       0       0       0       0       0       0           \n1/2      0       0       0       0       0       0       0       0       0       0           \n1/3      0       0       0       0       0       0       0       0       0       0           \n1/4      0       0       0       0       0       0       0       0       0       0           \n1/5      0       0       0       0       0       0       0       0       0       0           \n1/6      0       0       0       0       0       0       0       0       0       0           \n1/7      0       0       0       0       0       0       0       0       0       0           \n1/8      0       0       0       0       0       0       0       0       0       0           \n1/9      0       0       0       0       0       0       0       0       0       0           \n1/10     0       0       0       0       0       0       0       0       0       0           \n1/11     0       0       0       0       1       0       0       0       19      0           \n1/12     0       0       0       0       0       0       0       0       995129  0           \n1/13     0       0       0       0       0       0       0       0       0       0           \n\n1/14     0       0       0       0       0       0       0       0       0       0           \n1/15     0       0       0       0       0       0       0       0       0       0           \n1/16     0       0       0       0       0       0       0       0       0       0           \n"
+ },
+ "port_l1": {
+  "command": "show interfaces gigabitethernet l1-config 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:33Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:06 2026 UTC\n************************************************************************************\n\n==================================================================================================================================\n                                                          Port Config L1\n==================================================================================================================================\nPORT     AUTO  OPERATE  CUSTOM AUTO NEGOTIATION              CANA            ADMIN       OPERATE     ADMIN         OPERATE      \nNUM      NEG.  AUTO-NEG ADVERTISEMENTS                       ORIGIN          DPLX SPD    DPLX SPD    TX-FLW-CTRL   TX-FLW-CTRL  \n----------------------------------------------------------------------------------------------------------------------------------\n1/11     true  true     10F 10H 100F 100H 1000F              CONFIG          half 100    full 1000   disable       disable      \n"
+ },
+ "port_name": {
+  "command": "show interfaces gigabitethernet name 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:34Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:07 2026 UTC\n************************************************************************************\n\n==============================================================================================================\n                                                  Port Name\n==============================================================================================================\nPORT                                                        OPERATE  OPERATE  OPERATE        \nNUM      NAME                           DESCRIPTION         STATUS   DUPLEX   SPEED    VLAN  \n--------------------------------------------------------------------------------------------------------------\n1/11                                    1000BaseTX          up       full     1000     Access\n"
+ },
+ "port_state": {
+  "command": "show interfaces gigabitethernet state",
+  "rc": 0,
+  "lines": 26,
+  "pages": 1,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:32Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:05 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Port State\n====================================================================================================\nPORT NUM   ADMINSTATUS  PORTSTATE   REASON        DATE               FA/Flex UNI\n-----------------------------------------------------------------------------------------------------------\n1/1        up           down        --            12/22/26 14:55:42  disable    \n1/2        up           down        --            12/22/26 14:55:42  disable    \n1/3        up           down        --            12/22/26 14:55:42  disable    \n1/4        up           down        --            12/22/26 14:55:42  disable    \n1/5        up           down        --            12/22/26 14:55:42  disable    \n1/6        up           down        --            12/22/26 14:55:42  disable    \n1/7        up           down        --            12/22/26 14:55:42  disable    \n1/8        up           down        --            12/22/26 14:55:42  disable    \n1/9        up           down        --            12/22/26 14:55:42  disable    \n1/10       up           down        --            12/22/26 14:55:42  disable    \n1/11       up           up          --            12/22/26 14:56:15  disable    \n1/12       up           up          --            12/22/26 14:55:46  disable    \n1/13       up           down        --            12/22/26 14:55:42  disable    \n1/14       up           down        --            12/22/26 14:55:43  disable    \n\n1/15       up           down        --            12/22/26 14:55:43  disable    \n1/16       up           down        --            12/22/26 14:55:43  disable    \n"
+ },
+ "port_statistics": {
+  "command": "show interfaces gigabitethernet statistics verbose 1/11",
+  "rc": 0,
+  "lines": 12,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:34Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:07 2026 UTC\n************************************************************************************\n\nPlease widen the terminal for optimal viewing of data.\n\n==================================================================================================================\n                                          Port Stats Interface Extended\n==================================================================================================================\nPORT_NUM IN_UNICST  OUT_UNICST IN_MULTICST  OUT_MULTICST IN_BRDCST  OUT_BRDCST   IN_LSM       OUT_LSM     \n------------------------------------------------------------------------------------------------------------------\n1/11     10595      12071      58009        84540        39555      6879         0            0           \n"
+ },
+ "port_vlan": {
+  "command": "show interfaces gigabitethernet vlan 1/11",
+  "rc": 0,
+  "lines": 14,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:35Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:08 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Port Vlans\n====================================================================================================\nPORT             DISCARD DISCARD   DEFAULT VLAN         PORT     UNTAG    DYNAMIC UNTAG  FA/     \nNUM      TAGGING TAGFRAM UNTAGFRAM VLANID  IDS          TYPE     DEFVLAN  VLANS   VLANS  Flex UNI\n-----------------------------------------------------------------------------------------------------------\n1/11     disable false   false     3995    3995         normal   disable  P       3995   disable \n----------------------------------------------------------------------------------------------------\nDYNAMIC VLAN Legend:\nP=Protocol enabled.\n"
+ },
+ "route_table": {
+  "command": "show ip route",
+  "rc": 0,
+  "lines": 17,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:43Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:16 2026 UTC\n************************************************************************************\n==========================================================================================================\n                                         IP Route - GlobalRouter\n==========================================================================================================\n                                                     NH                      INTER   \nDST             MASK            NEXT                 VRF/ISID         COST   FACE     PROT AGE TYPE   PRF\n----------------------------------------------------------------------------------------------------------\n\n0 out of 0 Total Num of Route Entries, 0 Total Num of Dest Networks displayed.\n------------------------------------------------------------------------------------------------------------\nTYPE Legend:\nI=Indirect Route, D=Direct Route, A=Alternative Route, B=Best Route, E=Ecmp Route, \nU=Unresolved Route, N=Not in HW, F=Replaced by FTN, V=IPVPN Route, S=SPBM Route, R=Remote SPBM Route\nPROTOCOL Legend:\nv=Inter-VRF route redistributed\n"
+ },
+ "software": {
+  "command": "show software",
+  "rc": 0,
+  "lines": 13,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:20Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:53 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                    software releases in /intflash/release/\n====================================================================================================\n9.3.1.0.GA                    (Backup Release)              (Signed Release)              \n9.3.3.0.GA                    (Primary Release)             (Signed Release)              \n\n-----------------------------------------------------------------------------------------------------------\nAuto Commit     : enabled\nCommit Timeout  : 10 minutes\n"
+ },
+ "software_detail": {
+  "command": "show software detail",
+  "rc": 0,
+  "lines": 26,
+  "pages": 1,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:21Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:54 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                    software releases in /intflash/release/\n====================================================================================================\n9.3.1.0.GA                    (Backup Release)              (Signed Release)              \n  SSIO                            \n    UBOOT                            1.0.1.9                         \n    APP_FS                           9.3.1.0.GA                      \n  AVAILABLE ENCRYPTION MODULES\n    No Modules Added\n\n9.3.3.0.GA                    (Primary Release)             (Signed Release)              \n  SSIO                            \n    UBOOT                            1.0.1.9                         \n    APP_FS                           9.3.3.0.GA                      \n  AVAILABLE ENCRYPTION MODULES\n    No Modules Added\n\n\n-----------------------------------------------------------------------------------------------------------\n\nAuto Commit     : enabled\nCommit Timeout  : 10 minutes\n"
+ },
+ "sys_info": {
+  "command": "show sys-info",
+  "rc": 0,
+  "lines": 128,
+  "pages": 5,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:25Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:58 2026 UTC\n************************************************************************************\n\nGeneral Info :\n\n\tSysDescr     : 4220-12P-4X-FabricEngine (9.3.3.0)\n\tSysName      : host03\n\tSysUpTime    : 1 day(s), 20:04:36\n\tSysContact   : http://www.extremenetworks.com/contact/\n\tSysLocation  : \n\nChassis Info:\n\n\tChassis            : 4220-12P-4X-FabricEngine\n\tModelName          : 4220-12P-4X-FabricEngine\n\tBrandName          : Extreme Networks.\n\tSerial#            : SS000000S-S0001\n\tH/W Revision       : AE\n\tH/W Config         : \n\tPart Number        : 801144-00-AE\n\tSysBuildTime       : Wed May 20 12:20:12 EDT 2026\n\tNumSlots           : 2\n\n\tNumPorts           : 17\n\tBaseMacAddr        : 00:00:5e:00:53:02\n\tMacAddrCapacity    : 1024\n\tMgmtMacAddr        : 00:00:5e:00:53:08\n\tSystem MTU         : 1950\n\nCard Info :\n\n\tSlot#                   CardType          Serial#            Part#             Oper   Admin  Power\n\t                                                                             Status  Status  State\n\t    1   4220-12P-4X-FabricEngine  SS000000S-S0001     801144-00-AE               up      up     on\n\nTemperature Info : \n\n                        Sensor                  Warning   Critical\n                   Description   Temperature  Threshold  Threshold\n                  MAIN BOARD 0            39         64        N/A\n                  MAIN BOARD 1            43         80        N/A\n                     AMBIENT 0            42         65        N/A\n                  MAIN BOARD 2            39        N/A         68\n                  MAIN BOARD 3            43        N/A         84\n                     AMBIENT 1            42        N/A         69\n                  INTERNAL MAC            48        100        110\n\n\n\nPower Supply Info :\n\n\tPs#1 Status       : UP\n\tPs#1 Type         : AC\n\tPs#1 Description  : Internal PSU\n\tPs#1 Serial Number: --\n\tPs#1 Version      : --\n\tPs#1 Part Number  : --\n\n\tTotal Power Available : 370 watts\n\tTotal Power Usage     : 50 watts\n\nFan Info :\n\n\t    Description   OperStatus       OperSpeed OperSpeed(Rpm)   AirflowDir\n\t   Tray 1 Fan 1           up        lowSpeed           0   left-right\n\nLED Info : \n\n\tLED#1 Label  : SYS\n\tLED#1 Status : GreenSteady\n\n\tLED#2 Label  : FAN\n\n\tLED#2 Status : GreenSteady\n\n\tLED#3 Label  : PWR\n\tLED#3 Status : GreenSteady\n\n\tLED#4 Label  : SPD\n\tLED#4 Status : Off\n\nSystem Error Info : \n\n\tSend Login Success Trap   : false\n\tSend Authentication Trap  : false\n\tError Code                : 0\n\tError Severity            : 0\n\nPort Lock Info :\n\n\tStatus       : off\n\tLockedPorts  : \n\nMessage Control Info : \n\n\tAction                 : suppress-msg\n\n\tControl-Interval       : 5\n\tMax-msg-num            : 5\n\tStatus                 : disable\n\n\nConfiguration Operation Info Since Boot Up: \n         Last Change: 0 day(s), 00:03:20   (1 day(s), 20:01:16 ago)\n    Last Vlan Change: 0 day(s), 00:03:19   (1 day(s), 20:01:17 ago)\nLast Statistic Reset: 0 day(s), 00:00:00\n\nU-Boot Info :\n-----------------------------------------------------------------------------------------------------------\n\n\tDefault Version         : 1.0.1.9 \n\n\tAlternate Version       : 1.0.1.9 \n\n\tBoot Version Used       : Default\n\n\tTrusted Delivery Status : Secure Boot Not Supported\n\n\n\nCurrent CPLD Info :\n\n\n         MODULE                  VERSION\n\n         uC APP Image            : 1.0.17\n         uC BOOT Image           : 0.0.03\n"
+ },
+ "sys_info_card": {
+  "command": "show sys-info card",
+  "rc": 0,
+  "lines": 18,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:25Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:58 2026 UTC\n************************************************************************************\n\nCard Info : \n\n  Slot 1 : \n\n\tCardType          : 4220-12P-4X-FabricEngine\n\tCardDescription   : 4220-12P-4X-FabricEngine\n\tCardSerial#       : SS000000S-S0001\n\tCardPart#         : 801144-00-AE\n\tCardAssemblyDate  : 20251020\n\tCardHWRevision    : AE\n\tCardHWConfig      : \n\tAdminStatus       : up\n\tOperStatus        : up\n\tPowerStatus       : on\n"
+ },
+ "sys_info_fan": {
+  "command": "show sys-info fan",
+  "rc": 0,
+  "lines": 5,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:24Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:57 2026 UTC\n************************************************************************************\nTray      Unit      Oper Speed      Oper Speed (Rpm) Airflow Type      Status      \n1         1         LOW             0                L2R               OK          \n"
+ },
+ "sys_info_led": {
+  "command": "show sys-info led",
+  "rc": 0,
+  "lines": 12,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:24Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:57 2026 UTC\n************************************************************************************\n\nLED Info : \n\nLED Id     LED Label       LED Status          \n-----------------------------------------------------------------------------------------------------------\n1          SYS             GreenSteady         \n2          FAN             GreenSteady         \n3          PWR             GreenSteady         \n4          SPD             Off                 \n"
+ },
+ "sys_info_power": {
+  "command": "show sys-info power",
+  "rc": 0,
+  "lines": 10,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:24Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:57 2026 UTC\n************************************************************************************\n\n\nPower Info : \nPower  Type    Input    Serial           Part                     Oper   Max      Fan      Hardware\nSupply         Voltage  Num              Num                      Status Power    FlowType Revision\n-----------------------------------------------------------------------------------------------------------\nPS#1   AC      110/220  --               --                       UP     370      left-right --      \n"
+ },
+ "temperature": {
+  "command": "show sys-info temperature",
+  "rc": 0,
+  "lines": 15,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:26Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:00 2026 UTC\n************************************************************************************\n\nTemperature Info : \n\n                        Sensor                  Warning   Critical\n                   Description   Temperature  Threshold  Threshold\n                  MAIN BOARD 0            39         64        N/A\n                  MAIN BOARD 1            43         80        N/A\n                     AMBIENT 0            42         65        N/A\n                  MAIN BOARD 2            39        N/A         68\n                  MAIN BOARD 3            43        N/A         84\n                     AMBIENT 1            42        N/A         69\n                  INTERNAL MAC            48        100        110\n"
+ },
+ "version": {
+  "command": "show sys-info | include SysDescr",
+  "rc": 0,
+  "lines": 4,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:20Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:56:53 2026 UTC\n************************************************************************************\n\tSysDescr     : 4220-12P-4X-FabricEngine (9.3.3.0)\n"
+ },
+ "vlan_members_port": {
+  "command": "show vlan members port 1/11",
+  "rc": 0,
+  "lines": 11,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:35Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:08 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                                   Vlan Port\n====================================================================================================\nVLAN PORT               ACTIVE             STATIC             NOT_ALLOW         \nID   MEMBER             MEMBER             MEMBER             MEMBER            \n-----------------------------------------------------------------------------------------------------------\n3995 1/11-1/12          1/11-1/12                                                \n"
+ },
+ "vrfs": {
+  "command": "show ip vrf",
+  "rc": 0,
+  "lines": 19,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA, backup release 9.3.1.0.GA",
+  "captured_at": "2026-12-24T10:54:45Z",
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Thu Dec 24 10:57:18 2026 UTC\n************************************************************************************\n\n\n============================================================================================================================================\n                                                              VRF INFORMATION\n============================================================================================================================================\nVRF       VLAN      ARP       RIP       OSPF      BGP      PIM      NBRv6    RIPng    OSPFv3   PIM6    \nCOUNT     COUNT     COUNT     COUNT     COUNT     COUNT    COUNT    COUNT    COUNT    COUNT    COUNT   \n--------------------------------------------------------------------------------------------------------------------------------------------\n1         6         0         0         0         0        1        0        1        1        0       \n\nVRF                        VRF  VLAN   ARP                                NBRv6                       UNICAST  SD-WAN LOCAL  VRF    \nNAME                       ID   COUNT  COUNT  RIP    OSPF   BGP    PIM    COUNT  RIPng  OSPFv3 PIM6   ACTIVE   BREAKOUT      ORIGIN \n--------------------------------------------------------------------------------------------------------------------------------------------\nGlobalRouter               0    5      0      FALSE  FALSE  FALSE  TRUE   0      TRUE   TRUE   FALSE  TRUE     FALSE         DYNAMIC\n\n1 out of 1 Total Num of VRF Entries displayed.\n"
+ }
+}

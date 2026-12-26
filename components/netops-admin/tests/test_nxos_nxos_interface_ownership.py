@@ -134,7 +134,7 @@ def test_cli_refusal_of_second_step_returns_first_with_its_inverse(lab, partial)
     assert ["configure terminal", "interface Ethernet1/63", "no description", "end"] in device.applied_blocks
     if partial:
         assert ["configure terminal", f"interface {PORT}", "no shutdown", "no description", "end"] in device.applied_blocks
-    assert not device.replaces
+    assert not device.returns
     assert nxos.save_snapshot_digest(device.running()) == before
     assert device.clean()
 
@@ -294,7 +294,7 @@ def test_mcp_batch_prewrite_refusal_omits_rollback_for_unwritten_step(lab, monke
     assert device.applied_blocks.count(["configure terminal", f"interface {first_port}",
                                        "no description", "end"]) == 1
     assert all(f"interface {PORT}" not in commands for commands in device.applied_blocks)
-    assert not device.replaces
+    assert not device.returns
     assert nxos.save_snapshot_digest(device.running()) == before
     assert device.clean()
     assert status["operations"] == response["operations"]

@@ -1,0 +1,17 @@
+name: tunnel-a01
+version: 2
+interface: SRV-MGMT 30
+addr: 203.0.113.239:500 -> 203.0.113.249:500
+tun_id: 203.0.113.249/::203.0.113.249
+remote_location: 0.0.0.0
+network-id: 0
+transport: UDP
+created: 0s ago
+pending-queue: 0
+PPK: no
+IKE SA: created 1/1
+IPsec SA: created 1/1
+
+  id/spi: 22606 1000000000000001/1000000000000002
+  direction: responder
+  status: connecting, state 3, started 0s ago

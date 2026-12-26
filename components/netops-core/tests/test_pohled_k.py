@@ -3,6 +3,7 @@
 
 The expectations are stored values computed by the 1.0.23 Helper functions (``fixtures/pohled_pins.json``); the test
 does not import a role and does not recompute them.
+Only the ``strict_layer`` id in them is the current one; it changes with the generated tables.
 """
 from __future__ import annotations
 

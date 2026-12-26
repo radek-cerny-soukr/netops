@@ -239,6 +239,12 @@ def decoded_json_strings(value):
     elif isinstance(value, str):
         yield value
 
+# One counter of `diagnose vpn ike errors` (FortiOS) ends in a label that is also a top-level domain. Only the whole
+# counter line of a capture of this command is skipped; every other name in it is still checked.
+FORTIOS_IKE_ERRORS_FIXTURE = re.compile(
+    r"components/netops-helper/tests/fixtures/real/fortinet/[^/]+/[^/]*__vpn_ike_errors\.txt")
+FORTIOS_IKE_COUNTER = re.compile(r"^conn\.auto\.discovery\.reply\.nat\.me: [0-9]+$", re.M)
+
 def privacy_text_once(rules, relative, text, domains=True):
     checked = re.sub(r"(?i)\braspberry\s+pi\s+os(?:\s+64)?\b", "Supported ARM operating system", text)
     checked = re.sub(r"(?i)\braspberry\s+pi\s+[0-9]+\b", "Supported ARM board model", checked)
@@ -253,6 +259,8 @@ def privacy_text_once(rules, relative, text, domains=True):
     if any(marker.search(text) for marker in rules.CREDENTIAL_MARKERS):
         errors.append("credential-shaped material in " + relative)
     errors.extend(rules._pem_material_errors(relative, text))
+    if FORTIOS_IKE_ERRORS_FIXTURE.fullmatch(relative):
+        text = FORTIOS_IKE_COUNTER.sub("ike counter", text)
     if rules._address_errors(relative, text, domains and Path(relative).suffix.lower() in rules.DOMAIN_SUFFIXES):
         errors.append("network or domain material in " + relative)
     return errors

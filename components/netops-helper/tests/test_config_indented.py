@@ -447,7 +447,7 @@ def test_module_is_used_only_by_the_nxos_and_eos_config_read_path():
     users = {path.name for path in SOURCE.glob("*.py")
              if path.name != "config_indented.py" and "config_indented" in path.read_text()}
     assert users == {"config_arista_eos_adapter.py", "config_cisco_nxos_adapter.py", "config_junos_adapter.py",
-                     "engine.py"}
+                     "family_cisco_engine.py"}
 
 
 # ---------------------------------------------------------------------------------------------

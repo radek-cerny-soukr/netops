@@ -30,15 +30,20 @@ from netops_core.profile_request import Request
 HERE = Path(__file__).resolve().parent
 COMPONENTS = HERE.parents[2]
 SYSTEMS = ("exos", "fabric_engine")
-COUNTS = {"helper": {"exos": 120, "fabric_engine": 98}, "auditor": {"exos": 28, "fabric_engine": 25},
+COUNTS = {"helper": {"exos": 120, "fabric_engine": 106}, "auditor": {"exos": 28, "fabric_engine": 25},
           "admin": {"exos": 96, "fabric_engine": 43}}
+# The Fabric Engine queries of the Helper added for its diagnostics in 1.0.28; the digest below is without them.
+ADDED = {"khi_performance_cpu", "khi_performance_memory", "khi_resource_scaling", "poe_main", "poe_power_measurement",
+         "port_errors_all", "sys_info_fan", "sys_info_power"}
 # sha256 of the summary of each role (see summary()), measured on the tree before this change.
 FROZEN = {
-    "helper": "add95e2de02bb409da9b11ae632d23ac552e4dfa361673e0da19766a72dd4983",
+    # Measured again for the strict layer id, which changed with the Fabric Engine command "ip-source-address". With the
+    # former id in its two places the summary is the one of the tree before.
+    "helper": "8ad9defccd07801bb68856a0ba34767c133fcd15dcb2b0c8f691b4dbe648d33e",
     "auditor": "cebcfbc9a02a9a4154ceb9888db9f3cea75bb166c56e03b92cbc5c7c5d2c8245",
     # The offline plan includes the Admin version and the EXOS-VM profile evidence. The Admin process no longer loads
     # the Auditor (other_roles); the rest of the summary is unchanged.
-    "admin": "c49d3305ce49a4f96c09dc62f2f633ed8c49ca33a6c033883212166d402c37f2",
+    "admin": "7490a4233f5a0227b86a6dc906b6b463a40bc19d9c0f51853002e579205e4d4e",
 }
 
 
@@ -129,6 +134,11 @@ def test_each_role_reaches_extreme_through_the_registry_as_before(summaries, rol
     summary = summaries[role]
     assert summary["counts"] == COUNTS[role]
     assert summary["adapted"] is False
+    if role == "helper":
+        rows = summary["rows"]["fabric_engine"]
+        summary = {**summary, "counts": {**COUNTS[role], "fabric_engine": COUNTS[role]["fabric_engine"] - len(ADDED)},
+                   "rows": {**summary["rows"], "fabric_engine": [row for row in rows if row[0] not in ADDED]}}
+        assert {row[0] for row in rows} >= ADDED
     assert digest(summary) == FROZEN[role]
 
 

@@ -6,9 +6,9 @@ Use this guide to check which hosts, device models, firmware builds and operatio
 
 The connection warnings compare a device with the tested identities that each family declares (Fortinet, Extreme and Ruckus in their plugins, Cisco, Arista and Juniper in Core); they follow the live firmware evidence in [support-evidence.json](../release/support-evidence.json), except for Ruckus ZoneFlex, which uses a qualified capture until its live rows are recorded.
 
-The NetOps 1.0.21 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.27 is unconfirmed.
+The NetOps 1.0.21 device verification results apply to that release and to the documented firmware builds and operations. Live device verification of NetOps 1.0.28 is unconfirmed.
 
-Host qualification and MCP client acceptance of NetOps 1.0.27 are recorded only in its signed acceptance reports. See [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
+Host qualification and MCP client acceptance of NetOps 1.0.28 are recorded only in its signed acceptance reports. See [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
 
 ## Roles by platform
 
@@ -28,10 +28,10 @@ This summary also appears in the [README platform summary](../README.md#supporte
 | Juniper Junos | ✓ | ✓ | ✓ | vJunos-switch 26.2R1.7 |
 | Ruckus Unleashed | ✓ | ✓ | ✓ | R610 200.15.6.212.27 |
 | Ruckus ZoneFlex standalone | ✓ | ✓ | ✓ | ZoneFlex 7055 Solo 104.0.0.0.1347 |
-| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE 9.3.1 |
+| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Ubuntu 22.04.5, Debian 13.7, Debian 13.8, Debian 12.15, Fedora 45, Fedora 44, Raspberry Pi OS 13.7, Proxmox VE 9.3.1 |
 | Extreme Fabric Engine (VOSS) | ✓ | ✓ | ✓ | Virtual 9.3.1.0, 5320-48T-8XE 9.3.3.0, 4220-12P-4X 9.3.3.0 |
 
-¹ FortiSwitch Auditor: FortiLink collection on each switch. With a complete uplink list all six port-role rules of the 108E are evaluated (2026-12-21: two pass, four report findings).
+¹ FortiSwitch Auditor: 324G 8.0.2 build0107 (replay only). With a complete uplink list all six port-role rules of the 108E are evaluated (2026-12-21: two pass, four report findings).
 
 ² FortiSwitch Admin: FortiLink port bounce on 108E 7.4.9 build0946 and 224E-POE 8.0.2 build0107. PoE cycle was measured on the 224E-POE only.
 
@@ -124,17 +124,35 @@ Each row gives the strongest recorded evidence for a role and build, the number 
 | Ruckus ZoneFlex standalone | Admin | ZoneFlex 7055 Solo 104.0.0.0.1347 | live | 3 | 2026-12-04 to 2026-12-07 | 1.0.17, 1.0.18 | current |
 | Linux | Helper | Ubuntu 24.04.5 | live | 7 | 2026-11-13 to 2026-12-07 | 1.0.8, 1.0.18 | current |
 | Linux | Helper | Ubuntu 26.04.1 | live | 1 | 2026-12-07 | 1.0.18 | current |
+| Linux | Helper | Ubuntu 22.04.5 | live | 1 | 2026-12-23 | 1.0.27 | current |
 | Linux | Helper | Debian 13.7 | live | 7 | 2026-11-13 to 2026-12-07 | 1.0.8, 1.0.17, 1.0.18 | current |
+| Linux | Helper | Debian 13.8 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Helper | Debian 12.15 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Helper | Fedora 45 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Helper | Fedora 44 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Helper | Raspberry Pi OS 13.7 | live | 1 | 2026-12-23 | 1.0.27 | current |
 | Linux | Helper | Proxmox VE (version not recorded) on Debian 13.7 | replay | 5 | 2026-11-13 | 1.0.8 | historical |
 | Linux | Helper | Proxmox VE 9.3.1 | live | 1 | 2026-12-07 | 1.0.18 | current |
 | Linux | Auditor | Ubuntu 24.04.5 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
 | Linux | Auditor | Ubuntu 26.04.1 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Auditor | Ubuntu 22.04.5 | live | 1 | 2026-12-23 | 1.0.27 | current |
 | Linux | Auditor | Debian 13.7 | live | 2 | 2026-12-03 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Auditor | Debian 13.8 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Auditor | Debian 12.15 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Auditor | Fedora 45 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Auditor | Fedora 44 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Auditor | Raspberry Pi OS 13.7 | live | 1 | 2026-12-23 | 1.0.27 | current |
 | Linux | Auditor | Proxmox VE (version not recorded) on Debian 13.7 | none | 0 | – | – | historical |
 | Linux | Auditor | Proxmox VE 9.3.1 | live | 1 | 2026-12-07 | 1.0.18 | current |
 | Linux | Admin | Ubuntu 24.04.5 | live | 1 | 2026-12-07 | 1.0.18 | current |
 | Linux | Admin | Ubuntu 26.04.1 | live | 11 | 2026-12-04 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Admin | Ubuntu 22.04.5 | live | 1 | 2026-12-23 | 1.0.27 | current |
 | Linux | Admin | Debian 13.7 | live | 7 | 2026-12-04 to 2026-12-07 | 1.0.17, 1.0.18 | current |
+| Linux | Admin | Debian 13.8 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Admin | Debian 12.15 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Admin | Fedora 45 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Admin | Fedora 44 | live | 1 | 2026-12-23 | 1.0.27 | current |
+| Linux | Admin | Raspberry Pi OS 13.7 | live | 1 | 2026-12-23 | 1.0.27 | current |
 | Linux | Admin | Proxmox VE (version not recorded) on Debian 13.7 | none | 0 | – | – | historical |
 | Linux | Admin | Proxmox VE 9.3.1 | live | 1 | 2026-12-07 | 1.0.18 | current |
 | Extreme Fabric Engine (VOSS) | Helper | Virtual 9.3.1.0 | live | 5 | 2026-12-03 to 2026-12-07 | 1.0.16, 1.0.18 | current |
@@ -152,6 +170,17 @@ Each row gives the strongest recorded evidence for a role and build, the number 
 - A live run on 2026-11-25 selected both members of an inventory group via `network_overview.inventory_groups`. The enrolled EXOS-VM returned `complete`. The FortiGate 60F and the overall result returned `partial`.
 - A FortiGate 60F on FortiOS 7.6.8 returned a populated user-device list to a read-only account. The client inventory tests replay anonymized blocks through the snapshot store.
 - Topology and FortiLink trunk traversal have replay coverage for reciprocal links, scope checks and read limits. FortiLink CST and empty module cage rows have FortiOS 7.6.8 and 8.0.2 captures. The module summary leaves the full cage census unverified.
+- A replay of the 2026-12-24 capture through a FortiGate 80F with FortiOS 8.0.3 build0253 covers the port state, speed and error counters of two FortiSwitch 324G units with 8.0.2 build0107 (no PoE), which print no collision count. The same capture is replayed by the Auditor tests, and one port of it by the tests of the Admin port state read. The Helper port tables of both units were verified live on 2026-12-25. Admin was not verified live on the 324G: port bounce was not measured, and PoE cycle does not apply.
+- A replay of captures from FortiGate 60F 7.6.9 build3752 and FortiGate 80F 8.0.3 build0253 covers `triage_health`, `triage_routing`, `triage_vpn` and `triage_flow` of NetOps 1.0.28, and `wifi_triage` on the FortiGate 80F only. The tunnel on the FortiGate 60F was down.
+- On 2026-12-25, a development build of NetOps 1.0.28 ran `triage_health`, `triage_port` and `triage_routing` live on an X440G2-12p-10G4 with Switch Engine 33.7.1.6-patch1-11, on EXOS-VM 33.6.1.14 and on a virtual 5520-24T with Fabric Engine 9.3.1.0. The port and route results matched the CLI of the switches; on Fabric Engine they included an IS-IS route of Fabric Connect. `triage_health` on EXOS-VM is `incomplete`, because the virtual switch does not support stacking. A later build of the same day ran all three again on the X440G2: `triage_health` read its ten queries over one login, the reply of a switch without MLAG was `not_configured` in `triage_health` and `triage_port`, and a host key that expired in the cache during a run did not interrupt it.
+- On 2026-12-25 a development build of NetOps 1.0.28 ran `triage_health`, `triage_port` and `triage_routing` live on a 5320-48T-8XE and a 4220-12P-4X with Fabric Engine 9.3.3.0. All reads completed, and the values agreed with direct reads of the switch. `triage_port` on the 4220 covered a port that powers an access point, with its PoE status and measured power. `triage_routing` was asked for an address without a route and reported `no_active_route`; a path with a next hop was not verified live on 9.3.3.0. The run found that an LLDP neighbor port given as a MAC address was read incorrectly; the correction is covered by a replay of the captured output. Another run on the same day ended `triage_health` on the 5320 as `incomplete`, because the 5-minute high water mark of its CPU was below 10 % and was not read. The corrected build was verified live on both switches: `triage_health` was complete, and on the 5320 the mark (7 %) and its time matched a direct read.
+- A live run of a NetOps 1.0.28 development build on 2026-12-25 covers `triage_health`, `triage_routing`, `triage_vpn` and `triage_flow` on both builds:
+  - On an HA FortiGate 80F with FortiOS 8.0.3 build0253, `triage_vpn` read one tunnel that was up and one that was down. `triage_flow` ended `incomplete` with `forwarding_selection_unverified`. `network_overview` read the FortiGate and both FortiSwitch 324G units with 8.0.2 build0107, and the port tables of each unit listed 29 ports.
+  - On a FortiGate 60F with FortiOS 7.6.9 build3752, the tunnel was down and `triage_flow` ended `denied_by_policy`. Admin created a firewall address, undid it, and recovered the same change after an interruption.
+  - `wifi_triage` was run live on 2026-12-25 on a FortiGate 80F with FortiOS 8.0.3 build0253 and a FortiAP 244K 8.0.1 build0085 with one associated client. Selected by MAC, IP and hostname with a read-only REST token, it matched independent CLI reads of the access point, radio, channel and SSID, and its signal values matched independent CLI or REST reads. Without the token it returned `incomplete` and named the missing enrollment; an unknown MAC was never reported as healthy.
+- On 2026-12-25 development builds of NetOps 1.0.28 verified two Admin corrections on virtual devices:
+  - On Cisco IOSv 15.9(3)M12, the first change after a restart was confirmed for an interface description and for creating an SNMPv3 user; enrollment was valid at the first attempt, `admin recover` returned an interrupted change, and a foreign line written during the change was found. Deleting an SNMPv3 user as the first change after a restart was not verified live, and IOS XE is covered by automated tests only.
+  - On a Nexus 9000v with NX-OS 9.3(12), Admin enrolled with a routed port that is down by default, changed its description and its admin state and undid both; `admin recover` returned an interrupted change.
 - The operational qualification table records the 2026-11-27 FortiOS, FortiSwitch and FortiAP reads, including stored snapshot readback and the coverage limits of each feature.
 
 <a name="extremexos-snapshots-backups-topology-and-clients"></a>
@@ -302,7 +331,7 @@ The following profiles carry `measured: false`: unless an entry names a live res
 - Cisco IOS XE (Catalyst 9800): `wlc-ap-tags`, `wlc-policy-profile`, `wlc-policy-wlan`, `wlc-rf-channel`, `wlc-rf-profile`, `wlc-wlan`.
 - Cisco NX-OS: `acl-network-object`, `acl-service-object`, `bfd-ospf`, `bfd-timers`, `bgp-neighbor`, `bgp-network`, `cisco-boot`, `eigrp-interface`, `eigrp-process`, `evpn-address-family`, `evpn-neighbor`, `hsrp`, `igmp-snooping`, `interface-track`, `ip-prefix-list`, `l2-guard`, `l2-trust`, `l2-vlan-security`, `link-profile`, `local-account`, `management-aaa`, `management-role`, `management-ssh`, `management-vty`, `nxos-feature`, `ospf-interface`, `policy-route-interface`, `port-discovery`, `qos-interface`, `qos-policy`, `qos-queue-interface`, `qos-queue-policy`, `route-map`, `routed-link-profile`, `snmpv3-host`, `snmpv3-user`, `span-session`, `static-arp`, `static-mac`, `stp-vlan-priority`, `vrf`, `vrf-interface`, `vrrp`, `vxlan-nve-member`, `vxlan-vlan-vni`, `vxlan-vrf-member`.
 - Juniper Junos: `address-book-address`, `address-book-set`, `authentication-order`, `inline-power`, `ipsec-vpn`, `nat-destination-pool`, `nat-destination-rule`, `nat-source-rule`, `poe`, `poe-settings`, `radius-target`, `security-policy`, `security-zone`, `tacplus-target`.
-- Ruckus Unleashed: `wlan-tuning`, `snmpv2-agent` and `aaa-server` (1.0.16, replay and vendor documentation). A live test of `wlan-tuning` did not complete ([details](admin-configuration.md#ruckus-unleashed-wlan-tuning-management-access-monitoring-and-maintenance-1016)).
+- Ruckus Unleashed: `snmpv2-agent` and `aaa-server` (1.0.16, replay and vendor documentation).
 
 **Measured on 2026-11-22.** A locally built development image measured the EOS profiles `startup-config`, `stp-vlan` and `system-services` on cEOSLab 4.36.1F. Each run covered preview, apply with `--expect-plan-sha256` and readback by the separate check account. The `stp-vlan` and `system-services` runs also covered undo. The `startup-config` save was confirmed; undo preview returned `undo_not_applicable`, and the administrator restored and saved the initial state. The normalized running and startup configurations matched before and after each run. Admin then enabled these profiles. The initial runs of `bgp-neighbor` and `mlag-peer` on cEOSLab 4.36.1F, `vpc-domain` on a standalone Nexus 9000v (N9K-C9300v) 9.3(12), and `vpc-peer-link` on the second member of a Nexus 9000v 9.3(12) pair, failed safely. Admin refused them before a write or returned the change at once. The causes are readbacks that do not recognize device answers, a platform side effect that is not predicted, and the default-VRF management path.
 
@@ -533,7 +562,7 @@ EOS Admin and Helper `config_read` evidence covers virtual EOS and replay fixtur
 - `dhcp-relay`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-18): The route, L3 interface or relay address was changed, read back and undone. nxos routing admin NX-M022, Nexus 9000v NX-OS 9.3(12). Per-SVI relay addresses with and without use-vrf were added and removed.
 - `dns-domain`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The NTP, syslog or DNS configuration was read back after apply and after undo. NX-OS scheduler, configure replace and scoped inverse; nxos services admin Nexus 9300v 9.3(12).
 - `dns-server`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The NTP, syslog or DNS configuration was read back after apply and after undo. NX-OS scheduler, configure replace and scoped inverse; nxos services admin Nexus 9300v 9.3(12).
-- `interface`: Measured on a Nexus 9000v (N9K-C9300v, virtual) with NX-OS 9.3(12) and repeated end to end through Admin; a physical Nexus 9000 is not verified. An unverified change is returned at once by 'configure replace bootflash:netops-&lt;id&gt;-pred.cfg' (measured Success, the access VLAN included) while at least 60 s of the protection are left, and again after the job ran when the object is still not in its state before; configure replace with commit-timeout is not used, because its automatic return left a changed access VLAN in place.
+- `interface`: Measured on a Nexus 9000v (N9K-C9300v, virtual) with NX-OS 9.3(12) and repeated end to end through Admin; a physical Nexus 9000 is not verified. An unverified change is returned at once by 'rollback running-config file bootflash:netops-&lt;id&gt;.chk atomic' (measured 14 s, the access VLAN included) while at least 60 s of the protection are left, and again after the job ran when the object is still not in its state before; configure replace with commit-timeout is not used, because its automatic return left a changed access VLAN in place.
 - `interface-access-group`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The ACL or its interface attachment was read back after apply and after undo.
 - `ip-access-list`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The ACL or its interface attachment was read back after apply and after undo.
 - `l3-interface`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-18): The route, L3 interface or relay address was changed, read back and undone. nxos routing admin NX-M017, Nexus 9000v NX-OS 9.3(12).
@@ -547,7 +576,7 @@ EOS Admin and Helper `config_read` evidence covers virtual EOS and replay fixtur
 - `syslog-server`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The NTP, syslog or DNS configuration was read back after apply and after undo. NX-OS scheduler, configure replace and scoped inverse; nxos services admin Nexus 9300v 9.3(12).
 - `syslog-source`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The NTP, syslog or DNS configuration was read back after apply and after undo. NX-OS scheduler, configure replace and scoped inverse; nxos services admin Nexus 9300v 9.3(12).
 - `vlan`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The VLAN, channel, LACP member or local vPC ID was changed, read back and undone.
-- `vlan-membership`: Measured on a Nexus 9000v (N9K-C9300v, virtual) with NX-OS 9.3(12) and repeated end to end through Admin; a physical Nexus 9000 is not verified. An unverified change is returned at once by 'configure replace bootflash:netops-&lt;id&gt;-pred.cfg' (measured Success, the access VLAN included) while at least 60 s of the protection are left, and again after the job ran when the object is still not in its state before; configure replace with commit-timeout is not used, because its automatic return left a changed access VLAN in place.
+- `vlan-membership`: Measured on a Nexus 9000v (N9K-C9300v, virtual) with NX-OS 9.3(12) and repeated end to end through Admin; a physical Nexus 9000 is not verified. An unverified change is returned at once by 'rollback running-config file bootflash:netops-&lt;id&gt;.chk atomic' (measured 14 s, the access VLAN included) while at least 60 s of the protection are left, and again after the job ran when the object is still not in its state before; configure replace with commit-timeout is not used, because its automatic return left a changed access VLAN in place.
 - `vpc-domain`: Live write and return on Nexus 9000v 9.3(12) (2026-11-23): An unpaired vPC domain with its IPv4 keepalive was created on a standalone switch, read back by the check identity (domain from show vpc brief JSON without tables, keepalive destination and VRF) and undone.
 - `vpc-peer-link`: Live write and return on Nexus 9000v 9.3(12) (2026-11-23): On a pair member without vPC roles the peer-link was assigned to an idle trunk port-channel and, in a second run, removed from it; each was read back by the check identity and undone. Live on 2026-11-25: an apply interrupted right after the peer-link line was written (the Admin process stopped) was returned by the scheduler job of the safeguard while the peer keepalive was unreachable (peer is not reachable through peer-keepalive), and admin recover reported reverted; after a reload of the switch the first Admin change (assignment, confirmed) and its undo (confirmed) succeeded.
 - `vpc-port`: Live write and return on Nexus 9000v NX-OS 9.3(12) (2026-11-19): The VLAN, channel, LACP member or local vPC ID was changed, read back and undone.
@@ -622,6 +651,7 @@ Verification is limited to the virtual lab and fixtures. Physical hardware tests
 - `wlan`: 1.0.12 wireless wlans, measured on Ruckus R610 Unleashed 200.15.6.212 build 27: the Unleashed CLI has no on-device timer, so Admin returns an unverified change itself in the same run by writing the inverse (compensation), as on FortiADC. 1.0.12 wireless dhcp (verification record, measured on the same R610): in the context of the WLAN 'open wpa2|wpa3 passphrase &lt;vault reference&gt; algorithm aes' sets a personal passphrase (the plan holds only the vault entry name WLAN_PSK_*, the privileged transport resolves it), 'dot1x wpa2|wpa3 algorithm AES auth-server name &lt;aaa&gt;' sets enterprise authentication (the listing shows 802.1x-eap and the server), 'acl l2acl|l3acl &lt;name&gt;' / 'no l2acl|l3acl' the ACLs, 'client-isolation isolation-on-ap enable|disable', 'max-clients &lt;1-512&gt;', 'rate-limit perssid_uplink|perssid_downlink &lt;0-500&gt;' and 'rate-limit uplink &lt;n&gt; downlink &lt;n&gt;' / 'no rate-limit' (per client).
 
 - `local-user`, `snmp-trap` and `wlan-roaming` (1.0.16): on 2026-12-02, live testing on a Ruckus R610 running Unleashed 200.15.6.212 build 27 verified local user creation, SNMPv2 trap receiver creation and WLAN roaming updates, with readback and undo for each operation. The profiles also have replay coverage. See the [Admin configuration for the scope of trap verification](admin-configuration.md#ruckus-unleashed-wlan-tuning-management-access-monitoring-and-maintenance-1016).
+- `wlan-tuning` (1.0.28): on 2026-12-25, live testing on a disabled WLAN of the same Ruckus R610 and build verified `ofdm-only`, `bss-minrate` (2, 5.5 and 12 Mbps), `load-balancing` and `directed-threshold` (1 and 10), alone and combined, with independent readback of the settings and the management frame rates, undo, and recovery of an `ofdm-only` change interrupted after the write. See the [Admin configuration](admin-configuration.md#ruckus-unleashed-wlan-tuning-management-access-monitoring-and-maintenance-1016).
 
 ## Live acceptance of Admin in NetOps 1.0.14
 
@@ -1152,7 +1182,7 @@ read-only account. Auditor collected and evaluated a pinned ACLI snapshot with
 identity, role, normal and verbose configuration, NTP, vIST and access-policy
 reads. Additional ACLI captures support replay of virtual tables.
 
-Helper exposes 97 query keys. Auditor collects through pinned ACLI and loads
+Helper exposes 105 query keys. Auditor collects through pinned ACLI and loads
 24 Fabric Engine rules. Rules that lack the configuration, operational
 evidence or required policy remain unevaluated.
 

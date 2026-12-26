@@ -37,11 +37,11 @@ import re
 from netops_core.api import Refused, Rejected
 from netops_core.domain import Role
 from netops_core.host import current_host
-from netops_core.sftp import EXOS_CONFIG_FILE
 
 from ..plan import exos
 from . import backup_exos, exos_maintenance, exos_save
 from .fabric_engine_save import reject as _reject
+from .sftp_exos import EXOS_CONFIG_FILE
 
 KIND = "exos-restore"
 
@@ -68,10 +68,15 @@ def _difference_summary(diff, lines, count):
     return {"changed_lines": count, "lines": lines, "identical": not diff.strip()}
 
 
+def _read_file(access, device, filename):
+    """The saved file over the open connection of the write account."""
+    return backup_exos.read_saved(device.address, device.port, access.credential, access._host_key(), filename,
+                                  device.legacy_ssh, session=access._ssh_connection(access.credential, device.address))
+
+
 def _saved_file(access, device, filename, state, backup):
     """The verified saved file: its SHA-256 and size; it must belong to this switch model (and be the backup)."""
-    data = backup_exos.read_saved(device.address, device.port, access.credential, access._host_key(), filename,
-                                  device.legacy_ssh)
+    data = _read_file(access, device, filename)
     try:
         platform, version = backup_exos.identity(data)
     except Rejected:
@@ -112,8 +117,7 @@ def record_save(runtime, name, access, filename=None):
             filename = state["config_selected"]
         if not state["system_mac"] or not filename or state["config_selected"] != filename:
             return False
-        data = backup_exos.read_saved(device.address, device.port, access.credential, access._host_key(), filename,
-                                      device.legacy_ssh)
+        data = _read_file(access, device, filename)
         platform, _version = backup_exos.identity(data)
         if platform.casefold() != state["system_type"].casefold():
             return False

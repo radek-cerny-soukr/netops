@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, Rejected
 from netops_core.host import HelperConfiguration
 
 from ..disclosure import fortios_redact
@@ -35,7 +35,7 @@ def _fortios_profile(fields, login):
     profile = fields.get("accprofile")
     if profile is None:
         raise Rejected(["the administrator entry of %s shows no local access profile (a wildcard, RADIUS, TACACS+"
-                        " or VDOM administrator cannot be verified)" % login])
+                        " or VDOM administrator cannot be verified)" % login], reason_codes=[ANSWER_UNREADABLE])
     return profile
 
 
@@ -71,7 +71,8 @@ def fortios_check(login, profile, rights, row):
     rights = dict(rights)
     rights.pop("accprofile", None)
     if not rights:
-        raise Rejected(["the check account %s does not see its own access profile %s" % (login, profile)])
+        raise Rejected(["the check account %s does not see its own access profile %s" % (login, profile)],
+                       reason_codes=[ANSWER_UNREADABLE])
     extra = ["%s %s" % item for item in sorted(rights.items())
              if item[1] == "read-write" or item == ("cli-config", "enable")]
     if extra:
@@ -88,7 +89,8 @@ def fortiadc_write(login, fields):
     if fields.get("is-system-admin") == "yes":
         return OK, "system administrator, which the pool member health precheck (vs_stat) and pool-member need"
     if "access-profile" not in fields:
-        raise Rejected(["the administrator entry of %s shows no local access profile" % login])
+        raise Rejected(["the administrator entry of %s shows no local access profile" % login],
+                       reason_codes=[ANSWER_UNREADABLE])
     return OK, "access profile %s" % fields["access-profile"]
 
 
@@ -98,9 +100,11 @@ def fortiadc_check(login, fields, areas, row):
                          % (login, row))
     profile = fields.get("access-profile")
     if profile is None:
-        raise Rejected(["the administrator entry of %s shows no local access profile" % login])
+        raise Rejected(["the administrator entry of %s shows no local access profile" % login],
+                       reason_codes=[ANSWER_UNREADABLE])
     if not areas:
-        raise Rejected(["the check account %s does not see its own access profile %s" % (login, profile)])
+        raise Rejected(["the check account %s does not see its own access profile %s" % (login, profile)],
+                       reason_codes=[ANSWER_UNREADABLE])
     extra = ["%s read-write" % name for name, value in sorted(areas.items()) if value == "read-write"]
     if extra:
         return WARNING, ("the check account %s has access profile %s with %s; it only reads, %s"

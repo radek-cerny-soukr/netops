@@ -1,0 +1,3 @@
+Vdom: root
+switch:S000SSSS00000005 is not PoE capable
+Command fail. Return code -7622

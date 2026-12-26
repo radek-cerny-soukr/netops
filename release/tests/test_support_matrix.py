@@ -181,7 +181,8 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertIs(profiles[("fortios", "system admin")]["measured"], True)
         self.assertIs(profiles[("fortiadc", "log setting global_remote")]["measured"], False)
         self.assertIs(profiles[("nxos", "l2-guard")]["measured"], False)
-        for table in ("wlan-tuning", "snmpv2-agent", "aaa-server"):
+        self.assertIs(profiles[("ruckus", "wlan-tuning")]["measured"], True)
+        for table in ("snmpv2-agent", "aaa-server"):
             self.assertIs(profiles[("ruckus", table)]["measured"], False)
 
     def test_lettered_legend_covers_every_lettered_marker(self):
@@ -456,8 +457,9 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertRegex(lines["FortiSwitch"], r"^\| FortiSwitch \| ✓ \| ✓[⁰-⁹¹²³]+ \| ✓[⁰-⁹¹²³]+ \|")
         self.assertIn("| FortiOS | ✓ | ✓ | ✓ | FortiGate 60F 7.6.9 build3752, FortiGate 80F 8.0.3 build0253 |",
                       summary)
-        self.assertIn("| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, "
-                      "Proxmox VE 9.3.1 |", summary)
+        self.assertIn("| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Ubuntu 22.04.5, Debian 13.7, "
+                      "Debian 13.8, Debian 12.15, Fedora 45, Fedora 44, Raspberry Pi OS 13.7, Proxmox VE 9.3.1 |",
+                      summary)
         self.assertEqual([name for name, line in lines.items() if sm.ROLE_NOT_LIVE in line], ["FortiADC"])
         self.assertTrue(lines["FortiADC"].startswith(f"| FortiADC | ✓ | ✓ | {sm.ROLE_NOT_LIVE}"), lines["FortiADC"])
         notes = [line for line in summary.splitlines() if line[:1] in "¹²³⁴⁵⁶⁷⁸⁹"]
@@ -518,6 +520,11 @@ class SupportMatrixTest(unittest.TestCase):
         # The HA mode and the VDOM were read from both devices. A device with VDOMs disabled is recorded as
         # root, the VDOM that the product reports for it. A managed switch carries the scope of its controller.
         fortinet = [m for m in source["measurements"] if m["device"]["os"] in ("fortiadc", "fortios", "fortiswitch")]
+        # The 324G capture (a replay, no live run) was read through the primary of an HA pair.
+        replayed = [m for m in fortinet if m["origin"] == "archive"]
+        self.assertEqual([(m["device"]["model"], m["kind"], m["release"], m["scope"]["ha"]) for m in replayed],
+                         [("FortiSwitch-324G", "archive", "1.0.28", "primary")])
+        fortinet = [m for m in fortinet if m not in replayed]
         for m in fortinet:
             self.assertEqual((m["scope"]["vdom"], m["scope"]["ha"]), ("root", "standalone"), m["id"])
         # A measurement belongs to the release that contains the measured code. The 1.0.26 commits carry the FortiADC
@@ -559,7 +566,7 @@ class SupportMatrixTest(unittest.TestCase):
         self.assertEqual(sm.role_cell(rows["FortiOS"], "Auditor", found), ("✓", ""))
         self.assertEqual(sm.role_cell(rows["Ruckus Unleashed"], "Auditor", found), ("✓", ""))
         self.assertEqual(sm.role_cell(rows["FortiSwitch"], "Auditor", found),
-                         ("✓", "FortiLink collection on each switch. With a complete uplink list all six "
+                         ("✓", "324G 8.0.2 build0107 (replay only). With a complete uplink list all six "
                           "port-role rules of the 108E are evaluated (2026-12-21: two pass, four report findings)"))
         # ✓ exactly when every current build has live evidence of the role.
         for row in self.data["devices"]["rows"]:
@@ -1351,6 +1358,13 @@ class ReleaseScopeEvidenceTest(unittest.TestCase):
         # The historical matrix predates the build added in 1.0.25.
         adc = next(row for row in data["devices"]["rows"] if row["platform"] == "FortiADC")
         adc["firmware"] = [item for item in adc["firmware"] if item["version"] != "7.6.8 build0711"]
+        # It also predates six Linux systems, whose only role evidence is of 1.0.27.
+        later = {("ubuntu", "22.04.5"), ("debian", "13.8"), ("debian", "12.15"), ("fedora", "45"), ("fedora", "44"),
+                 ("raspberry-pi-os", "13.7")}
+        linux = next(row for row in data["devices"]["rows"] if row["platform"] == "Linux")
+        kept = [item for item in linux["firmware"] if not sm.build_pairs(item["builds"]) & later]
+        self.assertEqual(len(linux["firmware"]) - len(kept), len(later))
+        linux["firmware"] = kept
         gaps = sm.live_role_gaps(data, "1.0.19")
         self.assertTrue({(platform, build) for _, _, platform, build in gaps} <= self.INSIDE, gaps)
         # Outside the scope the 1.0.18 matrix covers every role; dropping it there gives MISSING.

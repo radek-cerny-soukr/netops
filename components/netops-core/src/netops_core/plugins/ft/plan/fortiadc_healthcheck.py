@@ -39,7 +39,9 @@ def prechecks(snapshot, table, key, after):
     elif checks:
         return ["enable pool health checking before assigning a check"]
     valid = snapshot.blocks[HEALTH]
-    return ["the pool health check does not exist"] if any(check not in valid for check in checks) else []
+    if any(check not in valid for check in checks):
+        raise Rejected(["the pool health check does not exist"], reason_codes=["fortiadc_health_check_missing"])
+    return []
 
 
 def pools_using(snapshot, name):

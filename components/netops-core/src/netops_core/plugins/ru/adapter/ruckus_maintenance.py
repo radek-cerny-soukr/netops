@@ -38,16 +38,18 @@ import ipaddress
 import json
 import re
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from uuid import uuid4
 
 from netops_core import tested
 from netops_core.admin_gate import MAINTENANCE
-from netops_core.api import AccessError, Refused, Rejected
+from netops_core.api import ANSWER_UNREADABLE, AccessError, Refused, Rejected
 from netops_core.domain import Role
 from netops_core.host import current_host
 
 from . import exec_ruckus
+from .device_access_ruckus import operation
 from ..plan import ruckus
 
 FORMAT = "netops-ruckus-maintenance-v1"
@@ -105,7 +107,8 @@ def device_state(query, *, upgrade=False) -> dict:
     model = ruckus.sysinfo_model(sysinfo)
     counts = AP_COUNT.findall(sysinfo)
     if model is None or len(counts) != 1:
-        raise Rejected(["show sysinfo does not report one model and one number of APs"])
+        raise Rejected(["show sysinfo does not report one model and one number of APs"],
+                       reason_codes=[ANSWER_UNREADABLE])
     aps = {}
     current = None
     for row in _read(query, "show ap all").replace("\r", "").split("\n"):
@@ -232,9 +235,10 @@ def upgrade_plan(device: str, state: dict, image, target: str, current_backup) -
 
 
 def verify_return(query, plan: dict, *, sleep=time.sleep, seconds=RETURN_SECONDS, poll=POLL_SECONDS,
-                  restart=None, clock=time.monotonic) -> dict:
+                  restart=None, clock=time.monotonic, access=None) -> dict:
     """Reads until the controller lists and counts every AP of the preflight (and runs the target version of an
-    upgrade). ``returned``, or ``unknown`` with the last difference when the deadline passes.
+    upgrade). ``returned``, or ``unknown`` with the last difference when the deadline passes. With ``access`` the two
+    reads of a round share one session, which ends before the wait: it would keep other users out of ``enable``.
 
     ``restart`` (a restore): {"started": clock value when the restore line was sent, "outage": whether the controller
     was already observed down}. Then ``returned`` also needs an observed outage and an uptime shorter than the time
@@ -245,7 +249,8 @@ def verify_return(query, plan: dict, *, sleep=time.sleep, seconds=RETURN_SECONDS
     upgrade = plan["operation"] == "upgrade"
     while True:
         try:
-            state = device_state(query, upgrade=upgrade)
+            with nullcontext() if access is None else operation(access):
+                state = device_state(query, upgrade=upgrade)
         except Rejected as exc:
             last = exc.reasons[0]
             outage = True
@@ -311,6 +316,9 @@ def _restore(access, plan: dict, *, sleep, seconds, clock) -> dict:
     access.line_sent = line_sent
     try:
         access.apply(plan["commands"], restore_spec())
+    except Rejected as exc:  # the login: another session holds the privileged mode, no line was sent
+        return {"result": "rejected", "reasons": exc.reasons, "reason_codes": exc.reason_codes,
+                "plan_sha256": plan["plan_sha256"]}
     except AccessError as exc:
         text = str(exc)
         if RESTORE_FAILED in text:
@@ -331,7 +339,7 @@ def _restore(access, plan: dict, *, sleep, seconds, clock) -> dict:
     if restore_line not in sent:
         return answer("unknown", "the transport did not report the restore line as sent; the restore is not proven")
     outcome = verify_return(access.check_query, plan, sleep=sleep, seconds=seconds,
-                            restart={"started": sent_at[restore_line], "outage": outage}, clock=clock)
+                            restart={"started": sent_at[restore_line], "outage": outage}, clock=clock, access=access)
     result = "confirmed" if outcome["result"] == "returned" and refused is None else "unknown"
     document = {"result": result, "plan_sha256": plan["plan_sha256"], "operation": "restore",
                 **{name: value for name, value in outcome.items() if name != "result"}}
@@ -384,12 +392,13 @@ def run(access, device: str, action: str, *, scope=None, server=None, file_name=
                     or sorted(models) != sorted(approved)
                     or not all(isinstance(model, str) and model for model in models.values())):
                 _reject("the upgrade plan does not bind the models of all approved APs", CODE_PLAN)
-        outcome = verify_return(access.check_query, plan, sleep=sleep, seconds=wait)
+        outcome = verify_return(access.check_query, plan, sleep=sleep, seconds=wait, access=access)
         return {"result": "confirmed" if outcome["result"] == "returned" else "unknown",
                 "plan_sha256": plan["plan_sha256"], **{k: v for k, v in outcome.items() if k != "result"}}
     if current_backup is None:
         _reject("name the backup of the current configuration (--current-backup)")
-    state = device_state(access.query, upgrade=action == "upgrade")
+    with operation(access):
+        state = device_state(access.query, upgrade=action == "upgrade")
     if action == "restore":
         if backup is None:
             _reject("name the local copy of the backup to restore (--backup)")

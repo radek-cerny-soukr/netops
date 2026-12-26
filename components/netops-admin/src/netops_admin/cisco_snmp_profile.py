@@ -98,7 +98,7 @@ def _ios_user_rows(text):
         return []
     prefix, *blocks = re.split(r"^[ \t]*User name:[ \t]+", text.strip(), flags=re.M | re.I)
     if prefix.strip() or not blocks:
-        raise Rejected(["the SNMP user inventory is unreadable"], reason_codes=["secret_readback_unverified"])
+        raise Rejected(["the show snmp user inventory is unreadable"], reason_codes=["secret_readback_unverified"])
     rows = []
     seen = set()
     for block in blocks:
@@ -106,7 +106,7 @@ def _ios_user_rows(text):
         name = name.strip()
         groups = re.findall(r"^[ \t]*Group[- ]name:[ \t]*(\S+)[ \t]*\r?$", fields, re.M | re.I)
         if not re.fullmatch(r"\S+", name) or name.casefold() in seen or len(groups) != 1:
-            raise Rejected(["the SNMP user inventory is incomplete"], reason_codes=["secret_readback_unverified"])
+            raise Rejected(["the show snmp user inventory is incomplete"], reason_codes=["secret_readback_unverified"])
         seen.add(name.casefold())
         rows.append((name, groups[0], fields))
     return rows
@@ -316,10 +316,10 @@ def user_remove_command(platform, key, group):
 
 def user_config_digest(text, platform, key, firmware):
     import hashlib
-    from netops_admin import ios, nxos
+    from netops_admin import cisco_port_settings as ports, ios, nxos
 
     model = nxos if platform == "nxos" else ios
-    lines = model.load(text, firmware).lines
+    lines = ports.digest_lines(model.load(text, firmware).lines, model.VOLATILE_HEADER)
     excluded = model.VOLATILE_HEADER + (("snmp-server user " + key + " ",) if key else ())
     rest = (line for line in lines if line.strip() and not line.startswith(excluded))
     return hashlib.sha256("\n".join(rest).encode("utf-8")).hexdigest()
@@ -336,7 +336,7 @@ def _read_users(access, platform, command, *, check):
         raise ports._read_error(platform, exc) from None
     refused = nxos.cli_error("\n" + text) if platform == "nxos" else ios.refused(text)
     if rc or refused or ports.INCOMPLETE.search(text):
-        raise Rejected(["the SNMP user inventory is unreadable"], reason_codes=["secret_readback_unverified"])
+        raise Rejected([vacm.unread(text, command, check=check)], reason_codes=["secret_readback_unverified"])
     if platform != "nxos" and text.strip() == vacm.AGENT_DISABLED:
         raise Rejected(["the IOS SNMP agent is disabled and the user inventory is unavailable"],
                        reason_codes=["snmp_agent_disabled"])
@@ -435,18 +435,37 @@ def execute_user(runtime, adapter, access, record, plan, device):
     if plan["op"] == "create":
         spec = UserSpec(spec, plan, access.secret_bundle)
     execute._step(runtime, record, "change_start")
+    verified = False
     try:
         if access.apply(plan["commands"], spec) != len(plan["commands"]):
             raise refuse("the device did not acknowledge the SNMP operation")
         text = access.snapshot()
         accounts = admin_accounts.observe(runtime, adapter, access, device, text)
-        if admin_accounts.match(record, accounts) and verify_user(access, plan, text, side="after"):
-            execute._step(runtime, record, "postcheck_passed")
-            return execute._finish(runtime, record, "confirmed")
+        verified = admin_accounts.match(record, accounts) and verify_user(access, plan, text, side="after")
     except Exception:
         pass
-    return execute._finish(runtime, record, "unknown", "SNMP user operation could not be verified",
-                           reason_code="secret_readback_unverified")
+    if not verified:
+        return execute._finish(runtime, record, "unknown", "SNMP user operation could not be verified",
+                               reason_code="secret_readback_unverified")
+    execute._step(runtime, record, "postcheck_passed")
+    return _save_user(runtime, adapter, access, record, plan)
+
+
+def _save_user(runtime, adapter, access, record, plan, reason=None):
+    """Save the verified state like any other Cisco change; every failure ends with a reason that blocks the device."""
+    from netops_admin import execute
+
+    if not execute._persist(runtime, adapter, access, record):
+        return execute._finish(runtime, record, "confirmed", "not persisted")
+    try:
+        saved = verify_user(access, plan, access.snapshot(), side="after")
+    except Exception as exc:
+        execute._step(runtime, record, "saved_check_failed", type(exc).__name__)
+        return execute._finish(runtime, record, "confirmed", "saved configuration unverified")
+    if not saved:
+        execute._step(runtime, record, "saved_check_failed")
+        return execute._finish(runtime, record, "confirmed", "foreign change during save")
+    return execute._finish(runtime, record, "confirmed", reason)
 
 
 def recover_user(runtime, device, record):
@@ -463,7 +482,7 @@ def recover_user(runtime, device, record):
             accounts = admin_accounts.observe(runtime, adapter, access, device, text)
             if admin_accounts.match(record, accounts):
                 if "postcheck_passed" in steps and verify_user(access, plan, text, side="after"):
-                    return execute._finish(runtime, record, "confirmed")
+                    return _save_user(runtime, adapter, access, record, plan, "confirmed before the interruption")
                 if verify_user(access, plan, text, side="before"):
                     return execute._finish(runtime, record, "rejected", "the SNMP user starting state remains",
                                            reason_code="interrupted_before_mutation")

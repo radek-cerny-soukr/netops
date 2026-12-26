@@ -1,0 +1,140 @@
+CMWF VF  SSID                BSSID              CHAN RATE SIGNAL NOISE  INT CAPS ACT LIVE  AGE WIRED
+                                                         (dBm)  (dBm)                              
+UNNN 0   ssid32              00:00:5e:00:53:49   13  216M  -77    -95   100 EPS   Y  56877   17   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN
+UNNN 0   ssid17              00:00:5e:00:53:61   11  144M  -81    -95   100 EPs   N  56439 4011   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0   ssid17              00:00:5e:00:53:33   11  144M  -80    -95   100 EPs   N  56877  203   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0   ssid29              00:00:5e:00:53:43   11  144M  -76    -95   100 EPs   Y  56865   47   ?    RSN CCMP WME VEN VEN VEN RSN
+UNNN 0   ssid20              00:00:5e:00:53:36    6  300M  -76    -95   100 EPs   N  56283  349   ?    WPA CCMP TKIP RSN WME VEN VEN VEN VEN VEN VEN
+UNNN 0   ssid05              00:00:5e:00:53:1c    8  144M  -67    -95   100 EPs   N  56865  105   ?    WPA CCMP TKIP RSN WME VEN VEN VEN VEN VEN VEN
+UNNN 0   ssid41              00:00:5e:00:53:4e    6  288M  -78    -95   100 EPs   N  56897  707   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:56    6  288M  -76    -95   100 EPs   N  56792  874   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0   ssid28              00:00:5e:00:53:42   44  360M  -77    -95   100 EP    Y  56877   25   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0   ssid42              00:00:5e:00:53:62    3  144M  -67    -95   100 EPs   Y  56718   64   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0   ssid43              00:00:5e:00:53:63   11  344M  -80    -95   100 EPSs  N  56796 4275   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid12              00:00:5e:00:53:2f    1  144M  -74    -95   100 EPSs  Y  56763   13   ?    VEN RSN CCMP WME VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:2e   13  216M  -77    -95   100 EPS   Y  56901   13   ?    WME ATH RSN CCMP VEN VEN
+UNNN 0                       00:00:5e:00:53:64   11  344M  -83    -95   100 ESs   N  56668 12205   ?    VEN WME VEN VEN VEN VEN
+UNNN 0   ssid04              00:00:5e:00:53:1b    5  450M  -76    -95   100 EPSs  N  56878   85   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN
+UNNN 0                       00:00:5e:00:53:65   11  344M  -77    -95   100 EPSs  N  56499 8129   ?    RSN CCMP VEN VEN VEN WME VEN VEN VEN VEN
+UNNN 0   ssid44              00:00:5e:00:53:66    4  286M  -81    -95   100 EPSs  N  54986 54985   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:67  104  173M  -76    -95   100 Es    Y  56900   12   ?    WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:68  108  173M  -70    -95   100 Es    Y  56876   16   ?    WME ATH VEN VEN VEN
+UNNN 0   ssid15              00:00:5e:00:53:31    6  144M  -76    -95   100 EPSs  N  56874  180   ?    RSN CCMP WME ATH VEN VEN VEN VEN VEN
+UNNN 0   ssid45              00:00:5e:00:53:27   11  144M  -71    -95   100 ES    Y   982   17   ?    WME ATH VEN VEN
+UNNN 0   ssid46              00:00:5e:00:53:69   44  2474M  -88    -95   100 EPs   N  50176 50160   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN VEN
+UNNN 0   ssid18              00:00:5e:00:53:34    7  286M  -76    -95   100 EPSs  N  56893  252   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN VEN
+UNNN 0   ssid47              00:00:5e:00:53:6a    7  144M  -30    -95   100 ESs   Y  56897   18   ?    WME VEN VEN VEN
+UNNN 0   ssid27              00:00:5e:00:53:41   48  144M  -32    -95   100 Es    Y  56897   12   ?    WME VEN VEN VEN
+UNNN 0   ssid26              00:00:5e:00:53:6b    7  144M  -31    -95   100 EPSs  Y  56897   18   ?    WME RSN CCMP VEN VEN VEN
+UNNN 0   ssid26              00:00:5e:00:53:40   48  144M  -32    -95   100 EPs   Y  56897   12   ?    WME RSN CCMP VEN VEN VEN
+UNNN 0   ssid48              00:00:5e:00:53:6c    3   72M  -86    -95   100 EPs   N  56320 55005   ?    WME RSN CCMP VEN VEN
+UNNN 0   ssid49              00:00:5e:00:53:6d    7  573M  -77    -95   100 EPSs  N  56303 55005   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN VEN VEN
+UNNN 0   ssid14              00:00:5e:00:53:30    7  216M  -77    -95   100 EPSs  Y  56198   55   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN VEN RSN
+UNNN 0                       00:00:5e:00:53:6e   44  2474M  -89    -95   100 EPs   N  50160 50160   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:26    7  286M  -74    -95   100 EPSs  N  56893  134   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid50              00:00:5e:00:53:2d    6  286M  -74    -95   100 EPSs  Y  56882   34   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid50              00:00:5e:00:53:2c   40  4949M  -84    -95   100 EPs   Y  56853   17   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid51              00:00:5e:00:53:6f    5   54M  -86    -95   100 EP    N  56552 55046   ?    VEN RSN CCMP TKIP VEN VEN
+UNNN 0                       00:00:5e:00:53:1a    7  216M  -75    -95   100 EPSs  N  56372   93   ?    WME ATH RSN CCMP VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:25   40  4949M  -84    -95   100 EPs   Y  56792   17   ?    RSN CCMP VEN VEN VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:2b    6  286M  -73    -95   100 EPSs  N  56882  146   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:24   40  4949M  -84    -95   100 EPs   Y  56885   17   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0   ssid33              00:00:5e:00:53:70    6  286M  -78    -95   100 EPSs  N  56476 16938   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid33              00:00:5e:00:53:4a   40  2474M  -90    -95   100 EPs   N  56857  637   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid52              00:00:5e:00:53:71    1  144M  -86    -95   100 EPs   N  56870 54930   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid38              00:00:5e:00:53:55    2  300M  -78    -95   100 EPs   N  56280  870   ?    RSN CCMP TKIP WME VEN VEN VEN
+UNNN 0   ssid53              00:00:5e:00:53:72    6  450M  -86    -95   100 EPSs  N  55013 54943   ?    WME ATH RSN CCMP TKIP WPA VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:73    7  573M  -83    -95   100 EPSs  N  56108 54856   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:74    1  144M  -86    -95   100 EPs   N  56894 54948   ?    RSN CCMP WME VEN VEN VEN VEN VEN
+UNNN 0   ssid39              00:00:5e:00:53:58   10  300M  -81    -95   100 EPS   N  56173 1091   ?    WME ATH VEN RSN CCMP VEN VEN VEN VEN
+UNNN 0   ssid08              00:00:5e:00:53:23    1   54M  -76    -95   100 EPSs  N  56886  113   ?    RSN CCMP TKIP WPA ATH VEN VEN VEN
+UNNN 0   ssid07              00:00:5e:00:53:22   11  216M  -36    -95   100 ESs   Y  56885   17   ?    WME VEN VEN VEN
+UNNN 0   ssid25              00:00:5e:00:53:3f   56  540M  -53    -95   100 EP    Y  56897   12   ?    WME RSN CCMP VEN VEN VEN
+UNNN 0   ssid03              00:00:5e:00:53:19   11  216M  -35    -95   100 EPSs  Y  56885   17   ?    WME RSN CCMP VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:75    6  286M  -80    -95   100 EPSs  N  56882 28568   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:76   40  2474M  -89    -95   100 EPs   N  56651 49901   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:51   10  300M  -80    -95   100 EPS   N  35677  779   ?    WME ATH VEN VEN RSN CCMP VEN VEN VEN
+UNNN 0   ssid54              00:00:5e:00:53:18   11  573M  -80    -95   100 EPSs  N  56832   97   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:77    6  286M  -80    -95   100 EPSs  N  56897 26892   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:78   40  2474M  -90    -95   100 EPs   N  56865 49821   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid55              00:00:5e:00:53:79    8  295M  -80    -95   100 EPs   N  56796 8804   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0   ssid56              00:00:5e:00:53:7a   48  1237M  -90    -95   100 EP    N  10627 8651   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:4c  149   54M  -85    -95   100 EPSs  N  32156  670   ?    VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:28  161   54M  -77    -95   100 EPSs  Y  56884   11   ?    VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:7b    8  295M  -79    -95   100 EPs   N  56861 8804   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:7c    8  295M  -80    -95   100 EPs   N  56455 9175   ?    RSN CCMP WME VEN VEN VEN VEN RSN
+UNNN 0                       00:00:5e:00:53:7d   48  1237M  -88    -95   100 EP    N  10627 8651   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:7e   48  1237M  -90    -95   100 EP    N  10583 8669   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0   ssid10              00:00:5e:00:53:2a    5  450M  -76    -95   100 EPSs  N  56866  167   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN
+UNNN 0                       00:00:5e:00:53:7f    5  590M  -76    -95   100 EPs   N  56210 19841   ?    RSN CCMP VEN VEN VEN WME VEN VEN
+UNNN 0   ssid57              00:00:5e:00:53:80    5  286M  -79    -95   100 EPSs  N  56890 10856   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:81    5  286M  -78    -95   100 EPSs  N  56882 14633   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:82    5  286M  -80    -95   100 EPSs  N  56516 14785   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:83   60  173M  -74    -95   100 EPs   Y  56897   17   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0   ssid21              00:00:5e:00:53:37    6  144M  -72    -95   100 EPs   Y  56897   30   ?    RSN CCMP TKIP VEN WPA WME VEN VEN
+UNNN 0   ssid58              00:00:5e:00:53:84  100  1300M  -91    -95   100 EP    N  54406 33093   ?    RSN CCMP TKIP VEN WPA WME VEN VEN
+UNNN 0                       00:00:5e:00:53:85   60  173M  -88    -95   100 EPs   N  56901 49371   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:86  120  400M  -78    -95   100 Es    Y  56900   16   ?    WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:4d  140  173M  -74    -95   100 EPs   Y  56900   16   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:48  132  173M  -88    -95   100 EPs   Y  56896   12   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:87  128  173M  -78    -95   100 EPs   Y  56900   16   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:45  112  173M  -88    -95   100 EPs   N  49355  505   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0   ssid16              00:00:5e:00:53:32   10  144M  -81    -95   100 EPSs  N  56599  207   ?    WPA CCMP RSN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid16              00:00:5e:00:53:88   10  144M  -87    -95   100 EPSs  N  55498 55498   ?    WPA CCMP RSN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:46   10  144M  -79    -95   100 EPSs  N  56881  551   ?    RSN CCMP WME VEN VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:89   10  144M  -87    -95   100 EPSs  N  54828 54828   ?    RSN CCMP WME VEN VEN VEN VEN VEN
+UNNN 0   ssid59              00:00:5e:00:53:8a   48  866M  -90    -95   100 EPs   N  56901 39887   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN VEN
+UNNN 0   ssid36              00:00:5e:00:53:53    9  216M  -81    -95   100 EPSs  N  56635  813   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN VEN
+UNNN 0   ssid60              00:00:5e:00:53:8b    9  216M  -81    -95   100 EPSs  N  56758 5433   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN
+UNNN 0                       00:00:5e:00:53:8c   48  866M  -89    -95   100 EPs   N  56799 43379   ?    WME ATH RSN CCMP VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:50    9  216M  -81    -95   100 EPSs  N  56893  719   ?    WME ATH RSN CCMP VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:8d    9  216M  -77    -95   100 EPSs  N  56832 5549   ?    WME ATH RSN CCMP VEN VEN
+UNNN 0                       00:00:5e:00:53:3a   13  130M  -79    -95   100 EPs   Y  56865   68   ?    WPA CCMP RSN WME VEN VEN VEN
+UNNN 0   ssid19              00:00:5e:00:53:35    4  286M  -73    -95   100 EPSs  N  56870  304   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN VEN
+UNNN 0   ssid06              00:00:5e:00:53:21    1  573M  -75    -95   100 EPSs  N  56850  114   ?    RSN SAE_TRANS CCMP VEN VEN WME VEN VEN
+UNNN 0   ssid06              00:00:5e:00:53:5a   36  2474M  -88    -95   100 EP    N  56853 1191   ?    RSN SAE_TRANS CCMP VEN VEN WME VEN VEN VEN
+UNNN 0   ssid61              00:00:5e:00:53:3e   10  573M  -81    -95   100 EPSs  Y  56800   30   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid61              00:00:5e:00:53:8e   10  286M  -82    -95   100 EPSs  N  30732 5653   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid61              00:00:5e:00:53:8f   10  286M  -86    -95   100 EPSs  N  56423 54832   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid30              00:00:5e:00:53:44    7  295M  -74    -95   100 EPs   N  56893  481   ?    RSN CCMP VEN VEN VEN VEN WME VEN VEN
+UNNN 0                       00:00:5e:00:53:20    1  573M  -67    -95   100 EPSs  Y  56858   22   ?    RSN CCMP VEN VEN WME VEN VEN
+UNNN 0                       00:00:5e:00:53:90   36  2474M  -88    -95   100 EP    N  56836 2893   ?    RSN CCMP VEN VEN WME VEN VEN
+UNNN 0                       00:00:5e:00:53:29   10  573M  -78    -95   100 EPSs  Y  56804   17   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:91   10  286M  -81    -95   100 EPSs  N  35984 26498   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:92   10  286M  -86    -95   100 EPSs  N  56363 54917   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:1f   10  573M  -78    -95   100 EPSs  Y  56749   30   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:93   10  286M  -81    -95   100 EPSs  N  30250 17681   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:94   10  286M  -82    -95   100 EPSs  N  56379 54921   ?    RSN CCMP VEN VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid40              00:00:5e:00:53:59    9  286M  -81    -95   100 EPSs  N  56865 1170   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:1e    9  286M  -78    -95   100 EPSs  N  56885  134   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:1d    9  286M  -79    -95   100 EPSs  Y  56881   17   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:17    4  286M  -72    -95   100 EPSs  Y  56894   18   ?    RSN CCMP VEN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid62              00:00:5e:00:53:95    1  144M  -84    -95   100 EPs   N  55324 55051   ?    RSN CCMP VEN WME VEN VEN VEN
+UNNN 0   ssid13              00:00:5e:00:53:52   10  144M  -73    -95   100 EP    Y  56897   17   ?    RSN CCMP VEN WPA WME VEN VEN
+UNNN 0   ssid63              00:00:5e:00:53:96    5  590M  -77    -95   100 EPSs  N  56416 19815   ?    RSN CCMP VEN VEN VEN VEN WME VEN VEN VEN
+UNNN 0   ssid64              00:00:5e:00:53:97    5  450M  -77    -95   100 EPSs  N  56684 1623   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN
+UNNN 0   ssid65              00:00:5e:00:53:16   10  144M  -80    -95   100 EPs   N  56865   93   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0   ssid35              00:00:5e:00:53:4f    1  144M  -79    -95   100 EPs   N  56187  716   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0   ssid66              00:00:5e:00:53:98   11  144M  -81    -95   100 EPs   N  56725 1353   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0   ssid67              00:00:5e:00:53:99    2  144M  -81    -95   100 EPs   N  56746 54840   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:4b    2  540M  -77    -95   100 EPs   N  56850  672   ?    WPA CCMP TKIP RSN WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:9a   48  1300M  -89    -95   100 EP    N  56787 9829   ?    WPA CCMP TKIP RSN WME VEN VEN VEN VEN VEN
+UNNN 0   ssid23              00:00:5e:00:53:3b  100  2474M  -90    -95   100 EPS   N  56896  393   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0   ssid23              00:00:5e:00:53:9b    1  573M  -75    -95   100 EPSs  N  56854 2007   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0   ssid22              00:00:5e:00:53:39    2  540M  -77    -95   100 EPs   N  56858  370   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0   ssid22              00:00:5e:00:53:9c   48  1300M  -92    -95   100 EP    N  56733 3915   ?    RSN CCMP VEN WME VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:3d   13  144M  -80    -95   100 EPSs  Y  56733   21   ?    RSN CCMP WME VEN VEN VEN VEN
+UNNN 0   ssid68              00:00:5e:00:53:9d    3  590M  -85    -95   100 EPs   N  56718 55030   ?    RSN CCMP VEN VEN VEN VEN WME VEN VEN
+UNNN 0   ssid69              00:00:5e:00:53:9e    3  450M  -85    -95   100 EPSs  N  55030 55030   ?    WME ATH VEN WPA CCMP TKIP RSN VEN VEN
+UNNN 0   ssid70              00:00:5e:00:53:9f    8  144M  -85    -95   100 EPs   N  56853 55115   ?    RSN CCMP VEN WME VEN VEN
+UNNN 0   ssid37              00:00:5e:00:53:54    3  144M  -76    -95   100 EPs   N  56886  838   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0   ssid71              00:00:5e:00:53:a0   10  300M  -82    -95   100 EPs   N  56664 4331   ?    RSN CCMP WME VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:a1   13  216M  -84    -95   100 EPSs  N  55029 54897   ?    WME ATH RSN CCMP VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:3c  100  173M  -61    -95   100 Es    Y  56896   12   ?    WME ATH VEN VEN VEN
+UNNN 0   ssid31              00:00:5e:00:53:47    1  300M  -77    -95    25 EPs   N  56708  570   ?    WPA CCMP TKIP RSN WME VEN VEN VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:a2   11  1181M  -86    -95   100 EPs   N  56531 54877   ?    RSN CCMP WME VEN VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:38   40  173M  -86    -95   100 EPs   Y  56865   63   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:57  136  173M  -68    -95   100 EPs   Y  56900   58   ?    RSN CCMP WME ATH VEN VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:a3  116  400M  -89    -95   100 Es    N  52233 51072   ?    WME ATH VEN VEN VEN
+UNNN 0                       00:00:5e:00:53:15   52  173M  -83    -95   100 EPs   Y  56897   21   ?    RSN CCMP WME ATH VEN VEN VEN
+UNNN 0   ssid72              00:00:5e:00:53:a4   44  1237M  -66    -95   100 EP    N  55571 54960   ?    RSN SAE_TRANS CCMP VEN VEN VEN VEN WME VEN VEN

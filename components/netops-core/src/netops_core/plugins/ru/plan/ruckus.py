@@ -2,8 +2,9 @@
 
 The snapshot is not a configuration export (Unleashed has no CLI command that prints the whole configuration to a
 write account in a parseable form): Admin composes it from the identity of ``show sysinfo`` and the WLAN listing of
-``show wlan all`` with secret values masked and the WLAN group memberships from ``show config`` (see
-``exec_ruckus.snapshot``). The table ``wlan`` is keyed by the WLAN name; Admin writes only the SSID, the
+``show wlan all`` with secret values masked (``exec_ruckus.snapshot``). Deleting a WLAN also needs the WLAN group
+memberships of ``show config``, which the adapter reads and checks (``exec_ruckus.group_memberships``). The table
+``wlan`` is keyed by the WLAN name; Admin writes only the SSID, the
 description, the client VLAN and the service state of a WLAN, and
 creates a WLAN only with WPA2 and a passphrase generated at the moment of the write (never part of a plan).
 The rest digest covers every other WLAN as the device lists it, so a change outside the planned WLAN is seen.
@@ -20,7 +21,10 @@ import hashlib
 import json
 import re
 
-from netops_core.api import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
+from netops_core.api import (
+    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Rejected, SNAPSHOT_INCOMPLETE,
+    SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
+)
 from netops_core.domain import Role
 from netops_core.host import current_host
 from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS
@@ -33,7 +37,6 @@ from ..disclosure.ruckus_redaction import SECRET_LINE, SECRET_STATE
 TABLE = "wlan"
 SNAPSHOT_INPUT = ADMIN_SNAPSHOT_INPUTS[2]
 HEADER = "#netops-ruckus-snapshot firmware="
-GROUPS_HEADER = "\n#netops-ruckus-wlan-groups "
 DEFAULT_GROUP = "System Default"
 GROUP_BLOCK = re.compile(r"(?m)^    ([1-9][0-9]*):\n      Name=[ \t]*(\S[^\n]*)\n"
                          r"      Description=[^\n]*\n      WLAN Service:$")
@@ -205,7 +208,8 @@ def redact(text: str) -> str:
 def sysinfo_firmware(text: str) -> str:
     found = re.findall(r"(?m)^[ \t]*Version[ \t]*=[ \t]*(.*?)[ \t]*$", text.replace("\r", ""))
     if len(found) != 1 or FIRMWARE.fullmatch(found[0]) is None:
-        raise Rejected(["the device does not report one Unleashed firmware version"])
+        raise Rejected(["the device does not report one Unleashed firmware version"],
+                       reason_codes=[ANSWER_UNREADABLE])
     return found[0]
 
 
@@ -251,20 +255,7 @@ def read_group_memberships(config: str) -> dict | None:
         if rows[position:].strip():
             return None
         memberships[name] = members
-    return memberships
-
-
-def _load_group_memberships(text: str) -> dict | None:
-    try:
-        groups = json.loads(text)
-    except ValueError:
-        return None
-    if not isinstance(groups, dict) or DEFAULT_GROUP not in groups:
-        return None
-    if any(not isinstance(members, dict) or any(not isinstance(vlan, str) for vlan in members.values())
-           for members in groups.values()):
-        return None
-    return groups
+    return memberships if DEFAULT_GROUP in memberships else None
 
 
 def parse_relays(text: str) -> dict | None:
@@ -306,13 +297,9 @@ def parse_relays(text: str) -> dict | None:
 
 class Snapshot:
     def __init__(self, text: str, firmware: str | None, composed: bool = True):
-        self.group_memberships = None
         self.relays = None
         self.management = None
         if composed:
-            text, marker, groups = text.partition(GROUPS_HEADER)
-            if marker:
-                self.group_memberships = _load_group_memberships(groups)
             text, marker, section = text.partition(management.MGMT_HEADER)
             if marker:
                 self.management = management.load(section.strip("\n"))
@@ -327,7 +314,8 @@ class Snapshot:
             self.firmware = lines[0][len(HEADER):]
             lines = lines[1:]
             if firmware and firmware != self.firmware:
-                raise Rejected(["the Unleashed runs %s, not the configured %s" % (self.firmware, firmware)])
+                raise Rejected(["the Unleashed runs %s, not the configured %s" % (self.firmware, firmware)],
+                               reason_codes=[ADMIN_CONFIGURATION_INVALID])
         else:
             self.firmware = None
         self.inventory = None
@@ -544,12 +532,14 @@ def _security_line(assign: dict, remove: list) -> list:
     line = None
     if ref is not None:
         if mode not in SECURITY_MODES:
-            raise Rejected(["a passphrase reference needs encryption wpa2 or wpa3 in the same request"])
+            raise Rejected(["a passphrase reference needs encryption wpa2 or wpa3 in the same request"],
+                           reason_codes=[VALUE_INVALID])
         line = "open %s passphrase %s%s> algorithm aes" % (mode, PASSPHRASE_REF_PREFIX, ref)
     elif auth == "dot1x":
         server = assign.get("auth-server")
         if mode not in SECURITY_MODES or not server:
-            raise Rejected(["enterprise authentication needs encryption wpa2 or wpa3 and auth-server in the same request"])
+            raise Rejected(["enterprise authentication needs encryption wpa2 or wpa3 and auth-server in the same request"],
+                           reason_codes=[VALUE_INVALID])
         line = "dot1x %s algorithm AES auth-server name %s" % (mode, server)
     elif auth == "open" and mode in SECURITY_MODES and "passphrase-ref" in remove:
         line = PSK_COMMANDS[mode]
@@ -565,7 +555,8 @@ def _rate_lines(assign: dict, remove: list) -> list:
     if "rate-uplink" in remove and "rate-downlink" in remove:
         return ["no rate-limit"]
     if uplink is not None or downlink is not None or "rate-uplink" in remove or "rate-downlink" in remove:
-        raise Rejected(["the per-client rate limits rate-uplink and rate-downlink are set or removed together"])
+        raise Rejected(["the per-client rate limits rate-uplink and rate-downlink are set or removed together"],
+                       reason_codes=[VALUE_INVALID])
     return []
 
 
@@ -612,7 +603,7 @@ def render_update(profile, key: str, assign: dict, remove: list, *, source=None)
         elif name in G112_REMOVE or name in SECURITY_GROUP or name in ("rate-uplink", "rate-downlink"):
             continue  # rendered below (defaults, ACLs, security) or by the security line
         else:
-            raise Rejected(["attribute %s cannot be removed" % name])
+            raise Rejected(["attribute %s cannot be removed" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     lines.extend(_g112_lines(assign, remove))
     return _context(key) + lines + ["end", "exit"]
 
@@ -690,7 +681,6 @@ def require_restorable(snapshot: Snapshot, profile, entry: Entry) -> None:
     mode = security["encryption"]
     if not _has_default_settings(entry, values, mode):
         raise delete_refusal("the WLAN has settings beyond the defaults Admin can recreate")
-    require_group_membership(snapshot.group_memberships, entry.name, present=True)
     for name in ("ssid", "description", "vlan"):
         if name not in entry.attributes:
             continue

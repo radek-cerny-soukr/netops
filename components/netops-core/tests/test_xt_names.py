@@ -301,14 +301,18 @@ def check_zoneflex(zoneflex, monkeypatch, tmp_path):
 
     # Captured by enrolling the same 7055 fixture on 1.0.24.
     released = "24f49dd6aa07d9558068210bbf075c7d7b5a681c938a8888b7c2de9bd29e106d"
-    # the same with the two profiles 1.0.27 added
-    current = "20e80a252565ce24d0866aa84ea6168b2592e4f14b2e1acff3567750d9ff4395"
+    # the same with the two profiles 1.0.27 added and the texts 1.0.28 changed (1.0.27: 20e80a25...)
+    current = "5c790ddd319616373d8934155249f3609583916cf450c81509d44a2bbafe7685"
     added = {"ruckus-zoneflex-ntp.json", "ruckus-zoneflex-management-access.json"}
+    sentence = b"in the session of the return and in a new SSH session."
     older = tmp_path / "profiles-1.0.24"
     older.mkdir()
     for entry in (ROOT / "components/netops-admin/src/netops_admin/profiles").iterdir():
         if entry.name.startswith("ruckus-zoneflex-") and entry.name not in added:
-            shutil.copyfile(entry, older / entry.name)
+            # only this sentence differs from the profiles of 1.0.24; device-name is unchanged
+            text = entry.read_bytes()
+            assert text.count(sentence) == (entry.name != "ruckus-zoneflex-device-name.json")
+            (older / entry.name).write_bytes(text.replace(sentence, b"in the original and a new SSH session."))
     with monkeypatch.context() as patch:
         patch.setattr(zoneflex_execution, "_profile_directory", lambda: older)
         runtime, ap, _ = zf.enrolled(zoneflex)
@@ -328,7 +332,7 @@ def check_zoneflex(zoneflex, monkeypatch, tmp_path):
     assert ap.writes() == []
 
 
-def test_a_zoneflex_enrollment_of_1_0_24_holds_only_without_the_profiles_added_in_1_0_27(tmp_path):
+def test_a_zoneflex_enrollment_of_1_0_24_holds_only_with_the_profiles_of_that_release(tmp_path):
     subprocess.run([sys.executable, "-B", __file__, "ruckus_zoneflex", str(tmp_path)], check=True)
 
 

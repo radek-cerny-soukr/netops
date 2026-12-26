@@ -12,8 +12,9 @@ from __future__ import annotations
 import hashlib
 from dataclasses import replace
 
+from ..identity import firmware_fortinet
 from ..identity.fortios import fortios_config_identity
-from netops_core import firmware_warnings, transport_rest as rest
+from netops_core import transport_rest as rest
 from netops_core.api import CollectError
 from netops_core.host import AuditorHost
 
@@ -125,7 +126,7 @@ def collect_fortios_rest(
             "snapshot is not valid UTF-8 (%s): %s" % (source, error.reason),
             failed(digest, len(data)),
         )
-    firmware_warnings.observe_fortios_config(device, text)
+    firmware_fortinet.observe_fortios_config(device, text)
     event = collect.finished(
         device, request, started_at, clock, digest, len(data), collect.OUTCOME_OK, CHANNEL_REST
     )

@@ -230,10 +230,55 @@ class PluginError(Exception):
     """Base of the errors that cross the plugin boundary."""
 
 
+class SharedCode(str):
+    """A reason code of the shared vocabulary, for a refusal whose check has no code of its own.
+
+    It equals and serializes as its text. The type travels with the code when an error is raised again or converted
+    between a plugin and Admin, so a caller can still replace such a refusal by its own (without_own_code)."""
+
+    __slots__ = ()
+
+
+# The shared vocabulary, sorted by what the operator does next (docs/admin-configuration.md has a row for each).
+# A plugin imports the names from here, Admin from netops_admin.errors. Use the name, never the literal text: some of
+# these codes are also the own code of a check, and only the name marks the shared use.
+UNSPECIFIED = SharedCode("unspecified_refusal")
+VALUE_INVALID = SharedCode("value_invalid")
+ATTRIBUTE_UNSUPPORTED = SharedCode("attribute_unsupported")
+OBJECT_MISSING = SharedCode("object_missing")
+OBJECT_EXISTS = SharedCode("object_exists")
+OBJECT_IN_USE = SharedCode("object_in_use")
+OBJECT_PROTECTED = SharedCode("port_protected")
+OUTSIDE_PROFILE = SharedCode("configuration_outside_profile")
+ACTION_UNSUPPORTED = SharedCode("action_unsupported")
+PRECONDITION_FAILED = SharedCode("precondition_failed")
+ANSWER_UNREADABLE = SharedCode("device_answer_unreadable")
+DEVICE_STATE_CHANGED = SharedCode("device_state_changed")
+STATE_UNREADABLE = SharedCode("state_unreadable")
+OPERATION_RUNNING = SharedCode("operation_running")
+OPERATION_UNFINISHED = SharedCode("operation_unfinished")
+ADMIN_CONFIGURATION_INVALID = SharedCode("admin_configuration_invalid")
+SHARED_CODES = (
+    VALUE_INVALID, ATTRIBUTE_UNSUPPORTED, OBJECT_MISSING, OBJECT_EXISTS, OBJECT_IN_USE, OBJECT_PROTECTED,
+    OUTSIDE_PROFILE, ACTION_UNSUPPORTED, PRECONDITION_FAILED, ANSWER_UNREADABLE, DEVICE_STATE_CHANGED,
+    STATE_UNREADABLE, OPERATION_RUNNING, OPERATION_UNFINISHED, ADMIN_CONFIGURATION_INVALID,
+)
+
+
+def is_shared_code(code: object) -> bool:
+    """The code names no check of its own: a use of the shared vocabulary, or unspecified_refusal in any form."""
+    return isinstance(code, SharedCode) or code == UNSPECIFIED
+
+
+def without_own_code(error: Any) -> bool:
+    """The refusal carries only shared codes, so a caller may replace it by a more specific one."""
+    return bool(error.reason_codes) and all(is_shared_code(code) for code in error.reason_codes)
+
+
 class Rejected(PluginError):
     """An Admin refusal: reasons are the public text, reason codes the stable keys."""
 
-    default_code = "unspecified_refusal"
+    default_code = UNSPECIFIED
 
     def __init__(self, reasons: Iterable[object], *, reason_codes: Iterable[str] | None = None,
                  reason_details: Iterable[Any] | None = None):
@@ -254,6 +299,13 @@ SNAPSHOT_SCOPE_UNSUPPORTED = "snapshot scope unsupported"
 SNAPSHOT_UNREADABLE = "snapshot unreadable"
 SNAPSHOT_FIRMWARE_MISMATCH = "snapshot firmware mismatch"
 SNAPSHOT_CATEGORIES = (SNAPSHOT_INCOMPLETE, SNAPSHOT_SCOPE_UNSUPPORTED, SNAPSHOT_UNREADABLE, SNAPSHOT_FIRMWARE_MISMATCH)
+# The shared code of a snapshot refusal whose class or check names no code of its own.
+SNAPSHOT_CODES = {
+    SNAPSHOT_INCOMPLETE: ANSWER_UNREADABLE,
+    SNAPSHOT_SCOPE_UNSUPPORTED: OUTSIDE_PROFILE,
+    SNAPSHOT_UNREADABLE: ANSWER_UNREADABLE,
+    SNAPSHOT_FIRMWARE_MISMATCH: ADMIN_CONFIGURATION_INVALID,
+}
 
 
 class SnapshotRejected(Rejected):
@@ -263,6 +315,8 @@ class SnapshotRejected(Rejected):
         if category not in SNAPSHOT_CATEGORIES:
             raise ValueError("unknown snapshot category")
         super().__init__(reasons)
+        if without_own_code(self):
+            self.reason_codes = [SNAPSHOT_CODES[category]]
         self.category = category
 
 

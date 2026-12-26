@@ -25,7 +25,7 @@ import re
 
 from ..identity import fortios as l1_fortios
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, OBJECT_PROTECTED, Rejected, VALUE_INVALID
 from .fortios_tables import TableHooks
 
 SERVICE_GROUP = "firewall service group"
@@ -43,7 +43,8 @@ MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 def _entries(snapshot, table, label):
     entries = snapshot.entries(table)
     if entries is None:
-        raise Rejected(["the snapshot holds no complete %s section; %s cannot be evaluated" % (table, label)])
+        raise Rejected(["the snapshot holds no complete %s section; %s cannot be evaluated" % (table, label)],
+                       reason_codes=[ANSWER_UNREADABLE])
     return entries
 
 
@@ -83,7 +84,8 @@ def _group_policy_use(snapshot, profile, op, key, before, after, protected, impa
     guarded, active = fortios.policy_use(snapshot, holders, (attribute,), protected)
     if guarded:
         raise Rejected(["%s %s is used through %s by the protected firewall policies %s"
-                        % (profile.table, key, ", ".join(sorted(holders)), ", ".join(guarded))])
+                        % (profile.table, key, ", ".join(sorted(holders)), ", ".join(guarded))],
+                       reason_codes=[OBJECT_PROTECTED])
     if active and impact is None and not undo:
         raise Rejected(["%s %s is used through %s by the active firewall policies %s: the change alters the traffic"
                         " they match; endpoint_impact naming the object is required"
@@ -159,7 +161,7 @@ def _onetime_value(profile, name, value):
     from . import fortios
     if name in ONETIME_UNQUOTED:
         if _moment(value) is None:
-            raise Rejected(["%s must be given as HH:MM YYYY/MM/DD" % name])
+            raise Rejected(["%s must be given as HH:MM YYYY/MM/DD" % name], reason_codes=[VALUE_INVALID])
         return value
     return fortios._value(profile, name, value)
 

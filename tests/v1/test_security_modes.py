@@ -375,6 +375,20 @@ class ModeCommand(StateCase):
         self.assertTrue(any("typo is in no Helper, Auditor or Admin inventory" in warning
                             for warning in report["warnings"]))
 
+    def test_accept_firmware_refuses_an_unknown_platform_and_lists_the_valid_ones(self):
+        before = sorted(item.name for item in self.gateway.iterdir())
+        for platform in ("ruckus_unleashed", "ruckus-unleashed", "FortiOS"):
+            with self.subTest(platform=platform):
+                code, out, err = self.run_cli("accept-firmware", "--platform", platform, "--firmware",
+                                              "200.15.6.212 build 27", "--device", "ap", "--reason", "lab")
+                self.assertEqual((code, out), (2, ""), err)
+                self.assertIn("--platform must be one of ", err)
+                self.assertIn("ruckus, ruckus_zoneflex", err)
+                self.assertEqual(sorted(item.name for item in self.gateway.iterdir()), before)
+        code, _, err = self.run_cli("accept-firmware", "--platform", "ruckus", "--firmware",
+                                    "200.15.6.212 build 27", "--device", "ap", "--reason", "lab")
+        self.assertEqual(code, 0, err)
+
     def test_accept_firmware_scope_exact_build_and_revoke(self):
         code, _, err = self.run_cli("accept-firmware", "--platform", "fortios", "--firmware", "7.6.9 build3800",
                                     "--device", "fw-a", "--device", "fw-b", "--reason", "change 1234")

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime
 import json
+from types import SimpleNamespace
 
 import pytest
 from conftest import request_bytes
@@ -701,7 +702,8 @@ def test_configuration_needs_the_junos_timer_and_margin():
 def test_device_access_gives_junos_reads_and_commit_lines_longer_limits(monkeypatch):
     from types import SimpleNamespace
 
-    from netops_admin import access
+    from netops_admin import access, family_junos_device_access
+    from netops_core import session_steps
 
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
     handle.device = SimpleNamespace(name="fixture", legacy_ssh=None, address="192.0.2.56", port=22, platform="junos")
@@ -715,12 +717,12 @@ def test_device_access_gives_junos_reads_and_commit_lines_longer_limits(monkeypa
     handle.query("show version")
     handle.read_seconds = 7.5
     handle.query("show version")
-    assert timeouts == [access.JUNOS_QUERY_TIMEOUT_SECONDS, 7.5] and access.JUNOS_QUERY_TIMEOUT_SECONDS == 180.0
+    assert timeouts == [family_junos_device_access.JUNOS_QUERY_TIMEOUT_SECONDS, 7.5] and family_junos_device_access.JUNOS_QUERY_TIMEOUT_SECONDS == 180.0
     spec = exec_junos.prompt_spec("host01")
     assert access._line_seconds(spec, CHANGE) == exec_junos.COMMIT_LINE_SECONDS == 420
     assert access._line_seconds(spec, SCREEN) == exec_junos.LINE_SECONDS
     assert access._line_seconds(exec_junos.PromptSpec(anchor=b"x", ends=(), continuation=None, error=None),
-                                "x") == access.LINE_TIMEOUT_SECONDS
+                                "x") == session_steps.LINE_TIMEOUT_SECONDS
 
 
 def test_change_interrupted_before_its_timer_refresh_is_recovered_on_a_slow_device(tmp_path):
@@ -940,7 +942,9 @@ def test_the_restarted_timer_is_counted_between_two_lower_bounds():
     # a device clock that jumped forward never counts past the answer of the session
     assert end(Adapter, None, {"safeguard": {"restart_offset_seconds": 4000.0}}, 0.0, 100.0, 300.0) == 888.0
     assert end(Adapter, None, {"safeguard": {"restart_offset_seconds": 50.0}}, 0.0, 100.0, 300.0) == 688.0
-    assert exec_junos.timer_seconds(None) == pytest.approx(588.0)
+    assert exec_junos.timer_seconds(SimpleNamespace(safeguard_seconds=600)) == pytest.approx(588.0)
+    # the timer of the enrollment probe
+    assert exec_junos.timer_seconds(SimpleNamespace(safeguard_seconds=120)) == pytest.approx(117.6)
 
 
 def test_budgets_cover_the_measured_session_and_leave_the_margin(tmp_path):

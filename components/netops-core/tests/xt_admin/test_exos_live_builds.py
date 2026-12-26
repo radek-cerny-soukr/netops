@@ -29,7 +29,7 @@ EXPECTED = {
 
 def plan_for(table, **options):
     switch = RecordedSwitch(table)
-    _, firmware = engine.ADAPTERS["exos"].image_versions(VERSION.read_text())
+    _, firmware = engine._adapters()["exos"].image_versions(VERSION.read_text())
     assert firmware == "33.7.1.6-patch1-11"
     raw = switch.query("show configuration").encode()
     key, changes, *impact = CASES[table]

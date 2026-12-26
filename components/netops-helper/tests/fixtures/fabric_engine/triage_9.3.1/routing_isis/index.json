@@ -1,0 +1,27 @@
+{
+ "arp": {
+  "command": "show ip arp",
+  "lines": 24,
+  "pages": 1,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Fri Dec 25 12:45:22 2026 UTC\n************************************************************************************\n\n==========================================================================================\n                                  IP Arp - GlobalRouter\n==========================================================================================\nIP_ADDRESS      MAC_ADDRESS        VLAN  PORT                 TYPE    TTL(10 Sec) TUNNEL            \n------------------------------------------------------------------------------------------\n203.0.113.1     00:00:5e:00:53:01  -     -                    LOCAL   2160       \n\n====================================================================================================\n                           IP Arp Extn - GlobalRouter\n====================================================================================================\nMULTICAST-MAC-FLOODING    AGING(Minutes)       ARP-THRESHOLD       \n-----------------------------------------------------------------------------------------------------------\ndisable                   360                  500                 \n\nc: customer vid   u: untagged-traffic\n\n1 out of 1 ARP entries displayed\n\n\nARPs on TX-NNI: Current = 0, re-ARP count = 0\n"
+ },
+ "captured_from": {
+  "model": "5520-24T (virtual)",
+  "software": "Fabric Engine version 9.3.1.0"
+ },
+ "ip_interfaces": {
+  "command": "show ip interface",
+  "lines": 14,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Fri Dec 25 12:45:23 2026 UTC\n************************************************************************************\n\n====================================================================================================\n                          IP Interface - GlobalRouter\n====================================================================================================\nINTERFACE    IP               NET              ADMIN      OPER     VLAN  BROUTER    IPSEC   IP                               \n             ADDRESS          MASK             STATUS     STATE    ID    PORT       STATE   NAME                             \n-----------------------------------------------------------------------------------------------------------\nClip1        203.0.113.1      255.255.255.255  enable     up       --    false      disable                                  \n\n\nAll 1 out of 1 Total Num of IP interfaces displayed\n"
+ },
+ "route_table": {
+  "command": "show ip route",
+  "lines": 19,
+  "pages": 0,
+  "rc": 0,
+  "text": "************************************************************************************\n\t\tCommand Execution Time: Fri Dec 25 12:45:22 2026 UTC\n************************************************************************************\n==========================================================================================================\n                                         IP Route - GlobalRouter\n==========================================================================================================\n                                                     NH                      INTER   \nDST             MASK            NEXT                 VRF/ISID         COST   FACE     PROT AGE TYPE   PRF\n----------------------------------------------------------------------------------------------------------\n203.0.113.1     255.255.255.255 203.0.113.1          -                1      0        LOC  0   DB     0  \n203.0.113.2     255.255.255.255 switch-b             GlobalRouter     1000   4051     ISIS 0   IBS    7  \n\n2 out of 2 Total Num of Route Entries, 2 Total Num of Dest Networks displayed.\n------------------------------------------------------------------------------------------------------------\nTYPE Legend:\nI=Indirect Route, D=Direct Route, A=Alternative Route, B=Best Route, E=Ecmp Route, \nU=Unresolved Route, N=Not in HW, F=Replaced by FTN, V=IPVPN Route, S=SPBM Route, R=Remote SPBM Route\nPROTOCOL Legend:\nv=Inter-VRF route redistributed\n"
+ }
+}

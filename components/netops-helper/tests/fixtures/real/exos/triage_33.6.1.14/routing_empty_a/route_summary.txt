@@ -1,0 +1,11 @@
+=================ROUTE SUMMARY=================
+Mask distribution: 
+       3 routes at length 24           2 routes at length 30
+
+
+Route origin distribution: 
+5    Direct        
+
+Total number of routes = 5 
+Total number of compressed routes = 0 
+

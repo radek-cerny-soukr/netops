@@ -250,7 +250,9 @@ def test_url_create_preview_reads_the_selected_vdom(scoped, monkeypatch, url, ex
         changes={"url": url, "type": "simple", "action": "block"})
     assert preview["result"] == "ready", preview
     assert preview["vdom"] == FIRST
-    assert [item["earlier_entry"] for item in preview.get("warnings", [])] == expected
+    # the simulated system global does not show cfg-save, which the preview reports beside the URL filter entries
+    assert [item["earlier_entry"] for item in preview["warnings"]
+            if item["code"] == "fortios_webfilter_shadowed"] == expected
 
 
 def test_profile_batch_refused_before_any_vdom_read(scoped, monkeypatch):
@@ -322,10 +324,10 @@ def test_scoped_callback_refusal_crosses_the_plugin_boundary(scoped, monkeypatch
     current.status_mode = "Virtual domain configuration: disable"
     scoped.lab.store(current)
     if operation == "query":
-        adapter, entry, callback = access._read._target, "query_read", "_profile_read"
+        adapter, entry, callback = plugin_host.exports("access")._target, "query_read", "_profile_read"
         args = ["show firewall address"]
     else:
-        adapter, entry, callback = access._apply._target, "fortinet_apply", "_require_vdom"
+        adapter, entry, callback = plugin_host.exports("apply")._target, "fortinet_apply", "_require_vdom"
         spec = execute._adapter("fortios").prompt_spec(current.hostname)
         args = [["config vdom", f'edit "{FIRST}"', "config firewall address", "end", "end"], spec]
 

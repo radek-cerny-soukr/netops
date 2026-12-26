@@ -657,9 +657,9 @@ def test_the_target_of_the_plan_is_stable_between_two_previews_of_the_same_state
 
 def test_the_eos_tables_are_registered_as_clear_tables():
     from netops_admin import engine
-    assert engine.CLEAR_TABLES["eos"] == eos_clear.TABLES
+    assert engine._clear_tables()["eos"] == eos_clear.TABLES
     assert set(eos_clear.TABLES) == {"port-counters", "mac-address-table", "ip-arp", "ipv6-neighbor", "bgp-refresh"}
-    assert execute.CLEAR_KINDS["eos"] == "eos-clear" in execute.IRREVERSIBLE_KINDS or "eos-clear" in execute.IRREVERSIBLE_KINDS
+    assert execute._clear_kinds()["eos"] == "eos-clear" in execute._irreversible_kinds()
 
 
 @pytest.mark.parametrize("case", ["bgp-in", "bgp-out"])

@@ -239,6 +239,7 @@ def test_undo_current_description_journal_refuses_new_port_settings(tmp_path, at
     preview = execute.preview_undo(runtime, result["change_id"], "return the description")
     assert preview["result"] == "rejected", preview
     assert preview["reasons"] == ["the object differs from the state the undo was planned against"]
+    assert preview["reason_codes"] == ["device_state_changed"]
     with pytest.raises(Rejected, match="the object differs from the state the undo was planned against"):
         execute.undo(runtime, result["change_id"], "return the description")
     assert stored["plan"]["state_schema"] == 2
@@ -370,6 +371,8 @@ def test_recover_keeps_the_failed_return(legacy_cycle,
 
     device.on_apply = refuse_save if persist_fails else None
     finished, = execute.recover(runtime, TARGET)
+    assert not any(line.endswith(" abort") for block in device.applied_blocks for line in block), "the timer returns it"
+    assert "revert_now_start" not in steps(finished)
     expected = "%s; not persisted" % reason if persist_fails else reason
     assert finished["result"] == ("reverted" if interruption == "armed" else result)
     assert finished["cycle"]["return_failure"] == reason

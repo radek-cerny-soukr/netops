@@ -94,6 +94,7 @@ def test_unsaved_foreign_changes_are_refused_before_any_mutation(tmp_path):
     with pytest.raises(Rejected) as caught:
         approved_apply(make_runtime(tmp_path, device), "sw", request())
     assert "unsaved" in caught.value.reasons[0]
+    assert caught.value.reason_codes == ["unsaved_configuration"]
     assert device.applied_blocks == []
 
 
@@ -209,10 +210,10 @@ def test_foreign_change_in_the_window_is_reverted_not_saved_and_blocks(tmp_path)
     device.on_apply = foreign
     runtime = make_runtime(tmp_path, device)
     record = approved_apply(runtime, "sw", request(op="update", key="spare", changes={"description": "mine"}))
-    assert record["result"] == "reverted" and record["reason"] == "foreign change"
+    assert record["result"] == "reverted" and record["reason"] == "the configuration also changed outside the plan"
     assert device.vlans["spare"]["description"] == "unused"
     assert device.saves == 0 and device.unsaved
-    assert runtime.store.blocked("sw")["reason"] == "foreign change"
+    assert runtime.store.blocked("sw")["reason"] == "the configuration also changed outside the plan"
 
 
 def foreign_description(fake):
@@ -258,33 +259,30 @@ def test_foreign_change_before_the_safeguard_is_removed_is_returned_by_the_safeg
     approved = preview_hash(runtime, "sw", request())
     after_check_identity(device, foreign_description)
     record = execute.apply(runtime, "sw", request(), expected_plan_sha256=approved)
-    assert record["result"] == "reverted" and record["reason"] == "foreign change"
+    assert record["result"] == "reverted" and record["reason"] == "the configuration also changed outside the plan"
     assert "configuration outside the planned object changed" in record["differences"]
-    assert "configuration outside the planned object changed" in record["final_check_differences"]
-    assert "final_check_failed" in steps(record) and "confirm_start" not in steps(record)
+    # the check account reads before the snapshot, so the postcheck already finds the change
+    assert "configuration outside the planned object changed" in record["postcheck_differences"]
+    assert "postcheck_failed" in steps(record) and "confirm_start" not in steps(record)
     assert "guest" not in device.vlans and device.vlans["DATA"]["description"] == "someone else"
     assert clean(device) and device.saves == 0 and device.unsaved
-    assert runtime.store.blocked("sw")["reason"] == "foreign change"
+    assert runtime.store.blocked("sw")["reason"] == "the configuration also changed outside the plan"
 
 
 def test_unreadable_final_check_is_settled_by_the_safeguard(tmp_path):
     device = FakeExos()
     runtime = make_runtime(tmp_path, device)
     snapshot = device.snapshot
-    failing = []
-
-    def once(fake):
-        failing.append(True)
+    taken = []
 
     def reading():
-        if failing:
-            failing.pop()
+        taken.append(None)
+        if len(taken) == 3:  # before the change, after it, before the confirmation
             raise RuntimeError("snapshot unavailable")
         return snapshot()
 
     approved = preview_hash(runtime, "sw", request())
     device.snapshot = reading
-    after_check_identity(device, once)
     record = execute.apply(runtime, "sw", request(), expected_plan_sha256=approved)
     assert record["result"] == "reverted" and record["reason"] == "final check unavailable"
     assert "final_check_failed" in steps(record) and "confirm_start" not in steps(record)

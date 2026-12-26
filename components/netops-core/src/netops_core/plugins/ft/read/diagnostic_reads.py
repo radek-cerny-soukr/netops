@@ -9,12 +9,11 @@ from typing import Any
 
 from netops_core import api
 from netops_core.host import HelperHost
-from netops_core.session import FORTINET_MAX_PAGES
 from netops_core.transport_session import SessionError
 
 from ..disclosure import config_fortiadc
 from ..disclosure.sanitize_forti import redact_operational_credentials
-from ..identity.session import _FortinetOutput
+from ..identity.dialog import FORTINET_MAX_PAGES, _FortinetOutput
 from . import adc_monitoring, fortiadc_diagnostics, fortios_diagnostics as diagnostics
 
 

@@ -18,13 +18,15 @@ import types
 from contextlib import ExitStack
 from dataclasses import replace
 
+from ..identity import firmware_fortinet
 from ..identity.fortios import fortios_config_identity
 from netops_core import firmware_warnings, hostkey, prompt, ssh, transport_rest as rest, transport_ssh as tssh
 from netops_core import legacy_ssh as legacy
 from netops_core.api import CollectError
 from netops_core.host import AuditorHost
-from netops_core.session import FORTINET_LOGIN_SECONDS, SessionError, fortinet_session
+from netops_core.transport_session import SessionError
 
+from ..identity.dialog import FORTINET_LOGIN_SECONDS, fortinet_session
 from . import fortios_audit
 
 PLATFORM_FORTIOS = "fortios"
@@ -144,7 +146,7 @@ def collect_fortios_steps(host: AuditorHost, device, platform, steps, source, lo
             refused,
             tuple(refused if item is taken else item for item in events),
         )
-    firmware_warnings.observe_fortios_config(device, text)
+    firmware_fortinet.observe_fortios_config(device, text)
     body = text.encode("utf-8")
     snapshot = collect.Snapshot(
         device=device,

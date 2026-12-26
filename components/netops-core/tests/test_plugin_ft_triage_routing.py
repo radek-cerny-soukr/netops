@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from added_builds import ADDED_IDENTITIES
+
 from netops_core.plugins.ft.read import triage_routing as module
 from netops_core.plugins.ft.read.triage_health import Unparsed, UnsupportedPlatform
 
@@ -39,7 +41,7 @@ def services_for(pin):
 
     def firmware_support(ident, tested, function):
         expected = firmware.pop(0)
-        assert (ident, function, [list(item) for item in sorted(tested)]) == (
+        assert (ident, function, [list(item) for item in sorted(tested - ADDED_IDENTITIES)]) == (
             expected["ident"], expected["function"], expected["tested"])
         return copy.deepcopy(expected["value"])
 

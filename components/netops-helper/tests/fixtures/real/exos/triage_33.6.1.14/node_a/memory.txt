@@ -1,0 +1,98 @@
+
+System Memory Information
+-------------------------
+ Total DRAM (KB): 1048576
+ System     (KB): 46644
+ User       (KB): 415108
+ Free       (KB): 586824
+
+Memory Utilization Statistics
+-----------------------------
+
+ Process Name     Memory (KB)
+-----------------------------
+ aaa              5245            
+ acl              2111            
+ bfd              1552            
+ bgp              15716           
+ brm              679             
+ cfgmgr           3550            
+ cli              38743           
+ devmgr           1755            
+ dirser           612             
+ dnsAnalytics     1723            
+ dosprotect       1129            
+ dot1ag           1842            
+ eaps             2291            
+ edgeAuto         848             
+ edp              2675            
+ elrp             2507            
+ elsm             777             
+ ems              4368            
+ epm              3074            
+ erps             1852            
+ esrp             1592            
+ ethoam           734             
+ etmon            2396            
+ exacl            0               
+ exdhcpsnoop      0               
+ exdos            0               
+ exnasnoop        0               
+ exosq            0               
+ expolicy         0               
+ exprocfs         0               
+ exsflow          0               
+ exsnoop          0               
+ exsshd           1914            
+ exvlan           0               
+ fdb              3547            
+ hal              10555           
+ hclag            788             
+ idMgr            4279            
+ ipSecurity       2158            
+ iqagent          1138            
+ isis             2131            
+ kcm              858             
+ lacp             2361            
+ licMgr           1680            
+ lldp             2826            
+ macsec           1525            
+ mcmgr            2742            
+ mpls             0               
+ mrp              1672            
+ msdp             1517            
+ netDb            1061            
+ netLogin         3044            
+ netTools         4312            
+ nettx            0               
+ nodealias        1935            
+ nodemgr          617             
+ ntp              1179            
+ ospf             2301            
+ ospfv3           9034            
+ otm              1033            
+ pim              3142            
+ poe              1452            
+ polMgr           598             
+ policy           14956           
+ pwmib            1134            
+ rip              1874            
+ ripng            889             
+ rtmgr            3865            
+ snmpMaster       3386            
+ stp              2717            
+ techSupport      1146            
+ telemetry        787             
+ telnetd          856             
+ tftpd            400             
+ throw            10721           
+ thttpd           26830           
+ twamp            583             
+ upm              2086            
+ vlan             3523            
+ vmt              2187            
+ vpex             3059            
+ vrrp             1662            
+ vsm              2139            
+ xmlc             1475            
+ xmld             5268            

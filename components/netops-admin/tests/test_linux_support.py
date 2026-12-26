@@ -652,6 +652,26 @@ def test_only_a_required_entry_is_read_through_sudo(fresh, only, setup, kind, su
     assert "sudo -n true" in fake.check_log
 
 
+@pytest.mark.parametrize("entries", [[KEYFILE], [KEYFILE, VERIFY], ["(ALL) NOPASSWD: ALL"]])
+@pytest.mark.parametrize("version", ["43", "46"])
+def test_an_unsupported_main_version_is_refused_before_the_rights(fresh, version, entries):
+    # no sudo entry is approved there, also not the one that a supported Fedora needs
+    runtime, fake = fresh(kind=FakeNetworkManager)
+    fake.path("/etc/os-release").write_text('NAME="Fedora Linux"\nID=fedora\nVERSION_ID=%s\n' % version)
+    fake.update(check_sudo=entries)
+    with pytest.raises(Rejected) as caught:
+        enrollment.run(runtime, DEVICE, None)
+    assert caught.value.reason_codes == ["linux_family_unsupported"]
+    assert caught.value.reasons == ["the operating system has no Linux Admin family"]
+    assert device_writes(fake) == []
+
+
+def test_a_supported_main_version_still_checks_the_rights_first(fresh):
+    runtime, fake = fresh(fedora, FakeNetworkManager)
+    fake.update(check_sudo=["(ALL) NOPASSWD: ALL"], services={**fake.state["services"], "NetworkManager": "inactive"})
+    assert refused(enrollment.run, runtime, DEVICE, None) == ["linux_check_account_privileged"]
+
+
 def test_a_write_account_without_sudo_is_refused(fresh, monkeypatch):
     runtime, fake = fresh()
 
@@ -798,6 +818,24 @@ def test_the_doctor_names_the_running_time_service(fresh, only):
         assert report["gate"]["ntp-server"] == UNSUPPORTED
         assert refused(execute.preview, runtime, DEVICE, item(("ntp-server", "create", "192.0.2.123"))) == [
             "linux_family_unsupported"]
+
+
+@pytest.mark.parametrize(("timesyncd", "chrony", "running"), [
+    ("inactive", "active", "chrony"), ("active", "inactive", "timesyncd"),
+    ("active", "active", None), ("inactive", "inactive", None)])
+@pytest.mark.parametrize("measured", [("timesyncd",), ("timesyncd", "chrony")])
+def test_the_gate_of_a_service_is_shown_only_while_it_runs(fresh, evidence, timesyncd, chrony, running, measured):
+    runtime, fake = fresh()
+    enrollment.run(runtime, DEVICE, None)
+    evidence(("ubuntu 24.04.5", "netplan", "ip-address:create", *("ntp-server:create@" + name for name in measured)))
+    fake.update(services={**fake.state["services"], "systemd-timesyncd": timesyncd, "chrony": chrony})
+    with gate.use(modes()):
+        report = readiness.doctor(runtime, DEVICE)
+    expected = {"ip-address:create": "allowed"}
+    if running in measured:
+        expected["ntp-server:create@" + running] = "allowed"
+    assert report["gate_operations"] == expected
+    assert set(expected) == set(report["operations"]["tested"])
 
 
 @pytest.mark.parametrize(("report", "status"), [(None, None), ("installed and verified", "ok"), ("fault", "refused")])

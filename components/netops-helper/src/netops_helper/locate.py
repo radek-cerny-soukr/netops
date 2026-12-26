@@ -12,7 +12,7 @@ from netops_core.read import locate as correlation
 from netops_core.firmware_warnings import firmware_context
 
 from .audit import AuditPersistenceError
-from . import port_vlan
+from . import family_fortinet_locate, plugin_host, port_vlan
 from .normalization import normalize_mac, normalize_port, response_envelope, source_record
 
 MAX_TARGETS = 64
@@ -27,25 +27,40 @@ ARP_LISTS_OWN = ('cisco_ios', 'cisco_xe')
 # Readers are chosen by the inventory device type, never by the SSH profile:
 # ARP/ND caches come from router/firewall targets, MAC tables from switch targets
 # and FortiLink-managed switch tables from firewall targets. Linux uses its
-# catalogue equivalents (neighbors / bridge_fdb) with the same declared types. A target also needs
+# catalogue equivalents (its module names them) with the same declared types. A target also needs
 # the matching query in enabled_queries.
 L3_TYPES = ('router', 'firewall')
+# What only one family has: its file of the role or its plugin module, by catalogue profile. A common step asks it for
+# a rule or a property by name; a family without the name follows the common course.
+_ROLE_STEPS = {platform: family_fortinet_locate for platform in family_fortinet_locate.PLATFORMS}
+_PLUGIN_STEPS = {'exos': 'read.locate_exos', 'linux': 'read.locate_linux', 'ruckus_unleashed': 'read.locate_ruckus'}
 
 
 class LimitReached(Exception):
     pass
 
 
+def family(platform):
+    """The steps of the family that serves a catalogue profile; None without steps of its own."""
+    if platform in _PLUGIN_STEPS:
+        return plugin_host.family_layer(platform, _PLUGIN_STEPS[platform])
+    return _ROLE_STEPS.get(platform)
+
+
+def family_of(target):
+    return family(profile_of(target))
+
+
 def l3_queries(target):
     """ARP/ND catalogue queries this target may serve as an L3 reader."""
     if not set(L3_TYPES) & set(target.device_types):
         return ()
-    queries = ('neighbors',) if profile_of(target) == 'linux' else ('arp_table', 'ipv6_neighbors')
+    queries = getattr(family_of(target), 'L3_QUERIES', ('arp_table', 'ipv6_neighbors'))
     return tuple(q for q in queries if q in target.enabled_queries)
 
 
 def mac_reader(target):
-    query = 'bridge_fdb' if profile_of(target) == 'linux' else 'mac_table'
+    query = getattr(family_of(target), 'MAC_QUERY', 'mac_table')
     return 'switch' in target.device_types and query in target.enabled_queries
 
 
@@ -56,22 +71,18 @@ def profile_of(target):
 
 
 def fortinet(operation, **request):
-    from . import plugin_host
     return plugin_host.plugin_call('locate.' + operation, 'fortinet', request)
 
 
 def managed_switch_reader(target):
-    return ('firewall' in target.device_types and profile_of(target) == 'fortinet'
-            and 'managed_switch_mac' in target.enabled_queries)
+    steps = family_of(target)
+    return hasattr(steps, 'managed_switch_reader') and steps.managed_switch_reader(target)
 
 
-def _enrollment(target):
-    """Only policy fields needed by FortiLink may cross the plugin boundary."""
-    keys = ('managed_switches', 'managed_switch_ports', 'managed_switch_trunks',
-            'managed_switch_trunk_bindings')
+def _section(target):
+    """Only policy fields, never a credential, may cross the plugin boundary."""
     return SimpleNamespace(alias=target.alias, ssh_platform=profile_of(target), device_types=target.device_types,
-                           enabled_queries=target.enabled_queries,
-                           read_inventory={k: target.read_inventory.get(k, ()) for k in keys})
+                           enabled_queries=target.enabled_queries, read_inventory=target.read_inventory)
 
 
 def is_reader(target):
@@ -79,7 +90,19 @@ def is_reader(target):
 
 
 def ruckus_reader(target):
-    return profile_of(target) == 'ruckus_unleashed' and {'clients', 'access_points'} <= set(target.enabled_queries)
+    steps = family_of(target)
+    return hasattr(steps, 'ruckus_reader') and steps.ruckus_reader(target)
+
+
+def own_controller(target):
+    """A target that is itself an access point: its address in an LLDP neighbour is not a switch."""
+    return getattr(family_of(target), 'CONTROLLER_IS_AP', False)
+
+
+def endpoint_target(target):
+    """A profile without a common identity serves the endpoint location only when its family says so."""
+    steps = family(target.ssh_platform)
+    return hasattr(steps, 'endpoint_target') and steps.endpoint_target(target)
 
 
 _HOST_LABEL = re.compile(r'[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?')
@@ -102,44 +125,13 @@ def selector(value):
 
 def name_reads(auth, name):
     """Hostname inputs are used in a device command only as explicitly enrolled DNS names."""
-    queries = auth.enabled_queries
-    inventory = auth.read_inventory
-    profile = profile_of(auth)
-    if profile == 'fortinet':
-        # The proxy also plans reads from an inventory section, before it resolves a target.
-        section = SimpleNamespace(ssh_platform=profile, device_types=auth.device_types, enabled_queries=queries,
-                                  read_inventory={'interfaces': inventory.get('interfaces', ())})
-        yield from fortinet('name_reads', auth=section)
-    if (profile == 'exos' and 'dns_lookup' in queries
-            and name in inventory.get('diagnostic_names', ())):
-        yield 'dns', 'dns_lookup', {'name': name}
+    steps = family_of(auth)
+    if hasattr(steps, 'name_reads'):
+        yield from steps.name_reads(auth, name)
 
 
-_LEASE_HEADER = re.compile(r'IP\s+MAC-Address\s+Hostname\s+VCI\s+SSID\s+AP\s+SERVER-ID\s+Expiry')
-_LEASE_EXPIRY = re.compile(
-    r'(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
-    r' +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}')
 _DNS_ROW = re.compile(r'Host (name|IPv4 Address|IPv6 Address)\s*:\s*(\S+)')
 NAME_TABLES = ('dhcp_lease', 'device_name', 'dns')
-
-
-def _lease_rows(text, interface):
-    # The FortiOS 8.0.2 table uses tabs before the fixed-width hostname and VCI columns.
-    lines = [line for line in text.splitlines() if line.strip()]
-    if len(lines) < 2 or lines[0].strip() != interface or not _LEASE_HEADER.fullmatch(lines[1].strip()):
-        return [], 1
-    rows, unknown = [], 0
-    for line in lines[2:]:
-        fields = line.strip().split('\t', 2)
-        try:
-            address, mac, columns = fields
-            if not columns[100:120].strip().isdigit() or not _LEASE_EXPIRY.fullmatch(columns[120:].strip()):
-                raise ValueError('unrecognized lease columns')
-            rows.append({'ip': str(ipaddress.IPv4Address(address.strip())), 'mac': normalize_mac(mac.strip()),
-                         'hostname': columns[:30].strip() or None})
-        except ValueError:
-            unknown += 1
-    return rows, unknown
 
 
 def _dns_rows(text, name):
@@ -169,12 +161,11 @@ def parse_name_read(profile, table, query, text, state, parameters):
     """Project only the address/name binding and its capture status."""
     records, unknown = [], 0
     if state in ('ok', 'empty'):
-        if table == 'dhcp_lease':
-            records, unknown = _lease_rows(text, parameters['interface'])
-        elif table == 'dns':
+        if table == 'dns':
             records, unknown = _dns_rows(text, parameters['name'])
         else:
-            records, unknown = fortinet('parse_name_read', text=text)
+            records, unknown = fortinet('parse_name_read', table=table, text=text, parameters=parameters,
+                                        normalize_mac=normalize_mac)
         state = 'unparsed' if unknown else 'ok' if records else 'empty'
     result = response_envelope(profile, state, [source_record(query, text, state)])
     result.update(ok=state in ('ok', 'empty'), table=table, records=records,
@@ -252,16 +243,13 @@ def resolve_name(auths, name, budget, read, progress):
             if table == 'dhcp_lease':
                 leases.extend(rows)
             evidence.extend(row for row in rows if table == 'dns' or matches(row))
-    has_fortinet = any(profile_of(auth) == 'fortinet' for auth in auths)
-    if has_fortinet:
-        try:
-            expanded, binding, reason = fortinet('resolve_name', evidence=evidence, leases=leases)
-        except ValueError:
-            miss(None, 'hostname', 'read_failed')
-            emit(budget.reads)
-            return result
-    else:
-        expanded, binding, reason = correlation.resolve_name(evidence, leases)
+    resolver = next((steps for steps in map(family_of, auths) if hasattr(steps, 'resolve_name')), None)
+    resolved = (resolver or correlation).resolve_name(evidence, leases)
+    if resolved is None:
+        miss(None, 'hostname', 'read_failed')
+        emit(budget.reads)
+        return result
+    expanded, binding, reason = resolved
     evidence[:] = expanded
     if reason == 'conflicting_address_bindings':
         result['verdict'] = 'ambiguous'
@@ -275,8 +263,7 @@ def resolve_name(auths, name, budget, read, progress):
                 continue
             evidence.extend(row for row in capture(auth, 'neighbor_l3', ip=ip)
                             if row.get('ip') == ip and row.get('mac'))
-        reason = (fortinet('verify_lease', evidence=evidence, mac=mac) if has_fortinet
-                  else correlation.verify_lease(evidence, mac))
+        reason = (resolver or correlation).verify_lease(evidence, mac)
         if reason:
             if reason == 'lease_arp_mismatch':
                 result['verdict'] = 'ambiguous'
@@ -387,9 +374,9 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         progress(result)
     budget.on_read = count_read
     macs = {value} if kind == 'mac' else set()
-    # wireless path: an enrolled Ruckus Unleashed controller is itself an AP; its address in an LLDP neighbour is not a switch.
-    aliases = {a.alias for a in auths if profile_of(a) != 'ruckus_unleashed'}
-    hosts = {a.host for a in auths if profile_of(a) != 'ruckus_unleashed'}
+    # wireless path: an enrolled controller that is itself an AP; its address in an LLDP neighbour is not a switch.
+    aliases = {a.alias for a in auths if not own_controller(a)}
+    hosts = {a.host for a in auths if not own_controller(a)}
     host_names = {}
     identity_locks = {a.alias: threading.Lock() for a in auths}
     observations = []
@@ -434,7 +421,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         """Match a different enrolled target by alias, enrolled address or verified host name."""
         name = system_name(neighbor.get('neighbor'))
         for other in auths:
-            if other.alias == reader.alias or (profile_of(other) == 'ruckus_unleashed' or c9800_reader(other)):
+            if other.alias == reader.alias or (own_controller(other) or c9800_reader(other)):
                 continue
             if (name and name in (system_name(other.alias), system_name(other.host))
                     or other.host in _peer_addresses(neighbor)
@@ -530,10 +517,9 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         for auth in auths:
             # Untyped wireless controllers participate through locate_wifi.
             if (not is_reader(auth) and auth.enabled_queries and not auth.device_types
-                    and profile_of(auth) != 'ruckus_unleashed' and not c9800_reader(auth)):
+                    and not own_controller(auth) and not c9800_reader(auth)):
                 miss(auth.alias, 'device_type', 'device_type_not_declared')
-            query = ('neighbors' if profile_of(auth) == 'linux' else
-                     'ipv6_neighbors' if ':' in value else 'arp_table')
+            query = getattr(family_of(auth), 'L3_QUERY', None) or ('ipv6_neighbors' if ':' in value else 'arp_table')
             if kind == 'ip' and query in l3_queries(auth):
                 l3_auths.append(auth)
         l3_count = len(l3_auths)
@@ -572,7 +558,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         for auth in auths:
             scopes = [(None, auth.alias)] if mac_reader(auth) else []
             if managed_switch_reader(auth):
-                managed, limited = fortinet('managed_scopes', auth=_enrollment(auth),
+                managed, limited = fortinet('managed_scopes', auth=_section(auth),
                                              remaining=MAX_TARGETS - target_count)
                 target_count += len(managed)
                 scopes.extend(managed)
@@ -646,17 +632,11 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
             # The VLAN table only names a tag the MAC table printed as a VLAN name (Junos ELS).
             if not serial and any(row['vlan_id'] is None and row.get('vlan_name') for row in matches):
                 vlan_rows, _ = detail_capture(auth, 'vlan')
-            # EXOS shows a LAG in the FDB by its master port number, indistinguishable from a
-            # physical port. `show sharing` covers both static and LACP groups; an
-            # empty `show lacp` alone cannot establish that a port is not aggregated.
+            # A family whose FDB does not show an aggregate by name reads its aggregated ports.
             lag_ports, lag_complete = set(), True
-            if not serial and candidates and profile_of(auth) == 'exos':
-                if 'lag_summary' in auth.enabled_queries:
-                    lag_rows, lag_complete = detail_capture(auth, 'lag', 'lag_summary')
-                else:
-                    lag_rows, _ = detail_capture(auth, 'aggregate')
-                    lag_complete = False
-                lag_ports = {physical(r['name']) for r in lag_rows}
+            steps = family_of(auth)
+            if not serial and candidates and hasattr(steps, 'lag_ports'):
+                lag_ports, lag_complete = steps.lag_ports(auth, detail_capture, physical)
             judged = []
             for row in matches:
                 local = physical(row['port'])
@@ -734,7 +714,7 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         trunk_paths, trunk_ambiguous = [], False
         if managed_tables:
             targets = {a.alias: a for a in auths}
-            managed = [(_enrollment(a), serial, *data) for a, serial, *data in captures if serial]
+            managed = [(_section(a), serial, *data) for a, serial, *data in captures if serial]
 
             def read_trunk(target, *args):
                 return capture(targets[target.alias], *args)
@@ -772,15 +752,11 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
                     observations.extend({'vantage': auth.alias, **row} for row in rows if row.get('mac') == value)
             parallel([a for a in auths if (arp_fallback and 'arp_table' in l3_queries(a))
                       or 'neighbors' in l3_queries(a)], fallback)
-        # A Linux neighbor cache names the host-facing interface, not a bridge
-        # egress port. A self/static-only FDB cannot turn that observation into
-        # proof that the endpoint is absent from the attached network. An edge
-        # established on another switch already supplies that missing location.
+        # A family whose neighbour cache names no egress port says when an observation leaves the edge open.
         for auth in auths:
-            if (profile_of(auth) == 'linux' and mac_reader(auth)
-                    and not any(item['edge'] for item in result['findings'])
-                    and any(o['vantage'] == auth.alias and o.get('mac') in macs for o in observations)
-                    and not any(f['vantage'] == auth.alias for f in result['findings'])):
+            steps = family_of(auth)
+            if hasattr(steps, 'edge_unobserved') and steps.edge_unobserved(
+                    auth, mac_reader, result['findings'], observations, macs):
                 miss(auth.alias, 'edge', 'bridge_port_not_observed')
         # EOS, NX-OS, Junos, EXOS and FortiOS do not list their own addresses in ARP. Only when
         # nothing located the endpoint, the interface address table of each target that can

@@ -415,6 +415,12 @@ def successor_declaration(version):
     return api_changes.declaration_path(version, f"{major}.{minor}.{int(patch) + 1}")
 
 
+# {profile: [SHA-256 before, after]} of the profiles of 1.0.24 that a release after 1.0.27 changes, read from its
+# declaration. Only the text rollback_evidence differs, in profiles of Linux, of the Fabric Engine pair and
+# of Ruckus ZoneFlex.
+LATER_CHANGES = enrollment_diff.declared(ROOT / successor_declaration("1.0.27"))
+
+
 class DeclaredRelease(unittest.TestCase):
     """Check the declared fingerprint changes against the profiles shipped in 1.0.24."""
 
@@ -424,6 +430,20 @@ class DeclaredRelease(unittest.TestCase):
         declaration) shipped: a profile of a later release is no change between those two."""
         names = set(profiles) | set(declaration)
         return dict(snapshot, profiles={name: value for name, value in snapshot["profiles"].items() if name in names})
+
+    @staticmethod
+    def before_later_changes(snapshot):
+        """The snapshot with the earlier fingerprint of a profile that has exactly its declared later one."""
+        found = dict(snapshot["profiles"])
+        for name, (old, new) in LATER_CHANGES.items():
+            if found.get(name) == new:
+                found[name] = old
+        return dict(snapshot, profiles=found)
+
+    def test_only_a_declared_later_change_is_taken_back(self):
+        for name, (old, new) in LATER_CHANGES.items():
+            for value, expected in ((new, old), (old, old), ("0", "0")):
+                self.assertEqual(self.before_later_changes({"profiles": {name: value}})["profiles"], {name: expected})
 
     def test_only_a_profile_of_a_later_release_is_left_out(self):
         profiles = {"a.json": "1", "b.json": "2", "c.json": "3"}
@@ -447,7 +467,7 @@ class DeclaredRelease(unittest.TestCase):
         fixture = HERE / "fixtures" / "profile-fingerprints-1.0.24.json"
         profiles = json.loads(fixture.read_text(encoding="utf-8"))
         declaration = enrollment_diff.declared(ROOT / successor_declaration("1.0.24"))
-        new = self.released(enrollment_diff.snapshot(Tree(ROOT)), profiles, declaration)
+        new = self.released(self.before_later_changes(enrollment_diff.snapshot(Tree(ROOT))), profiles, declaration)
         self.assertEqual((len(profiles), len(new["profiles"])), (459, 459))
         self.assertEqual(enrollment_diff.check_declared({"profiles": profiles}, new, declaration),
                          {"verdict": "PASS", "changed": 29, "declared": 29, "extra": [], "missing": []})

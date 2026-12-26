@@ -19,7 +19,7 @@ from netops_helper import disclosure, engine, plugin_host, read_visibility
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.read_policy import render_read_query
 from netops_helper.sanitize import redact_response, strip_terminal_controls
-from test_fabric_engine_public import ADDRESS, FABRIC3, FABRIC3_SERVICES, HOST_KEY, PIN, VM, Wire
+from test_fabric_engine_public import ADDRESS, FABRIC3, FABRIC3_SERVICES, HOST_KEY, PIN, TRIAGE, VM, Wire
 from test_ssh_read_visibility import FIXTURES, STANDARD, STRICT, assert_facts_page
 
 
@@ -166,6 +166,8 @@ def _fixture_cases():
             fabric_captures.extend({"command": command, "text": text} for command, text in node.items())
     fabric_captures.extend(entry for node in FABRIC3.values() for entry in node.values())
     fabric_captures.extend(VM.values())
+    # The switch with PoE first: the reply of a switch without PoE has no text to project.
+    fabric_captures.extend(entry for node in reversed(TRIAGE.values()) for entry in node.values())
     for query in READ_QUERIES[FABRIC]:
         for row in fabric_captures:
             add(FABRIC, query, None, row["command"], body=row["text"])

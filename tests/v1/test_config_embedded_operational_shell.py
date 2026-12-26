@@ -4,7 +4,7 @@ import json
 from unittest import TestCase
 
 from netops_helper import configuration as c
-from netops_core.plugins.ft.disclosure import config_fortios
+from netops_core.plugins.ft.disclosure import config_fortios, stream_redactor
 
 from embedded_operational_support import CHUNKS, FIRMWARES, RenderMixin
 
@@ -133,6 +133,6 @@ class EmbeddedOperationalShell(RenderMixin, TestCase):
                             sorted(policy.secret_fields), sorted(policy.unverified_fields), 'embedded-cli-6',
                             sorted(policy.inline_header_fields), sorted(policy.sibling_header_fields))
                 # W6 (redaction version 2): the secret names and the value rules are part of the identifier.
-                material = (*material, sorted(policy.secret_names), c._VALUE_RULES)
+                material = (*material, sorted(policy.secret_names), stream_redactor._VALUE_RULES)
                 digest = hashlib.sha256(json.dumps(material, separators=(',', ':')).encode()).hexdigest()
                 self.assertEqual(policy.identifier, policy.platform + '-full-3:' + digest)

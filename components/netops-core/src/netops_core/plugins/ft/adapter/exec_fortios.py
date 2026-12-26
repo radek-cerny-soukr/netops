@@ -11,7 +11,8 @@ import time
 from dataclasses import dataclass
 
 from netops_core.api import (
-    AccessError, AuditSessionLost, Capability, CapabilityKind, NotSent, PluginResources, Rejected, StateUnreadable,
+    ANSWER_UNREADABLE, AccessError, AuditSessionLost, Capability, CapabilityKind, DEVICE_STATE_CHANGED, NotSent,
+    PRECONDITION_FAILED, PluginResources, Rejected, StateUnreadable,
 )
 from netops_core.domain import Role
 from netops_core.host import AdminHost
@@ -22,9 +23,10 @@ from netops_core.profile_request import Request
 from ..disclosure import fortios_redact
 from ..identity import fortios as core_fortios
 from ..plan import (
-    fortios, fortios_ap, fortios_lease, fortios_ntp, fortios_scoped_actions, fortios_tab_admin, fortios_tab_wifi,
-    fortios_tables, fortios_write_scope,
+    fortios, fortios_ap, fortios_lease, fortios_ntp, fortios_path_profiles, fortios_scoped_actions, fortios_tab_admin,
+    fortios_tab_wifi, fortios_tables, fortios_write_scope,
 )
+from . import access as _read
 
 
 @dataclass(frozen=True)
@@ -48,6 +50,9 @@ def prompt_spec(hostname: str) -> PromptSpec:
                       continuation=b"\n> ", error=fortios.cli_error, typed=fortios.typed)
 
 
+FIRE_AT_FORMAT = "%Y-%m-%d %H:%M:%S"
+
+
 def safeguard_label(change_id: str) -> str:
     return fortios.safeguard_names(change_id)["stitch"]
 
@@ -57,7 +62,7 @@ def hostname(access, snapshot_text: str, *, host: AdminHost) -> str:
     node = fortios.Snapshot(snapshot_text, vdom=domain, requests=host.request).root.sub.get("system global")
     name = None if node is None else node.value("hostname")
     if not name:
-        raise Rejected(["the snapshot does not name the device hostname"])
+        raise Rejected(["the snapshot does not name the device hostname"], reason_codes=[ANSWER_UNREADABLE])
     return name
 
 
@@ -155,7 +160,8 @@ def request_prechecks(device, request):
 def manual_policy_uuid(access) -> bool:
     state = access.query("diagnose sys uuid allow-manual-set").strip()
     if state not in ("allow-manual-set is enabled", "allow-manual-set is disabled"):
-        raise Rejected(["the write account could not read whether FortiOS allows manual policy UUIDs"])
+        raise Rejected(["the write account could not read whether FortiOS allows manual policy UUIDs"],
+                       reason_codes=[ANSWER_UNREADABLE])
     return state == "allow-manual-set is enabled"
 
 
@@ -587,7 +593,8 @@ def plan_prechecks(access, device, plan, snapshot_text="", *, preview_details=No
                     # the configuration facts of the port check from the snapshot of the plan (no new read)
                     basis = guard_basis((snapshot.entries(fortios.SWITCH_PORT) or {}).get(key),
                                         snapshot.entries("system interface"),
-                                        snapshot.entries(fortios.PHASE1_TABLE) or {})
+                                        snapshot.entries(fortios.PHASE1_TABLE) or {},
+                                        snapshot.entries(EXTENDER_TABLE) or {})
             name = fortios.write_account_profile(snapshot, access.credential.login)
             profile = (snapshot.entries("system accprofile") or {}).get(name)
             if profile is not None and profile.value("wifi", "none") in ("none", "read"):
@@ -658,7 +665,7 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False,
     try:
         reasons = plan_prechecks(access, device, plan, snapshot_text, host=host)
         if reasons:
-            raise Rejected(reasons)
+            raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
         observed = observe(access, plan, before=True, host=host)
     except AuditSessionLost:
         raise
@@ -669,7 +676,8 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False,
     except Exception as exc:
         raise batch_read_error(exc) from None
     if host.engine.observed_state(plan, observed) != host.engine.check_view(plan, plan["predicted"]["before"]):
-        raise Rejected(["the check account sees the object in another state than the planned starting state"])
+        raise Rejected(["the check account sees the object in another state than the planned starting state"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
 
 
 def before_write(access, record, left, device):
@@ -691,7 +699,7 @@ def safeguard_preflight(access, device, snapshot_text, firmware, *, host: AdminH
         return "not used: firmware %s keeps the cli-script safeguard" % firmware
     reasons, port, holder = _webhook_preflight(access, device, snapshot_text, host=host)
     if reasons:
-        raise Rejected(reasons)
+        raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
     return ("the safeguard webhook can call %s on HTTPS port %s through interface %s; preview and apply check"
             " the table and the request" % (device.address, port, holder))
 
@@ -737,13 +745,93 @@ def _install_webhook(access, record, plan, device, spec, *, host: AdminHost) -> 
                                  device.address, plan["table"])
 
 
-def install_safeguard(access, record, plan, device, spec, *, host: AdminHost) -> list:
+def _install(access, record, plan, device, spec, *, host: AdminHost) -> list:
     if _webhook(plan):
         return _install_webhook(access, record, plan, device, spec, host=host)
     lines = fortios.render_safeguard(record["change_id"], plan["inverse"], record["safeguard"]["fire_at"])
     access.apply(fortios_write_scope.wrap(None, lines) if "vdom" in plan else lines, spec)
     return fortios.safeguard_state(record["change_id"], _answers(access, record["change_id"]), plan["inverse"],
                                    record["safeguard"]["fire_at"])
+
+
+# The countdown of the enrollment self-test, which only proves the timed return. The trigger has a time in seconds.
+ENROLLMENT_SECONDS = 60
+
+
+def install_safeguard(access, record, plan, device, spec, *, host: AdminHost) -> list:
+    problems = _install(access, record, plan, device, spec, host=host)
+    configured = getattr(getattr(access, "device", None), "safeguard_seconds", 0)
+    if problems or record.get("kind") != "enrollment" or record["safeguard"]["seconds"] >= configured:
+        return problems
+    # The write, its readback and one more snapshot have to fit in what the installation left of the short countdown.
+    # Nothing is written yet, so a slower device gets the configured countdown, once.
+    needed = WRITE_BUDGET_SECONDS + getattr(access, "_fortios_snapshot_seconds", 0)
+    now = clock(access)
+    if (host.execute.fire_at(record) - now).total_seconds() >= needed:
+        return problems
+    if not remove_safeguard(access, record, spec):
+        return ["the safeguard with the short countdown could not be removed"]
+    fire_at = clock(access) + datetime.timedelta(seconds=configured)
+    record["safeguard"].update(fire_at=fire_at.strftime(FIRE_AT_FORMAT), seconds=configured)
+    return _install(access, record, plan, device, spec, host=host)
+
+
+# The immediate return writes the inverse of the plan. The one-shot stitch stays installed until a snapshot proves the
+# state before: both write the same inverse, so the order in which they run does not matter.
+REVERT_NOW_KEEPS_SAFEGUARD = True
+REVERT_NOW_OBJECT_ONLY = True
+REVERT_NOW_SECONDS = 60
+# Accounts and their rights are verified only after the timed return (slots, API checksum, new logins).
+RETURN_WAITS = frozenset((fortios_tab_admin.TABLE, *fortios_tab_admin.MANAGEMENT_TABLES))
+# A return of the path to the device is proven by a new login before the safeguard goes.
+MANAGEMENT_PATH = frozenset((fortios.INTERFACE_TABLE, fortios.ROUTE_TABLE, fortios.ROUTE6_TABLE,
+                             *fortios_path_profiles.TABLE_NAMES))
+
+
+def _changed_tables(plan) -> set:
+    if "schema_plan" in plan:
+        return {step["operation"]["path"] for step in plan["schema_plan"]["operations"]}
+    return {step["table"] for step in plan.get("batch_steps", [plan])}
+
+
+def _touches(changed, tables) -> bool:
+    return any(name == table or name.startswith((table + "/", table + " ")) for name in changed for table in tables)
+
+
+def revert_now(access, record, spec, *, host: AdminHost) -> bool:
+    """Write the inverse once, only over the own change. FortiOS does not show whether its stitch ran, so only the
+    snapshot decides, also when the device refuses a line because the timed return came first."""
+    plan = record["plan"]
+    changed = _changed_tables(plan)
+    if _touches(changed, RETURN_WAITS):
+        return False
+
+    def verified(text, side):
+        return host.engine.verify(plan, text, expect=side)
+
+    text = access.snapshot().encode("utf-8")
+    if not verified(text, "before")["object_matches"]:
+        if not verified(text, "after")["object_matches"]:
+            return False
+        try:
+            access.apply(plan["inverse"], spec)
+        except AuditSessionLost:
+            raise
+        except Exception:
+            if not verified(access.snapshot().encode("utf-8"), "before")["object_matches"]:
+                raise
+    if plan.get("policy_uuid_generated"):
+        from .batch import checked_policy_return
+
+        returned = verified(access.snapshot().encode("utf-8"), "before")
+        warnings = checked_policy_return(access, plan, returned, host=host)
+        if warnings:
+            record["warnings"] = warnings
+    if _touches(changed, MANAGEMENT_PATH):
+        login = getattr(access, "base", access)
+        login.space_fortios_login(fresh=True)
+        login.fresh_fortios_query(fortios.QUERY_CLOCK)
+    return True
 
 
 def remove_safeguard(access, record, spec) -> bool:
@@ -913,7 +1001,8 @@ def observe(access, plan, *, before=False, host: AdminHost):
             text = access.check_query("show firewall policy")
             root = fortios.parse_snapshot(text)
             if set(root.sub) != {fortios.POLICY_TABLE} or fortios.cli_error("\n" + text):
-                raise Rejected(["the answer does not contain one complete firewall policy table"])
+                raise Rejected(["the answer does not contain one complete firewall policy table"],
+                               reason_codes=[ANSWER_UNREADABLE])
             section = root.section(fortios.POLICY_TABLE)
             order = fortios.policy_order(section, text)
         except Exception as exc:
@@ -968,7 +1057,8 @@ def observe_rename(access, plan, *, host: AdminHost):
         if state is not None:
             found.append(dict(state, **{fortios.RENAME: name}))
     if len(found) > 1:
-        raise Rejected(["the check account sees the firewall address under both names of the rename"])
+        raise Rejected(["the check account sees the firewall address under both names of the rename"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
     return found[0] if found else None
 
 
@@ -994,7 +1084,8 @@ def _observe_registered(access, plan, registered, *, host: AdminHost):
         if plan["table"] == fortios_tab_admin.API_TABLE:
             rc, answer = access.query_status(command)
             if rc and not fortios._answers_not_found(answer):
-                raise Rejected(["the write account could not read the API administrator"])
+                raise Rejected(["the write account could not read the API administrator"],
+                               reason_codes=[ANSWER_UNREADABLE])
         else:
             answer = access.check_query(command)
         if registered.readback_parse is not None:
@@ -1057,7 +1148,7 @@ def _nat_read(access, command, table, key, *, host: AdminHost):
     try:
         state = fortios.shown_object(answer, table, key, requests=host.request)
         if status not in (0, 1) or status and state is not None:
-            raise Rejected(["the check account returned a CLI failure"])
+            raise Rejected(["the check account returned a CLI failure"], reason_codes=[ANSWER_UNREADABLE])
     except Rejected:
         raise Rejected(["the check account returned incomplete or refused FortiOS NAT configuration"],
                        reason_codes=["fortios_nat_read_unreadable"]) from None
@@ -1335,13 +1426,16 @@ def switch_port_status(access, key):
     serial, port = key.split(":")
     text = _switch_query(access, f"{SWITCH_INFO} port-stats {serial} {port}")
     lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if (lines[-1:] == ["(collisions are not counted by this switch ASIC)"]
+            and re.search(r", n/a collisions, \d+ jabbers$", "".join(lines[-2:-1]))):
+        lines.pop()  # the 324G adds this note below its `n/a collisions` line
     head = PORT_HEADER.fullmatch(lines[2]) if len(lines) > 2 else None
     if (not head or lines[:2] != ["Vdom: root", f"{serial}:"] or head[1] != port
             or SWITCH_SERIAL_LINE.findall(text) != [serial]
             or sum(line.startswith("Port(") for line in lines) != 1
             or sum(line.startswith("input") for line in lines) != 1
             or sum(line.startswith("output") for line in lines) != 1
-            or not re.fullmatch(r"\d+ fragments, \d+ undersizes, \d+ collisions, \d+ jabbers", lines[-1])):
+            or not re.fullmatch(r"\d+ fragments, \d+ undersizes, (?:\d+|n/a) collisions, \d+ jabbers", lines[-1])):
         raise StateUnreadable(["the port-stats answer does not identify one complete port"])
     return {"admin": head[3], "link": head[4]}
 
@@ -1546,6 +1640,16 @@ GUARD_INTERFACES = "show system interface"
 # the IPsec tunnels of a management path over a tunnel: the interface each phase1-interface is bound to and its remote
 # gateway (FortiOS CLI reference: config vpn ipsec phase1-interface, set interface, set remote-gw, set type)
 GUARD_PHASE1 = "show vpn ipsec phase1-interface"
+# the FortiExtender of a management path over its WAN (system interface with set type fext-wan): the extender entry whose
+# wan-extension names the interface holds the serial number (FortiOS CLI reference: config extension-controller
+# extender, set id, config wan-extension, set modem1-extension, set modem1-pdn1-interface); get extender sys-info
+# prints the address and the MAC address of the FortiExtender (measured on FortiOS 8.0.3)
+EXTENDER_TABLE = "extension-controller extender"
+GUARD_EXTENDERS = "show extension-controller extender"
+GUARD_EXTENDER = "get extender sys-info {}"
+EXTENDER_INTERFACE = re.compile(r"modem\d+-(?:extension|pdn\d+-interface)")
+EXTENDER_SERIAL = re.compile(r"[A-Z0-9]{12,17}")
+EXTENDER_PATH = "this-port-extender"  # port_guard.EXTENDER_PATH
 # A selected path of `get router info routing-table details <ip>` (a line starting with `*`), in the layouts printed
 # by FortiOS 7.6 and 8.0: `* [vrf 0 | vrf default(0)] <gateway>, via <if>[, ...]`, `* is directly connected, <if>`,
 # a static route into an IPsec tunnel `* via <tunnel> tunnel <peer> vrf default(0), tun_id` and a recursive route
@@ -1566,11 +1670,12 @@ class _GuardUnreadable(Exception):
     """A read of the port check failed; the text names the step and the reason."""
 
 
-def guard_basis(port, interfaces, phase1=None):
+def guard_basis(port, interfaces, phase1=None, extenders=None):
     """The configuration facts the port check needs, from the managed switch port entry, the system interface
     entries and the phase1-interface entries: the port mode (tagged VLANs or allowed-vlans-all = trunk, untagged only
-    = access), the FortiLink interfaces (the interface with fortilink enable and the VLAN interfaces on it) and the
-    IPsec tunnels (tunnel_underlay)."""
+    = access), the FortiLink interfaces (the interface with fortilink enable and the VLAN interfaces on it), the
+    IPsec tunnels (tunnel_underlay), the FortiExtender WANs (type fext-wan) and their FortiExtenders
+    (extender_serials)."""
     mode = None
     if port is not None:
         untagged = {name.casefold() for field in ("vlan", "untagged-vlans") for name in port.values(field)}
@@ -1580,6 +1685,9 @@ def guard_basis(port, interfaces, phase1=None):
     links = {name.casefold() for name, node in interfaces.items() if node.value("fortilink") == "enable"}
     vlans = {name.casefold() for name, node in interfaces.items() if (node.value("interface") or "").casefold() in links}
     return {"mode": mode, "fortilink": sorted(links | vlans) if links else None, "tunnels": tunnel_underlay(phase1),
+            "extender_wans": sorted(name.casefold() for name, node in interfaces.items()
+                                    if node.value("type") == "fext-wan"),
+            "extenders": extender_serials(extenders),
             "error": None if port is not None else "port mode: the managed switch port is not in the configuration"}
 
 
@@ -1599,10 +1707,24 @@ def tunnel_underlay(entries):
     return tunnels
 
 
-# the FortiLink interfaces and the IPsec tunnels of a basis read before the write: read only when the management path
-# needs them
+def extender_serials(entries):
+    """{FortiExtender WAN (casefolded): [serial number]} of the extension-controller extender entries."""
+    serials = {}
+    for node in (entries or {}).values():
+        serial, extension = node.value("id") or "", node.section("wan-extension")
+        if extension is None or not EXTENDER_SERIAL.fullmatch(serial):
+            continue
+        for name in extension.attrs:
+            if EXTENDER_INTERFACE.fullmatch(name) and extension.value(name):
+                serials.setdefault(extension.value(name).casefold(), set()).add(serial)
+    return {name: sorted(found) for name, found in serials.items()}
+
+
+# the interfaces, the IPsec tunnels and the FortiExtenders of a basis read before the write: read only when the
+# management path needs them
 LIVE_INTERFACES = object()
 LIVE_TUNNELS = object()
+LIVE_EXTENDERS = object()
 
 
 def _live_basis(access, plan, *, writer=False):
@@ -1618,17 +1740,20 @@ def _live_basis(access, plan, *, writer=False):
         entry = None if ports is None else ports.entries.get(port)
     except (_GuardUnreadable, fortios.SnapshotRejected):
         entry = None
-    return {**guard_basis(entry, None), "fortilink": LIVE_INTERFACES, "tunnels": LIVE_TUNNELS}
+    return {**guard_basis(entry, None), "fortilink": LIVE_INTERFACES, "tunnels": LIVE_TUNNELS,
+            "extenders": LIVE_EXTENDERS}
 
 
-def _live_fortilink(access):
-    """The FortiLink interfaces of show system interface (the write account); None when unreadable."""
+def _live_interfaces(access):
+    """(FortiLink interfaces, FortiExtender WANs) of show system interface (the write account); (None, None) when
+    unreadable."""
     try:
         section = fortios.parse_snapshot(_guard_query(access, "FortiLink interfaces", GUARD_INTERFACES)).section(
             "system interface")
     except (_GuardUnreadable, fortios.SnapshotRejected):
-        return None
-    return guard_basis(None, None if section is None else section.entries)["fortilink"]
+        return None, None
+    basis = guard_basis(None, None if section is None else section.entries)
+    return basis["fortilink"], basis["extender_wans"]
 
 
 def _live_tunnels(access):
@@ -1642,6 +1767,17 @@ def _live_tunnels(access):
     if section is None:
         raise _GuardUnreadable("IPsec tunnels: the answer has no phase1-interface section")
     return tunnel_underlay(section.entries)
+
+
+def _live_extenders(access):
+    """The FortiExtenders of show extension-controller extender (the write account); the text stays in this function,
+    only the serial number and the WAN of each entry leave."""
+    try:
+        section = fortios.parse_snapshot(_guard_query(access, "FortiExtenders", GUARD_EXTENDERS)).section(
+            EXTENDER_TABLE)
+    except fortios.SnapshotRejected:
+        raise _GuardUnreadable("FortiExtenders: the extension-controller extender answer is not readable") from None
+    return extender_serials(None if section is None else section.entries)
 
 
 def _guard_query(access, step, command):
@@ -1724,6 +1860,24 @@ def arp_macs(text, address, interface):
             if len(words) == 4 and words[0] == address and words[3].casefold() == interface.casefold()}
 
 
+def arp_interfaces(text, address, mac):
+    """The interfaces of get system arp with this address and MAC address; None when the header is missing."""
+    lines = [line.split() for line in text.splitlines() if line.strip()]
+    if not lines or lines[0] != ["Address", "Age(min)", "Hardware", "Addr", "Interface"]:
+        return None
+    return {words[3].casefold() for words in lines[1:]
+            if len(words) == 4 and words[0] == address and words[2].casefold() == mac}
+
+
+def extender_identity(text, serial):
+    """(IPv4 address, MAC address) of get extender sys-info."""
+    address = re.findall(r"(?m)^ip_address:[ \t]*(%s)[ \t]*$" % _IPV4, text)
+    mac = re.findall(r"(?m)^ext_mac:[ \t]*((?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2})[ \t]*$", text)
+    if len(address) != 1 or len(mac) != 1 or address[0] == "0.0.0.0" or mac[0] == "00:00:00:00:00:00":
+        raise _GuardUnreadable("FortiExtender %s: the answer names no IPv4 and MAC address" % serial)
+    return address[0], mac[0].casefold()
+
+
 def lldp_detail(text, serial, port, *, host: AdminHost):
     """[{protocol, chassis_id, system_name, capabilities}] of the neighbors of one port in diagnose switch-controller
     switch-info lldp neighbors-detail; capabilities are the ENABLED ones (the summary shows the supported ones)."""
@@ -1777,16 +1931,22 @@ def management_path(access, plan, basis, mac_rows, *, host: AdminHost):
     underlay: the interface its phase1-interface is bound to and the route to its remote gateway. Over the FortiLink or
     one of its VLANs (a WAN VLAN carried by the managed switch) the ARP entry of the remote gateway or of the next hop
     names the port in the MAC table; an underlay that cannot be determined (no phase1-interface entry, no bound
-    interface, a dial-up or DDNS gateway, a route to the gateway into another tunnel) is unreadable."""
+    interface, a dial-up or DDNS gateway, a route to the gateway into another tunnel) is unreadable.
+
+    A path over the WAN of a FortiExtender (the route or the ingress interface of the session, or the WAN of the
+    tunnel) depends on the port the FortiExtender is plugged into: its MAC address in the MAC table of the managed
+    switch names that port; without a row there its ARP entry on an interface outside the FortiLink shows that it is not
+    behind the switch. A FortiExtender that cannot be located is unreadable. Without such a WAN on the path nothing
+    more is read."""
     serial, port = plan["key"].split(":")
-    links = (basis or {}).get("fortilink")
+    links, wans = (basis or {}).get("fortilink"), (basis or {}).get("extender_wans")
     if links is LIVE_INTERFACES:
-        links = _live_fortilink(access)
-    links = set(links or ())
+        links, wans = _live_interfaces(access)
+    links, wans = set(links or ()), set(wans or ())
     if not links:
         raise _GuardUnreadable("FortiLink interfaces: the configuration snapshot names none")
-    tunnels = (basis or {}).get("tunnels")
-    found, routes, arp = [], {}, None
+    tunnels, extenders = (basis or {}).get("tunnels"), (basis or {}).get("extenders")
+    found, behind, located, routes, arp = [], [], set(), {}, None
 
     def route(address):
         if address not in routes:
@@ -1806,10 +1966,43 @@ def management_path(access, plan, basis, mac_rows, *, host: AdminHost):
             raise _GuardUnreadable("IPsec tunnels: the configuration snapshot has no phase1-interface entries")
         return tunnels
 
-    def check(address, gateway, interface, label):
+    def arp_table():
         nonlocal arp
         if arp is None:
             arp = _guard_query(access, "ARP", GUARD_ARP)
+        return arp
+
+    def check_extender(wan, label):
+        """Locate the FortiExtenders of one WAN on the path (once per WAN)."""
+        nonlocal extenders
+        if wan in located:
+            return
+        located.add(wan)
+        if extenders is LIVE_EXTENDERS:
+            extenders = _live_extenders(access)
+        serials = (extenders or {}).get(wan)
+        if not serials:
+            raise _GuardUnreadable("FortiExtender WAN %s: no extension-controller extender entry names the interface"
+                                   % wan)
+        for extender in serials:
+            address, mac = extender_identity(
+                _guard_query(access, "FortiExtender %s" % extender, GUARD_EXTENDER.format(extender)), extender)
+            rows = [row for row, _ in mac_rows() if row["mac"].casefold() == mac]
+            if any(row["kind"] == "Port" and row["port"] == port for row in rows):
+                behind.append("%s over %s, FortiExtender %s %s learned on %s" % (label, wan, extender, mac, port))
+            if rows:
+                continue
+            interfaces = arp_interfaces(arp_table(), address, mac)
+            if interfaces is None:
+                raise _GuardUnreadable("ARP: the answer has no ARP table header")
+            if len(interfaces) != 1:
+                raise _GuardUnreadable("ARP: no single entry for FortiExtender %s %s %s" % (extender, address, mac))
+            if interfaces & links:
+                raise _GuardUnreadable("MAC table: FortiExtender %s %s on %s is not learned on %s"
+                                       % (extender, mac, next(iter(interfaces)), serial))
+
+    def check(address, gateway, interface, label):
+        arp = arp_table()
         # a path over a gateway leaves to the gateway (the next hop): only its ARP entry names the port, an entry of
         # the address itself on the same interface may be stale (a route changed from connected to routed); a
         # directly connected path reaches the address itself
@@ -1851,6 +2044,8 @@ def management_path(access, plan, basis, mac_rows, *, host: AdminHost):
         table = tunnel_table() if over else None
         for gateway, interface in hops:
             check(peer, gateway, interface, "peer %s" % peer)
+        for wan in sorted(wans & ({interface for _, interface, tunnel in paths if not tunnel} | set(ingress))):
+            check_extender(wan, "peer %s" % peer)
         for name in sorted(over):
             if name not in table:
                 raise _GuardUnreadable("IPsec tunnel %s: no phase1-interface entry" % name)
@@ -1869,8 +2064,14 @@ def management_path(access, plan, basis, mac_rows, *, host: AdminHost):
             for gateway, interface in steps:
                 check(remote, gateway, interface,
                       "peer %s over IPsec tunnel %s, remote gateway %s" % (peer, name, remote))
+            # a tunnel leaves over its bound interface; bound to one that is no egress (a loopback) every egress counts
+            egress = {interface for _, interface, _ in underlay}
+            for wan in sorted(wans & ({bound} if bound in egress else egress | {bound})):
+                check_extender(wan, "peer %s over IPsec tunnel %s" % (peer, name))
     if found:
         return host.port_guard.THIS_PORT, "; ".join(found)
+    if behind:
+        return EXTENDER_PATH, "; ".join(behind)
     return host.port_guard.ELSEWHERE, None
 
 
@@ -2381,9 +2582,7 @@ def audit_source(access, public_text, text=None, *, host: AdminHost):
         raise _audit_read_refused("redaction failed")
     try:
         # the firmware of the plan read (its header, or the identity of a schema session for a composed read)
-        public = fortios_redact.public_text(text, getattr(access, "secret_tag_key", None),
-                                            getattr(public_text, "firmware", None),
-                                            forbidden=access.fortios_redaction_values, configuration=host.configuration)
+        public = _read.public_fortios(host, access, text, getattr(public_text, "firmware", None))
     except Exception:
         raise _audit_read_refused("redaction failed") from None
     differences = []

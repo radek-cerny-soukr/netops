@@ -3,13 +3,21 @@ from __future__ import annotations
 
 import re
 
+from . import plugin_host
+
 CAMPUS = frozenset({'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos'})
 IOS_VOICE_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
 SWITCHPORT = 'interface_switchport'
 BINDINGS = {**dict.fromkeys(CAMPUS, 'interfaces_trunk'),
             'juniper_junos_els': 'ethernet_switching_interfaces',
             'exos': 'vlan_detail'}
+# Platforms whose membership parser is a layer of their plugin.
+PLUGIN_LAYERS = {'exos': 'read.port_vlan_exos'}
 FIELDS = ('port', 'mode', 'access_vlan', 'native_vlan', 'tagged_vlans', 'oper_status')
+
+
+def _family(profile):
+    return plugin_host.family_layer(profile, PLUGIN_LAYERS[profile]) if profile in PLUGIN_LAYERS else None
 
 
 def row(name, mode='unknown', access=None, native=None, tagged=None, status=None):
@@ -164,116 +172,6 @@ def junos(text):
     return list(ports.values()), unknown
 
 
-def exos(text):
-    from ipaddress import IPv6Interface
-    from . import tables
-    ports = {}
-    current_vlan, membership, in_flags = None, None, False
-    block = ipv6_metadata = False
-    expected = None
-    counted = {}
-    incomplete = []
-
-    def close():
-        if block and (current_vlan is None or expected != (len(counted), sum(counted.values()))):
-            incomplete.append('VLAN membership port count missing or mismatched')
-
-    # These are metadata fields of show vlan detail, not arbitrary lines to discard.
-    metadata = re.compile(r'(?:Admin State|Description|Virtual router|IP Anycast|IPv[46](?: MC)? Forwarding|'
-                          r'Primary IP|Secondary IP|IPv6|STPD|Layer 2 Forwarding|Protocol|Loopback|NetLogin|'
-                          r'QosProfile|Flood Rate Limit QosProfile|Suppress ARP|Suppress ND|Proxy ARP):')
-
-    def handle(raw, value):
-        nonlocal current_vlan, membership, in_flags, block, expected, ipv6_metadata
-        if ipv6_metadata:
-            address = re.fullmatch(r'([\da-fA-F:]+/\d{1,3})(?: \(Tentative\))?', value)
-            if address and raw.startswith(('\t\t', '        ')):
-                try:
-                    IPv6Interface(address[1])
-                except ValueError:
-                    return None
-                return []
-            ipv6_metadata = False
-        if value.startswith('VLAN Interface with name '):
-            close()
-            block, expected = True, None
-            counted.clear()
-            current_vlan, membership, in_flags = None, None, False
-            return []
-        if 'Tagging:' in value:
-            match = re.search(r'802\.1Q Tag\s+(\d+)\b', value)
-            if not match:
-                return None
-            current_vlan = int(match[1])
-            return []
-        if value.startswith('Ports:'):
-            match = re.fullmatch(r'Ports:\s+(\d+)\.\s+\(Number of active ports=(\d+)\)', value)
-            if not match or expected is not None:
-                return None
-            expected = (int(match[1]), int(match[2]))
-            membership = None
-            return []
-        if value.startswith('Flags:'):
-            membership, in_flags = None, True
-            return []
-        if in_flags and re.match(r'\([A-Za-z*!]\) ', value):
-            return []
-        if value == '#':
-            return []
-        if metadata.match(value):
-            membership = None
-            ipv6_metadata = value.startswith('IPv6:')
-            return []
-        match = re.match(r'(Tag|Untag):\s*(.*)', value)
-        if match:
-            membership, value = match[1], match[2]
-        if membership:
-            if current_vlan == 4095 and value in ('Mgmt-port on Mgmt is active', 'Mgmt-port on Mgmt is down'):
-                counted['Mgmt-port'] = value.endswith('active')
-                return []
-            if not current_vlan or not 1 <= current_vlan <= 4094:
-                return None
-            if value in ('None', 'none', ''):
-                return []
-            for token in value.split(','):
-                if not token.strip():
-                    continue
-                match = re.fullmatch(r'\s*([*!]*)(\d+(?::\d+)?)(?:-([0-9:]+))?([A-Za-z]*)(?:\([^)]*\))?[A-Za-z]*\s*', token)
-                if not match:
-                    return None
-                first, last = match[2], match[3] or match[2]
-                prefix = first.rsplit(':', 1)[0] + ':' if ':' in first else ''
-                low, high = int(first.split(':')[-1]), int(last.split(':')[-1])
-                if not 1 <= low <= high <= 4096:
-                    return None
-                for number in range(low, high + 1):
-                    name = tables.port(prefix + str(number))
-                    if name in counted:
-                        return None
-                    counted[name] = '*' in match[1]
-                    item = ports.setdefault(name, row(name, tagged=[]))
-                    if '*' in match[1]:
-                        item['oper_status'] = 'up'
-                    # Lack of an active VLAN flag does not prove physical link down.
-                    if membership == 'Tag':
-                        item['tagged_vlans'].append(current_vlan)
-                    else:
-                        item['access_vlan'] = current_vlan
-            return []
-        return None
-
-    _, unknown = tables.scan(text, handle)
-    close()
-    if incomplete:
-        unknown.append({'line': len(text.splitlines()), 'text': incomplete[0]})
-    for item in ports.values():
-        item['tagged_vlans'] = sorted(set(item['tagged_vlans']))
-        item['mode'] = 'trunk' if item['tagged_vlans'] else 'access'
-        if item['mode'] == 'trunk':
-            item['native_vlan'], item['access_vlan'] = item['access_vlan'], None
-    return list(ports.values()), unknown
-
-
 def parse(profile, query, text):
     if profile in IOS_VOICE_PROFILES and query == SWITCHPORT:
         return access_switchport(text)
@@ -281,8 +179,9 @@ def parse(profile, query, text):
         return campus_interfaces(text) if query == 'interfaces' else trunks(text)
     if profile == 'juniper_junos_els':
         return junos(text)
-    if profile == 'exos':
-        return exos(text)
+    if (family := _family(profile)) is not None:
+        from . import tables
+        return family.exos(text, tables=tables, row=row)
     return [], []
 
 
@@ -320,16 +219,16 @@ def read(auth, read_query, interface=None):
         return tables.parse(profile, 'port_vlan', None, '', status='unsupported')
     result = read_query(query, 'port_vlan') if query in auth.enabled_queries else tables.parse(
         profile, 'port_vlan', query, '', status='permission_denied')
-    secondary = 'interfaces' if profile in CAMPUS else 'ports' if profile == 'exos' else None
+    family = _family(profile)
+    secondary = 'interfaces' if profile in CAMPUS else family.STATUS_QUERY if family is not None else None
     joined = not secondary
     if secondary:
         if secondary in auth.enabled_queries:
             other = read_query(secondary, 'port_vlan' if profile in CAMPUS else 'interface')
             ports = {item['port']: item for item in result['records']}
             for item in other['records']:
-                if profile == 'exos':
-                    if item['name'] in ports:
-                        ports[item['name']]['oper_status'] = item['oper_status']
+                if family is not None:
+                    family.join_status(ports, item)
                 elif item['port'] in ports:
                     ports[item['port']]['oper_status'] = item['oper_status']
                 else:

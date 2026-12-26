@@ -40,7 +40,7 @@ Ubuntu 26.04 uses sudo-rs and ships the program only as `cvtsudoers.ws`. Add thi
 netops-audit ALL = (root) NOPASSWD: /usr/bin/cvtsudoers.ws -f sudoers /etc/sudoers
 ```
 
-NetOps 1.0.27 changed the command of the `chrony` source. If you restrict the account to your own exact list of SSH commands, allow the new command from the [table of sources](#sources), preceded by `env LC_ALL=C`; until then the time rules stay `not-evaluated` on a host with chrony. The sudoers entry does not change.
+NetOps 1.0.27 changed the command of the `chrony` source, and NetOps 1.0.28 changed it again. If you restrict the account to your own exact list of SSH commands, allow the new command from the [table of sources](#sources), preceded by `env LC_ALL=C`; until then the time rules stay `not-evaluated` on a host with chrony. The sudoers entry does not change.
 
 A refused read of `/etc/os-release` or `sshd -T` creates no audit. Any other refused, missing or failed read leaves only the rules that need it `not-evaluated`, with the cause: `access-denied: <source>`, `command-unavailable: <source>`, `file-missing: <source>` or `unproven: <source>`. The collection report names the distribution, version, family and kernel release read from the host.
 
@@ -56,7 +56,7 @@ A refused read of `/etc/os-release` or `sshd -T` creates no audit. Any other ref
 | `sudoers` | `cvtsudoers` or `cvtsudoers.ws` through `sudo -n` with `-f sudoers /etc/sudoers`, whole command below | the policy flattened with its includes |
 | `sudoers-files` | `sudo -n /usr/bin/find /etc/sudoers /etc/sudoers.d -maxdepth 1 -ls` | owner and mode |
 | `timedatectl`, `timesync` | `timedatectl show`, `timedatectl show-timesync --all` | |
-| `chrony` | `sh -c 'out=$(chronyc -n sources); rc=$?; printf "%s\n" "$out"; exit $rc'` | read through a pipe of the shell: SELinux on Fedora does not let `chronyc` write to the pipe of an SSH session |
+| `chrony` | `sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; printf "%s\n" "$out"; exit $rc'` | read through a pipe of the shell, without the input and standard error of the session: SELinux on Fedora does not let `chronyc` use the pipes of an SSH session and logs each one as a denial |
 | `rsyslog` | `grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d` | each line with its file name; only `/etc/rsyslog.conf` and the files its includes load count; password values and database credentials are masked |
 | `journald`, `journal-dir` | `systemd-analyze cat-config systemd/journald.conf`, `stat -c %F /var/log/journal` | |
 | `nft`, `iptables-legacy`, `pve-firewall` | `sudo -n /usr/sbin/nft list ruleset`, `sudo -n /usr/sbin/iptables-legacy-save`, `sudo -n /usr/sbin/pve-firewall status` | |
@@ -203,7 +203,7 @@ sudoers|sh -c 'p=$(command -v cvtsudoers || command -v cvtsudoers.ws) || { echo 
 sudoers-files|sudo -n /usr/bin/find /etc/sudoers /etc/sudoers.d -maxdepth 1 -ls
 timedatectl|timedatectl show
 timesync|timedatectl show-timesync --all
-chrony|sh -c 'out=$(chronyc -n sources); rc=$?; printf "%s\n" "$out"; exit $rc'
+chrony|sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; printf "%s\n" "$out"; exit $rc'
 rsyslog|grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d
 journald|systemd-analyze cat-config systemd/journald.conf
 journal-dir|stat -c %F /var/log/journal

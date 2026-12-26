@@ -122,7 +122,7 @@ def test_static_route_preview_checks_connected_svi_and_loopback(tmp_path, key, h
         assert result["result"] == "ready", result
     else:
         assert result["result"] == "rejected", result
-        assert result["reason_codes"] == ["unspecified_refusal"]
+        assert result["reason_codes"] == ["object_exists"]
         assert "overlaps" in result["reasons"][0] and interface in result["reasons"][0]
     assert not fake.applied_blocks
 

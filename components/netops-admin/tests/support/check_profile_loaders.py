@@ -24,7 +24,7 @@ def pytest_runtest_call(item):
         assert late.load_profiles is profiles.load_profiles
     else:
         assert profiles.load_profiles is original
-        assert execute.load_profiles is original
+        assert execute.load_profiles() == original()  # reads profiles.load_profiles at the call
         assert model.load_profiles is original
         assert sys.modules[LATE].load_profiles is original
         # the Linux plugin takes the loader from the Admin host

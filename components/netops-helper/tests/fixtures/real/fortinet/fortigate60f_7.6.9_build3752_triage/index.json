@@ -1,0 +1,266 @@
+{
+ "system_status": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get system status",
+  "lines": 38,
+  "rc": 0
+ },
+ "triage_flow__firewall_iprope_lookup_src_50000_dst_443_6_srv_mgmt_policy": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose firewall iprope lookup 203.0.113.249 50000 203.0.113.237 443 6 SRV-MGMT policy",
+  "lines": 5,
+  "rc": 0
+ },
+ "triage_flow__firewall_proute_list": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose firewall proute list",
+  "lines": 1,
+  "rc": 0
+ },
+ "triage_flow__ip_proute_match_dst_src_srv_mgmt_6_443_50000": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose ip proute match 203.0.113.237 203.0.113.249 SRV-MGMT 6 443 50000",
+  "lines": 2,
+  "rc": 1
+ },
+ "triage_flow__router_info_routing_table_details_dst": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get router info routing-table details 203.0.113.237",
+  "lines": 5,
+  "rc": 0
+ },
+ "triage_flow__router_info_routing_table_details_src": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get router info routing-table details 203.0.113.249",
+  "lines": 4,
+  "rc": 0
+ },
+ "triage_flow_any_port__firewall_proute_list": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose firewall proute list",
+  "lines": 1,
+  "rc": 0
+ },
+ "triage_flow_any_port__full_configuration_system_interface_srv_mgmt": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "show full-configuration system interface \"SRV-MGMT\"",
+  "lines": 136,
+  "rc": 0
+ },
+ "triage_flow_any_port__netlink_interface_list_srv_mgmt": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose netlink interface list SRV-MGMT",
+  "lines": 8,
+  "rc": 0
+ },
+ "triage_flow_any_port__router_info_routing_table_details_dst": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get router info routing-table details 203.0.113.237",
+  "lines": 5,
+  "rc": 0
+ },
+ "triage_flow_any_port__router_info_routing_table_details_src": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get router info routing-table details 203.0.113.249",
+  "lines": 4,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_filter": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session filter",
+  "lines": 17,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_filter_clear": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session filter clear",
+  "lines": 0,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_filter_dport_443_443": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session filter dport 443 443",
+  "lines": 0,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_filter_dst_dst_dst": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session filter dst 203.0.113.237 203.0.113.237",
+  "lines": 0,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_filter_proto_6_6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session filter proto 6 6",
+  "lines": 0,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_filter_src_src_src": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session filter src 203.0.113.249 203.0.113.249",
+  "lines": 0,
+  "rc": 0
+ },
+ "triage_flow_any_port__sys_session_list": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session list",
+  "lines": 1,
+  "rc": 0
+ },
+ "triage_flow_ro_sa__firewall_iprope_lookup_src_50000_dst_443_6_srv_mgmt_policy": {
+  "account": "super_admin_readonly",
+  "command": "diagnose firewall iprope lookup 203.0.113.249 50000 203.0.113.237 443 6 SRV-MGMT policy",
+  "lines": 1,
+  "rc": 1
+ },
+ "triage_flow_ro_sa__firewall_proute_list": {
+  "account": "super_admin_readonly",
+  "command": "diagnose firewall proute list",
+  "lines": 1,
+  "rc": 1
+ },
+ "triage_flow_ro_sa__ip_proute_match_dst_src_srv_mgmt_6_443_50000": {
+  "account": "super_admin_readonly",
+  "command": "diagnose ip proute match 203.0.113.237 203.0.113.249 SRV-MGMT 6 443 50000",
+  "lines": 1,
+  "rc": 1
+ },
+ "triage_flow_ro_sa__router_info_routing_table_details_dst": {
+  "account": "super_admin_readonly",
+  "command": "get router info routing-table details 203.0.113.237",
+  "lines": 5,
+  "rc": 0
+ },
+ "triage_flow_ro_sa__router_info_routing_table_details_src": {
+  "account": "super_admin_readonly",
+  "command": "get router info routing-table details 203.0.113.249",
+  "lines": 4,
+  "rc": 0
+ },
+ "triage_health__autoupdate_versions": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose autoupdate versions",
+  "lines": 244,
+  "rc": 0
+ },
+ "triage_health__hardware_sysinfo_conserve": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose hardware sysinfo conserve",
+  "lines": 7,
+  "rc": 0
+ },
+ "triage_health__sys_ntp_status": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys ntp status",
+  "lines": 25,
+  "rc": 0
+ },
+ "triage_health__sys_sdwan_health_check": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys sdwan health-check",
+  "lines": 1,
+  "rc": 0
+ },
+ "triage_health__sys_session_stat": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys session stat",
+  "lines": 22,
+  "rc": 0
+ },
+ "triage_health__system_ha_status": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get system ha status",
+  "lines": 14,
+  "rc": 0
+ },
+ "triage_health__system_interface_physical": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get system interface physical",
+  "lines": 89,
+  "rc": 0
+ },
+ "triage_health__system_performance_status": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get system performance status",
+  "lines": 23,
+  "rc": 0
+ },
+ "triage_routing__firewall_proute_list": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose firewall proute list",
+  "lines": 1,
+  "rc": 0
+ },
+ "triage_routing__router_info_routing_table_details_dst": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get router info routing-table details 203.0.113.237",
+  "lines": 5,
+  "rc": 0
+ },
+ "triage_routing__sys_sdwan_health_check": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose sys sdwan health-check",
+  "lines": 1,
+  "rc": 0
+ },
+ "triage_routing__system_arp": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get system arp",
+  "lines": 5,
+  "rc": 0
+ },
+ "triage_vpn__router_info_routing_table_all": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get router info routing-table all",
+  "lines": 22,
+  "rc": 0
+ },
+ "triage_vpn__vpn_ike_errors": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose vpn ike errors",
+  "lines": 477,
+  "rc": 0
+ },
+ "triage_vpn__vpn_ike_gateway_list_name_tunnel_a01": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose vpn ike gateway list name tunnel-a01",
+  "lines": 17,
+  "rc": 0
+ },
+ "triage_vpn__vpn_ipsec_tunnel_summary": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get vpn ipsec tunnel summary",
+  "lines": 2,
+  "rc": 0
+ },
+ "triage_vpn__vpn_tunnel_list_name_tunnel_a01": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose vpn tunnel list name tunnel-a01",
+  "lines": 13,
+  "rc": 0
+ },
+ "wifi_triage__log_display": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "execute log display",
+  "lines": 6,
+  "rc": 0
+ },
+ "wifi_triage__log_filter_category_event": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "execute log filter category event",
+  "lines": 0,
+  "rc": 0
+ },
+ "wifi_triage__log_filter_field_subtype_wireless": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "execute log filter field subtype wireless",
+  "lines": 0,
+  "rc": 0
+ },
+ "wifi_triage__log_filter_view_lines_200": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "execute log filter view-lines 200",
+  "lines": 0,
+  "rc": 0
+ }
+}

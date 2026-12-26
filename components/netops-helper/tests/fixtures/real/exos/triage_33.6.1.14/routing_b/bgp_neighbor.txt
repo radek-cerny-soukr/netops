@@ -1,0 +1,84 @@
+
+Peer Description    : 
+EBGP Peer           : 192.0.2.33        AS                  : 65001 
+Enabled             : Yes               OperStatus          : Up
+Weight              : 1                 Shutdown-Priority   : 1024
+ConnectRetry        : 30                MinAsOrig           : 30
+HoldTimeCfg         : 180               KeepaliveCfg        : 60
+Source Interface    : Not configured    RRClient            : No
+EBGP-Multihop       : No                Remove Private AS   : No 
+BFD                 : Off               BFD Status          : Not Required
+Capabilities Config : ipv4-unicast,ipv4-multicast,4-Byte-As,route-refresh (old & new)
+Policy for NLRI Type ipv4-unicast
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Disabled          Send Communities    : No
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Disabled          
+Policy for NLRI Type ipv4-multicast
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Disabled          Send Communities    : No
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Disabled          
+Policy for NLRI Type vpnv4
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Disabled          Send Communities    : Standard, Extended
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Disabled          
+Policy for NLRI Type ipv6-unicast
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Disabled          Send Communities    : No
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Disabled          
+Policy for NLRI Type ipv6-multicast
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Disabled          Send Communities    : No
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Disabled          
+Policy for NLRI Type ipv4-vxlan
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Enabled           Send Communities    : No
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Disabled          
+Policy for NLRI Type l2vpn-evpn
+  In Policy         : None
+  Out Policy        : None
+  NextHopSelf       : Disabled          Send Communities    : Standard, Extended
+  Soft Input Recfg  : Disabled          Allow Looped AS-Path: No
+  NextHopUnchanged  : Enabled           
+State               : ESTABLISHED
+FSM Up since        : Thu Dec 24 10:26:27 2026
+ (Duration: 0:0:01:06)
+Remote Addr         : 192.0.2.33        Local Addr          : 192.0.2.34
+Remote Port         : 34006             Local Port          : 179
+Remote RouterId     : 192.0.2.33        Local RouterId      : 192.0.2.34     
+HoldTimeNegotiated  : 180               KeepAliveNegotiated : 60
+FsmTransitions      : 1    
+InUpdateElapsedTime : 00:00:01:05       InMsgElapsedTime    : 0:0:01:05  
+InUpdates           : 1                 OutUpdates (in TxQ) : 0 (0)
+InTotalMsgs         : 4                 OutTotalMsgs        : 3
+InRouteRefreshes    : 0                 OutRouteRefreshes   : 0
+Route Statistics for NLRI Type ipv4-unicast
+  Received          : 6                 Accepted            : 6
+  Rejected          : 0                 Active              : 3
+  Suppressed        : 0
+Route Statistics for NLRI Type ipv4-multicast
+  Received          : 0                 Accepted            : 0
+  Rejected          : 0                 Active              : 0
+  Suppressed        : 0
+Capabilities Tx     : ipv4-unicast,ipv4-multicast,4-Byte-As,route-refresh (old & new)
+Capabilities Rx     : ipv4-unicast,ipv4-multicast,4-Byte-As,route-refresh (old & new)
+NLRI for the session:  ipv4-unicast,ipv4-multicast
+Last State          : ESTABLISHED       Last Event          : RX_KEEP
+LastError           : 'None'
+
+BGP Peer Statistics
+  Total Peers       : 1
+  EBGP Peers        : 1                 IBGP Peers          : 0
+  RR Client         : 0                 EBGP Multihop       : 0
+  Enabled           : 1                 Disabled            : 0

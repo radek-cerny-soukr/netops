@@ -1,0 +1,12 @@
+diagnose sniffer packet port1 'host 203.0.113.1' 4 10 a
+interfaces=[port1]
+filters=[host 203.0.113.1]
+2026-12-26 03:35:12.989863 port1 -- arp who-has 203.0.113.81 tell 203.0.113.1
+2026-12-26 03:35:12.989896 port1 -- arp reply 203.0.113.81 is-at 0:0:5e:0:53:81
+2026-12-26 03:35:39.030066 port1 -- arp who-has 203.0.113.1 tell 203.0.113.81
+2026-12-26 03:35:39.030295 port1 -- arp reply 203.0.113.1 is-at 0:0:5e:0:53:b
+^C
+4 packets received by filter
+0 packets dropped by kernel
+
+FortiADC-KVM #

@@ -33,7 +33,7 @@ REASONS = frozenset({
     "not_applicable", "not_enrolled", "unknown_target", "group_unverified", "unsupported_platform",
     "policy_scope", "auth_failed", "host_key_failed", "identity_unverified", "timeout", "unreachable",
     "rate_limited", "read_limit", "source_limit", "permission_denied", "rest_unavailable", "unparsed",
-    "truncated", "output_limit", "internal_error",
+    "truncated", "output_limit", "internal_error", "privileged_user_active",
 })
 FACT_FIELDS = (
     "version", "model", "uptime_seconds", "firmware_support", "cpu", "memory", "temperatures",

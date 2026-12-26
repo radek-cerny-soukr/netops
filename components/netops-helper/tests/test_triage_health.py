@@ -15,6 +15,7 @@ import netops_helper.engine as engine
 from netops_helper import plugin_host, proxy as proxy_module
 from netops_helper import triage_health as t
 
+RULES = plugin_host.family_layer("fortinet", "read.health_parsers")
 STATUS = "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n"
 CONSERVE = """memory conserve mode:                               off
 total RAM:                                                  997 MB
@@ -147,7 +148,7 @@ ipv6 server(pool.example.net) 2001:db8::1 -- unreachable(0x00) S:2 T:588
 
 def test_ntp_servers_with_the_same_name_are_told_apart_by_address():
     # measured on a FortiGate-80F test unit: ntp1/ntp2 each appear twice with different addresses
-    servers = t.ntp_status(NTP_POOL)["servers"]
+    servers = RULES.ntp_status(NTP_POOL)["servers"]
     assert [(item["server"], item["address"]) for item in servers] == [
         ("ntp1.example.net", "192.0.2.63"), ("ntp2.example.net", "192.0.2.62"), ("ntp2.example.net", "192.0.2.60"),
         ("ntp1.example.net", "192.0.2.61"), ("pool.example.net", "2001:db8::1")]
@@ -155,15 +156,15 @@ def test_ntp_servers_with_the_same_name_are_told_apart_by_address():
 
 
 def test_docs_samples_parse_into_the_contract_fields():
-    assert t.conserve(CONSERVE) == {"memory_conserve_mode": "off", "used_percent": 73, "freeable_percent": 17,
+    assert RULES.conserve(CONSERVE) == {"memory_conserve_mode": "off", "used_percent": 73, "freeable_percent": 17,
                                     "extreme_percent": 95, "red_percent": 88, "green_percent": 82}
     assert t.performance(PERFORMANCE) == {"cpu_idle_percent": 95, "memory_used_percent": 40.2}
-    assert t.session_stats(SESSIONS) == {"session_count": 128, "setup_rate": 0, "memory_tension_drop": 0,
+    assert RULES.session_stats(SESSIONS) == {"session_count": 128, "setup_rate": 0, "memory_tension_drop": 0,
                                          "extreme_low_mem": 0}
     assert t.ha_status(HA_WARNING) == {"mode": "HA A-A", "health_status": None, "warnings": [
         "WARNING: FG101FTK19xxxxx7 has hbdev down;", "WARNING: FG101FTK19xxxxx8 has hbdev down;"]}
-    assert set(t.ha_checksum(checksum())["members"]) == {"FG5H0XXXXXXXXXX0", "FG5H0XXXXXXXXXX1"}
-    assert t.ntp_status(NTP) == {"synchronized": "yes", "ntpsync": "enabled",
+    assert set(RULES.ha_checksum(checksum())["members"]) == {"FG5H0XXXXXXXXXX0", "FG5H0XXXXXXXXXX1"}
+    assert RULES.ntp_status(NTP) == {"synchronized": "yes", "ntpsync": "enabled",
                                  "servers": [{"server": "198.51.100.11", "address": "198.51.100.11", "state": "reachable"}]}
     assert [(p["package"], p["contract_expiry"]) for p in t.autoupdate_versions(UPDATES)] == [
         ("FMWP Definitions", "Wed Jan 1 2031"), ("IP Geography DB", "n/a")]
@@ -328,8 +329,9 @@ def test_untested_identity_runs_every_read_without_a_warning(status):
     assert result["firmware_support"]["status"] == "untested"
     assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
     assert result["firmware_support"]["message"] is None
-    assert result["firmware_support"]["tested_versions"] == ["FortiGate-60F 7.6.8 build3744",
-                                                             "FortiGate-80F 8.0.2 build0251"]
+    assert result["firmware_support"]["tested_versions"] == [
+        "FortiGate-60F 7.6.8 build3744", "FortiGate-60F 7.6.9 build3752",
+        "FortiGate-80F 8.0.2 build0251", "FortiGate-80F 8.0.3 build0253"]
 
 
 def test_tested_identity_has_no_warning():

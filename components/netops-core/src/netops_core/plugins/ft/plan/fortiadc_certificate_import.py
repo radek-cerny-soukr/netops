@@ -10,7 +10,7 @@ import secrets
 import time
 
 from . import fortiadc, fortiadc_plan
-from netops_core.api import AuditSessionLost, Refused, Rejected
+from netops_core.api import ANSWER_UNREADABLE, AuditSessionLost, Refused, Rejected
 from .fortiadc import CERT_NAME, CERT_TABLE
 from netops_core.host import AdminHost
 from ..identity.fortiadc_https import Management, RequestError
@@ -167,7 +167,8 @@ def import_certificate(runtime, device, name, certificate_path, key_path, confir
                 except (AuditSessionLost, Rejected):
                     raise
                 except Exception as exc:
-                    raise Rejected(["the device could not be read before any change (%s)" % type(exc).__name__]) from None
+                    raise Rejected(["the device could not be read before any change (%s)" % type(exc).__name__],
+                                   reason_codes=[ANSWER_UNREADABLE]) from None
                 host.enrollment.require(runtime, device, accounts, firmware)
                 with certificate_https(device, access.check_credential) as check:
                     if name.casefold() in _installed_certificates(check):

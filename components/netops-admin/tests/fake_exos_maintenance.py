@@ -45,6 +45,8 @@ def saved_xml(platform="X440G2-12p-10G4", marker=""):
 
 
 class FakeExosBoot:
+    connection = None      # the open SSH connection of the operation
+
     def __init__(self, hostname="sw-lab"):
         self.hostname = hostname
         self.system_type = "X440G2-12p-10G4"
@@ -186,7 +188,12 @@ class FakeExosBoot:
         # the real transport reads the marker from the prompt of an emulated interactive session
         return self._transport().login_prefix(spec)
 
-    def read_saved(self, host, port, credential, pinned, filename, legacy):
+    def _ssh_connection(self, credential, address):
+        assert (credential, address) == (self.credential, "192.0.2.2")
+        return self.connection
+
+    def read_saved(self, host, port, credential, pinned, filename, legacy, *, session=None):
+        assert session is self.connection
         assert (host, port, legacy, pinned) == ("192.0.2.2", 22, "rsa-sha1", self._host_key())
         assert credential is self.credential
         return self.files[filename][1]

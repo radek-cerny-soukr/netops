@@ -99,7 +99,13 @@ SCHEMA_TYPES = {
 }
 SCHEMA_OBJECTS = tuple(SCHEMA_TYPES)
 
-_SELECT_SCHEMA_OBJECTS = "SELECT name, type FROM sqlite_master"
+# Objects that SQLite itself keeps in a store. It stores no SQL text for an automatic index.
+_SQLITE_TABLES = frozenset(("sqlite_sequence", "sqlite_stat1", "sqlite_stat2", "sqlite_stat3", "sqlite_stat4"))
+_AUTOMATIC_INDEX = re.compile(
+    r"sqlite_autoindex_(?:%s)_[0-9]+" % "|".join(name for name, kind in SCHEMA_TYPES.items() if kind == "table")
+)
+
+_SELECT_SCHEMA_OBJECTS = "SELECT name, type, rootpage, sql FROM sqlite_master"
 
 RUN_COLUMNS = "id, tenant, device, started_at, snapshot_sha256, snapshot_source, rules_version"
 
@@ -209,14 +215,31 @@ class _SchemaObjectError(StoreError, sqlite3.DatabaseError):
 
 def schema_version(connection, *, require_complete=True) -> int:
     objects = {}
-    for row in connection.execute(_SELECT_SCHEMA_OBJECTS):
-        objects.setdefault(row[0].lower(), set()).add(row[1])
+    for name, kind, rootpage, sql in connection.execute(_SELECT_SCHEMA_OBJECTS):
+        name = name.lower()
+        # A virtual table is stored as a table without a b-tree of its own. A schema edited by hand
+        # can claim one, but SQLite starts the text of every ordinary table with CREATE TABLE.
+        if kind == "table" and not (rootpage and str(sql).startswith("CREATE TABLE ")):
+            kind = "virtual table"
+        if kind == "table" and name in _SQLITE_TABLES:
+            continue
+        if kind == "index" and sql is None and _AUTOMATIC_INDEX.fullmatch(name):
+            continue
+        objects.setdefault(name, set()).add(kind)
     for name, expected in SCHEMA_TYPES.items():
         actual = objects.get(name.lower(), set())
         if actual and expected not in actual:
             raise _SchemaObjectError(
                 "store schema object %s: expected %s, found %s"
                 % (name, expected, ", ".join(sorted(actual)))
+            )
+    known = {name.lower(): {kind} for name, kind in SCHEMA_TYPES.items()}
+    for name, actual in objects.items():
+        unknown = actual - known.get(name, set())
+        if unknown:
+            raise _SchemaObjectError(
+                "store schema object %s: unexpected %s; this store format is not supported"
+                % (name, ", ".join(sorted(unknown)))
             )
     if "runs" not in objects:
         if require_complete and any(name.lower() in objects for name in SCHEMA_TYPES):

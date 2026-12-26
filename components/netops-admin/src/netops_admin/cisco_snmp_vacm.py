@@ -138,6 +138,16 @@ def render(table, key, before, after):
     return ["configure terminal", *lines, "end"]
 
 
+def unread(text, command, *, check):
+    """Which account could not read which command, for a refused or cut answer."""
+    from netops_admin import cisco_port_settings as ports
+
+    account = "check" if check else "write"
+    if ports.INCOMPLETE.search(text):
+        return f"the {account} account did not read {command} completely"
+    return f"the device refused {command} to the {account} account"
+
+
 def read(access, command, *, check):
     from netops_admin.access import AccessError
     from netops_admin import cisco_port_settings as ports, ios
@@ -152,7 +162,7 @@ def read(access, command, *, check):
     if text.strip() == AGENT_DISABLED:
         raise refuse("the IOS XE SNMP agent is disabled", "snmp_agent_disabled")
     if rc or ports.INCOMPLETE.search(text) or ios.refused(text):
-        raise refuse("the IOS XE SNMP read was refused or incomplete")
+        raise refuse(unread(text, command, check=check))
     return text
 
 
@@ -168,7 +178,7 @@ def groups(text):
         notify = GROUP_NOTIFY.fullmatch(next(remaining, ""))
         status = GROUP_STATUS.fullmatch(next(remaining, ""))
         if not all((header, context, access, notify, status)):
-            raise refuse("the SNMP group inventory is incomplete")
+            raise refuse("the show snmp group inventory is incomplete")
         values = (access[1], access[2], notify[1])
         views = tuple(None if value == f"<no {name.replace('-', '')} specified>" else value
                       for name, value in zip(VIEWS, values, strict=True))

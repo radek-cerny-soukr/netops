@@ -1,0 +1,5 @@
+'HUB-O1'  203.0.113.230:4500  selectors(total,up): 1/1  rx(pkt,err): 350825/0  tx(pkt,err): 392112/9
+'HUB-O2'  203.0.113.230:4500  selectors(total,up): 1/1  rx(pkt,err): 141146/0  tx(pkt,err): 141189/47
+'HUB-O3'  203.0.113.229:4500  selectors(total,up): 1/1  rx(pkt,err): 134561/0  tx(pkt,err): 134832/521
+'tun-p1'  203.0.113.228:0  selectors(total,up): 1/0  rx(pkt,err): 0/0  tx(pkt,err): 0/0
+'tun-p1b'  203.0.113.227:0  selectors(total,up): 0/0  rx(pkt,err): 0/0  tx(pkt,err): 0/0

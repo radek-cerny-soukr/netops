@@ -12,9 +12,9 @@ from netops_core.api import Refused, Rejected
 from netops_core.domain import Role
 from netops_core.files import write_private
 from netops_core.host import current_host
-from netops_core.sftp import FABRIC_ENGINE_CONFIG_PATH
 
 from . import backup_fabric_engine as archive
+from .sftp_fabric_engine import FABRIC_ENGINE_CONFIG_PATH
 
 MAX_DIFF_LINES = 100
 MAX_DIFF_INPUT_LINES = 4000

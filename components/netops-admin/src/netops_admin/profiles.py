@@ -4,16 +4,18 @@ import datetime
 import json
 import re
 from dataclasses import dataclass
+from functools import cache
 
 from netops_admin import family_ruckus, plugin_host
 from netops_admin import cisco_accounts, cisco_identity, cisco_port_settings, cisco_snmp_profile
 from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
 
-from netops_admin.errors import Rejected
+from netops_admin.errors import ACTION_UNSUPPORTED, Rejected
 from netops_core import platforms, tested
 
 from netops_admin import eos_identity, eos_snmp_user, live_admin_builds
+from netops_admin import family_cisco_profile_rules, family_eos_profile_rules, family_junos_profile_rules
 
 fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
 
@@ -23,6 +25,32 @@ PLATFORMS = tuple(platforms.ADMIN_PROFILES)
 def admin_os(platform: str) -> str:
     """The Core OS of an Admin platform (platforms.ADMIN_PROFILES); an unknown name stays as it is."""
     return platforms.ADMIN_PROFILES.get(platform, platform)
+
+
+# Admin platform -> the module with the profile, inventory and request rules of its family (filled by family_rule)
+_FAMILY_RULES: dict = {}
+
+
+def family_rule(platform, name, default=None):
+    """The rule or the property `name` of the family of `platform`: from the module of its plugin or from its file in
+    the role. The default for a family without it."""
+    if not _FAMILY_RULES:
+        modules = (plugin_host.family_layer("fortios", "plan.profile_rules_fortinet"),
+                   plugin_host.xt_layer("plan.profile_rules_extreme"), plugin_host.ru_layer("plan.profile_rules_ruckus"),
+                   family_cisco_profile_rules, family_eos_profile_rules, family_junos_profile_rules)
+        _FAMILY_RULES.update({served: rules for rules in modules for served in rules.PLATFORMS})
+    return getattr(_FAMILY_RULES.get(platform), name, default)
+
+
+def family_has(platform, name) -> bool:
+    """Whether the property `name` of the family holds for the platform."""
+    return platform in family_rule(platform, name, ())
+
+
+def family_answer(platform, name, *arguments, **named):
+    """The answer of a rule of the family; None for a family without the rule."""
+    rule = family_rule(platform, name)
+    return None if rule is None else rule(*arguments, **named)
 
 
 OPS = ("create", "update", "delete", "move")
@@ -67,7 +95,6 @@ EVIDENCE_FIELDS = frozenset(("platform", "version", "date", "operations"))
 LAB_EVIDENCE_FIELDS = frozenset(("change_id", "device", "plan_sha256", "lab"))
 EVIDENCE_OPERATIONS = ("apply", "undo", "rollback")
 EVIDENCE_DATE = re.compile(r"20[0-9]{2}-[0-9]{2}(-[0-9]{2})?")
-EXOS_EVIDENCE_BUILD = re.compile(r"([0-9]+(?:\.[0-9]+){3})-patch[0-9]+(?:-[0-9]+)?")
 # Tables whose object is its key alone and have empty attributes: an ExtremeXOS NTP server, DNS server or DNS suffix,
 # local-only virtual router or trusted DHCP server port and
 # an IOS/IOS XE DHCP exclusion range or DHCP relay address. Their state is the presence of the key, so the check account
@@ -276,9 +303,10 @@ def _evidence_version(version, versions, platform):
         return None
     if version in versions:
         return version
-    if platform != "exos":
+    builds = family_rule(platform, "EVIDENCE_BUILDS", {}).get(platform)
+    if builds is None:
         return None
-    build = EXOS_EVIDENCE_BUILD.fullmatch(version)
+    build = builds.fullmatch(version)
     if build is not None and build[1] in versions:
         return build[1]
     return None
@@ -316,7 +344,7 @@ def _evidence(data, measured, versions) -> tuple:
                 _require(isinstance(item[field], str) and re.fullmatch(pattern, item[field]) is not None,
                          "measured_evidence has invalid lab %s" % field)
         if "neighbor_class" in item:
-            _require(action in ACTIONS and platform in ACTIONS[action] and platform != "fortios"
+            _require(action in ACTIONS and platform in ACTIONS[action] and not family_has(platform, "NO_NEIGHBOR_CLASS")
                      and item["neighbor_class"] == SWITCH_CLASS,
                      "measured_evidence neighbor_class must be downstream_switch on a supported port action")
         records.append(Evidence(item["platform"], item["version"], date, operations, profile_version,
@@ -340,7 +368,7 @@ def parse_profile(data) -> Profile:
     versions = _strings(data["versions"], "versions")
     _require(versions, "a profile needs at least one tested version")
     ops = _strings(data["ops"], "ops")
-    save_profile = data["platform"] in ("eos", "nxos", "ios", "iosxe", "fabric_engine") and data["table"] == "startup-config"
+    save_profile = family_has(data["platform"], "SAVE_PROFILE") and data["table"] == "startup-config"
     if save_profile:
         _require(ops == ("save",), "startup-config has only the save operation")
     else:
@@ -357,15 +385,14 @@ def parse_profile(data) -> Profile:
                       or (data["platform"] in ("ios", "iosxe") and data["table"] in ("ntp-server", "syslog-host")))
     key_only = data["table"] in KEY_ONLY_TABLES.get(data["platform"], ())
     _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else
-             attributes_data or key_only or data["platform"] == "fabric_engine"),
+             attributes_data or key_only or family_has(data["platform"], "EMPTY_ATTRIBUTES")),
              "attribute-free operations need empty attributes" if attribute_free else
              "attributes must be a non-empty object")
     account = cisco_accounts.supports(data["platform"], data["table"]) and data["table"] in (
         cisco_accounts.USER, eos_identity.KEY)
     account_slot = cisco_accounts.secret_slot(data["platform"], data["table"], "update")
     eos_snmp = (data["platform"], data["table"]) == ("eos", eos_snmp_user.TABLE)
-    is_extreme = data["platform"] in ("exos", "fabric_engine")
-    attributes = {name: _attribute(name, value, secret_update=(is_extreme
+    attributes = {name: _attribute(name, value, secret_update=(family_has(data["platform"], "SECRET_UPDATE")
                                                               or eos_snmp or account and name == account_slot + "-ref"))
                   for name, value in attributes_data.items()}
     fixed = data["fixed"]
@@ -393,23 +420,17 @@ def parse_profile(data) -> Profile:
     provisional = data.get("provisional", False)
     _require(all(isinstance(flag, bool) for flag in (exact, scoped, provisional)),
              "exact_versions, table_scoped_key and provisional must be true or false")
-    from netops_admin import junos_aaa
-    from netops_admin.fortinet_execution import fortiadc_snmp
-
-    junos_target = data["platform"] == "junos" and data["table"] in junos_aaa.TARGETS
-    cisco_snmp = data["platform"] in cisco_port_settings.PLATFORMS and data["table"] == cisco_snmp_profile.USER
-    adc_snmp = (data["platform"], data["table"]) == ("fortiadc", fortiadc_snmp.TABLE)
-    _require(data["platform"] == "fortios" or is_extreme or cisco_snmp or adc_snmp or eos_snmp or account or junos_target
+    junos_target = family_answer(data["platform"], "aaa_target", data["platform"], data["table"])
+    snmp_slots = family_answer(data["platform"], "snmp_user_slots", data["platform"], data["table"])
+    _require(family_has(data["platform"], "VAULT_PROFILES") or snmp_slots is not None or account or junos_target
              or all(item.type != SECRET_REF for item in attributes.values()),
              "secret-ref attributes require a supported vault-backed profile")
     if junos_target:
         _require({item.writes for item in attributes.values() if item.type == SECRET_REF} == {"secret"},
                  "Junos AAA targets require one secret slot")
-    if cisco_snmp or adc_snmp or eos_snmp:
-        slots = (eos_snmp_user.SLOTS if eos_snmp else
-                 fortiadc_snmp.SLOTS if adc_snmp else cisco_snmp_profile.USER_SLOTS)
+    if snmp_slots is not None:
         _require({item.writes for item in attributes.values() if item.type == SECRET_REF}
-                 == set(slots), "SNMPv3 users require both secret slots")
+                 == set(snmp_slots), "SNMPv3 users require both secret slots")
     if account:
         _require({item.writes for item in attributes.values() if item.type == SECRET_REF}
                  == {account_slot}, "local identity profiles require their dedicated credential slot")
@@ -463,7 +484,7 @@ def parse_profile(data) -> Profile:
 
 def profile_sources():
     directory = _role_directory()
-    plan = resources.files(plugin_host.xt_layer("plan")) / "profiles"
+    plan = family_rule("exos", "profile_directory")(_extreme_layer)
     sources = (directory, plan) if directory.is_dir() else (plan,)
     entries = [(p.name, None, None, p) for source in sources
                for p in source.iterdir() if p.name.endswith(".json")]
@@ -473,28 +494,15 @@ def profile_sources():
 def check_secret_profiles(profiles: dict) -> None:
     """Check secret-ref write slots against the owning platform's registry."""
     from netops_admin import junos_aaa
-    from netops_admin.fortinet_execution import fortiadc_snmp
 
-    aaa = plugin_host.xt_layer("plan.exos_aaa")
-    _ft = plugin_host.exports("fortios_tables")
-    RegistryError = _ft.RegistryError
+    RegistryError = family_rule("fortios", "RegistryError")
     for (platform, table), profile in profiles.items():
-        if platform == "fortios":
-            continue
-        writes = _ft._secret_writes(profile)
-        if platform == "exos":
-            declared = tuple(sorted(aaa.SECRET_TABLES.get(table, ())))
-            if writes != declared:
-                raise RegistryError("profile exos %r: its secret-ref attributes write %s, exos_aaa declares %s"
-                                    % (table, ", ".join(writes) or "none", ", ".join(declared) or "none"))
+        writes = family_rule("fortios", "secret_writes")(profile)
+        if family_answer(platform, "check_secret_writes", platform, table, writes, error=RegistryError):
             continue
         if platform in cisco_port_settings.PLATFORMS and table == cisco_snmp_profile.USER:
             if writes != tuple(sorted(cisco_snmp_profile.USER_SLOTS)):
                 raise RegistryError("Cisco SNMPv3 users require both secret slots")
-            continue
-        if (platform, table) == ("fortiadc", fortiadc_snmp.TABLE):
-            if writes != tuple(sorted(fortiadc_snmp.SLOTS)):
-                raise RegistryError("FortiADC SNMPv3 users require both secret slots")
             continue
         if (platform, table) == ("eos", eos_snmp_user.TABLE):
             if writes != tuple(sorted(eos_snmp_user.SLOTS)):
@@ -512,7 +520,7 @@ def check_secret_profiles(profiles: dict) -> None:
         if writes:
             raise RegistryError("profile %s %r: a secret-ref attribute needs a registered FortiOS table"
                                 % (platform, table))
-    _ft.check_secret_profiles(profiles)
+    family_rule("fortios", "check_registered_secrets")(profiles)
 
 
 def _role_directory():
@@ -535,6 +543,12 @@ def _check_role_profiles(profiles):
 
 
 def load_profiles() -> dict:
+    """The profiles of this installation; their files are read and checked once per process."""
+    return dict(_checked_profiles())
+
+
+@cache
+def _checked_profiles() -> dict:
     profiles = {}
     for filename, platform, table, entry in profile_sources():
         try:
@@ -543,12 +557,7 @@ def load_profiles() -> dict:
             profile = parse_profile(document)
         except (ValueError, ProfileError) as exc:
             raise ProfileError("%s: %s" % (entry.name, exc)) from exc
-        if profile.platform == "fortios" and profile.isolated_update:
-            fortios_tables = plugin_host.exports("fortios_tables")
-            try:
-                fortios_tables.check_profile(profile)
-            except Rejected as exc:
-                raise ProfileError("%s: %s" % (entry.name, "; ".join(exc.reasons))) from None
+        family_answer(profile.platform, "check_isolated_update", profile, entry.name, error=ProfileError)
         if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_port_settings.TABLES:
             _require(profile.ops == ("update",) and profile.table_scoped_key and
                      set(profile.attributes) == cisco_port_settings.attributes(profile.platform, profile.table),
@@ -556,14 +565,8 @@ def load_profiles() -> dict:
         if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_identity.TABLES:
             _require(cisco_identity.supports(profile.platform, profile.table) and profile.table_scoped_key,
                      "%s: Cisco identity profile and adapter disagree" % entry.name)
-        if profile.platform == "ruckus" and profile.table in family_ruckus.E23_ATTRIBUTES:
-            _require(profile.ops == ("update",) and profile.table_scoped_key and not profile.measured
-                     and set(profile.attributes) == family_ruckus.E23_ATTRIBUTES[profile.table],
-                     "%s: Ruckus E23 profile and adapter disagree" % entry.name)
-        if profile.platform == "ruckus" and profile.table in family_ruckus.RUCKUS_PROFILE_CONTRACTS:
-            ops, undo_ops, attributes = family_ruckus.RUCKUS_PROFILE_CONTRACTS[profile.table]
-            _require((profile.ops, profile.undo_ops, set(profile.attributes)) == (ops, undo_ops, attributes)
-                     and profile.table_scoped_key, "%s: Ruckus profile and adapter disagree" % entry.name)
+        family_answer(profile.platform, "check_contract", profile, entry.name, require=_require,
+                      e23_attributes=family_ruckus.E23_ATTRIBUTES, contracts=family_ruckus.RUCKUS_PROFILE_CONTRACTS)
         identity = (profile.platform, profile.table)
         if identity in profiles:
             raise ProfileError("two profiles for %s %s" % identity)
@@ -573,7 +576,7 @@ def load_profiles() -> dict:
     # A mismatch between registry secret_attrs and secret-ref writes in either direction raises RegistryError.
     check_secret_profiles(profiles)
     fabric_profiles = {table: profile for (platform, table), profile in profiles.items()
-                       if platform == "fabric_engine" and table != "startup-config"}
+                       if family_has(platform, "DOMAIN_PROFILES") and table != "startup-config"}
     advertised = {}
     for domain in fabric_engine_domains():
         if not domain.ADMIN_LIVE_OPERATIONS.keys() <= domain.ADMIN_PROFILES:
@@ -589,25 +592,16 @@ def load_profiles() -> dict:
     return profiles
 
 
+def _extreme_layer(name):
+    return plugin_host.family_layer("exos", name)
+
+
 def fabric_engine_domains():
-    """Load the registered adapters after the shared profile types are defined."""
-    fabric_engine_services = plugin_host.xt_layer("plan.fabric_engine_services")
-    fabric_engine_accounts = plugin_host.xt_layer("plan.fabric_engine_accounts")
-    fabric_engine_fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")
-
-    fabric_engine_l2 = plugin_host.xt_layer("plan.fabric_engine_l2")
-    fabric_engine_l3 = plugin_host.xt_layer("plan.fabric_engine_l3")
-
-    yield from (fabric_engine_l2, fabric_engine_l3, fabric_engine_fabric,
-                fabric_engine_services, fabric_engine_accounts)
+    return family_rule("fabric_engine", "fabric_engine_domains")(_extreme_layer)
 
 
 def fabric_engine_domain(table):
-    """A domain advertises its profile tables as keys in ADMIN_PROFILES."""
-    matches = [domain for domain in fabric_engine_domains() if table in getattr(domain, "ADMIN_PROFILES", ())]
-    if len(matches) > 1:
-        raise ProfileError("multiple Fabric Engine domain adapters for %s" % table)
-    return matches[0] if matches else None
+    return family_rule("fabric_engine", "fabric_engine_domain")(table, layer=_extreme_layer, error=ProfileError)
 
 
 def find_profile(platform: str, table: str, firmware: str) -> Profile:
@@ -616,7 +610,7 @@ def find_profile(platform: str, table: str, firmware: str) -> Profile:
     it is also the nearest profile of the OS family for any version."""
     profile = load_profiles().get((platform, table))
     if profile is None:
-        raise Rejected(["no profile for %s table %r" % (platform, table)])
+        raise Rejected(["no profile for %s table %r" % (platform, table)], reason_codes=[ACTION_UNSUPPORTED])
     return profile
 
 
@@ -640,7 +634,7 @@ class ProfileOperation:
         # A field or key outside the measurement cannot inherit even operation-specific evidence.
         return firmware_support(
             self.profile, self.firmware, unmeasured_operation=unmeasured_operation or unmeasured_change,
-            model=self.identity.model if self.identity.os == "exos" else None,
+            model=self.identity.model if family_has(self.identity.os, "MODEL_SUPPORT") else None,
             operation=self.operation if unmeasured_operation and not unmeasured_change else None,
         )
 

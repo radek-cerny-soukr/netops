@@ -1,11 +1,12 @@
 """Simulated Cisco Nexus 9000v with NX-OS 9.3(12) for netops-admin tests.
 
 Every answer is built from an anonymised output measured on the lab node (fixtures/nxos_9_3_12, two measurements): the running configuration starts from the real baseline; the lines of the
-changed interface, the scheduler job and schedule blocks, checkpoints, rollback, configure replace, the bootflash
-file and copy running-config startup-config follow the measured behaviour (variant 3 of the timed return:
-the checkpoint holds the job and the schedule; minute granularity of `time start +M`; the job rolls back ~3 s after
+changed interface, the scheduler job and schedule blocks, checkpoints, rollback, the bootflash
+file and copy running-config startup-config follow the measured behaviour (the checkpoint file
+holds the job and the schedule; minute granularity of `time start +M`; the job rolls back ~3 s after
 the minute and ends ~6 s later; deleting the schedule is refused with "schedule in progress" for a while after the
-run; a job created after its checkpoint makes the rollback fail and stays stuck). Like DeviceAccess, apply keeps the
+run; a job created after its checkpoint makes the rollback fail and stays stuck; a job whose checkpoint file does not
+exist fails at once, changes nothing and can be deleted). Like DeviceAccess, apply keeps the
 answers of its lines in ``last_answers``, asks ``line_guard`` (when set) before every line and calls
 ``line_answered`` (when set) after every accepted line; ``line_seconds`` lets every line take that long.
 """
@@ -77,11 +78,11 @@ class FakeNxos:
         self.foreign_users = []
         self.check_unreadable = False
         self.check_override = None
-        self.refuse_replace = False
+        self.refuse_rollback = False
         self.time_shift_minutes = 0
         self.saves = 0
         self.saved_while_armed = 0
-        self.replaces = 0
+        self.returns = 0
         self.on_apply = None
         self.on_line = None
         self.on_query = None
@@ -127,7 +128,8 @@ class FakeNxos:
     def running(self) -> str:
         """show running-config as the ssh exec of the write account returns it (header, body, scheduler blocks)."""
         self._fire()
-        body = list(self.body)
+        # the version line of the configuration names the release that runs
+        body = [line.replace(FIRMWARE, self.firmware) if line.startswith("version ") else line for line in self.body]
         if self.scheduler_enabled is False:
             body = [line for line in body if line != "feature scheduler"]
         changed = RESTART_HEADER if self.since_restart else "!Running configuration last done at: %s" % stamp(self.now)
@@ -199,6 +201,15 @@ class FakeNxos:
             output, status = [], "Success (0)"
             for step in steps:
                 words = step.split()
+                if words[:3] == ["rollback", "running-config", "file"]:
+                    name_of_file = words[3].removeprefix("bootflash:/")
+                    if name_of_file not in self.files:
+                        output.append(fixture("rollback-file-atomic__file-missing.txt"))
+                        status = "Failed  (16)"
+                        item["completed"] = item["time"] + datetime.timedelta(seconds=1)
+                        continue
+                    self._rollback(name_of_file, item["time"], self.files[name_of_file])
+                    output.append(fixture("rollback-checkpoint-atomic__success.txt"))
                 if words[:3] == ["rollback", "running-config", "checkpoint"]:
                     result = self._rollback(words[3], item["time"])
                     output.append(fixture("rollback-checkpoint-atomic__success.txt" if result else
@@ -209,11 +220,13 @@ class FakeNxos:
             if self.on_fire is not None:
                 self.on_fire(self, name)
             self.logfile.append(fixture("show-scheduler-logfile__v3-rollback-success.txt").replace(
+                "`rollback running-config checkpoint netops-c6-5 atomic`", "\n".join("`%s`" % step for step in steps)
+                ).replace("Success (0)", status.replace("  ", " ")).replace(
                 "netops-c6-5", name).replace("Mon Nov 16 01:27:09 2026", stamp(item["completed"])).replace(
                 fixture("rollback-checkpoint-atomic__success.txt"), "".join(output)))
 
-    def _rollback(self, name, when) -> bool:
-        target = self.checkpoints.get(name)
+    def _rollback(self, name, when, target=None) -> bool:
+        target = self.checkpoints.get(name) if target is None else target
         if target is None:
             return False
         if set(self.jobs) - set(target["jobs"]) or set(self.schedules) - set(target["schedules"]):
@@ -271,6 +284,10 @@ class FakeNxos:
             name = current.split(":", 1)[1]
             if words == ["exit"]:
                 mode[0] = "config"
+                return ""
+            if words[:3] == ["rollback", "running-config", "file"] and len(words) == 5:
+                # the parser accepts a file that does not exist and shows its path from the root
+                self.jobs[name].append(line.strip().replace("bootflash:", "bootflash:/"))
                 return ""
             if words[:3] == ["rollback", "running-config", "checkpoint"] and len(words) == 5:
                 if words[3] not in self.checkpoints:
@@ -356,6 +373,13 @@ class FakeNxos:
         if words == ["configure", "terminal"]:
             mode[0] = "config"
             return ""
+        if words[:2] == ["checkpoint", "file"] and len(words) == 3:
+            name = words[2][len("bootflash:"):]
+            if name in self.files:
+                # "Checkpoint file already exists, this will overwrite the checkpoint file, Continue? (y/n)  [n] "
+                raise AccessError("interactive session failed: no answer within the time limit")
+            self.files[name] = self._config()
+            return fixture("checkpoint__done.txt")
         if words[:1] == ["checkpoint"] and len(words) == 2:
             if words[1] in self.checkpoints:
                 # not measured on the lab node; the simulation refuses a second checkpoint of the same name
@@ -374,20 +398,18 @@ class FakeNxos:
             self.saved = self._config()
             self.saves += 1
             return fixture("copy-running-config-startup-config__ok.txt")
-        if words[:2] == ["copy", "running-config"] and words[2].startswith("bootflash:"):
-            self.files[words[2][len("bootflash:"):]] = self._config()
-            return fixture("copy-running-config-bootflash__ok.txt")
         if words[:1] == ["delete"] and words[1].startswith("bootflash:") and words[2:] == ["no-prompt"]:
             if self.files.pop(words[1][len("bootflash:"):], None) is None:
                 return "No such file or directory"
             return fixture("delete-bootflash-no-prompt__ok.txt")
-        if words[:2] == ["configure", "replace"] and len(words) == 3:
-            state = self.files.get(words[2][len("bootflash:"):])
-            if state is None or self.refuse_replace:
-                return "Configure replace failed. Use 'show config-replace log exec' to see reasons for failure"
-            self._restore(state)
-            self.replaces += 1
-            return fixture("configure-replace__no-timeout-ok.txt")
+        if words[:3] == ["rollback", "running-config", "file"] and words[4:] == ["atomic"]:
+            name = words[3][len("bootflash:"):]
+            if name not in self.files:
+                return fixture("rollback-file-atomic__file-missing.txt")
+            if self.refuse_rollback or not self._rollback(name, self.now, self.files[name]):
+                return fixture("rollback-checkpoint-atomic__failed-undo-scheduler-job.txt")
+            self.returns += 1
+            return fixture("rollback-checkpoint-atomic__success.txt")
         if words[:3] == ["rollback", "running-config", "checkpoint"] and len(words) == 5:
             if self._rollback(words[3], self.now):
                 return fixture("rollback-checkpoint-atomic__success.txt")
@@ -404,6 +426,12 @@ class FakeNxos:
             return "% Invalid command at '^' marker."
         if command == "show running-config":
             return self.running()
+        if command == "show running-config scheduler":
+            if not self.scheduler_enabled:
+                return "                             ^\n% Invalid command at '^' marker.\n"
+            header = self.running().split("\n\n")[0].replace("show running-config", command)
+            return "\n".join([header, "", "version %s Bios:version  " % self.firmware, "feature scheduler", "",
+                              *self.scheduler_lines()]) + "\n"
         if command == "show version":
             return fixture("show-version.txt").replace("version 9.3(12)", "version " + self.firmware)
         if command == "show feature":
@@ -430,8 +458,12 @@ class FakeNxos:
         if command == "show rollback log exec":
             if self.rollback_log is None:
                 return fixture("show-rollback-log-exec__not-available.txt")
-            return fixture("show-rollback-log-exec__v3-job-success.txt").replace(
-                "netops-c6-5", self.rollback_log["name"]).replace("Success", self.rollback_log["status"])
+            kind = "file" if self.rollback_log["name"].endswith(".chk") else "v3"
+            shown = {side: self.rollback_log[side].strftime("%a, %H:%M:%S %d %b %Y") for side in ("start", "end")}
+            return re.sub(r"(?m)^(Start|End)( Time(?: UTC)? +: ).*$", lambda row: row[1] + row[2] + shown[
+                row[1].lower()], fixture("show-rollback-log-exec__%s-job-success.txt" % kind).replace(
+                "netops-c6-5.chk", self.rollback_log["name"]).replace(
+                "netops-c6-5", self.rollback_log["name"]).replace("Success", self.rollback_log["status"]))
         if command == "show checkpoint summary user":
             return self._checkpoint_summary()
         if command == "show scheduler logfile":
@@ -444,9 +476,9 @@ class FakeNxos:
         match = re.fullmatch(r"show scheduler schedule name (\S+)", command)
         if match:
             return self._schedule_answer(match.group(1))
-        match = re.fullmatch(r"show diff rollback-patch running-config checkpoint (\S+)", command)
+        match = re.fullmatch(r"show diff rollback-patch running-config (?:checkpoint |file bootflash:)(\S+)", command)
         if match:
-            target = self.checkpoints.get(match.group(1))
+            target = (self.files if " file " in command else self.checkpoints).get(match.group(1))
             if target is not None and target == self._config():
                 return fixture("show-diff-rollback-patch-running-checkpoint__empty.txt")
             return fixture("show-diff-rollback-patch-running-checkpoint__with-scheduler.txt")
@@ -514,6 +546,7 @@ class FakeNxos:
         text = fixture("show-scheduler-schedule__v3-fired-success.txt").replace("netops-c6-5", name)
         text = text.replace("Run once on Mon Nov 16 01:27:00 2026", "Run once on %s" % stamp(when))
         text = text.replace("Last Execution Time : Mon Nov 16 01:27:00 2026", "Last Execution Time : %s" % stamp(when))
+        text = text.replace("Success (0)", item["status"])
         return text.replace("Mon Nov 16 01:27:09 2026", stamp(item["completed"]))
 
     def _interface_query(self, command):

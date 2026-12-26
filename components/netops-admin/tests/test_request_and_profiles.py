@@ -223,7 +223,7 @@ def test_shipped_profiles_load():
     cisco |= {("nxos", "management-role"), ("nxos", "management-aaa")}
     cisco.add(("iosxe", "snmp-view"))
     base |= cisco
-    # The Ruckus Unleashed WLAN tuning, SNMPv2 agent and AAA server profiles (documentation only, not measured)
+    # The Ruckus Unleashed WLAN tuning, SNMPv2 agent and AAA server profiles
     ruckus_e23 = {("ruckus", "wlan-tuning"), ("ruckus", "snmpv2-agent"), ("ruckus", "aaa-server")}
     base |= ruckus_e23
     eos_management = {("eos", table) for table in (
@@ -244,14 +244,16 @@ def test_shipped_profiles_load():
     assert base <= set(loaded)
     measured_snmp = {("iosxe", "snmp-view"), ("iosxe", "snmpv3-group")}
     assert all(loaded[identity].measured for identity in measured_snmp)
-    assert all(not loaded[identity].measured for identity in (cisco - measured_snmp) | ruckus_e23 | eos_management)
-    for identity in ruckus_management:
+    tuning = ("ruckus", "wlan-tuning")
+    unmeasured = (cisco - measured_snmp) | (ruckus_e23 - {tuning}) | eos_management
+    assert all(not loaded[identity].measured for identity in unmeasured)
+    for identity in ruckus_management | {tuning}:
         profile = loaded[identity]
         assert profile.measured
         record, = profile.measured_evidence
         assert record.platform == "Ruckus R610 Unleashed"
         assert record.version == "200.15.6.212 build 27"
-        assert record.date == "2026-12-02"
+        assert record.date == ("2026-12-25" if identity == tuning else "2026-12-02")
         assert record.operations == ("apply", "undo")
     assert all(loaded[identity].ops == ("update",) for identity in ruckus_e23)
     zoneflex_tables = {"device-name", "wlan", "wlan-vlan", "radio", "syslog", "snmp", "ntp", "management-access"}
@@ -339,8 +341,8 @@ def test_every_shipped_profile_states_measured_explicitly():
     # O10 (A1.4): each profile declares measurement for its current execution path.
     raw = {name: json.loads(entry.read_bytes()) for name, _, _, entry in profiles.profile_sources()}
     assert all(isinstance(data.get("measured"), bool) for data in raw.values())
-    # 251 from 1.0.17, plus the measured FortiADC health-check profile and the ZoneFlex tables ntp and management-access.
-    assert sum(data["measured"] for data in raw.values()) == 254
+    # 251 from 1.0.17 plus FortiADC health-check, ZoneFlex ntp and management-access, and Unleashed wlan-tuning.
+    assert sum(data["measured"] for data in raw.values()) == 255
     assert all(("measured_evidence" in data) == data["measured"] for data in raw.values())
     loaded = profiles.load_profiles()
     for (platform, table), profile in loaded.items():

@@ -3,7 +3,7 @@ name: Release candidate
 on:
   push:
     branches:
-      - release/1.0.27-candidate
+      - release/1.0.28-candidate
   workflow_dispatch:
 
 permissions:
@@ -15,7 +15,7 @@ concurrency:
 
 env:
   IMAGE: ghcr.io/radek-cerny-soukr/netops
-  VERSION: 1.0.27
+  VERSION: 1.0.28
   # brany-min: minor or major, decided by the maintainer before the candidate; recorded in the release manifest,
   # the signing workflow reads it from there. The safe value is major (the full acceptance set).
   RELEASE_TYPE: minor

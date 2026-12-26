@@ -1,0 +1,6 @@
+2 logs found.
+2 logs returned.
+
+1: date=2026-12-12 time=10:58:00 eventtime=1797069479572175800 tz="+0100" logid="0104043611" type="event" subtype="wireless" level="notice" vd="root" logdesc="Wireless controller start" action="controller-up" msg="wireless controller up"
+
+2: date=2026-12-12 time=10:58:00 eventtime=1797069478702190040 tz="+0100" logid="0104043612" type="event" subtype="wireless" level="notice" vd="root" logdesc="Wireless controller configuration loaded" action="controller-cfg-loaded" msg="wireless controller cfg loaded"

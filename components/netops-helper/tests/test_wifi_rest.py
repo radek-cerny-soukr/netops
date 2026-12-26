@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 
 from conftest import _target
-from netops_helper import engine
+from netops_helper import engine, plugin_host
 from netops_core.plugins.ft.read import wifi_rest as r
 from support.wifi_plugin import RestError as PluginRestError, clear_rates, patch_get, patch_transport  # noqa: F401
 from netops_helper.auth import EgressPolicy, TargetAuth
@@ -851,20 +851,20 @@ def test_client_read_discards_partial_records_before_paging(monkeypatch, selecto
     assert 'access_points' not in result and TOKEN not in json.dumps(result)
 
 
-@pytest.mark.parametrize('code', sorted(__import__('netops_helper.triage_wifi', fromlist=['_REST_CODES'])._REST_CODES))
+@pytest.mark.parametrize('code', sorted(plugin_host.family_layer('fortinet', 'read.wifi_events')._REST_CODES))
 def test_triage_preserves_fixed_precise_rest_codes(code):
     from netops_helper import triage_wifi as triage
     answer = {'error_code': code, 'error_subcode': 'transport_or_response_error', 'error': TOKEN}
-    fields = triage._rest_failure_fields(answer)
+    fields = triage._fortios()._rest_failure_fields(answer)
     assert fields == {'error_code': code, 'detail': 'REST read failed: ' + code}
     assert TOKEN not in json.dumps(fields)
 
 
 def test_triage_rejects_untrusted_rest_diagnostic_text():
     from netops_helper import triage_wifi as triage
-    assert triage._rest_failure_fields({'error_code': TOKEN, 'error_subcode': TOKEN, 'http_status': TOKEN}) == {
+    assert triage._fortios()._rest_failure_fields({'error_code': TOKEN, 'error_subcode': TOKEN, 'http_status': TOKEN}) == {
         'detail': 'REST read failed (unknown cause)'}
-    assert triage._rest_failure_fields({'error_subcode': 'invalid_response'}) == {
+    assert triage._fortios()._rest_failure_fields({'error_subcode': 'invalid_response'}) == {
         'detail': 'REST read failed: invalid_response'}
 
 

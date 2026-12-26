@@ -343,16 +343,17 @@ def test_n2_n3_stop_on_x435_before_write_and_only_fg_returns(topology, failure, 
 
 def test_create_fortios_non_vlan_interface_is_refused_by_the_profile(topology):
     runtime, fakes = topology
-    for changes, reason in [
-        ({"vdom": "root", "type": "loopback", "ip": ENDPOINT}, "attribute type is not in the profile"),
-        ({"vdom": "root", "ip": ENDPOINT}, "create needs interface, vlanid"),
+    for changes, reason, code in [
+        ({"vdom": "root", "type": "loopback", "ip": ENDPOINT}, "attribute type is not in the profile",
+         "attribute_unsupported"),
+        ({"vdom": "root", "ip": ENDPOINT}, "create needs interface, vlanid", "value_invalid"),
     ]:
         request = parse_request(json.dumps(dict(step(FG, fortios.INTERFACE_TABLE, "create", "lo1", changes),
                                                 reason="Check the interface profile", user_request="Simulate a loopback",
                                                 request_id="m1-loopback")).encode())
         answer = execute.preview(runtime, FG, request)
         assert answer["result"] == "rejected" and reason in " ".join(answer["reasons"]), answer
-        assert answer["reason_codes"] == ["unspecified_refusal"], answer
+        assert answer["reason_codes"] == [code], answer
     assert not runtime.store.records() and not fakes[FG].applied_blocks
 
 
@@ -399,7 +400,7 @@ def test_a1_name_of_non_vlan_interface_is_reported_as_generic_collision(topology
     doc = segment()
     doc["steps"][0]["key"] = "test-egress"
     answer = run.preview(runtime, doc, issue=False)
-    assert answer["result"] == "rejected" and answer["reason_codes"] == ["unspecified_refusal"], answer
+    assert answer["result"] == "rejected" and answer["reason_codes"] == ["object_exists"], answer
     assert not runtime.store.records() and not fakes[FG].applied_blocks
 
 
@@ -501,7 +502,7 @@ def test_l_m1_6_unexpected_x435_account_refuses_the_segment_before_any_write(top
     answer = run.preview(runtime, segment("m1-acct-202611270905-1"), issue=False)
     refused = [item for item in answer["steps"] if item["result"] == "rejected"]
     assert answer["result"] == "rejected" and [item["index"] for item in refused] == [2], answer["steps"]
-    assert refused[0]["reason_codes"] == ["unspecified_refusal"], refused
+    assert refused[0]["reason_codes"] == ["device_state_changed"], refused
     assert not runtime.store.records() and not (fw.applied_blocks or sw.applied_blocks)
 
 

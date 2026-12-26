@@ -12,7 +12,10 @@ from ..adapter import fortiadc_snmp
 from . import fortiadc, fortiadc_healthcheck as healthcheck
 from . import fortiadc_management_profiles as management
 from . import fortiadc_service_rollout as rollout
-from netops_core.api import SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
+from netops_core.api import (
+    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, Rejected, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE,
+    SnapshotRejected,
+)
 
 TABLE = "load-balance pool/pool_member"
 POOLS = "load-balance pool"
@@ -75,7 +78,7 @@ def firmware_of(status_text: str) -> str:
     lines = status_text.replace("\r", "").split("\n")
     found = VERSION.findall("\n".join(PROMPTS.sub("", line) for line in lines))
     if len(found) != 1:
-        raise Rejected(["the device does not report one FortiADC firmware version"])
+        raise Rejected(["the device does not report one FortiADC firmware version"], reason_codes=[ANSWER_UNREADABLE])
     return "%s build%s" % found[0]
 
 
@@ -90,7 +93,8 @@ def listing(text: str, command: str) -> str:
             break
     end = max((index for index, line in enumerate(lines) if line.strip() == "end"), default=-1)
     if start is None or end < start:
-        raise Rejected(["the answer to %s is not a configuration listing" % command])
+        raise Rejected(["the answer to %s is not a configuration listing" % command],
+                       reason_codes=[ANSWER_UNREADABLE])
     return "\n".join(lines[start:end + 1])
 
 
@@ -110,7 +114,8 @@ class Snapshot:
             raise SnapshotRejected(["snapshot is not a FortiADC Admin snapshot (no firmware line)"], SNAPSHOT_UNREADABLE)
         self.firmware = lines[0][len(HEADER):]
         if firmware and firmware != self.firmware:
-            raise Rejected(["the FortiADC runs %s, not the configured %s" % (self.firmware, firmware)])
+            raise Rejected(["the FortiADC runs %s, not the configured %s" % (self.firmware, firmware)],
+                           reason_codes=[ADMIN_CONFIGURATION_INVALID])
         self.inventory = None
         self.rows = []
         self.members = {}

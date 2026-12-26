@@ -24,7 +24,7 @@ class DelayedDispatch(FakeFortiOS):
             self.clock = clock
 
 
-def test_a_late_dispatched_safeguard_is_kept_until_its_firing_is_proven(tmp_path, monkeypatch):
+def test_a_late_dispatched_safeguard_is_kept_until_its_firing_is_proven(tmp_path, monkeypatch, timed_return):
     device = DelayedDispatch(execute.EXPIRY_GRACE_SECONDS + execute.EXPIRY_WAIT_SLACK_SECONDS + 300)
     runtime = make_runtime(tmp_path, device)
     after_check(monkeypatch, 1, ["first"])
@@ -38,7 +38,7 @@ def test_a_late_dispatched_safeguard_is_kept_until_its_firing_is_proven(tmp_path
     assert "new-host" not in device.addresses
 
 
-def test_a_safeguard_already_gone_from_the_device_still_ends_as_revert_failed(tmp_path, monkeypatch):
+def test_a_safeguard_already_gone_from_the_device_still_ends_as_revert_failed(tmp_path, monkeypatch, timed_return):
     device = FakeFortiOS()
     device.on_apply = blind_safeguard
     runtime = make_runtime(tmp_path, device)

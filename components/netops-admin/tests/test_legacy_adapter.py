@@ -465,7 +465,7 @@ def test_zoneflex_refuses_foreign_calls_before_admin_runs(zoneflex, monkeypatch,
 
 def test_unleashed_through_its_own_binding_and_return(tmp_path, monkeypatch, view):
     runtime, target = e23.lab(tmp_path)
-    name, item = "ap", e23.change("wlan-tuning", e23.WLAN, band_balancing="enabled", directed_threshold=10)
+    name, item = "ap", e23.change("wlan-tuning", e23.WLAN, load_balancing="enabled", directed_threshold=10)
     operation = Operation(ADMIN, "ruckus_unleashed", "wlan-tuning:update")
     assert view.select(operation).kind is CapabilityKind.PROFILE
     refused_before_admin(view, monkeypatch, runtime, name, item, operation, "wlan-roaming:update")

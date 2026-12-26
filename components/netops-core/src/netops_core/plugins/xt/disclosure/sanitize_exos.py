@@ -50,6 +50,26 @@ EXOS_LOG_TOTAL = re.compile(r"A total of (\d{1,7}) log messages? (?:was|were) di
 EXOS_LOG_EMPTY = "No log messages were displayed."
 
 
+def mask_logged_command(body: str, platform: str, *, mask_log_values) -> str:
+    """The Switch Engine part of one logged command; `mask_log_values` is the role's log masking."""
+    if platform == "exos":
+        body = mask_log_values(body, _LOG_EXOS_CREDENTIAL)
+        if user := _LOG_EXOS_SNMP_USER_START.match(body):
+            body = body[:user.end()] + mask_log_values(body[user.end():], _LOG_EXOS_SNMP_USER)
+    return body
+
+
+def redact_log(output: str, platform: str, *, logged_command, mask_log_values) -> str:
+    """The Switch Engine part of the role's device log redaction; `logged_command` masks one matched command."""
+    if platform == "exos":
+        output = _LOG_EXOS_COMMAND.sub(logged_command, output)
+        output = _LOG_EXOS_CONTINUATIONS.sub(
+            lambda m: m[0][:m.start("body") - m.start()] + mask_log_values(m["body"], _LOG_EXOS_CONTINUATION_VALUE),
+            output,
+        )
+    return output
+
+
 def redact_exos_log_commands(output: str, redact_device_log) -> str:
     # ``redact_device_log``: the calling role's device log redaction (its log chain), passed at call time.
     return redact_device_log(output, platform="exos")

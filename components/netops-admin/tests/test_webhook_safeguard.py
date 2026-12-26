@@ -117,7 +117,7 @@ def test_create_update_undo_are_confirmed_without_leftovers(tmp_path):
     assert own_objects(device) == [] and len(device.issued) == 3 and device.calls == []
 
 
-def test_firing_reverts_a_create_with_delete(tmp_path):
+def test_firing_reverts_a_create_with_delete(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     check_failure_after_change(device)
     record = apply_approved(runtime(tmp_path, device), "lab", policy())
@@ -127,7 +127,7 @@ def test_firing_reverts_a_create_with_delete(tmp_path):
     assert own_objects(device) == []
 
 
-def test_firing_reverts_an_update_with_put(tmp_path):
+def test_firing_reverts_an_update_with_put(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     device.policies["1"].update(srcintf="port1", dstintf="port2", srcaddr="all", service="HTTP",
                                 schedule="always", action="accept", status="disable")
@@ -156,7 +156,7 @@ def test_inspection_mode_update_and_undo_are_confirmed_on_8_0_2(tmp_path):
     assert own_objects(device) == [] and device.calls == []
 
 
-def test_firing_reverts_an_inspection_mode_update_with_put(tmp_path):
+def test_firing_reverts_an_inspection_mode_update_with_put(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     device.policies["1"].update(srcintf="port1", dstintf="port2", srcaddr="all", service="HTTP",
                                 schedule="always", action="accept", status="disable")
@@ -169,7 +169,7 @@ def test_firing_reverts_an_inspection_mode_update_with_put(tmp_path):
     assert own_objects(device) == []
 
 
-def test_firing_reverts_an_undo_of_create_with_post(tmp_path):
+def test_firing_reverts_an_undo_of_create_with_post(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     rt = runtime(tmp_path, device)
     first = apply_approved(rt, "lab", policy())
@@ -182,7 +182,7 @@ def test_firing_reverts_an_undo_of_create_with_post(tmp_path):
     assert own_objects(device) == []
 
 
-def test_address_enrollment_probe_style_create_reverts(tmp_path):
+def test_address_enrollment_probe_style_create_reverts(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     check = lambda fake, block: setattr(fake, "check_unreadable", block[0] == "config firewall address")
     device.on_apply = check
@@ -461,7 +461,7 @@ def test_recover_with_a_disarmed_stitch_deletes_api_user_and_profile(tmp_path):
     assert device.api_users == {} and device.accprofiles == {} and own_objects(device) == []
 
 
-def test_firing_not_proven_revokes_the_token_and_keeps_the_stitch(tmp_path):
+def test_firing_not_proven_revokes_the_token_and_keeps_the_stitch(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     device.webhook_broken = True
     check_failure_after_change(device)
@@ -474,7 +474,7 @@ def test_firing_not_proven_revokes_the_token_and_keeps_the_stitch(tmp_path):
     assert device.calls == [("delete", "api/v2/cmdb/firewall/policy/9001", 401)]
 
 
-def test_firing_not_proven_reports_an_unproven_revocation(tmp_path, monkeypatch):
+def test_firing_not_proven_reports_an_unproven_revocation(tmp_path, monkeypatch, timed_return):
     device = FakeFortiOSWebhook()
     device.webhook_broken = True
     check_failure_after_change(device)
@@ -581,14 +581,15 @@ class _ScriptedFortinetPty:
         import threading
 
         from netops_core import session as core_session
+        from netops_core.plugins.ft.identity import dialog
 
-        shell = object.__new__(core_session._FortinetSession)
+        shell = object.__new__(dialog._FortinetSession)
         shell._cancelled = None
         read_end, self._write_end = os.pipe()
         os.set_blocking(read_end, False)
         shell._fd, shell._platform, shell._limits = read_end, "fortios", (30.0, 30.0, 1 << 20, 4)
         shell._command_lock, shell._closed, shell.seen_bytes = threading.Lock(), False, 0
-        shell._prompt_pattern = core_session._fortinet_prompt("fortios", b"fw-ha-a")
+        shell._prompt_pattern = dialog._fortinet_prompt("fortios", b"fw-ha-a")
         match = shell._prompt_pattern.fullmatch(prompt)
         shell._accept_prompt(match)
         shell.host = "192.0.2.1"
@@ -780,7 +781,7 @@ def test_service_create_and_undo_are_confirmed_with_the_webhook(tmp_path):
     assert own_objects(device) == [] and device.calls == []
 
 
-def test_service_firing_reverts_a_create_with_delete(tmp_path):
+def test_service_firing_reverts_a_create_with_delete(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     service_check_failure(device)
     record = apply_approved(service_runtime(tmp_path, device), "lab", service_request())
@@ -789,7 +790,7 @@ def test_service_firing_reverts_a_create_with_delete(tmp_path):
     assert own_objects(device) == []
 
 
-def test_service_firing_reverts_an_update_with_put(tmp_path):
+def test_service_firing_reverts_an_update_with_put(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     device.services["SRV-A"] = {"uuid": device._uuid(), "tcp-portrange": "8443"}
     service_check_failure(device)
@@ -802,7 +803,7 @@ def test_service_firing_reverts_an_update_with_put(tmp_path):
     assert own_objects(device) == []
 
 
-def test_service_firing_reverts_a_delete_with_post(tmp_path):
+def test_service_firing_reverts_a_delete_with_post(tmp_path, timed_return):
     device = FakeFortiOSWebhook()
     device.services["SRV-A"] = {"uuid": device._uuid(), "udp-portrange": "5353", "comment": "mdns"}
     service_check_failure(device)

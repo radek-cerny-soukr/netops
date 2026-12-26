@@ -1,0 +1,87 @@
+{
+ "arp_address": {
+  "command": "show iparp 192.0.2.34",
+  "lines": 18,
+  "rc": 0
+ },
+ "arp_table": {
+  "command": "show iparp",
+  "lines": 19,
+  "rc": 0
+ },
+ "arp_table_vr": {
+  "command": "show iparp vr VR-Default",
+  "lines": 19,
+  "rc": 0
+ },
+ "bfd_sessions": {
+  "command": "show bfd session vr all",
+  "lines": 1,
+  "rc": 250
+ },
+ "bgp_neighbor": {
+  "command": "show bgp neighbor 192.0.2.34",
+  "lines": 3,
+  "rc": 254
+ },
+ "bgp_routes": {
+  "command": "show bgp routes all",
+  "lines": 20,
+  "rc": 0
+ },
+ "bgp_summary": {
+  "command": "show bgp neighbor",
+  "lines": 12,
+  "rc": 0
+ },
+ "ipconfig": {
+  "command": "show ipconfig",
+  "lines": 30,
+  "rc": 0
+ },
+ "ipv6_route_table": {
+  "command": "show iproute ipv6",
+  "lines": 35,
+  "rc": 0
+ },
+ "ospf_interfaces": {
+  "command": "show ospf interfaces",
+  "lines": 14,
+  "rc": 0
+ },
+ "ospf_lsdb": {
+  "command": "show ospf lsdb",
+  "lines": 1,
+  "rc": 250
+ },
+ "ospf_neighbors": {
+  "command": "show ospf neighbor",
+  "lines": 1,
+  "rc": 250
+ },
+ "ospfv3_interfaces": {
+  "command": "show ospfv3 interfaces",
+  "lines": 9,
+  "rc": 0
+ },
+ "ospfv3_neighbors": {
+  "command": "show ospfv3 neighbor",
+  "lines": 5,
+  "rc": 0
+ },
+ "route_summary": {
+  "command": "show iproute summary",
+  "lines": 11,
+  "rc": 0
+ },
+ "route_table": {
+  "command": "show iproute",
+  "lines": 39,
+  "rc": 0
+ },
+ "route_table_vr": {
+  "command": "show iproute vr VR-Default",
+  "lines": 39,
+  "rc": 0
+ }
+}

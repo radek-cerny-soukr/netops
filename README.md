@@ -1,8 +1,8 @@
 # NetOps
 
-NetOps is a self-hosted MCP server for network administrators and operators who diagnose, audit and change enrolled devices. One Docker image includes Helper, Auditor, Admin and the shared Core engine. MCP clients use Streamable HTTP exclusively over HTTPS, with TLS verification and a bearer token.
+NetOps is a self-hosted MCP server for network administrators who diagnose, audit and change enrolled devices. One Docker image includes Helper, Auditor, Admin and the shared Core engine. MCP clients use Streamable HTTP exclusively over HTTPS, with TLS verification and a bearer token.
 
-**[NetOps 1.0.27](release/notes-1.0.27.md)** requires a clean installation. To keep your settings, export the stopped 1.0.26 instance and import into the empty target. See the [quick start](#quick-start), [upgrade instructions](#releases-and-upgrades) and [changelog](CHANGELOG.md).
+**[NetOps 1.0.28](release/notes-1.0.28.md)** requires a clean installation. To keep your settings, export the stopped 1.0.27 instance and import into the empty target. See the [quick start](#quick-start), [upgrade instructions](#releases-and-upgrades) and [changelog](CHANGELOG.md).
 
 ## Direction of development
 
@@ -22,9 +22,9 @@ Clean install required. No in-place upgrade or backward compatibility (MCP/API, 
 
 ## Minimum requirements
 
-Use 64-bit Linux with Docker Engine and Compose, 2 vCPU, 2 GiB RAM and 2 GiB of free disk. Allow extra disk space for backups and audit data. Enable Docker SELinux support on Fedora. [Resource and network requirements](docs/quickstart-1.0.md#resource-limits)
+Use 64-bit Linux with Docker Engine and Compose, 2 vCPU, 2 GiB RAM and 2 GiB of free disk. Allow extra disk for backups and audit data. Enable Docker SELinux support on Fedora. [Resource and network requirements](docs/quickstart-1.0.md#resource-limits)
 
-The host and client results below cover NetOps 1.0.22. For 1.0.27, check the signed release reports.
+The host and client results below cover NetOps 1.0.22. For 1.0.28, check the signed release reports.
 
 ## Supported platforms
 
@@ -46,10 +46,10 @@ The host and client results below cover NetOps 1.0.22. For 1.0.27, check the sig
 | Juniper Junos | ✓ | ✓ | ✓ | vJunos-switch 26.2R1.7 |
 | Ruckus Unleashed | ✓ | ✓ | ✓ | R610 200.15.6.212.27 |
 | Ruckus ZoneFlex standalone | ✓ | ✓ | ✓ | ZoneFlex 7055 Solo 104.0.0.0.1347 |
-| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Debian 13.7, Proxmox VE 9.3.1 |
+| Linux | ✓ | ✓ | ✓ | Ubuntu 24.04.5, Ubuntu 26.04.1, Ubuntu 22.04.5, Debian 13.7, Debian 13.8, Debian 12.15, Fedora 45, Fedora 44, Raspberry Pi OS 13.7, Proxmox VE 9.3.1 |
 | Extreme Fabric Engine (VOSS) | ✓ | ✓ | ✓ | Virtual 9.3.1.0, 5320-48T-8XE 9.3.3.0, 4220-12P-4X 9.3.3.0 |
 
-¹ FortiSwitch Auditor: FortiLink collection on each switch. With a complete uplink list all six port-role rules of the 108E are evaluated (2026-12-21: two pass, four report findings).
+¹ FortiSwitch Auditor: 324G 8.0.2 build0107 (replay only). With a complete uplink list all six port-role rules of the 108E are evaluated (2026-12-21: two pass, four report findings).
 
 ² FortiSwitch Admin: FortiLink port bounce on 108E 7.4.9 build0946 and 224E-POE 8.0.2 build0107. PoE cycle was measured on the 224E-POE only.
 
@@ -69,7 +69,7 @@ Historical evidence on FortiGate 60F 7.6.8 build3744, FortiGate 80F 8.0.2 build0
 
 ## Quick start
 
-For 1.0.27, [download and verify the release files](docs/quickstart-1.0.md#5-download-and-verify-the-release) and configure `.env` in the installation directory. For a fresh install, create the key directory beside `compose.yaml` first. To move a 1.0.26 instance, follow [Releases and upgrades](#releases-and-upgrades). [Step-by-step quickstart](docs/quickstart-1.0.md)
+For 1.0.28, [download and verify the release files](docs/quickstart-1.0.md#5-download-and-verify-the-release) and configure `.env` in the installation directory. For a fresh install, create the key directory beside `compose.yaml` first. To move a 1.0.27 instance, follow [Releases and upgrades](#releases-and-upgrades). [Step-by-step quickstart](docs/quickstart-1.0.md)
 
 ```sh
 mkdir -p -m 700 netops-key &&
@@ -83,21 +83,21 @@ docker compose ps
 
 ### Releases and upgrades
 
-NetOps 1.0.27 refuses earlier state volumes. To move a 1.0.26 instance, finish Admin operations, stop it, [release blocked devices](docs/admin-configuration.md#blocked-device-or-undelivered-notification) (export refuses them) while still on 1.0.26, then [export its settings](docs/transfer.md). Import into an empty 1.0.27 project with its own `netops-key` directory before first start. Keep the source volume for the Admin journal and local audit records, and any syslog receiver archive for its retention period. [Upgrade procedure](docs/quickstart-1.0.md#upgrade-from-the-previous-release) · [Linux and ZoneFlex steps](docs/admin-linux.md#after-the-upgrade-to-1027)
+NetOps 1.0.28 refuses earlier state volumes. To move a 1.0.27 instance, finish Admin operations, stop it, [release blocked devices](docs/admin-configuration.md#blocked-device-or-undelivered-notification) on 1.0.27, then [export its settings](docs/transfer.md). Import into an empty 1.0.28 project with its own `netops-key` directory before first start. Keep the source volume for the Admin journal and local audit records, and any syslog receiver archive for its retention period. [Upgrade procedure](docs/quickstart-1.0.md#upgrade-from-the-previous-release)
 
-From older versions, [move to 1.0.26 first](docs/transfer.md#prepare-and-stop-the-source).
+From older versions, [move to 1.0.27 first](docs/transfer.md#prepare-and-stop-the-source).
 
-Admin enrollments do not carry over. After importing from 1.0.26 into 1.0.27, re-enroll every listed Admin device with `admin enroll`, including Fabric Engine, ZoneFlex and Linux devices. Preview and approve pending changes again.
+Admin enrollments do not carry over. After importing from 1.0.27 into 1.0.28, re-enroll every listed Admin device with `admin enroll`, including Cisco NX-OS, Fabric Engine, Ruckus Unleashed, ZoneFlex and Linux devices. Preview and approve pending changes again.
 
 In the default `enforce` mode, when a ready MCP preview supplies `approval.preview_id`, a person must review it and run its `approval.approve_command` on the host before applying. Undo and unblock use their own preview tickets. The audited `admin approval-mode off --reason "…"` restores hash-only approval. [Admin controls](docs/admin-configuration.md#approval-of-mcp-changes-by-a-person)
 
 ## Verification and release
 
-Verify the 1.0.27 checksum list with cosign and the [Sigstore bundle](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.27/netops-1.0.27-SHA256SUMS.sigstore.json). Use the identity of `.github/workflows/release.yml` at `refs/tags/v1.0.27` and issuer `https://token.actions.githubusercontent.com`. Verify every downloaded asset against the list and use the signed image digest. See [verification](docs/quickstart-1.0.md#5-download-and-verify-the-release) for full identity and provenance checks. A pre-publication kit has a separate TEST bundle.
+Verify the 1.0.28 checksum list with cosign and the [Sigstore bundle](https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.28/netops-1.0.28-SHA256SUMS.sigstore.json). Use the identity of `.github/workflows/release.yml` at `refs/tags/v1.0.28` and issuer `https://token.actions.githubusercontent.com`. Verify every downloaded asset against the list and use the signed image digest. See [verification](docs/quickstart-1.0.md#5-download-and-verify-the-release) for full identity and provenance checks. A pre-publication kit has a separate TEST bundle.
 
-This README describes NetOps 1.0.27, including transfer from 1.0.26. Keep the 1.0.26 release files, image and volume for [rollback](docs/quickstart-1.0.md#rollback).
+This README describes NetOps 1.0.28, including transfer from 1.0.27. Keep the 1.0.27 release files, image and volume for [rollback](docs/quickstart-1.0.md#rollback).
 
-**Acceptance of 1.0.27:** After publication, verify the installation and MCP client acceptance reports, image scan results and vulnerability assessments against the signed `netops-1.0.27-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
+**Acceptance of 1.0.28:** After publication, verify the installation and MCP client acceptance reports, image scan results and vulnerability assessments against the signed `netops-1.0.28-SHA256SUMS` list. [Release verification and acceptance](docs/testing-1.0.md#release-verification-and-acceptance)
 
 ## Documentation
 

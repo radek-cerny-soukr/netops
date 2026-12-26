@@ -68,6 +68,22 @@ PRIVATE_KEY = f"{_PEM_BEGIN} OPENSSH PRIVATE KEY-----\n" + "replace-me\n" * 4 + 
 _MISSING = object()
 
 
+def _unload_engine(engine) -> None:
+    """Forget the engine together with its parts: a part left behind would keep serving the forgotten engine."""
+    package = sys.modules.get("netops_helper")
+    for path in (Path(engine.__file__), *_engine_parts(Path(engine.__file__).parent)):
+        module = sys.modules.pop("netops_helper." + path.stem, None)
+        if package is not None and module is not None and getattr(package, path.stem, None) is module:
+            delattr(package, path.stem)
+
+
+def _engine_parts(source: Path) -> list[Path]:
+    parts = sorted((*source.glob("engine_*.py"), *source.glob("family_*_engine.py"),
+                    *source.glob("family_*_page.py")))
+    assert parts
+    return parts
+
+
 def _context(**overrides: object) -> str:
     envelope: dict[str, object] = {
         "alias": "device-a",
@@ -1104,10 +1120,7 @@ def test_ssh_continuation_cache_uses_absolute_capture_ttl() -> None:
         engine.read_from_device = original_connection
         engine.record = original_record
         if not engine_was_loaded:
-            sys.modules.pop("netops_helper.engine", None)
-            package = sys.modules.get("netops_helper")
-            if package is not None and getattr(package, "engine", None) is engine:
-                delattr(package, "engine")
+            _unload_engine(engine)
             for name in reversed(injected_module_names):
                 sys.modules.pop(name, None)
 
@@ -1192,10 +1205,7 @@ def test_a_continuation_without_its_snapshot_writes_no_audit_record() -> None:
         engine.read_from_device = original_connection
         engine.record = original_record
         if not engine_was_loaded:
-            sys.modules.pop("netops_helper.engine", None)
-            package = sys.modules.get("netops_helper")
-            if package is not None and getattr(package, "engine", None) is engine:
-                delattr(package, "engine")
+            _unload_engine(engine)
             for name in reversed(injected_module_names):
                 sys.modules.pop(name, None)
 
@@ -1205,9 +1215,12 @@ def test_phase1_server_and_engine_expose_no_generic_body_reads() -> None:
     server_tree = ast.parse(
         (root / "src/netops_helper/server.py").read_text(encoding="utf-8")
     )
-    engine_tree = ast.parse(
-        (root / "src/netops_helper/engine.py").read_text(encoding="utf-8")
-    )
+    source = root / "src/netops_helper"
+    engine_tree = ast.Module([
+        node
+        for path in (source / "engine.py", *_engine_parts(source))
+        for node in ast.parse(path.read_text(encoding="utf-8")).body
+    ], [])
     auth_tree = ast.parse(
         (root / "src/netops_helper/auth.py").read_text(encoding="utf-8")
     )

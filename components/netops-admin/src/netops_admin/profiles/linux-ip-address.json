@@ -16,7 +16,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Admin saves each owned file or its absence and reads back the persistent safeguard before writing. The write and the family reload share one lock with the return service. The check account verifies the file digests and the running object. Return restores the saved files and reloads netplan, native systemd-networkd, ifupdown2, or the owned NetworkManager VLAN profile. For VLANs it removes a link left behind by a reload. The enabled OnActiveSec timer starts again after a reboot.",
+  "rollback_evidence": "Admin saves each owned file or its absence and reads back the persistent safeguard before writing. The write and the family reload share one lock with the return service. The check account verifies the file digests and the running object. Return restores the saved files and reloads netplan, native systemd-networkd, ifupdown2, or the owned NetworkManager VLAN profile. For VLANs it removes a link left behind by a reload. In the boot of the change a drop-in of the timer under /run holds the deadline (OnBootSec, with OnActiveSec beside it). A reboot removes the drop-in, and the enabled timer runs safeguard_seconds from the new start (OnStartupSec).",
   "measured": true,
   "measured_evidence": [
     {

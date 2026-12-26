@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 from netops_core import tested
 from netops_core.session import SessionError
@@ -23,6 +23,8 @@ class Enrollment:
     identity: fabric_engine.Identity
     writer_login: str
     check_login: str | None
+    # show software of the check account: it also carries the state of the scheduled reset.
+    check_software: str | None = field(default=None, repr=False, compare=False)
 
     def firmware_support(self):
         return self.identity.firmware_support()
@@ -72,12 +74,13 @@ def enroll(writer, *, target, firmware, checker=None):
     role = _capabilities(writer, flags)
     if role.role != "rwa" or role.write is not True:
         raise save.reject("fabric_engine_role_unverified", "Fabric Engine reset and save require the measured classic rwa role")
-    check_login = None
+    check_login = check_software = None
     if checker is not None:
         check_login = checker.login
-        if (check_login == writer.login or identity(checker) != observed
+        check_software = save.read(checker, fabric_engine.SOFTWARE)
+        if (check_login == writer.login or identity(checker, software=check_software) != observed
                 or _capabilities(checker, flags).read is not True):
             raise save.reject("fabric_engine_check_unverified", "The independent Fabric Engine check account could not be verified")
     binding = save.digest({"protocol": PROTOCOL, "target": target, "identity": asdict(observed),
                            "writer": writer.login, "check": check_login})
-    return Enrollment(binding, observed, writer.login, check_login)
+    return Enrollment(binding, observed, writer.login, check_login, check_software)

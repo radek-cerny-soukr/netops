@@ -30,7 +30,8 @@ from netops_admin.config import Notify
 from netops_admin.errors import Rejected
 from netops_auditor.management import load_policy
 from netops_core import vault
-from netops_core.session import SessionError, _FortinetSession, _fortinet_prompt
+from netops_core.plugins.ft.identity.dialog import _FortinetSession, _fortinet_prompt
+from netops_core.transport_session import SessionError
 
 
 CAPTURES = Path(__file__).parent / "fixtures" / "fortios_oneshot"
@@ -965,7 +966,7 @@ def test_legacy_fortios_safeguard_uses_legacy_recover(tmp_path, monkeypatch):
     plan = record["plan"]
     plan["inverse"] = plan.pop("oneshot")["steps"][-1]["commands"]
     # a safeguarded plan of a former build has no rest scope (1.0.20) and hashes the whole rest
-    plan.pop(engine.REST_SCOPE, None)
+    plan.pop(plugin_host.family_layer("fortios", "plan.state_fortinet").REST_SCOPE, None)
     plan["rest_sha256"] = fortios.load(switch.snapshot(), plan["firmware"], requests=plugin_host.host().request).rest_digest(plan["table"], plan["key"])
     plan["predicted"]["after"] = {**plan["predicted"]["before"], "status": "down"}
     plan["safeguard_id"] = record["change_id"]
@@ -1094,9 +1095,9 @@ def test_poe_reset_confirmation_uses_resolved_and_typed_command_and_original_pro
 
     def dialog(shell, line, seconds, **options):
         calls.append((line, options))
-        return transport.fortinet_cli.Reply(0, b"", shell.context, False, False, len(calls) == 1)
+        return plugin_host.native("admin.fortinet_cli").Reply(0, b"", shell.context, False, False, len(calls) == 1)
 
-    monkeypatch.setattr(transport.fortinet_cli, "dialog", dialog)
+    monkeypatch.setattr(plugin_host.native("admin.fortinet_cli"), "dialog", dialog)
     assert access.apply([command], spec) == 1
     assert calls == [(resolved, {"typed": spec.typed, "confirmation": True, "sent": None}),
                      ("y", {"confirmation": True, "prompt_for": resolved})]

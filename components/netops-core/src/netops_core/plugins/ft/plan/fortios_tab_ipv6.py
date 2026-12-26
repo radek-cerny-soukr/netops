@@ -31,7 +31,7 @@ import ipaddress
 from ..identity import fortios as l1_fortios
 
 from . import fortios
-from netops_core.api import Rejected
+from netops_core.api import OBJECT_PROTECTED, Rejected
 from .fortios_tables import TableHooks
 
 ADDRESS6 = "firewall address6"
@@ -92,7 +92,8 @@ def _policy_use(snapshot, key, names, protected, impact, undo) -> None:
     holds it): refused for a protected policy, only with endpoint_impact for an active one."""
     guarded, active = fortios.policy_use(snapshot, names, POLICY_ATTRIBUTES, protected)
     if guarded:
-        raise Rejected(["%s is used by the protected firewall policies %s" % (key, ", ".join(guarded))])
+        raise Rejected(["%s is used by the protected firewall policies %s" % (key, ", ".join(guarded))],
+                       reason_codes=[OBJECT_PROTECTED])
     if active and impact is None and not undo:
         raise Rejected(["%s is used by the active firewall policies %s: the change alters the traffic they match;"
                         " endpoint_impact naming the object is required" % (key, ", ".join(active))],

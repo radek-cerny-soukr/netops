@@ -8,9 +8,10 @@ import hashlib
 
 import pytest
 
-from netops_helper import configuration
+from netops_helper import configuration, plugin_host
 from support import configuration1_cases as cases
 
+STREAM = plugin_host.family_layer("fortinet", "disclosure.stream_redactor")
 PIN_SHA256 = "c13b0b79f183d6c64136665ff927c151b7c61b5649dac6f7b21dd7659d67e556"
 PINNED = cases.pinned()
 
@@ -19,27 +20,27 @@ def _role(name, args):
     args = list(args)
     r = cases.result
     if name == "quote_open":
-        return r(configuration._quote_open, *args)
+        return r(STREAM._quote_open, *args)
     if name == "closing_quote":
-        return r(configuration._closing_quote, *args)
+        return r(STREAM._closing_quote, *args)
     if name == "credential_headers":
-        return r(configuration.credential_headers, *args)
+        return r(STREAM.credential_headers, *args)
     if name == "header_value_continues":
-        return r(configuration.header_value_continues, *args)
+        return r(STREAM.header_value_continues, *args)
     if name == "cli_secret_positions":
-        return r(lambda words, names: sorted(configuration._cli_secret_positions(words, set(names))), *args)
+        return r(lambda words, names: sorted(STREAM._cli_secret_positions(words, set(names))), *args)
     if name == "json_secrets":
-        return r(lambda value: configuration._mask_json_secrets(value, cases._mask), *args)
+        return r(lambda value: STREAM._mask_json_secrets(value, cases._mask), *args)
     if name == "published_userinfo":
-        return r(configuration._published_userinfo, *args)
+        return r(STREAM._published_userinfo, *args)
     if name == "quoted_value":
-        return r(configuration._quoted_value, *args)
+        return r(STREAM._quoted_value, *args)
     if name == "public_value":
-        return r(configuration._public_value, *args)
+        return r(STREAM._public_value, *args)
     if name == "snmp_credential":
-        return r(lambda context, field: configuration._snmp_credential(tuple(context), field), *args)
+        return r(lambda context, field: STREAM._snmp_credential(tuple(context), field), *args)
     if name == "masked_value":
-        return r(lambda values: configuration._masked_value(values, cases._counter()), *args)
+        return r(lambda values: STREAM._masked_value(values, cases._counter()), *args)
     if name == "stored_words":
         return r(configuration._stored_words, *args)
     if name == "project_released":

@@ -64,6 +64,8 @@ def _fake_transport(monkeypatch, tmp_path, frames):
         return original([sys.executable, "-c", FAKE_AP, str(fixture)], env)
 
     monkeypatch.setattr(transport_session, "_spawn", spawn)
+    # Settle time after each of about 120 replies; the replay itself is unchanged.
+    monkeypatch.setattr(ruckus_zoneflex_ssh, "_QUIET", 0.02)
     return calls
 
 

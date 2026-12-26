@@ -2,7 +2,7 @@
 from ipaddress import ip_address, ip_interface, ip_network
 import re
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, Rejected, VALUE_INVALID
 
 INTERFACE = "system interface"
 DNS = "system dns"
@@ -24,10 +24,10 @@ FIELDS = {
 ACCESS_ORDER = ("https", "ping", "ssh", "snmp")
 
 
-def canonical_access(value):
+def canonical_access(value, code=VALUE_INVALID):
     values = value.split()
     if len(set(values)) != len(values) or set(values) - set(ACCESS_ORDER):
-        raise Rejected(["unsupported or duplicate FortiADC administrative access service"])
+        raise Rejected(["unsupported or duplicate FortiADC administrative access service"], reason_codes=[code])
     return " ".join(name for name in ACCESS_ORDER if name in values)
 
 
@@ -39,7 +39,8 @@ def _networks(interfaces):
             try:
                 entry = ip_interface(value)
             except ValueError:
-                raise Rejected(["FortiADC interface address could not be verified"]) from None
+                raise Rejected(["FortiADC interface address could not be verified"],
+                               reason_codes=[ANSWER_UNREADABLE]) from None
             if int(entry.ip):
                 networks[name] = entry
     return networks

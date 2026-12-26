@@ -1,0 +1,26 @@
+
+Routes:
+     Destination         Peer                                    Next-Hop        LPref Weight MED        AS-Path
+----------------------------------------------------------------------------------------------------------------
+*>?  198.51.100.0/24       192.0.2.33                              192.0.2.33      100   1      0          65001 
+*>?  203.0.113.0/24       192.0.2.33                              192.0.2.33      100   1      0          65001 
+* ?  192.0.2.64/30       192.0.2.33                              192.0.2.33      100   1      0          65001 
+* ?  192.0.2.32/30       192.0.2.33                              192.0.2.33      100   1      0          65001 
+* ?  192.0.2.96/30      192.0.2.33                              192.0.2.33      100   1      0          65001 
+*>?  192.0.2.0/24     192.0.2.33                              192.0.2.33      100   1      0          65001 
+
+Flags: (*) Preferred BGP route, (>) Active, (d) Suppressed, (h) History
+       (s) Stale, (m) Multipath, (u) Unfeasible
+
+Origin: (?) Incomplete, (e) EGP, (i) IGP
+
+BGP Route Statistics 
+  Total Rxed Routes : 6
+  Feasible Routes   : 6
+  Active Routes     : 3
+  Rejected Routes   : 0
+  Unfeasible Routes : 0
+Route Statistics on Session Type 
+  Routes from Int Peer: 0 
+  Routes from Ext Peer: 6 
+

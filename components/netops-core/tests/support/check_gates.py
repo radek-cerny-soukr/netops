@@ -3,12 +3,14 @@
 
 The default run (the one CI makes through release/check_source.py) also checks the direction of dependencies
 between Core, plugins and roles, the copies of plugin modules in the roles, the named exceptions (rules 1-5) and the
-named removal check (rule 7, required from gate G2, with the Extreme moves of XT_PARTS), all reported under the
-roles gate; pending Extreme moves are listed as gate_xt=pending. `--removal` runs only the named removal check
-(rule 7). `--xt-complete <part>` turns every pending Extreme move of that part into a failure.
+named removal check (rule 7, required from gate G2, with the Extreme moves of XT_PARTS) and that no file gains a
+refusal without a reason code (UNCODED_REFUSALS), all reported under the roles gate; pending Extreme moves are listed
+as gate_xt=pending. `--removal` runs only the named removal check (rule 7). `--xt-complete <part>` turns every
+pending Extreme move of that part into a failure.
 
-The Linux and Ruckus moves (gates_linux.py, gates_ruckus.py) are checked the same way: pending ones are listed as
-gate_lx=pending and gate_ru=pending, a source beside its filled target is a failure under the roles gate.
+The moves of gates_fortinet.py, gates_extreme.py, gates_linux.py and gates_ruckus.py are checked the same way: pending
+ones are listed as gate_<plugin>=pending, a source beside its filled target is a failure under the roles gate. The
+Fortinet ones are listed only by the default run: `--removal` reports the finished Fortinet removal (REMOVAL).
 """
 
 from __future__ import annotations
@@ -42,8 +44,9 @@ def _family_gates(name):
     return module
 
 
-# Plugin -> its moves (MOVES, SPLITS).
-FAMILY_MOVES = {"lx": _family_gates("gates_linux"), "ru": _family_gates("gates_ruckus")}
+# Plugin -> its moves (MOVES, SPLITS, SYMBOLS).
+FAMILY_MOVES = {"ft": _family_gates("gates_fortinet"), "xt": _family_gates("gates_extreme"),
+                "lx": _family_gates("gates_linux"), "ru": _family_gates("gates_ruckus")}
 
 
 _PARSED = None  # path -> syntax tree (or its parse error), only while check() shares the trees between the gates
@@ -375,7 +378,8 @@ def gate_runtime(root: Path, installed: Path | None = None) -> list:
 # Rule 3: a role imports no other role; a plugin imports no role and no other plugin.
 # Rule 4: Core holds no forwarding module (every public symbol taken from a role or a plugin) and no role
 #         package name in a string outside docstrings.
-# Rule 5: a production module of a role is not a copy of a plugin module (line similarity >= 40 %).
+# Rule 5: a production module of a role is not a copy of a plugin module (similarity >= 40 % of
+#         the lines other than blank lines, lone brackets and imports).
 # Imports, literal dynamic imports and module names in strings (import_module, __import__, plugin_host
 # calls, comparisons) all count. Violations and stale exceptions are reported under the "roles" gate.
 
@@ -386,6 +390,7 @@ MODULE_NAME = re.compile(r"netops_[A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)*\.?"
 ROLE_WORD = re.compile(r"\b(?:%s)\b" % "|".join(ROLE_PACKAGES))
 COPY_RATIO = 0.4
 COPY_MIN_LINES = 20
+COPY_MIN_COMPARED = 10  # 40 % of two such modules is 4 common lines; fewer would be a chance match
 SHIM_MARKER = "Compatibility exports"
 
 _HELPER = "components/netops-helper/src/netops_helper/"
@@ -964,6 +969,19 @@ def _meaningful(lines):
     return sum(1 for line in lines if line.strip() and not line.lstrip().startswith("#"))
 
 
+def _compared(path, text):
+    """The lines that tell a copy: without blank lines, lines of brackets only and import statements."""
+    imports = set()
+    try:
+        for node in ast.walk(_parse(path)):
+            if isinstance(node, (ast.Import, ast.ImportFrom)):
+                imports.update(range(node.lineno, node.end_lineno + 1))
+    except (UnicodeError, SyntaxError):
+        pass  # reported as unreadable by the import gates; its import lines stay in the comparison
+    return [line for number, line in enumerate(text.split("\n"), 1)
+            if number not in imports and line.strip(" \t()[]{},:")]
+
+
 def _ratio(first, second):
     return difflib.SequenceMatcher(None, first, second, autojunk=False).ratio()
 
@@ -971,20 +989,26 @@ def _ratio(first, second):
 def copies(repo: Path, core: Path):
     """(role file, plugin file, ratio, same name) for every role module that copies a plugin module.
 
-    Same name: the pairing and measure of the plan measurement (last plugin module of that file name, raw
-    lines, difflib ratio without autojunk), role initializers and compatibility exports excluded. Other name:
-    role modules without such a pair, both sides with at least 20 meaningful lines. quick_ratio (computed
-    from an index of lines) is an upper bound of ratio, so the prefilter never drops a pair at or above 40 %.
+    Measure: difflib ratio without autojunk over the lines of _compared. Same name: the last plugin module of that
+    file name, role initializers and compatibility exports excluded. Other name: role modules without such a pair,
+    both sides with at least 20 meaningful lines, 10 of them compared. quick_ratio (computed from an index of
+    lines) is an upper bound of ratio, so the prefilter never drops a pair at or above 40 %.
     """
+    def measured(path):
+        """The compared lines and whether the module is large enough to be matched under another name."""
+        text = path.read_text(encoding="utf-8", errors="ignore")
+        lines = _compared(path, text)
+        return lines, _meaningful(text.split("\n")) >= COPY_MIN_LINES and _meaningful(lines) >= COPY_MIN_COMPARED
+
     plugins_dir = core / "src" / PACKAGE / "plugins"
     families = {}
     for family in sorted(_plugin_names(core)):
         base = plugins_dir / family
         files = sorted(base.rglob("*.py")) if base.is_dir() else [plugins_dir / (family + ".py")]
-        families[family] = [(path.relative_to(repo).as_posix(),
-                             path.read_text(encoding="utf-8", errors="ignore").split("\n")) for path in files]
-    # An empty module of a plugin awaits its code: it neither pairs with a role module nor hides it from the search below.
-    by_name = {family: {Path(relative).name: (relative, lines) for relative, lines in files if _meaningful(lines)}
+        families[family] = [(path.relative_to(repo).as_posix(), *measured(path)) for path in files]
+    # A module of a plugin without compared lines awaits its code: it neither pairs with a role module nor hides it
+    # from the search below.
+    by_name = {family: {Path(relative).name: (relative, lines) for relative, lines, _ in files if _meaningful(lines)}
                for family, files in families.items()}
     roles = []
     for role in ROLES:
@@ -994,27 +1018,24 @@ def copies(repo: Path, core: Path):
     found, unpaired = [], []
     for path in roles:
         relative = path.relative_to(repo).as_posix()
-        text = path.read_text(encoding="utf-8", errors="ignore")
-        lines = text.split("\n")
+        lines, matchable = measured(path)
         pairs = [names[path.name] for names in by_name.values() if path.name in names]
         if path.name == "__init__.py" or not pairs:
-            unpaired.append((relative, lines))
+            if matchable:
+                unpaired.append((relative, lines))
             continue
-        if SHIM_MARKER in text:
+        if SHIM_MARKER in path.read_text(encoding="utf-8", errors="ignore"):
             continue
         for other, other_lines in pairs:
             ratio = _ratio(lines, other_lines)
             if ratio >= COPY_RATIO:
                 found.append((relative, other, ratio, True))
-    large = [(relative, lines) for files in families.values() for relative, lines in files
-             if _meaningful(lines) >= COPY_MIN_LINES]
+    large = [(relative, lines) for files in families.values() for relative, lines, matchable in files if matchable]
     index = defaultdict(list)
     for number, (_, lines) in enumerate(large):
         for line, count in Counter(lines).items():
             index[line].append((number, count))
     for relative, lines in unpaired:
-        if _meaningful(lines) < COPY_MIN_LINES:
-            continue
         matches = [0] * len(large)
         for line, count in Counter(lines).items():
             for number, other in index.get(line, ()):
@@ -1303,8 +1324,51 @@ def _own_symbols(path: Path) -> set:
     return names
 
 
+def _definitions(path: Path) -> dict:
+    """Name -> syntax of each definition of a module, "Class.method" included (also under the bare method name)."""
+    found = {}
+    for node in _parse(path).body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            found[node.name] = ast.dump(node)
+            for item in node.body if isinstance(node, ast.ClassDef) else ():
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    found[f"{node.name}.{item.name}"] = ast.dump(item)
+                    found.setdefault(item.name, ast.dump(item))
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            found.update((item.id, ast.dump(node.value)) for target in targets for item in ast.walk(target)
+                         if isinstance(item, ast.Name))
+    return found
+
+
+def _symbol_errors(repo: Path, family: str, row) -> tuple:
+    """(errors, pending) of one SYMBOLS row. The role may keep a binding or a call of its own under the moved name;
+    the same definition on both sides is a copy, a definition on neither side is lost."""
+    original, target, point, parts, symbols = row
+    if not (repo / target).is_file():
+        return [], False  # a reduced tree without the reserved module
+    if not symbols:
+        return [], not _filled(repo / target)
+    label = f"rule 7: {family} {point} {original} -> {target}: "
+    sources = [path for path in (repo / file for file in (original, *parts)) if path.is_file()]
+    before = [_definitions(path) for path in sources]
+    own = set().union(*map(_own_symbols, sources))
+    after = _definitions(repo / target)
+    reached = after.keys() | _imported(repo / target)
+    moved = {name for name in symbols if name.rpartition(".")[2] in reached}
+    copied = [name for name in symbols if name in moved and name in own
+              and any(found.get(name) == after.get(name.rpartition(".")[2]) for found in before if name in found)]
+    lost = [name for name in symbols if name not in moved and not any(name in found for found in before)]
+    errors = []
+    if copied:
+        errors.append(label + "symbols defined on both sides (copy instead of a move): " + ", ".join(copied))
+    if lost:
+        errors.append(label + "symbols defined on neither side: " + ", ".join(lost))
+    return errors, len(moved) < len(symbols)
+
+
 def family_removal(core: Path) -> tuple:
-    """Rule 7 for the Linux and Ruckus moves: (errors, pending entries by plugin).
+    """Rule 7 for the moves of FAMILY_MOVES: (errors, pending entries by plugin).
 
     A move is pending while its target is missing or empty; a filled target beside its original is a failure. A split
     keeps the original, which then must not define the moved symbols any more. Nothing to check without the package.
@@ -1338,6 +1402,11 @@ def family_removal(core: Path) -> tuple:
                     errors.append(label + ": split symbols missing while the target is empty: " + ", ".join(gone))
             elif left:
                 errors.append(label + ": split symbols still defined in the original: " + ", ".join(left))
+        for row in moves.SYMBOLS:
+            found, waits = _symbol_errors(repo, family, row)
+            errors += found
+            if waits:
+                waiting.append(row[:3])
     if done:
         modules = {_dotted(file) for entry in done for file in entry} - {None}
         errors += _reexport_errors(core, {original for original, _ in done}, (), modules, ())
@@ -1379,69 +1448,101 @@ def gate_declarations(root):
     return errors
 
 
-# Maximum (xt_layer calls, exact platform literals) per adapter. Count occurrences, not lines.
-# Admin access.py and audit_gate.py: X exception until G3, decision of the maintainer.
+# Exact (xt_layer calls, platform literals) of every module that asks for Switch Engine or Fabric Engine. Occurrences, not
+# lines. A module that is not listed has none, so a new place needs an entry here.
 XT_ADAPTER_PLACES = {
-    # the collection layer that the Auditor collector supplied to the Admin (its limit is one lower)
-    _ADMIN + "access.py": (12, 2),
-    _ADMIN + "audit_gate.py": (7, 18),
+    _ADMIN + "access.py": (1, 1),
+    _ADMIN + "audit_gate.py": (6, 10),
     _ADMIN + "changeset/model.py": (0, 2),
-    _ADMIN + "cli.py": (8, 1),
-    _ADMIN + "config.py": (0, 11),
-    _ADMIN + "engine.py": (33, 75),
-    _ADMIN + "enrollment.py": (4, 4),
+    _ADMIN + "cli.py": (2, 0),
+    _ADMIN + "config.py": (0, 8),
+    _ADMIN + "engine.py": (1, 1),
+    _ADMIN + "engine_build_commands.py": (0, 1),
+    _ADMIN + "engine_build_document.py": (0, 2),
+    _ADMIN + "engine_build_input.py": (1, 1),
+    _ADMIN + "engine_build_state.py": (0, 1),
+    _ADMIN + "engine_digest.py": (1, 0),
+    _ADMIN + "engine_operations.py": (1, 3),
+    _ADMIN + "engine_read.py": (2, 0),
+    _ADMIN + "engine_state.py": (4, 0),
+    _ADMIN + "engine_verify.py": (1, 1),
+    _ADMIN + "enrollment.py": (1, 2),
     _ADMIN + "eos_cycle.py": (1, 0),
-    _ADMIN + "execute.py": (75, 37),
+    _ADMIN + "execute_adapters.py": (5, 4),
+    _ADMIN + "execute_apply.py": (0, 4),
+    _ADMIN + "execute_change.py": (1, 0),
+    _ADMIN + "execute_clear.py": (1, 0),
+    _ADMIN + "execute_compensating.py": (2, 0),
+    _ADMIN + "execute_fabric_engine.py": (9, 0),
+    _ADMIN + "execute_fabric_engine_ops.py": (2, 0),
+    _ADMIN + "execute_journal.py": (1, 3),
+    _ADMIN + "execute_prepare.py": (2, 1),
+    _ADMIN + "execute_preview.py": (0, 3),
+    _ADMIN + "execute_recover.py": (1, 0),
+    _ADMIN + "execute_return.py": (1, 0),
+    _ADMIN + "execute_unblock.py": (1, 0),
+    _ADMIN + "execute_undo.py": (4, 0),
+    _ADMIN + "execute_values.py": (0, 1),
     _ADMIN + "import_state.py": (0, 1),
     _ADMIN + "ios_cycle.py": (1, 0),
     _ADMIN + "legacy.py": (1, 1),
     _ADMIN + "live_admin_builds.py": (0, 1),
-    _ADMIN + "mcp_server.py": (3, 6),
-    _ADMIN + "oneshot.py": (1, 2),
-    _ADMIN + "plugin_host.py": (0, 6),
+    _ADMIN + "mcp_server.py": (3, 0),
+    _ADMIN + "oneshot.py": (1, 0),
+    _ADMIN + "plugin_host.py": (2, 6),
     _ADMIN + "port_guard.py": (0, 2),
-    _ADMIN + "prediction.py": (5, 0),
-    _ADMIN + "profiles.py": (7, 16),
-    _ADMIN + "readiness.py": (4, 9),
-    _ADMIN + "request.py": (2, 2),
-    _AUDITOR + "cli.py": (1, 1),
-    _AUDITOR + "collect.py": (4, 2),
-    _AUDITOR + "disclosure.py": (0, 2),
+    _ADMIN + "prediction.py": (1, 0),
+    _ADMIN + "profiles.py": (1, 12),
+    _ADMIN + "readiness.py": (1, 1),
+    _ADMIN + "request.py": (1, 0),
+    _AUDITOR + "cli.py": (1, 0),
+    _AUDITOR + "collect.py": (2, 2),
     _AUDITOR + "engine.py": (4, 3),
     _AUDITOR + "inventory.py": (0, 1),
     _AUDITOR + "management.py": (1, 0),
     _AUDITOR + "platforms.py": (2, 2),
-    _HELPER + "auth.py": (1, 2),
+    _AUDITOR + "plugin_host.py": (1, 0),
+    _HELPER + "auth.py": (1, 1),
     _HELPER + "clients/capture.py": (0, 2),
-    _HELPER + "configuration.py": (2, 10),
+    _HELPER + "configuration.py": (1, 4),
     _HELPER + "device_logs.py": (0, 3),
-    _HELPER + "engine.py": (21, 54),
+    _HELPER + "engine.py": (6, 4),
+    _HELPER + "engine_config.py": (0, 2),
+    _HELPER + "engine_locate.py": (0, 1),
+    _HELPER + "engine_overview.py": (0, 2),
+    _HELPER + "engine_page.py": (3, 6),
+    _HELPER + "engine_tables.py": (0, 2),
+    _HELPER + "engine_triage.py": (0, 2),
+    _HELPER + "family_extreme_engine.py": (9, 0),
+    _HELPER + "family_extreme_page.py": (1, 2),
     _HELPER + "history/kinds.py": (0, 2),
-    _HELPER + "inventory.py": (2, 4),
-    _HELPER + "ip_interfaces.py": (0, 3),
-    _HELPER + "locate.py": (0, 2),
+    _HELPER + "inventory.py": (1, 3),
+    _HELPER + "ip_interfaces.py": (1, 3),
+    _HELPER + "locate.py": (0, 1),
     _HELPER + "login_pseudonyms.py": (0, 2),
-    _HELPER + "normalization.py": (0, 5),
+    _HELPER + "normalization.py": (0, 4),
     _HELPER + "optics.py": (0, 1),
     _HELPER + "overview/__init__.py": (1, 6),
     _HELPER + "overview/model.py": (0, 2),
-    _HELPER + "overview/runner.py": (1, 2),
-    _HELPER + "port_errors.py": (1, 6),
-    _HELPER + "port_vlan.py": (0, 4),
-    _HELPER + "proxy.py": (5, 24),
+    _HELPER + "overview/runner.py": (1, 0),
+    _HELPER + "plugin_host.py": (1, 0),
+    _HELPER + "port_errors.py": (1, 1),
+    _HELPER + "port_vlan.py": (0, 2),
+    _HELPER + "proxy.py": (1, 1),
     _HELPER + "query_catalog/__init__.py": (1, 2),
-    _HELPER + "read_policy.py": (7, 9),
+    _HELPER + "read_policy.py": (1, 0),
     _HELPER + "registry.py": (0, 2),
-    _HELPER + "route_ipv6.py": (0, 2),
+    _HELPER + "route_ipv6.py": (1, 2),
     _HELPER + "sanitize.py": (1, 2),
     _HELPER + "server.py": (0, 1),
-    _HELPER + "sources.py": (0, 5),
-    _HELPER + "tables.py": (7, 9),
-    _HELPER + "tables_families.py": (0, 13),
+    _HELPER + "sources.py": (0, 1),
+    _HELPER + "switch_dhcp.py": (1, 0),
+    _HELPER + "tables.py": (7, 8),
+    _HELPER + "tables_families.py": (0, 1),
     _HELPER + "topology/collect.py": (1, 1),
-    _HELPER + "topology/graph.py": (0, 3),
+    _HELPER + "topology/graph.py": (0, 1),
     _HELPER + "topology/plan.py": (0, 1),
-    _HELPER + "triage_health.py": (1, 1),
+    _HELPER + "triage_health.py": (1, 0),
     "src/netops/auditor_inputs.py": (0, 2),
 }
 
@@ -1475,6 +1576,13 @@ def _xt_platform_ids(core):
     return names
 
 
+def _asks_extreme(call, aliases):
+    """A call of xt_layer, or of the registry's layer function with the Extreme family."""
+    name = _qualified(call.func, aliases).split(".")[-1]
+    return name == "xt_layer" or (name == "layer" and bool(call.args)
+                                  and _qualified(call.args[0], aliases).endswith("Family.EXTREME"))
+
+
 def gate_xt_adapter_places(core, limits=XT_ADAPTER_PLACES):
     repo = core.resolve().parents[1]
     try:
@@ -1497,8 +1605,7 @@ def gate_xt_adapter_places(core, limits=XT_ADAPTER_PLACES):
             for line, name in _references(source):
                 if name and (name == plugin or name.startswith(plugin + ".")):
                     errors.append(f"{path}:{line} forbidden plugin import: {name}")
-            calls = sum(_qualified(node.func, source.aliases).split(".")[-1] == "xt_layer"
-                        for node in source.calls)
+            calls = sum(_asks_extreme(node, source.aliases) for node in source.calls)
             literals = sum(node.value in ids for node in source.strings)
             if calls or literals:
                 actual[path] = (calls, literals)
@@ -1509,8 +1616,192 @@ def gate_xt_adapter_places(core, limits=XT_ADAPTER_PLACES):
         for kind, count, maximum in zip(("xt_layer", "xt literal"), counts, maxima):
             if count > maximum:
                 errors.append(f"{path}: {kind} {count} > {maximum}")
-            elif count < maximum:
+            elif count < maximum and (path in actual or (repo / path).is_file()):
                 print(f"{path}: {kind} {count} < {maximum} (lze zpřísnit)")
+    return errors
+
+
+# The shared steps of the Helper and the Admin ask the family of a platform instead of comparing its name. The comparisons
+# that stay: file -> function -> (the names as they occur, why).
+COMMON_STEPS = {
+    _HELPER + "engine.py": {
+        "_exec_command": (("exos",), "the planned Switch Engine session belongs to the shared connection"),
+        "read_from_device": (("arista_eos",), "EOS has no transport file that could declare its capture"),
+        "recipe_known": (("fortiadc",), "the recipe lists come from the read catalogue of the plugin"),
+    },
+    _HELPER + "engine_page.py": {
+        "_page_query": (("exos", "exos", "exos", "fortiadc", "fortiadc", "fortinet", "fortinet"),
+                        "flags of the shared page state, filled from the query lists of the plugins"),
+        "_page_refusal": (("arista_eos", "cisco_nxos", "exos", "exos"),
+                          "one decision over the refusals of several vendors, whose order chooses the error code"),
+        "_page_response": (("arista_eos", "arista_eos", "cisco_ios", "cisco_ios", "cisco_nxos", "cisco_xe", "cisco_xe",
+                            "ruckus_unleashed"), "the order of the parts is the order of the public reply"),
+    },
+    _HELPER + "engine_triage.py": {},
+    _ADMIN + "engine_verify.py": {},
+    _ADMIN + "execute.py": {},
+    _ADMIN + "execute_clear.py": {
+        "_execute_save": (("nxos",), "the save has two families, both with their code in the role"),
+    },
+}
+
+
+def _platform_names(core):
+    """Every name of a platform in the Platform declarations of the checked tree."""
+    names = set()
+    for node in _walk(_parse(core / "src/netops_core/platforms.py")):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Platform":
+            names.add(ast.literal_eval(node.args[0]))
+            for field in node.keywords:
+                if field.arg in ("helper", "admin", "auditor", "auditor_id"):
+                    names.add(ast.literal_eval(field.value))
+                elif field.arg in ("aliases", "auditor_aliases"):
+                    names.update(ast.literal_eval(field.value))
+    return names - {None}
+
+
+def _compared_platforms(tree, names):
+    """Function -> the platform names that its comparisons hold; a nested function answers for itself."""
+    found = defaultdict(list)
+
+    def visit(node, function):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        if isinstance(node, ast.Compare):
+            found[function].extend(part.value for part in ast.walk(node)
+                                   if isinstance(part, ast.Constant) and isinstance(part.value, str) and part.value in names)
+        for child in ast.iter_child_nodes(node):
+            if not (isinstance(node, ast.Compare) and isinstance(child, ast.Compare)):
+                visit(child, function)
+
+    visit(tree, "<module>")
+    return {function: tuple(sorted(platforms)) for function, platforms in found.items() if platforms}
+
+
+def gate_common_steps(core, listed=COMMON_STEPS):
+    repo = core.resolve().parents[1]
+    errors = []
+    for path, exceptions in listed.items():
+        if not (repo / path).is_file():  # Reduced trees used by the boundary checks omit the roles.
+            continue
+        try:
+            found = _compared_platforms(_parse(repo / path), _platform_names(core))
+        except (OSError, UnicodeError, SyntaxError, ValueError) as error:
+            errors.append(f"{path}: cannot check the shared steps: {error}")
+            continue
+        for function in sorted(found.keys() | exceptions.keys()):
+            expected = exceptions.get(function, ((), ""))[0]
+            if found.get(function, ()) != expected:
+                errors.append(f"{path}: {function} compares platforms {list(found.get(function, ()))}, "
+                              f"listed {list(expected)}; ask the family")
+    return errors
+
+
+# --- Refusals without a reason code ----------------------------------------------------------------------------------
+#
+# A Rejected(...) without reason_codes, or whose reason_codes can be None (a condition, `x or None`, a function of the
+# scanned trees that returns None), answers unspecified_refusal, which tells a program nothing. So does the record that
+# finish(..., "rejected") or _finish(..., "rejected") writes without reason_code and reason_codes. No file
+# holds such a call; an entry here (file: number of calls) would allow a file that many. The shared codes are used by
+# their names from netops_core/api.py: only the name marks a refusal without a code of its own.
+UNCODED_REFUSALS = {}
+# The shared codes that also exist as the own code of a check, where the literal text is right.
+OWN_SHARED_CODES = frozenset((
+    "action_unsupported", "operation_running", "operation_unfinished", "port_protected", "state_unreadable",
+))
+
+
+def _shared_codes(repo):
+    """The texts of SharedCode("...") in netops_core/api.py; empty for a reduced tree without the file."""
+    path = repo / _CORE / "api.py"
+    if not path.is_file():
+        return frozenset()
+    return frozenset(node.args[0].value for node in ast.walk(_parse(path))
+                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "SharedCode"
+                     and len(node.args) == 1 and isinstance(node.args[0], ast.Constant))
+
+
+def _may_be_none(value, functions):
+    """The expression can give None: the literal, a branch of a condition, the last `or`, a call of such a function, an
+    item of a list that holds None."""
+    if isinstance(value, ast.Constant):
+        return value.value is None
+    if isinstance(value, ast.IfExp):
+        return _may_be_none(value.body, functions) or _may_be_none(value.orelse, functions)
+    if isinstance(value, ast.BoolOp):
+        parts = value.values[-1:] if isinstance(value.op, ast.Or) else value.values
+        return any(_may_be_none(part, functions) for part in parts)
+    if isinstance(value, ast.Call):
+        return (getattr(value.func, "id", None) or getattr(value.func, "attr", None)) in functions
+    if isinstance(value, ast.Subscript):
+        return any(isinstance(node, (ast.List, ast.Tuple)) and any(_may_be_none(item, functions) for item in node.elts)
+                   for node in ast.walk(value.value))
+    return False
+
+
+def _none_functions(trees):
+    """The names of the functions with a return that can give None. The name decides, whatever the module."""
+    return frozenset(
+        function.name for tree in trees for function in ast.walk(tree)
+        if isinstance(function, (ast.FunctionDef, ast.AsyncFunctionDef))
+        and any(isinstance(node, ast.Return) and (node.value is None or _may_be_none(node.value, ()))
+                for node in ast.walk(function)))
+
+
+def _may_reject(result):
+    """The result of a finish(...) call names "rejected", also in one branch of a condition."""
+    if isinstance(result, ast.IfExp):
+        return _may_reject(result.body) or _may_reject(result.orelse)
+    return isinstance(result, ast.Constant) and result.value == "rejected"
+
+
+def _refusal_codes(tree, functions):
+    """(line, value of the code, whether the refusal can go without a code) of each Rejected(...) call and of each
+    finish(runtime, record, "rejected", ...); a call with **fields and a result in a variable are not judged."""
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        name = node.func.id if isinstance(node.func, ast.Name) else getattr(node.func, "attr", None)
+        fields = {keyword.arg: keyword.value for keyword in node.keywords}
+        if name == "Rejected" and None not in fields:
+            codes = fields.get("reason_codes")
+            yield node.lineno, codes, codes is None or _may_be_none(codes, functions)
+        elif name in ("finish", "_finish") and None not in fields:
+            # finish(runtime, record, result, reason, differences, reason_code, *, reason_codes)
+            fields.update(zip(("runtime", "record", "result", "reason", "differences", "reason_code"), node.args))
+            if _may_reject(fields.get("result")):
+                given = [fields[key] for key in ("reason_codes", "reason_code") if key in fields]
+                without = all(_may_be_none(value, functions) for value in given)
+                yield from ((node.lineno, value, False) for value in given)
+                if without:
+                    yield node.lineno, None, True
+
+
+def gate_refusal_codes(core, limits=UNCODED_REFUSALS):
+    repo = core.resolve().parents[1]
+    errors, trees = [], {}
+    try:
+        shared = _shared_codes(repo) - OWN_SHARED_CODES
+    except (OSError, UnicodeError, SyntaxError) as error:
+        return [f"{_CORE}api.py: cannot read the shared reason codes: {error}"]
+    for directory in (_ADMIN, _CORE):
+        for path in sorted((repo / directory).rglob("*.py")):
+            file = path.relative_to(repo).as_posix()
+            try:
+                trees[file] = _parse(path)
+            except (OSError, UnicodeError, SyntaxError) as error:
+                errors.append(f"{file}: cannot check the reason codes: {error}")
+    functions = _none_functions(trees.values())
+    for file, tree in trees.items():
+        calls = list(_refusal_codes(tree, functions))
+        uncoded = [line for line, _codes, without in calls if without]
+        if len(uncoded) > limits.get(file, 0):
+            errors.append(f"{file}: {len(uncoded)} refusals without reason_codes, at most {limits.get(file, 0)}; "
+                          f"lines {', '.join(map(str, uncoded))}")
+        errors.extend(f"{file}:{line} writes the shared code {node.value} as text; use its name from "
+                      "netops_core.api or netops_admin.errors"
+                      for line, codes, _without in calls if codes is not None
+                      for node in ast.walk(codes) if isinstance(node, ast.Constant) and node.value in shared)
     return errors
 
 
@@ -1527,7 +1818,8 @@ def check(root: Path, exceptions=EXCEPTIONS, xt_complete=(), with_pending=False)
         results["runtime"].extend(gate_declarations(root))
         xt_errors, pending = xt_removal(root, xt_complete)
         results["roles"] = (results["roles"] + gate_boundaries(root, exceptions) + removal_errors(root)
-                            + xt_errors + family_removal(root)[0] + gate_xt_adapter_places(root))
+                            + xt_errors + family_removal(root)[0] + gate_xt_adapter_places(root)
+                            + gate_common_steps(root) + gate_refusal_codes(root))
     return (results, pending) if with_pending else results
 
 
@@ -1582,7 +1874,7 @@ def main() -> int:
                     or any(_v4(entry) and entry not in _exceptions() for entry in EXCEPTIONS)):
                 errors.extend(interim_errors(root, EXCEPTIONS, completed))
             _print_pending(pending)
-            _print_family_pending(family_pending)
+            _print_family_pending({family: rows for family, rows in family_pending.items() if family != "ft"})
         for error in errors:
             print("gate_removal=failed detail=%s" % error)
         print("gate_removal=%s" % ("failed" if errors else "passed"))
@@ -1590,8 +1882,12 @@ def main() -> int:
     for file, rule, point, wave in EXCEPTIONS:
         print(f"gate_exception={file} rule={rule} point={point} wave={wave}")
     results, pending = check(root, xt_complete=complete, with_pending=True)
+    family_pending = family_removal(root)[1]
     _print_pending(pending)
-    _print_family_pending(family_removal(root)[1])
+    _print_family_pending(family_pending)
+    if root == ROOT and (pending or any(family_pending.values())):
+        # The lists of moves are finished in this repository; only the reduced trees of the tests hold waiting ones.
+        results["roles"].append("rule 7: a listed move waits for its target")
     failed = False
     for name, errors in results.items():
         if not errors:

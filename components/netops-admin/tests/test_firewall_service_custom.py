@@ -298,7 +298,7 @@ def test_simulation_switch_must_be_a_boolean(tmp_path):
 def test_only_the_runtime_knows_the_simulation_switch():
     package = resources.files("netops_admin")
     for entry in package.iterdir():
-        if entry.name.endswith(".py") and entry.name != "execute.py":
+        if entry.name.endswith(".py") and entry.name not in ("execute.py", "execute_apply.py"):
             assert "simulate_unmeasured_profiles" not in entry.read_text(encoding="utf-8"), entry.name
 
 

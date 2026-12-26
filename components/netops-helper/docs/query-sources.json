@@ -1799,6 +1799,12 @@
       "baseline": "Fabric Engine 9.3",
       "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/displaying_c_vlan_i_sid_information.shtml"
     },
+    "FE-FANS": {
+      "vendor": "Extreme Networks",
+      "title": "View fan information",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/viewfaninfo_cli.shtml"
+    },
     "FE-IP": {
       "vendor": "Extreme Networks",
       "title": "View IP/VRF routing information",
@@ -1810,6 +1816,18 @@
       "title": "Display switched UNI service IDs",
       "baseline": "Fabric Engine 9.3",
       "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommon_displaying_c_vlan_and_switched_uni_i_sid_information.shtml"
+    },
+    "FE-KHI": {
+      "vendor": "Extreme Networks",
+      "title": "Display KHI performance information",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/displaying_khi_performance_information.shtml"
+    },
+    "FE-KHI-SCALING": {
+      "vendor": "Extreme Networks",
+      "title": "Display Fabric KHI resource scaling",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommon_displaykhiresourcescaling.shtml"
     },
     "FE-LACP": {
       "vendor": "Extreme Networks",
@@ -1859,6 +1877,18 @@
       "baseline": "Fabric Engine 9.3",
       "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplaypoeportstatus.shtml"
     },
+    "FE-POE-MAIN": {
+      "vendor": "Extreme Networks",
+      "title": "Display global PoE configuration",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplaypoemainconfiguration.shtml"
+    },
+    "FE-POE-POWER": {
+      "vendor": "Extreme Networks",
+      "title": "Display PoE port power measurement",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/vspcommondisplayingportpowermeasurement.shtml"
+    },
     "FE-PORTL1": {
       "vendor": "Extreme Networks",
       "title": "View port auto-negotiation fields",
@@ -1870,6 +1900,12 @@
       "title": "Use ACLI diagnostics and running configuration",
       "baseline": "Fabric Engine 9.3",
       "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/using_cli_for_troubleshooting.shtml"
+    },
+    "FE-POWER": {
+      "vendor": "Extreme Networks",
+      "title": "Display power supply status",
+      "baseline": "Fabric Engine 9.3",
+      "url": "https://documentation.extremenetworks.com/Fabric%20Engine%20v9.3%20User%20Guide/fe_9.3_ug_revacdev/content/documents/Switch_Operating_Systems/VOSS_and_Fabric_Engine/fabric_engine_user_guide/displaypowerstatus_cli.shtml"
     },
     "FE-ROLES": {
       "vendor": "Extreme Networks",
@@ -9027,6 +9063,30 @@
         "FE-SPBM-MULTICAST"
       ]
     },
+    "fabric_engine/khi_performance_cpu": {
+      "profile": "fabric_engine",
+      "query": "khi_performance_cpu",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-KHI"
+      ]
+    },
+    "fabric_engine/khi_performance_memory": {
+      "profile": "fabric_engine",
+      "query": "khi_performance_memory",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-KHI"
+      ]
+    },
+    "fabric_engine/khi_resource_scaling": {
+      "profile": "fabric_engine",
+      "query": "khi_resource_scaling",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-KHI-SCALING"
+      ]
+    },
     "fabric_engine/lacp_actor": {
       "profile": "fabric_engine",
       "query": "lacp_actor",
@@ -9243,12 +9303,28 @@
         "FE-OSPF"
       ]
     },
+    "fabric_engine/poe_main": {
+      "profile": "fabric_engine",
+      "query": "poe_main",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-POE-MAIN"
+      ]
+    },
     "fabric_engine/poe_port": {
       "profile": "fabric_engine",
       "query": "poe_port",
       "source_type": "official_vendor",
       "source_ids": [
         "FE-POE"
+      ]
+    },
+    "fabric_engine/poe_power_measurement": {
+      "profile": "fabric_engine",
+      "query": "poe_power_measurement",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-POE-POWER"
       ]
     },
     "fabric_engine/port_autosense": {
@@ -9262,6 +9338,14 @@
     "fabric_engine/port_errors": {
       "profile": "fabric_engine",
       "query": "port_errors",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-PORTS"
+      ]
+    },
+    "fabric_engine/port_errors_all": {
+      "profile": "fabric_engine",
+      "query": "port_errors_all",
       "source_type": "official_vendor",
       "source_ids": [
         "FE-PORTS"
@@ -9449,6 +9533,22 @@
       "source_type": "official_vendor",
       "source_ids": [
         "FE-ROLES"
+      ]
+    },
+    "fabric_engine/sys_info_fan": {
+      "profile": "fabric_engine",
+      "query": "sys_info_fan",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-FANS"
+      ]
+    },
+    "fabric_engine/sys_info_power": {
+      "profile": "fabric_engine",
+      "query": "sys_info_power",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "FE-POWER"
       ]
     },
     "fabric_engine/syslog": {

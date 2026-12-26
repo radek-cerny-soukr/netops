@@ -1,0 +1,30 @@
+VR            Destination      Mac                Age  Static  VLAN          VID   Port
+VR-Default    198.51.100.1     00:00:5e:00:53:0a   20      NO  Default       1     1
+VR-Default    198.51.100.2     00:00:5e:00:53:0c   16      NO  Default       1     1
+VR-Default    198.51.100.3     00:00:5e:00:53:0d   17      NO  Default       1     1
+VR-Default    198.51.100.6     00:00:5e:00:53:05   20      NO  Default       1     1
+VR-Default    198.51.100.11    00:00:5e:00:53:0e   11      NO  Default       1     1
+VR-Default    198.51.100.14    00:00:5e:00:53:0f   16      NO  Default       1     1
+VR-Default    198.51.100.25    00:00:5e:00:53:10   20      NO  Default       1     1
+VR-Default    198.51.100.36    00:00:5e:00:53:11    0      NO  Default       1     1
+VR-Default    198.51.100.50    00:00:5e:00:53:12    6      NO  Default       1     1
+VR-Default    198.51.100.67    00:00:5e:00:53:13    5      NO  Default       1     1
+VR-Default    198.51.100.79    00:00:5e:00:53:14    2      NO  Default       1     1
+VR-Default    198.51.100.204   00:00:5e:00:53:15   15      NO  Default       1     1
+VR-Default    198.51.100.206   00:00:5e:00:53:15   20      NO  Default       1     1
+
+Dynamic Entries  :          13             Static Entries            :          0
+Pending Entries  :           0
+
+ARP address check:    Enabled              ARP refresh               :    Enabled
+Timeout          :          20 minutes     ARP Sender-Mac Learning   :   Disabled
+Locktime         :        1000 milliseconds
+Retransmit Time  :        1000 milliseconds
+Reachable Time   :      900000 milliseconds (Auto)
+Fast Convergence :         Off 
+
+ARP Global Settings
+Max Entries         :    12288 
+Max Pending Entries :      256 
+Max Proxy Entries   :      256 
+

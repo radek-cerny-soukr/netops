@@ -1,0 +1,23 @@
+list ipsec tunnel by names in vd 0
+------------------------------------------------------
+name=HUB-O1 ver=2 serial=2 203.0.113.253:4500->203.0.113.230:4500 nexthop=203.0.113.251 tun_id=203.0.113.230 tun_id6=::203.0.113.230 status=up dst_mtu=1500 weight=1
+bound_if=5 real_if=5 lgwy=static/1 tun=intf mode=auto/1 encap=none options[0x238]=npu create_dev frag-rfc  role=sync-primary accept_traffic=1 overlay_id=0
+
+proxyid_num=1 child_num=0 refcnt=6 ilast=0 olast=0 ad=/0
+stat: rxp=350825 txp=392115 rxb=62371512 txb=71112276
+dpd: mode=on-idle status=ok idle=1000ms retry=3 count=0 seqno=1
+natt: mode=keepalive draft=0 interval=10 remote_port=4500
+fec: egress=0 ingress=0 
+proxyid=HUB-O1-P2 proto=0 sa=1 ref=9 serial=1 auto-negotiate
+  src: 0:0.0.0.0-255.255.255.255:0
+  dst: 0:0.0.0.0-255.255.255.255:0
+  SA:  ref=6 options=18227 type=00 soft=0 mtu=1438 expire=27575/0B replaywin=2048
+       seqno=18948 esn=0 replaywin_lastseq=00015e4e qat=0 hash_search_len=1
+  life: type=01 bytes=0/0 timeout=42898/43200
+  dec: spi=c19a1e0e esp=aes-gcm key=36 <REDACTED>
+       ah=null key=<REDACTED>
+  enc: spi=8f3574f0 esp=aes-gcm key=36 <REDACTED>
+       ah=null key=<REDACTED>
+  dec:pkts/bytes=89678/14585360, enc:pkts/bytes=100679/17180561
+  npu_flag=03 npu_rgwy=203.0.113.230:4500 npu_lgwy=203.0.113.253:4500 npu_selid=0
+  dec_npuid=1 enc_npuid=1 dec_engid=0 enc_engid=0 dec_saidx=5 enc_saidx=4

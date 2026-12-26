@@ -10,8 +10,10 @@ from parser_watchdog import measured_growth
 
 import pytest
 
-from netops_helper import normalization, port_vlan, tables, wifi_parse
+from netops_helper import normalization, plugin_host, port_vlan, tables
 from netops_core.plugins.ft.read import switch_managed
+
+WIFI = plugin_host.family_layer("fortinet", "read.wifi_parsers")
 
 
 @pytest.mark.parametrize('unit', [' ', 'a '])
@@ -50,7 +52,7 @@ def test_table_near_misses_keep_unknown_rows(case, unit):
 
 @pytest.mark.parametrize('unit', [' ', 'a '])
 def test_wifi_scan_near_miss(unit):
-    result = measured_growth(lambda size: unit * size, lambda padding: wifi_parse.parse_scan(
+    result = measured_growth(lambda size: unit * size, lambda padding: WIFI.parse_scan(
         'CMWF VF SSID BSSID CHAN RATE SIGNAL NOISE INT CAPS ACT LIVE AGE WIRED\n'
         'C--F 0 ' + padding + '!'), big=64)
     assert not result['records'] and result['unparsed'] == [2]
@@ -59,11 +61,11 @@ def test_wifi_scan_near_miss(unit):
 def test_wifi_event_long_malformed_identifier():
     def reject(value):
         with pytest.raises(ValueError):
-            wifi_parse._event_fields(value)
+            WIFI._event_fields(value)
     measured_growth(lambda size: 'a' * size, reject, big=64)
-    assert wifi_parse._event_fields('key="two words" other=value') == {'key': 'two words', 'other': 'value'}
+    assert WIFI._event_fields('key="two words" other=value') == {'key': 'two words', 'other': 'value'}
 
 
 def test_wifi_event_long_valid_value():
-    result = measured_growth(lambda size: 'a' * size, lambda value: wifi_parse._event_fields('key=' + value), big=64)
+    result = measured_growth(lambda size: 'a' * size, lambda value: WIFI._event_fields('key=' + value), big=64)
     assert result == {'key': 'a' * 2500}

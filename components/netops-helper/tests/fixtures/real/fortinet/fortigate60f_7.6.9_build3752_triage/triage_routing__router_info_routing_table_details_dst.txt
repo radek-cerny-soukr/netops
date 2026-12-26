@@ -1,0 +1,5 @@
+Routing table for VRF=0
+Routing entry for 0.0.0.0/0
+  Known via "static", distance 5, metric 0, best
+  * vrf 0 203.0.113.1, via wan1, origin 1
+  * vrf 0 203.0.113.253, via wan2, origin 1

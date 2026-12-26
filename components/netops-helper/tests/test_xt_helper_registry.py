@@ -42,7 +42,8 @@ PORT_ERRORS = ("ports_rx_errors", "ports_tx_errors")
 OVERVIEW_FACTS = ("status", "reachability", "version", "model", "firmware_support", "interfaces", "cpu", "memory",
                   "redundancy", "temperatures", "fans", "power", "poe", "missing", "findings")
 # sha256 of the canonical JSON of each observed result on the base commit; the Switch Engine results name the profile
-# exos since 1.0.25 (xt-id: only the ID and the redaction profile derived from it moved).
+# exos since 1.0.25 (xt-id: only the ID and the redaction profile derived from it moved). fabric_engine_triage was the
+# refusal of the platform until 1.0.28; its account cannot read the boot flags, so `warnings` names the security mode.
 EXPECTED = {
     "exos_config_read": "e63ee423c58381de5eba3c6290b153c8b5b061e4a0b9bbf6b6395e569784ec04",
     "exos_port_errors": "b4658bf69f8186fee6420c4142b9d4a555d5b69cc55e06905b676a298f31f9f1",
@@ -51,7 +52,7 @@ EXPECTED = {
     "fabric_engine_config_read": "e87729831ca094e79c5697bce8e947890558d076ba31280432c7fb37869abea8",
     "fabric_engine_port_errors": "7b76193d9fa2d7fe98f0d6c1415b7408b1c65b11fa3b09db28b62ca467669f0e",
     "fabric_engine_overview": "0ff8fe0c6317a2342c3b5db8e435c711746eed5e4b527a977110d904d784d767",
-    "fabric_engine_triage": "eaee865146129e2437a1abe5bd878fafe028a225f4d2fc9e6f073544e45b8329",
+    "fabric_engine_triage": "89a1c7356b6197c10bc164e0fc92045df473bec6e04010cf3c99da6bca17e8a8",
 }
 # The layer modules each operation needs (relative to P/xt, as the Helper names them for plugin_host.xt_layer).
 LAYERS = {
@@ -63,7 +64,8 @@ LAYERS = {
                                   "read.query_catalog.catalog_fabric_engine"),
     "fabric_engine_port_errors": ("read.query_catalog.catalog_fabric_engine",),
     "fabric_engine_overview": ("read.overview.overview_fabric_engine", "identity.fabric_engine_ssh"),
-    "fabric_engine_triage": ("read.query_catalog.catalog_fabric_engine",),
+    "fabric_engine_triage": ("read.query_catalog.catalog_fabric_engine", "read.triage_run_fabric_engine",
+                             "read.triage_health_fabric_engine"),
 }
 # The capture times, and the error counter baseline token that carries its capture time.
 VOLATILE = frozenset({"captured_at", "expires_at", "snapshot_id", "counter_baseline"})

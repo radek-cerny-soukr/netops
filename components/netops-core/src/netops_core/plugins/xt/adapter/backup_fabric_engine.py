@@ -11,10 +11,11 @@ from netops_core.api import Rejected
 from netops_core.domain import Role
 from netops_core.host import current_host
 from netops_core.secret_classes import ADMIN_SNAPSHOT_INPUTS, SECRET_CLASS_REDACTION_VERSION
-from netops_core.sftp import FABRIC_ENGINE_CONFIG_PATH, SftpError, read_fabric_engine_configuration
+from netops_core.sftp import SftpError
 
 from ..disclosure import voss
 from ..identity import fabric_engine as fe, fabric_engine_config as config, fabric_engine_ssh
+from .sftp_fabric_engine import FABRIC_ENGINE_CONFIG_PATH, read_fabric_engine_configuration
 
 MAGIC = b"NETOPS-FABRIC-ENGINE-BACKUP\x00\x01"
 RUNNING_COMMAND = "show running-config | no-more"

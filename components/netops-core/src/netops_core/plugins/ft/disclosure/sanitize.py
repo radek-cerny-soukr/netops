@@ -17,13 +17,16 @@ from netops_core.host import HelperSanitize
 
 from .sanitize_forti import LogPatterns
 
+# The Helper profiles whose device log has the rules of `redact_log`.
+LOG_PLATFORMS = frozenset({"fortinet", "fortiadc"})
+
 
 def redact_log(output, platform, *, sanitize: HelperSanitize, patterns=None):
     """The Fortinet branches of ``redact_device_log``: FortiOS `set <secret>` lines and, for FortiADC, the HTTP
     credentials of a log message."""
     if patterns is None:
         patterns = LogPatterns(sanitize)
-    if platform in {"fortinet", "fortiadc"}:
+    if platform in LOG_PLATFORMS:
         output = sanitize.mask_log_values(output, patterns._LOG_FORTINET_SET, patterns._LOG_FORTINET_QUOTED_SET,
                                           LOG_TACACS_KEY)
     if platform == "fortiadc":

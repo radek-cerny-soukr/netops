@@ -12,7 +12,7 @@ from netops_auditor import cli, platforms
 from netops_core.plugins.ft.audit import fortios_audit
 from test_collect import PREFLIGHT_STEPS
 from netops_auditor.collect import CollectError, collect_ssh
-from netops_core.session import FortinetResult
+from netops_core.plugins.ft.identity.dialog import FortinetResult
 from test_channel_events_on_failure import IDENTITY, targeted
 from test_cli import complete
 

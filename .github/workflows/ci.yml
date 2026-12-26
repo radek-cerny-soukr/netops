@@ -496,7 +496,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CI_TOOLS: ${{ github.event_name == 'workflow_dispatch' && 'ci-tools' || '.' }}
-    timeout-minutes: 10 # 370 s estimate
+    timeout-minutes: 10 # 385 s estimate
     steps:
       # report: Re-run failed jobs keeps the items that passed in an earlier attempt; the newest attempt in which
       # an item ran decides its result
@@ -576,6 +576,27 @@ jobs:
           printf "::endgroup::\n"
           printf "transfer: exit=%s\n" "$status"
           test "$status" -eq 0
+
+      # release/acceptance/tests/test_transfer_restore.py skips outside the installed product (acceptance tooling leg): here it
+      # runs in the tested product image with the privileges of the transfer tests.
+      - name: Run the backup restore test in the installed product as root
+        if: ${{ github.event_name != 'workflow_dispatch' || (hashFiles('release/transfer-tests.json') != '' && hashFiles('release/acceptance/tests/test_transfer_restore.py') != '') }}
+        run: |
+          set -euo pipefail
+          ref="$(cat "$RUNNER_TEMP/netops-ci-transfer.iid")"
+          [[ "$ref" =~ ^sha256:[0-9a-f]{64}$ ]]
+          mkdir -p test-logs
+          docker run --rm --network none --read-only --security-opt no-new-privileges --cap-drop ALL --user 0:0 \
+            --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --cap-add SETUID --cap-add SETGID --cap-add SETPCAP \
+            --tmpfs /tmp:rw,nosuid,nodev,size=64m,mode=1777 --tmpfs /pytmp:rw,nosuid,nodev,size=2g,mode=1777 \
+            -e TMPDIR=/pytmp -e HOME=/tmp -v "$PWD/components/netops-admin/tests:/repo/admin-tests:ro" \
+            -v "$PWD/release/acceptance:/repo/acceptance:ro" -e PYTHONPATH=/repo/tests:/repo/admin-tests:/repo/acceptance \
+            -v "$PWD/tests:/repo/tests:ro" -w /repo/tests --entrypoint python "$ref" \
+            -B /repo/acceptance/tests/test_transfer_restore.py -v \
+            2>&1 < /dev/null | tee test-logs/transfer-restore.log
+          # the restore test must run here, never be skipped
+          if grep -Eq '^(OK|FAILED) \(.*skipped=' test-logs/transfer-restore.log; then echo "::error::backup restore test was skipped"; exit 1; fi
+          grep -q '^OK$' test-logs/transfer-restore.log
 
       - name: Keep complete transfer test logs
         if: ${{ always() }}

@@ -17,7 +17,7 @@ from netops_admin import plugin_host
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_core.plugins.ft.plan import fortios, fortios_tab_admin as trust
 from netops_admin.fortinet_execution import exec_fortios
-from netops_admin.config import _trusthost_fields
+from netops_admin.config import _require, family_rule
 from netops_admin.errors import Rejected, StateUnreadable
 from test_execute import audit_lines, make_runtime, request
 
@@ -515,7 +515,7 @@ def test_missing_fortios_clock_line_keeps_the_original_refusal(tmp_path, monkeyp
         assert result["reason"] == execute.PLAN_CHANGED
     else:
         result = execute.preview(runtime, "lab", req)
-        assert result["reason_codes"] == ["unspecified_refusal"], result
+        assert result["reason_codes"] == ["device_answer_unreadable"], result
         assert result["reasons"] == ["the device clock cannot be read from the system status"]
     assert result["result"] == "rejected"
     clock_read, = [index for index, command in enumerate(commands) if command == missing_clock]
@@ -895,10 +895,11 @@ def test_configuration_and_key_loss_reject(tmp_path):
     _, runtime = setup(tmp_path)
     cfg = {"platform": "fortios", "address": "192.0.2.250", "credential": "rw", "check_credential": "ro",
            "management_sources": {"ipv4": ["192.0.2.12/31"], "ipv6": []}, "rescue_admin": RESCUE_ENTRY}
-    assert _trusthost_fields(cfg, (WRITER, CHECKER), None, [trust.TABLE]) == (
+    assert family_rule("fortios", "_trusthost_fields")(cfg, (WRITER, CHECKER), None, [trust.TABLE], require=_require) == (
         {"ipv4": ("192.0.2.12/31",), "ipv6": ()}, RESCUE_ENTRY)
     with pytest.raises(Rejected):
-        _trusthost_fields(cfg | {"rescue_admin": RESCUE_ENTRY | {"name": WRITER}}, (WRITER, CHECKER), None, [trust.TABLE])
+        family_rule("fortios", "_trusthost_fields")(
+            cfg | {"rescue_admin": RESCUE_ENTRY | {"name": WRITER}}, (WRITER, CHECKER), None, [trust.TABLE], require=_require)
     runtime.store.save_baseline("lab", "a" * 64, "b" * 64)
     (runtime.store.root / "secret-tag.key").unlink()
     with pytest.raises(StateUnreadable):
@@ -1028,7 +1029,7 @@ def test_acceptance_switch_is_off_by_default_and_unreachable_from_cli_and_mcp(tm
     assert runtime.simulate_trust_check_login_failure is False
     assert cli.build_runtime(runtime.config).simulate_trust_check_login_failure is False
     for entry in resources.files("netops_admin").iterdir():
-        if entry.name.endswith(".py") and entry.name != "execute.py":
+        if entry.name.endswith(".py") and entry.name not in ("execute.py", "execute_change.py"):
             assert "simulate_trust_check_login_failure" not in entry.read_text(encoding="utf-8"), entry.name
 
 
@@ -1046,7 +1047,7 @@ class Transport:
         self.opened, self.closed, self.commands = [], [], []
         self.tick = 0.0
         monkeypatch.setattr(access.session, "fortinet_session", self.session)
-        monkeypatch.setattr(access.time, "monotonic", self.monotonic)
+        monkeypatch.setattr("time.monotonic", self.monotonic)
 
     def monotonic(self):
         self.tick += 1.0

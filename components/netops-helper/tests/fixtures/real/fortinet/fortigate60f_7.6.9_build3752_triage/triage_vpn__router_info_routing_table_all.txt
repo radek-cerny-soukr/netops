@@ -1,0 +1,22 @@
+Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP
+       O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       V - BGP VPNv4
+       * - candidate default
+
+Routing table for VRF=0
+S*      0.0.0.0/0 [5/0] via 203.0.113.1, wan1, [1/0]
+                  [5/0] via 203.0.113.253, wan2, [1/0]
+C       203.0.113.247/32 is directly connected, tun-lo
+S       203.0.113.252/32 [10/0] is directly connected, wan2, [1/0]
+C       203.0.113.246/24 is directly connected, fortilink
+C       203.0.113.245/24 is directly connected, _default
+C       203.0.113.244/24 is directly connected, quarantine
+C       203.0.113.243/24 is directly connected, rspan
+C       203.0.113.242/24 is directly connected, nac_segment
+S       203.0.113.241/24 [10/0] via 203.0.113.1, wan1, [1/0]
+C       203.0.113.250/24 is directly connected, SRV-MGMT
+C       203.0.113.0/24 is directly connected, wan1
+C       203.0.113.240/24 is directly connected, wan2

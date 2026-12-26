@@ -7,7 +7,10 @@ import json
 import re
 
 from netops_core import __version__, schema
-from netops_core.api import Rejected, StateUnreadable
+from netops_core.api import (
+    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, OBJECT_PROTECTED, OPERATION_UNFINISHED,
+    OUTSIDE_PROFILE, Rejected, STATE_UNREADABLE, StateUnreadable, VALUE_INVALID,
+)
 from netops_core.host import AdminHost
 from typing import TYPE_CHECKING
 
@@ -32,38 +35,53 @@ def library(plan):
     try:
         return schema.load(plan["schema_binding"]["library"],plan["schema_binding"]["schema_sha256"])
     except (ValueError,OSError,KeyError,TypeError):
-        raise Rejected(["the exact schema library for this transaction is unavailable"]) from None
+        raise Rejected(["the exact schema library for this transaction is unavailable"],
+                       reason_codes=[ADMIN_CONFIGURATION_INVALID]) from None
 
 def policy(device):
     binding=device.schema
     if device.platform!="fortios" or not isinstance(binding,dict):
-        raise Rejected(["schema transactions require a configured operator binding"])
+        raise Rejected(["schema transactions require a configured operator binding"],
+                       reason_codes=[ADMIN_CONFIGURATION_INVALID])
     try:
         lib=schema.load(binding["library"],binding["schema_sha256"])
         cal=schema_policy.load(lib,binding["calibration"],binding["calibration_sha256"])
     except (ValueError,OSError,KeyError,TypeError):
-        raise Rejected(["the pinned schema transaction policy is unavailable"]) from None
+        raise Rejected(["the pinned schema transaction policy is unavailable"],
+                       reason_codes=[ADMIN_CONFIGURATION_INVALID]) from None
     firmware="%s build%s" % (lib.identity[1],lib.identity[2])
     if device.firmware!=firmware:
-        raise Rejected(["the configured firmware does not match the exact schema build"])
+        raise Rejected(["the configured firmware does not match the exact schema build"],
+                       reason_codes=[ADMIN_CONFIGURATION_INVALID])
     return lib,cal
 
 def _parse(text):
     if not isinstance(text,str) or len(text.encode())>MAX_BYTES:
-        raise Rejected(["schema transaction snapshot exceeds its limit"])
+        raise Rejected(["schema transaction snapshot exceeds its limit"], reason_codes=[ANSWER_UNREADABLE])
     try:
         return core_fortios.parse(text)
     except core_fortios.ParseError:
-        raise Rejected(["schema transaction snapshot is incomplete or malformed"]) from None
+        raise Rejected(["schema transaction snapshot is incomplete or malformed"],
+                       reason_codes=[ANSWER_UNREADABLE]) from None
+
+def _shared(text):
+    """The tree of a whole snapshot, parsed once in an operation until the next read (fortios.parsed_text). Only for
+    reading; a caller that changes it takes a copy."""
+    if not isinstance(text,str) or len(text.encode())>MAX_BYTES:
+        raise Rejected(["schema transaction snapshot exceeds its limit"], reason_codes=[ANSWER_UNREADABLE])
+    try:
+        return fortios.shared_tree(text)
+    except core_fortios.ParseError:
+        raise Rejected(["schema transaction snapshot is incomplete or malformed"], reason_codes=[ANSWER_UNREADABLE]) from None
 
 def _text(tree, *, host: AdminHost):
     return "\n".join(prediction.fortios_text(tree))+"\n"
 
 def _clean(tree,plan):
-    tree=copy.deepcopy(tree)
+    tree=fortios.own_tree(tree)
     global_node=tree.section("global")
     if global_node is None:
-        raise Rejected(["schema transaction snapshot lacks a global wrapper"])
+        raise Rejected(["schema transaction snapshot lacks a global wrapper"], reason_codes=[ANSWER_UNREADABLE])
     change=plan.get("safeguard_id")
     if change:
         for kind,name in fortios.safeguard_names(change).items():
@@ -106,44 +124,44 @@ def read_plan(plan, *, host: AdminHost):
     marks={"snapshot_input","secret_digest"}
     keys=set(plan)-{"security_modes"} if isinstance(plan,dict) else set()
     if isinstance(plan,dict) and "security_modes" in plan and not host.gate.valid_plan_field(plan["security_modes"]):
-        raise Rejected(["schema live transaction security modes are invalid"])
+        raise Rejected(["schema live transaction security modes are invalid"], reason_codes=[STATE_UNREADABLE])
     marked=isinstance(plan,dict) and keys==fields|marks
     if isinstance(plan,dict) and plan.get("format")==FORMAT and fields<keys<fields|marks:
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
     if not isinstance(plan,dict) or (keys!=fields and not marked) or plan.get("format")!=FORMAT:
-        raise Rejected(["schema live transaction plan fields are invalid"])
+        raise Rejected(["schema live transaction plan fields are invalid"], reason_codes=[STATE_UNREADABLE])
     if not marked or plan["snapshot_input"] == "redacted-v1":
         raise host.errors.redaction_changed()
     if (plan["snapshot_input"]!=fortios_redact.SNAPSHOT_INPUT or not (plan["secret_digest"] is None or (isinstance(plan["secret_digest"],str) and re.fullmatch("[0-9a-f]{64}",plan["secret_digest"])))):
         raise StateUnreadable(["the schema plan names a snapshot input form this Admin does not read"])
     if plan["platform"]!="fortios" or plan["table"]!="schema" or plan["op"]!="update":
-        raise Rejected(["schema live transaction plan identity is invalid"])
+        raise Rejected(["schema live transaction plan identity is invalid"], reason_codes=[STATE_UNREADABLE])
     if any(not isinstance(plan[x],str) for x in ("admin_version","firmware","key","device","request_id","request_sha256","snapshot_sha256","rollback_evidence","plan_sha256")):
-        raise Rejected(["schema live transaction plan text fields are invalid"])
+        raise Rejected(["schema live transaction plan text fields are invalid"], reason_codes=[STATE_UNREADABLE])
     if any(type(plan[x]) is not int or plan[x]<0 for x in ("reason_characters","user_request_characters")):
-        raise Rejected(["schema live transaction plan counts are invalid"])
+        raise Rejected(["schema live transaction plan counts are invalid"], reason_codes=[STATE_UNREADABLE])
     if plan["safeguard_id"] is not None and (not isinstance(plan["safeguard_id"],str) or not re.fullmatch("[0-9a-f]{32}",plan["safeguard_id"])):
-        raise Rejected(["schema live safeguard identifier is invalid"])
+        raise Rejected(["schema live safeguard identifier is invalid"], reason_codes=[STATE_UNREADABLE])
     if not isinstance(plan["generated_bindings"],dict) or len(plan["generated_bindings"])>32 or any(not isinstance(k,str) or not isinstance(v,dict) or set(v)!={"uuid"} or not isinstance(v["uuid"],str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",v["uuid"]) for k,v in plan["generated_bindings"].items()):
-        raise Rejected(["schema generated attribute bindings are invalid"])
+        raise Rejected(["schema generated attribute bindings are invalid"], reason_codes=[STATE_UNREADABLE])
     inner=plan["schema_plan"]
     if not _valid_inner(inner) or not isinstance(inner.get("operations"),list) or not 1<=len(inner["operations"])<=32:
-        raise Rejected(["schema live transaction inner plan is invalid"])
+        raise Rejected(["schema live transaction inner plan is invalid"], reason_codes=[STATE_UNREADABLE])
     if marked and inner.get("snapshot_input") != fortios_redact.SNAPSHOT_INPUT:
         raise host.errors.redaction_changed()
     if type(plan["budget_changes"]) is not int or plan["budget_changes"]!=len(inner["operations"]):
-        raise Rejected(["schema live transaction budget count is invalid"])
+        raise Rejected(["schema live transaction budget count is invalid"], reason_codes=[STATE_UNREADABLE])
     if not isinstance(plan["guard_tables_before"],list) or set(plan["guard_tables_before"])-set(GUARD_TABLES.values()):
-        raise Rejected(["schema live transaction safeguard table list is invalid"])
+        raise Rejected(["schema live transaction safeguard table list is invalid"], reason_codes=[STATE_UNREADABLE])
     for field in ("commands","inverse"):
         if plan[field]!=inner.get(field) or not isinstance(plan[field],list) or not 1<=len(plan[field])<=512 or any(not isinstance(x,str) or "\r" in x or "\n" in x or "%%" in x for x in plan[field]):
-            raise Rejected(["schema live transaction commands are invalid"])
+            raise Rejected(["schema live transaction commands are invalid"], reason_codes=[STATE_UNREADABLE])
     expected=predictions(inner)
     if plan["predicted"]!=expected:
-        raise Rejected(["schema live transaction prediction is invalid"])
+        raise Rejected(["schema live transaction prediction is invalid"], reason_codes=[STATE_UNREADABLE])
     unsigned={k:v for k,v in plan.items() if k not in ("plan_sha256","safeguard_id")}
     if plan["plan_sha256"]!=schema_plan._digest(unsigned):
-        raise Rejected(["schema live transaction digest is invalid"])
+        raise Rejected(["schema live transaction digest is invalid"], reason_codes=[STATE_UNREADABLE])
     return plan
 
 def digest(plan):
@@ -152,10 +170,10 @@ def digest(plan):
 
 def build(device,request,text,enrolling=False, *, host: AdminHost):
     if not enrolling and any(key.casefold().startswith("netops-enroll-") for operation in request.operations for key in operation["owners"]):
-        raise Rejected(["the enrollment object namespace is reserved"])
+        raise Rejected(["the enrollment object namespace is reserved"], reason_codes=[OBJECT_PROTECTED])
     lib,cal=policy(device)
     inner=schema_plan.build(lib,cal,text,request.operations,device.protected,host=host)
-    global_node=_parse(text).section("global")
+    global_node=_shared(text).section("global")
     result={"format":FORMAT,"admin_version":__version__,"platform":"fortios","firmware":device.firmware,
             "table":"schema","op":"update","key":"transaction","device":device.name,"request_id":request.request_id,
             "request_sha256":request.fingerprint(),"reason_characters":len(request.reason),
@@ -171,7 +189,7 @@ def build(device,request,text,enrolling=False, *, host: AdminHost):
     return result
 
 def snapshot_after(text,plan, *, host: AdminHost):
-    lib=library(plan);tree=_parse(text)
+    lib=library(plan);tree=fortios.own_tree(_shared(text))
     for step in plan["schema_plan"]["operations"]:
         operation=step["operation"]
         container,key,node=schema_plan._locate(tree,lib,operation)
@@ -194,32 +212,35 @@ def _generated(tree,plan,expect):
         for name in step["generated_on_create"]:
             value=node.value(name)
             if name!="uuid" or not isinstance(value,str) or not re.fullmatch(r"[a-fA-F0-9]{8}(?:-[a-fA-F0-9]{4}){3}-[a-fA-F0-9]{12}",value):
-                raise Rejected(["the calibrated generated attribute has an invalid value"])
+                raise Rejected(["the calibrated generated attribute has an invalid value"],
+                               reason_codes=[ANSWER_UNREADABLE])
             values[name]=value
             node.attrs.pop(name,None)
         key=str(index)
         if expect=="after" and plan["generated_bindings"] and plan["generated_bindings"].get(key)!=values:
-            raise Rejected(["the created object identity changed after its first readback"])
+            raise Rejected(["the created object identity changed after its first readback"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         bindings[key]=values
     return bindings
 
 def observe_tree(text,plan,expect="after"):
-    tree=_clean(_parse(text),plan)
+    tree=_clean(_shared(text),plan)
     _generated(tree,plan,expect)
     return {"tree_sha256":schema_plan._digest(schema_plan._tree_state(tree))}
 
 def bind_generated(plan,values):
     if plan["generated_bindings"] and plan["generated_bindings"]!=values:
-        raise Rejected(["generated attribute bindings cannot change"])
+        raise Rejected(["generated attribute bindings cannot change"], reason_codes=[DEVICE_STATE_CHANGED])
     plan["generated_bindings"]=copy.deepcopy(values)
     plan["plan_sha256"]=schema_plan._digest({k:v for k,v in plan.items() if k not in ("plan_sha256","safeguard_id")})
 
 def verify(plan,raw,expect,offline=False, *, host: AdminHost):
     read_plan(plan,host=host)
     if expect not in ("before","after") or not isinstance(raw,bytes) or len(raw)>MAX_BYTES:
-        raise Rejected(["schema transaction verification input is invalid"])
+        raise Rejected(["schema transaction verification input is invalid"], reason_codes=[VALUE_INVALID])
     try:raw=fortios_redact.public_bytes(raw,configuration=host.configuration);text=raw.decode("utf-8")
-    except UnicodeError:raise Rejected(["schema transaction snapshot is not UTF-8"]) from None
+    except UnicodeError:raise Rejected(["schema transaction snapshot is not UTF-8"],
+                                       reason_codes=[ANSWER_UNREADABLE]) from None
     result=_verify_tree(plan,text,expect)
     observed=fortios_redact.observed_digest(raw,plan.get("safeguard_id"))
     if offline and getattr(raw,"secret_digest",None) is None:
@@ -230,7 +251,7 @@ def verify(plan,raw,expect,offline=False, *, host: AdminHost):
     return dict(result,secrets="unchanged")
 
 def _verify_tree(plan,text,expect):
-    tree=_clean(_parse(text),plan)
+    tree=_clean(_shared(text),plan)
     generated=_generated(tree,plan,expect)
     actual={"tree_sha256":schema_plan._digest(schema_plan._tree_state(tree))}
     matches=actual["tree_sha256"]==plan["schema_plan"]["before_tree_sha256" if expect=="before" else "predicted_tree_sha256"]
@@ -255,6 +276,7 @@ NOT_VISIBLE = "admin-visibility-unproven"
 
 
 class Incomplete(Rejected):
+    default_code = ANSWER_UNREADABLE
     audit_incomplete = True
 
     def __init__(self, reasons, codes, *, reason_codes=None, reason_details=None):
@@ -298,7 +320,7 @@ def summary(before) -> str:
 def audit_snapshot(plan,text,policy,required_table=None,prior=None, *, engine: RuleEngine):
     from netops_core.rules import EVALUATED
 
-    lib=library(plan);tree=_clean(_parse(text),plan)
+    lib=library(plan);tree=_clean(_shared(text),plan)
     found,states=scoped_fortios.run(lib,tree,"netops-admin",plan["device"],policy,engine=engine)
     required=set((policy or {}).get("required_rules",[]))
     for step in plan["schema_plan"]["operations"]:
@@ -318,7 +340,8 @@ def audit_snapshot(plan,text,policy,required_table=None,prior=None, *, engine: R
         for name in step["operation"]["changes"]:
             field=coverage["fields"].get(step["operation"]["path"]+"::"+name)
             if field and field["status"] not in ("evaluated","absent"):
-                raise Rejected(["schema transaction reference evaluation is incomplete"])
+                raise Rejected(["schema transaction reference evaluation is incomplete"],
+                               reason_codes=[OUTSIDE_PROFILE])
     result={}
     for finding in found:
         signature=hashlib.sha256(json.dumps(dict(finding.evidence),sort_keys=True).encode()).hexdigest()
@@ -397,7 +420,7 @@ def _doctor(runtime, device, report, stack, *, host: AdminHost, engine: RuleEngi
             for domain,grant in scopes.items():
                 actual_scopes=[None] if domain=="global" else grant.get("vdom_names",device.schema["vdoms"])
                 for scope in actual_scopes:
-                    for instance in schema.config_instances(lib,_parse(text),include_unknown=False):
+                    for instance in schema.config_instances(lib,_shared(text),include_unknown=False):
                         if instance.path!=path or instance.scope!=scope:continue
                         tables=[x for x in lib.chain(path) if lib.node(x)["kind"]=="table"]
                         owners=dict(instance.owners)
@@ -417,7 +440,8 @@ def _doctor(runtime, device, report, stack, *, host: AdminHost, engine: RuleEngi
             expected={"objects":[step["before_sha256"] for step in steps]}
             def check():
                 if context.observe(plan)!=expected:
-                    raise Rejected(["the independent account sees another object state"])
+                    raise Rejected(["the independent account sees another object state"],
+                                   reason_codes=[DEVICE_STATE_CHANGED])
             report.attempt("check account",check)
             report.attempt("audit policy",lambda:audit_snapshot(plan,text,device.audit_policy,None,BASELINE,engine=engine),
                            lambda found:summary(found[0]))
@@ -435,4 +459,4 @@ def _doctor(runtime, device, report, stack, *, host: AdminHost, engine: RuleEngi
 
 def _no_guards(access):
     if exec_fortios.leftovers(access):
-        raise Rejected(["an unfinished schema safeguard remains"])
+        raise Rejected(["an unfinished schema safeguard remains"], reason_codes=[OPERATION_UNFINISHED])

@@ -3,6 +3,7 @@
 The caller owns accounts, session lifetime and login history."""
 from __future__ import annotations
 
+import hashlib
 import re
 from contextlib import contextmanager
 
@@ -14,7 +15,7 @@ from netops_core.transport_session import SessionError
 from ..audit import fortiadc_audit
 from ..audit.collect_adc import fortiadc_failure
 from ..disclosure import fortios_redact
-from ..identity import fortinet_cli
+from ..identity import firmware_fortinet, fortinet_cli
 from ..plan import fortios, fortios_write_scope
 
 QUERY_TIMEOUT_SECONDS = 60.0
@@ -22,9 +23,18 @@ SNAPSHOT_TIMEOUT_SECONDS = 180.0
 LOGIN_TIMEOUT_SECONDS = 30.0
 
 
-def public_fortios(host: AdminHost, access, answer):
-    return fortios_redact.public_text(answer, access.secret_tag_key, configuration=host.configuration,
-                                      forbidden=access.fortios_redaction_values)
+def public_fortios(host: AdminHost, access, answer, firmware=None):
+    """The masked form of a FortiOS answer. An operation keeps it under the digest of the answer, so the audit does
+    not mask the same configuration again. Only masked text is kept and it is dropped with the operation."""
+    key, forbidden = getattr(access, "secret_tag_key", None), access.fortios_redaction_values
+    kept = getattr(access, "_fortinet_public", None)
+    name = None if kept is None else (hashlib.sha256(answer.encode("utf-8")).digest(), key, tuple(forbidden))
+    public = None if kept is None else kept.get(name)
+    if public is None or firmware not in (None, public.firmware):
+        public = fortios_redact.public_text(answer, key, firmware, configuration=host.configuration, forbidden=forbidden)
+        if kept is not None:
+            kept[name] = public
+    return public
 
 
 def require_shell(shell, *, audited_writer):
@@ -122,7 +132,8 @@ def fortios_snapshot(host: AdminHost, access, for_audit=False):
                 if result.rc or not result.stdout.strip():
                     raise AccessError("show did not return a complete snapshot")
                 text = prompt.cleaned(fortios_redact.decode_config(result.stdout), "fortios")
-                firmware_warnings.observe_fortios_config(access.device.name, text)
+                firmware_fortinet.observe_fortios_config(access.device.name, text)
+            fortios.forget_parsed()
             public = public_fortios(host, access, text)
             return (public, text) if for_audit else public
     except (AccessError, SessionError) as exc:

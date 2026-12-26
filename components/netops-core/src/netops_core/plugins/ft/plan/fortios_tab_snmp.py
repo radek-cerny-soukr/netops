@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from . import fortios_secrets
-from netops_core.api import Rejected
+from netops_core.api import ATTRIBUTE_UNSUPPORTED, OUTSIDE_PROFILE, Rejected, VALUE_INVALID
 from ..disclosure.fortios_redact import SNMP_COMMUNITY as COMMUNITY
 from .fortios_tables import TableHooks
 
@@ -29,7 +29,8 @@ def community_attributes(entry):
     if hosts is not None and hosts.entries:
         types = {key: host.value("host-type", "any") for key, host in hosts.entries.items()}
         if any(not HOST_ID.fullmatch(key) or value not in HOST_TYPES for key, value in types.items()):
-            raise Rejected(["the SNMP community has an unsupported host ID or host type"])
+            raise Rejected(["the SNMP community has an unsupported host ID or host type"],
+                           reason_codes=[OUTSIDE_PROFILE])
         attributes["hosts"] = " ".join(f"{key}={value}" for key, value in sorted(types.items()))
     return attributes
 
@@ -41,14 +42,16 @@ def _host_pairs(value):
 def community_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo):
     if op == "create":
         if "hosts" in after:
-            raise Rejected(["hosts can only change the types of existing host entries"])
+            raise Rejected(["hosts can only change the types of existing host entries"],
+                           reason_codes=[ATTRIBUTE_UNSUPPORTED])
         return []
     active = before.get("status", "enable") == "enable"
     if op != "delete":
         current = [host_id for host_id, _ in _host_pairs(before.get("hosts", ""))]
         proposed = [host_id for host_id, _ in _host_pairs(after.get("hosts", ""))]
         if current != proposed:
-            raise Rejected(["hosts must name every existing host ID once in ascending text order"])
+            raise Rejected(["hosts must name every existing host ID once in ascending text order"],
+                           reason_codes=[VALUE_INVALID])
         active = active or after.get("status", "enable") == "enable"
     if active and impact != key and not undo:
         raise Rejected(["changing an active SNMP community requires endpoint_impact naming the community ID"],

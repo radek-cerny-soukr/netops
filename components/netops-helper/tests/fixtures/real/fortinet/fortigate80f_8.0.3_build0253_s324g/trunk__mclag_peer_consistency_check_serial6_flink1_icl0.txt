@@ -1,0 +1,23 @@
+Vdom: root
+Managed Switch : S000SSSS00000006     0
+
+    ** Comparing "switch.trunk" config             ....OK
+    ** Comparing "switch.interface" config         ....OK
+    ** Comparing "switch.physical-port" config     ....MISMATCH
+        admin-status <--                              
+    ** Comparing "switch.stp.instance" config      ....OK
+
+    Comparing "LAG state"
+    -------------------
+    local ports                                       port26, port27, port28
+    local inactive ports                              port28    <--
+    Peer ports                                        port26, port27, port28
+    Peer inactive ports                               port28    <--
+    LAG state                                         UP
+
+    Comparing "STP state"
+    -------------------
+    Local active-LAG ports                            port26, port27
+    Local active ports                                FORWARDING
+    Remote active-LAG ports                           port26, port27
+    Remote active ports                               FORWARDING

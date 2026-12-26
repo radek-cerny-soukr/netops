@@ -6,7 +6,7 @@ FortiOS pre-write checks of ``_execute``. The role keeps the locks, the journal 
 it passes the plugin the services it needs through ``host`` and translates ``api.Rejected`` into its own error.
 """
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, Rejected
 from netops_core.host import AdminHost
 
 from ..plan import fortios, fortios_tab_admin, fortios_tab_wifi
@@ -41,7 +41,8 @@ def checked_policy_return(access, plan, verdict, *, host: AdminHost):
         expected = {**plan["predicted"]["before"], "uuid": warnings[0]["new_uuid"]}
         seen = host.engine.observed_state(plan, exec_fortios.observe(access, plan, before=True, host=host))
         if seen != expected:
-            raise Rejected(["the check account could not verify the restored firewall policy and UUID"])
+            raise Rejected(["the check account could not verify the restored firewall policy and UUID"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
     return warnings
 
 
@@ -125,9 +126,10 @@ def check_created_uuid(observed, created_uuid):
     seen_uuid = fortios.object_uuid((observed or {}).get("uuid"))
     if created_uuid is None or seen_uuid is None:
         # an identity neither account read is no identity: two missing UUIDs never match
-        raise Rejected(["the accounts read no identity for the created object"])
+        raise Rejected(["the accounts read no identity for the created object"], reason_codes=[ANSWER_UNREADABLE])
     if seen_uuid != created_uuid:
-        raise Rejected(["the two accounts read different identities for the created object"])
+        raise Rejected(["the two accounts read different identities for the created object"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
 
 
 def switch_port_changed(access, plan, *, host: AdminHost):

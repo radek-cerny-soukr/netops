@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 
-from netops_core.api import Rejected, StateUnreadable
+from netops_core.api import Rejected, STATE_UNREADABLE, StateUnreadable
 from netops_core.config import PIN
 from netops_core.host import AdminErrors, HelperConfiguration
 from netops_core.profile_request import SECRET_CREATE, SECRET_REMOVE
@@ -118,9 +118,11 @@ def check_admin_scope(plan) -> None:
             not isinstance(plan[name], str) or not _HEX64.fullmatch(plan[name])
             for name in trust_fields
         ):
-            raise Rejected(["plan holds no live administrator and trusthost fingerprints"])
+            raise Rejected(["plan holds no live administrator and trusthost fingerprints"],
+                           reason_codes=[STATE_UNREADABLE])
     elif trust_fields & plan.keys():
-        raise Rejected(["plan holds unexpected administrator and trusthost fingerprints"])
+        raise Rejected(["plan holds unexpected administrator and trusthost fingerprints"],
+                       reason_codes=[STATE_UNREADABLE])
     api_checksums = {"api_checksum", "api_return_checksum"} & plan.keys()
     if api_checksums and (
         (plan["platform"], plan["table"]) != ("fortios", fortios_tab_admin.API_TABLE)
@@ -128,7 +130,7 @@ def check_admin_scope(plan) -> None:
         or any(not isinstance(plan[name], str) or not _HEX64.fullmatch(plan[name])
                for name in api_checksums)
     ):
-        raise Rejected(["plan holds invalid API administrator checksums"])
+        raise Rejected(["plan holds invalid API administrator checksums"], reason_codes=[STATE_UNREADABLE])
 
 
 def is_admin_plan(plan) -> bool:
@@ -139,26 +141,28 @@ def check_measurement_pin(plan) -> None:
     if "lab_measurement_pin" in plan and (
             plan["platform"] != "fortios" or not isinstance(plan["lab_measurement_pin"], str)
             or not PIN.fullmatch(plan["lab_measurement_pin"])):
-        raise Rejected(["plan holds an invalid lab measurement SSH host key fingerprint"])
+        raise Rejected(["plan holds an invalid lab measurement SSH host key fingerprint"],
+                       reason_codes=[STATE_UNREADABLE])
 
 
 def check_batch_volatile(plan, *, texts) -> None:
     if "batch_volatile" in plan and (
             plan.get("platform") != "fortios" or not isinstance(plan["batch_volatile"], list)
             or any(not isinstance(item, list) or len(item) != 2 or not texts(item) for item in plan["batch_volatile"])):
-        raise Rejected(["plan holds invalid objects of a FortiOS batch whose identity the rest ignores"])
+        raise Rejected(["plan holds invalid objects of a FortiOS batch whose identity the rest ignores"],
+                       reason_codes=[STATE_UNREADABLE])
 
 
 def check_adc_scope(plan, *, texts) -> None:
     if "service_outage" in plan and (plan.get("platform") != "fortiadc" or not texts(plan["service_outage"])):
-        raise Rejected(["plan holds an invalid service outage"])
+        raise Rejected(["plan holds an invalid service outage"], reason_codes=[STATE_UNREADABLE])
     audit_rest = plan.get("fortiadc_audit_rest_sha256")
     if "fortiadc_audit_rest_sha256" in plan and (
             plan["platform"] != "fortiadc" or plan["op"] not in ("create", "update", "delete")
             or not isinstance(audit_rest, str) or not _HEX64.fullmatch(audit_rest)):
-        raise Rejected(["plan holds an invalid FortiADC configuration scope digest"])
+        raise Rejected(["plan holds an invalid FortiADC configuration scope digest"], reason_codes=[STATE_UNREADABLE])
     if "fortiadc_ha_role" in plan and (plan["platform"], plan["fortiadc_ha_role"]) != ("fortiadc", "primary"):
-        raise Rejected(["plan holds an invalid FortiADC HA role"])
+        raise Rejected(["plan holds an invalid FortiADC HA role"], reason_codes=[STATE_UNREADABLE])
 
 
 def check_endpoint_impact(plan, *, texts, maintenance_tables) -> bool:
@@ -169,23 +173,25 @@ def check_endpoint_impact(plan, *, texts, maintenance_tables) -> bool:
         if (not policy or not isinstance(order, dict) or set(order) != {"before", "after"}
                 or any(not texts(ids) or not all(fortios.valid_policy_id(item) for item in ids)
                        or len(set(ids)) != len(ids) for ids in order.values())):
-            raise Rejected(["plan holds an invalid firewall policy order"])
+            raise Rejected(["plan holds an invalid firewall policy order"], reason_codes=[STATE_UNREADABLE])
     move_hash = plan.get("policy_move_sha256")
     if (plan["op"] == "move") != ("policy_move_sha256" in plan) or (
             plan["op"] == "move" and (not policy or "policy_order" not in plan
                                     or not isinstance(move_hash, str) or not _HEX64.fullmatch(move_hash))):
-        raise Rejected(["plan holds an invalid move operation"])
+        raise Rejected(["plan holds an invalid move operation"], reason_codes=[STATE_UNREADABLE])
     if "policy_uuid_generated" in plan and (
             "policy_order" not in plan or plan["op"] not in ("create", "delete")
             or not fortios.valid_policy_uuid(plan["policy_uuid_generated"])):
-        raise Rejected(["plan holds an invalid original UUID for firewall policy recreation"])
+        raise Rejected(["plan holds an invalid original UUID for firewall policy recreation"],
+                       reason_codes=[STATE_UNREADABLE])
     fortios_clear = (plan["platform"], plan["table"], plan["op"]) == ("fortios", fortios.SESSION_TABLE, "clear")
     if (plan["platform"], plan["table"]) == ("fortios", fortios_ap.CLIENT) and (
             plan["op"] != "clear" or plan.get("endpoint_impact") != plan["key"]):
-        raise Rejected(["plan holds no approved FortiOS wireless station scope"])
+        raise Rejected(["plan holds no approved FortiOS wireless station scope"], reason_codes=[STATE_UNREADABLE])
     scoped_clear = plan["platform"] == "fortios" and plan["table"] in fortios_scoped_actions.CLEAR_TABLES
     if (fortios_clear or scoped_clear) and "endpoint_impact" not in plan:
-        raise Rejected(["plan holds no endpoint impact confirmation for the FortiOS clear"])
+        raise Rejected(["plan holds no endpoint impact confirmation for the FortiOS clear"],
+                       reason_codes=[STATE_UNREADABLE])
     fortios_impact = plan["platform"] == "fortios" and plan["table"] in (
         fortios.DHCP_TABLE, fortios.PHASE2_TABLE, fortios.GROUP_TABLE, fortios.IPSEC_TUNNEL, fortios_lease.TABLE,
         *fortios.NAT_TABLES, *fortios.SWITCH_PORT_TABLES, fortios_ap.CLIENT, *fortios_tables.impact_tables(),
@@ -212,7 +218,7 @@ def check_wireless_impact(plan) -> None:
     wtp_radio = (plan["platform"], plan["table"], plan["op"]) == ("fortios", fortios_tab_wifi.WTP_PROFILE, "update")
     if wtp_radio:
         if "wireless_impact" not in plan:
-            raise Rejected(["plan lacks FortiAP radio impact"])
+            raise Rejected(["plan lacks FortiAP radio impact"], reason_codes=[STATE_UNREADABLE])
         impact = plan["wireless_impact"]
         fields = {"radio", "vap", "enabled", "access_points", "online"}
         if (not all(isinstance(value, dict) for value in predicted.values())
@@ -227,17 +233,17 @@ def check_wireless_impact(plan) -> None:
                 or ("clients" in impact and (not isinstance(impact["clients"], list)
                     or not all(isinstance(mac, str) for mac in impact["clients"])))
                 or not set(impact["online"]) <= set(impact["access_points"])):
-            raise Rejected(["plan holds invalid FortiAP impact"])
+            raise Rejected(["plan holds invalid FortiAP impact"], reason_codes=[STATE_UNREADABLE])
         if (impact["radio"], impact["vap"], impact["enabled"]) != fortios_tab_wifi.radio_change(
                 plan["predicted"]["before"], plan["predicted"]["after"]):
-            raise Rejected(["plan holds inconsistent FortiAP impact"])
+            raise Rejected(["plan holds inconsistent FortiAP impact"], reason_codes=[STATE_UNREADABLE])
     elif "wireless_impact" in plan:
         impact = plan["wireless_impact"]
         if ((plan["platform"], plan["table"], plan["op"]) != ("fortios", fortios_tab_wifi.WTP, "update")
                 or not isinstance(impact, dict) or set(impact) != {"before", "after"}
                 or not all(isinstance(vaps, dict) and all(isinstance(vap, str) and isinstance(ssid, str)
                                                          for vap, ssid in vaps.items()) for vaps in impact.values())):
-            raise Rejected(["plan holds invalid FortiAP profile impact"])
+            raise Rejected(["plan holds invalid FortiAP profile impact"], reason_codes=[STATE_UNREADABLE])
 
 
 def check_batch_snapshot(plan, step) -> None:
@@ -255,19 +261,19 @@ def check_adc_actions(plan, *, maintenance_commands) -> None:
         if (not adc_execute or plan["op"] != "execute" or plan["commands"] != commands[plan["table"]]
                 or plan["inverse"] or plan["safeguard_id"] is not None or plan.get("endpoint_impact") != plan["key"]
                 or plan["key"] != plan["device"] or any(side is None for side in predicted.values())):
-            raise Rejected(["plan holds an invalid FortiADC execute operation"])
+            raise Rejected(["plan holds an invalid FortiADC execute operation"], reason_codes=[STATE_UNREADABLE])
     if plan["platform"] == "fortiadc" and plan["table"] in adc_counters.TABLES:
         target = adc_counters.CounterAction(plan["table"], plan["key"])
         if (plan["op"] != "clear" or plan["table"] == adc_counters.DOS or not adc_counters.NAME.fullmatch(plan["key"])
                 or not adc_counters.valid_commands(target, predicted["before"], plan["firmware"], plan["commands"])
                 or plan.get("endpoint_impact") != plan["key"]):
-            raise Rejected(["plan holds an invalid FortiADC counter clear"])
+            raise Rejected(["plan holds an invalid FortiADC counter clear"], reason_codes=[STATE_UNREADABLE])
 
 
 def check_station_command(plan) -> None:
     if (plan["platform"], plan["table"]) == ("fortios", fortios_ap.CLIENT):
         if plan["commands"] != [fortios_ap.station_target(plan["key"], {}).write]:
-            raise Rejected(["plan holds an invalid FortiOS station command"])
+            raise Rejected(["plan holds an invalid FortiOS station command"], reason_codes=[STATE_UNREADABLE])
 
 
 SWITCH_SCHEMA = {("fortios", fortios.SWITCH_PORT): fortios.SWITCH_PORT_STATE_SCHEMA}
@@ -277,7 +283,7 @@ def check_rest_scope(plan) -> None:
     if "rest_scope" in plan and (plan["rest_scope"] != fortios.ONESHOT_REST_SCOPE or plan["platform"] != "fortios"
                                  or "oneshot" not in plan
                                  or plan["table"] not in (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)):
-        raise Rejected(["plan holds an invalid rest scope"])
+        raise Rejected(["plan holds an invalid rest scope"], reason_codes=[STATE_UNREADABLE])
 
 
 def switch_cycle_fields(plan) -> set[str] | None:
@@ -299,7 +305,7 @@ def switch_cycle_fields(plan) -> set[str] | None:
 def check_adc_credentials(plan) -> bool:
     """Validate SNMP references and identify candidates for the legacy TLS digest."""
     if not fortiadc_snmp.valid_plan(plan):
-        raise Rejected(["plan holds invalid FortiADC SNMPv3 credential references"])
+        raise Rejected(["plan holds invalid FortiADC SNMPv3 credential references"], reason_codes=[STATE_UNREADABLE])
     return plan["platform"] == "fortiadc" and plan["table"] in adc_counters.TLS
 
 
@@ -327,7 +333,8 @@ def _read_secret_fields(plan, *, present, hex64) -> None:
     else:
         valid = False
     if not valid:
-        raise Rejected(["plan holds an invalid operation of an object with a secret"])
+        raise Rejected(["plan holds an invalid operation of an object with a secret"],
+                       reason_codes=[STATE_UNREADABLE])
 
 
 def has_secret_attrs(table) -> bool:

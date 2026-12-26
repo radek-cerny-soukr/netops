@@ -60,3 +60,12 @@ and the lines it printed for the boot flags and the six values of `VM_DEFAULTS`:
 `no web-server enable`, `web-server secure-only` and `ip routing`. Other lines
 and sections were removed. On that switch `show boot config flags` printed
 `flags enhancedsecure-mode false` for rwa.
+
+`running-verbose-layout.conf` is `running-verbose.conf` with three excerpts of a complete
+`show running-config verbose | no-more` from a virtual 5520-24T on Fabric Engine 9 · 3 · 1 · 0
+(FEGNS3 release 9 · 3 · 1 · 0 GA), read on 2026-12-25 UTC under a read-only account. The excerpts
+show the layout that the normal output does not have: a second `interface vlan 1` inside
+`interface Vlan 1`; `exit`, `energy-saver deactivate` and `configure terminal` in the ES section;
+and ports that follow each other with one `exit` after the last. They keep the printed lines, with
+trailing spaces. Lines between the excerpts and the ports 1/4 to 1/25 were left out, and the
+`exit` after the VLAN excerpt was added in place of the rest of that section.

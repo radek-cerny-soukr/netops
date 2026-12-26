@@ -4,24 +4,21 @@ The controller and switch names, truncated inputs and certificate bytes are synt
 """
 from hashlib import sha256
 from http.client import HTTPMessage
-from inspect import getsource
 
 import pytest
 
 from netops_core import session
-from netops_core.plugins.ft.identity import fortiadc_https as adc, fortinet_cli as cli, fortios, session as framing
+from netops_core.plugins.ft.identity import dialog, fortiadc_https as adc, fortinet_cli as cli, fortios, session as framing
 from test_ft_collect_rest import conflicting_reply, tls_replies
 from test_fortinet_session import _adc_pool, _device, fake_ssh
 from test_session import key_credential
 
 
-def test_fortinet_framing_matches_core():
-    """Guard both copies while Core still owns the interactive session."""
+def test_the_framing_module_hands_out_the_dialog():
     for name in ("FORTINET_COMMAND_MAX_BYTES", "_PROMPT_WINDOW", "_LINE_OVERLAP", "_FORTINET_HOST",
-                 "_FORTINET_CONTEXT", "_PAGER_TAIL", "_PAGER_ERASE", "_PAGER_ERASE_PREFIX", "_FORTINET_REFUSAL"):
-        assert getattr(framing, name) == getattr(session, name), name
-    for name in ("_fortinet_prompt", "_FortinetOutput"):
-        assert getsource(getattr(framing, name)) == getsource(getattr(session, name)), name
+                 "_FORTINET_CONTEXT", "_PAGER_TAIL", "_PAGER_ERASE", "_PAGER_ERASE_PREFIX", "_FORTINET_REFUSAL",
+                 "_fortinet_prompt", "_FortinetOutput"):
+        assert getattr(framing, name) is getattr(dialog, name), name
 
 
 def test_controller_prompt_does_not_identify_managed_switch(fake_ssh):

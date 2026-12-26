@@ -31,8 +31,11 @@ def _state(snapshot):
 def test_verify_oneshot_uses_the_load_of_the_plugin():
     import inspect
 
-    source = inspect.getsource(enrollment.verify_oneshot)
-    assert 'snapshot = fortios.load(text, None, requests=plugin_host.host().request)' in source
+    fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
+    assert "_fortinet.verify_oneshot(" in inspect.getsource(enrollment.verify_oneshot)
+    source = inspect.getsource(fortinet.verify_oneshot)
+    assert "host = current_host(Role.ADMIN)" in source
+    assert "snapshot = fortios.load(text, None, requests=host.request)" in source
 
 
 def test_load_builds_the_snapshot_the_former_shim_built(fortios_snapshot):

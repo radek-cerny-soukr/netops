@@ -1,5 +1,5 @@
-"""Cisco NX-OS 9.3(12) (Nexus 9000v): plan, preview, apply behind the scheduler safeguard (checkpoint + one-time job,
-variant 3 of the measurement), confirmation, immediate return by configure replace, expiry of the job, enrollment,
+"""Cisco NX-OS 9.3(12) (Nexus 9000v): plan, preview, apply behind the scheduler safeguard (checkpoint file +
+one-time job), confirmation, immediate return by the rollback of the job, expiry of the job, enrollment,
 recovery, refusals and audit. The device is FakeNxos, whose answers come from measured outputs
 (fixtures/nxos_9_3_12)."""
 from __future__ import annotations
@@ -261,13 +261,12 @@ def test_description_is_confirmed_saved_after_the_confirmation_and_undone(tmp_pa
     assert record["result"] == "confirmed", (record["reason"], steps(record))
     label = record["safeguard"]["name"]
     assert device.applied_blocks[0] == exec_nxos.install_lines(label, 180)
-    assert device.applied_blocks[0][7] == "time start +4"
+    assert device.applied_blocks[0][6] == "time start +4"
     assert device.applied_blocks[1] == ["configure terminal", "interface Ethernet1/48",
                                         "description netops-c6b-test", "end"]
     assert device.applied_blocks[2:] == [
-        ["configure terminal", "no scheduler schedule name %s" % label, "end"],
-        ["configure terminal", "no scheduler job name %s" % label, "end"],
-        ["no checkpoint %s" % label], ["delete bootflash:%s-pred.cfg no-prompt" % label],
+        ["configure terminal", "no scheduler schedule name %s" % label, "no scheduler job name %s" % label, "end"],
+        ["delete bootflash:%s.chk no-prompt" % label],
         ["copy running-config startup-config"]]
     assert device.saves == 1 and device.saved_while_armed == 0 and device.clean()
     assert device.interface(KEY) == ["description netops-c6b-test"]
@@ -276,7 +275,7 @@ def test_description_is_confirmed_saved_after_the_confirmation_and_undone(tmp_pa
     assert item["fire_at"] == "device scheduler job" and item["own"] == dict.fromkeys(exec_nxos.KINDS, True)
     device_time = datetime.datetime.strptime(item["device_time"], "%Y-%m-%d %H:%M:%S")
     assert device_time == datetime.datetime(2026, 11, 16, 1, 8) and item["phase"] == "installed"
-    # the lead the device shows (01:08:00 less the checkpoint at 01:04:39), 1 s and the drift allowance less
+    # the lead the device shows (01:08:00 less the name check at 01:04:39), 1 s and the drift allowance less
     assert item["lead_seconds"] == pytest.approx(200 * 0.98)
     assert "show clock" not in device.queries
     undone = execute.undo(runtime, record["change_id"], "operator asked to undo")
@@ -306,7 +305,7 @@ def test_access_vlan_is_confirmed_and_undone(tmp_path, device):
 
 # ---- immediate return and the timed return ----
 
-def test_lost_check_account_is_returned_at_once_by_configure_replace(tmp_path, device):
+def test_lost_check_account_is_returned_at_once_by_the_rollback_of_the_job(tmp_path, device):
     def lose_check_account(fake, block):
         if block[:2] == ["configure terminal", "interface Ethernet1/48"]:
             fake.check_unreadable = True
@@ -316,8 +315,8 @@ def test_lost_check_account_is_returned_at_once_by_configure_replace(tmp_path, d
                            request(changes={"description": "netops-c6b-b", "admin-state": "disabled"}))
     assert record["result"] == "reverted" and record["reason"] == "check identity unavailable", steps(record)
     label = record["safeguard"]["name"]
-    assert "revert_now_done" in steps(record) and device.replaces == 1
-    assert ["configure replace bootflash:%s-pred.cfg" % label] in device.applied_blocks
+    assert "revert_now_done" in steps(record) and device.returns == 1
+    assert ["rollback running-config file bootflash:%s.chk atomic" % label] in device.applied_blocks
     assert device.logfile == [] and device.interface(KEY) == [] and device.clean()
     assert device._config() == device.saved and device.saved_while_armed == 0
     assert device.now < datetime.datetime.strptime(record["safeguard"]["device_time"], "%Y-%m-%d %H:%M:%S")
@@ -333,11 +332,68 @@ def test_check_account_mismatch_is_returned_at_once(tmp_path, device):
     device.on_apply = stale
     record = approved_apply(make_runtime(tmp_path, device), "lab-nxos", request())
     assert record["result"] == "reverted" and record["reason"] == "check identity mismatch"
-    assert device.interface(KEY) == [] and device.clean() and device.replaces == 1
+    assert device.interface(KEY) == [] and device.clean() and device.returns == 1
 
 
-def test_a_refused_replace_waits_for_the_job_which_returns_the_change(tmp_path, device):
-    device.refuse_replace = True
+def test_a_rollback_without_its_success_line_is_not_a_return(device):
+    label = "netops-0123456789ab"
+    record = {"change_id": "0123456789ab" + "0" * 20, "safeguard": {"own": dict.fromkeys(exec_nxos.KINDS, True)}}
+    spec = exec_nxos.prompt_spec(device.hostname)
+    device.apply(exec_nxos.install_lines(label, 180), spec)
+    assert exec_nxos.revert_now(device, record, spec) is True
+    device._exec = lambda _words, _mode: "ADVISORY: Rollback operation started...\n"
+    assert exec_nxos.revert_now(device, record, spec) is False
+
+
+def test_the_immediate_rollback_is_not_taken_for_the_run_of_the_job(device):
+    """Both roll back to the same file, and the schedule shows its execution some seconds before the job starts."""
+    label = "netops-0123456789ab"
+    record = {"change_id": "0123456789ab" + "0" * 20, "safeguard": {"own": dict.fromkeys(exec_nxos.KINDS, True)}}
+    spec = exec_nxos.prompt_spec(device.hostname)
+    device.apply(exec_nxos.install_lines(label, 180), spec)
+    assert exec_nxos.revert_now(device, record, spec)
+    returned = dict(device.rollback_log)
+    device.advance(240)
+    ran, output = device.rollback_log, device.logfile
+    device.rollback_log, device.logfile = returned, []
+    assert device.schedules[label]["executed"] and not exec_nxos.safeguard_fired(device, record)
+    device.rollback_log = ran
+    assert exec_nxos.safeguard_fired(device, record)
+    device.rollback_log, device.logfile = returned, output
+    assert exec_nxos.safeguard_fired(device, record)
+
+
+def test_a_foreign_change_right_before_the_confirmation_is_found(tmp_path, device):
+    """The snapshot after the change matched; the last one, right before the safeguard is removed, does not."""
+    runtime = make_runtime(tmp_path, device)
+    running, shown = device.snapshot, []
+
+    def reading():
+        if any(block[1:2] == ["interface Ethernet1/48"] for block in device.applied_blocks):
+            shown.append(True)
+            if len(shown) == 2:
+                device._set("Ethernet1/47", re.compile(r"^description "), "description someone else")
+        return running()
+
+    device.snapshot = reading
+    record = approved_apply(runtime, "lab-nxos", request())
+    names = steps(record)
+    assert record["result"] == "reverted" and "postcheck_passed" in names, names
+    assert "final_check_failed" in names and "confirm_start" not in names
+    assert device.interface(KEY) == [] and device.clean()
+
+
+@pytest.mark.parametrize("name", ["nxos-interface", "nxos-vlan-membership"])
+def test_the_evidence_of_the_profile_names_the_safeguard_that_is_installed(name):
+    from importlib import resources
+
+    text = json.loads(resources.files("netops_admin").joinpath("profiles", name + ".json").read_text())["rollback_evidence"]
+    assert "'%s'" % exec_nxos.rollback_line("netops-<id>") in text and "writes the checkpoint file" in text
+    assert "configure replace bootflash" not in text and "pred.cfg" not in text and "both files" not in text
+
+
+def test_a_refused_rollback_waits_for_the_job_which_returns_the_change(tmp_path, device):
+    device.refuse_rollback = True
     device.on_apply = lambda fake, block: setattr(fake, "check_unreadable", block[:2] == [
         "configure terminal", "interface Ethernet1/48"] or fake.check_unreadable)
     record = approved_apply(make_runtime(tmp_path, device), "lab-nxos",
@@ -346,10 +402,10 @@ def test_a_refused_replace_waits_for_the_job_which_returns_the_change(tmp_path, 
     assert "revert_now_unverified" in steps(record) and "safeguard_removed" in steps(record)
     label = record["safeguard"]["name"]
     assert any("Job Name       : %s " % label in block for block in device.logfile)
-    assert device.rollback_log["name"] == label and device.rollback_log["status"] == "Success"
+    assert device.rollback_log["name"] == label + ".chk" and device.rollback_log["status"] == "Success"
     # the schedule was refused while "in progress" after the run and removed on a later attempt
-    attempts = [block for block in device.applied_blocks if block[1:2] == ["no scheduler schedule name %s" % label]]
-    assert len(attempts) >= 2
+    attempts = [block for block in device.applied_blocks if "no scheduler schedule name %s" % label in block]
+    assert len(attempts) >= 2 and attempts[0][1] == "no scheduler job name %s" % label
     assert device.interface(KEY) == [] and device.clean() and device._config() == device.saved
 
 
@@ -363,8 +419,57 @@ def test_enrollment_self_test_waits_for_the_job(tmp_path, device):
     assert record["result"] == "reverted" and record["reason"] == "enrollment self-test", steps(record)
     assert record["plan"]["predicted"]["after"]["description"].startswith("netops-enroll-")
     assert record.get("enrollment") == "valid", steps(record)
-    assert device.replaces == 0 and len(device.logfile) == 1
+    assert device.returns == 0 and len(device.logfile) == 1
     assert device.interface(KEY) == [] and device.clean()
+    # time start +2 is the shortest countdown that protects the change for a whole minute
+    assert "time start +2" in device.applied_blocks[0] and record["safeguard"]["seconds"] == 60
+
+
+def slow_installation(fake, block):
+    fake.line_seconds = 4 if block[1:2] and block[1].startswith("scheduler job name") else 0
+
+
+def test_enrollment_on_a_slow_switch_runs_once_more_with_the_countdown_of_the_device(tmp_path, device):
+    from netops_admin import enrollment
+
+    runtime = make_runtime(tmp_path, device)
+    runtime.notifier = lambda record: "sent"
+    runtime.store.clear_enrollment("lab-nxos")
+    device.on_apply = slow_installation
+    record = enrollment.run(runtime, "lab-nxos", KEY)
+    assert record["result"] == "reverted" and record.get("enrollment") == "valid", steps(record)
+    assert [block[6] for block in device.applied_blocks if block[1:2] and block[1].startswith("scheduler job")] == [
+        "time start +2", "time start +4"]
+    # the first run wrote nothing, so the probe was sent once
+    assert sum(block[1:2] == ["interface Ethernet1/48"] for block in device.applied_blocks) == 1
+    [first, second] = sorted(runtime.store.records(), key=lambda item: item["safeguard"]["seconds"])
+    assert first["reason"] == enrollment.NO_TIME_TO_WRITE and "change_start" not in steps(first)
+    assert second["change_id"] == record["change_id"] and device.clean() and device._config() == device.saved
+
+
+def test_enrollment_never_runs_a_third_time_and_never_repeats_a_written_probe(tmp_path, monkeypatch, device):
+    from netops_admin import enrollment
+
+    runtime = make_runtime(tmp_path, device)
+    runtime.notifier = lambda record: "sent"
+    device.on_apply = lambda fake, block: setattr(fake, "line_seconds", 20 if block[1:2] and block[1].startswith(
+        "scheduler job name") else 0)
+    record = enrollment.run(runtime, "lab-nxos", KEY)
+    assert record["reason"] == enrollment.NO_TIME_TO_WRITE and record.get("enrollment") != "valid", steps(record)
+    assert sum(block[1].startswith("scheduler job") for block in device.applied_blocks if block[1:]) == 2
+    assert not any(block[1:2] == ["interface Ethernet1/48"] for block in device.applied_blocks)
+
+    device.on_apply = None
+    monkeypatch.setattr(device, "check_unreadable", True)
+    before = len(device.applied_blocks)
+    with pytest.raises(Rejected):
+        enrollment.run(runtime, "lab-nxos", KEY)
+    device.on_apply = lambda fake, block: setattr(fake, "check_unreadable", block[1:2] == ["interface Ethernet1/48"]
+                                                  or fake.check_unreadable)
+    device.check_unreadable = False
+    record = enrollment.run(runtime, "lab-nxos", KEY)
+    assert record["result"] == "reverted" and record["reason"] == "check identity unavailable", steps(record)
+    assert sum(block[1:2] == ["interface Ethernet1/48"] for block in device.applied_blocks[before:]) == 1
 
 
 def test_restart_header_is_volatile():
@@ -390,7 +495,7 @@ def test_first_change_after_a_restart_is_not_a_foreign_change(tmp_path, device):
     assert device.interface(KEY) == [] and device.clean()
 
 
-def test_interrupted_change_is_recovered_by_the_job(tmp_path, device):
+def test_interrupted_change_is_recovered_by_the_job_while_someone_is_logged_in(tmp_path, monkeypatch, device):
     runtime = make_runtime(tmp_path, device)
 
     def killed(fake, block):
@@ -404,9 +509,10 @@ def test_interrupted_change_is_recovered_by_the_job(tmp_path, device):
         approved_apply(runtime, "lab-nxos", request(changes={"description": "netops-c6b-kill"},
                                                     request_id="req-kill-1"))
     assert device.interface(KEY) == ["description netops-c6b-kill"]
+    monkeypatch.setattr(exec_nxos, "foreign_sessions", lambda _access, _device: 1)
     settled = execute.recover(make_runtime(tmp_path, device), "lab-nxos")
     assert [record["result"] for record in settled] == ["reverted"], [steps(record) for record in settled]
-    assert settled[0]["reason"] == "interrupted" and device.replaces == 0 and len(device.logfile) == 1
+    assert settled[0]["reason"] == "interrupted" and device.returns == 0 and len(device.logfile) == 1
     assert device.interface(KEY) == [] and device.clean() and device._config() == device.saved
 
 
@@ -422,7 +528,7 @@ def test_interrupted_confirmation_is_recovered_as_confirmed(tmp_path, device):
     device.on_apply = killed
     with pytest.raises(KeyboardInterrupt):
         approved_apply(runtime, "lab-nxos", request(request_id="req-kill-2"))
-    assert device.checkpoints and not device.schedules
+    assert device.files and not device.schedules
     settled = execute.recover(make_runtime(tmp_path, device), "lab-nxos")
     assert [record["result"] for record in settled] == ["confirmed"], [steps(record) for record in settled]
     assert device.interface(KEY) == ["description netops-c6b-test"] and device.clean()
@@ -438,7 +544,7 @@ def test_safeguard_at_another_time_is_removed_before_any_change(tmp_path, device
 
 
 def test_a_job_created_after_its_checkpoint_fails_its_rollback():
-    # variant 1 of the measurement, which the install order of Admin avoids
+    # measured; the install order of Admin avoids it
     fake = FakeNxos()
     spec = exec_nxos.prompt_spec(fake.hostname)
     fake.apply(["checkpoint netops-v1", "configure terminal", "interface Ethernet1/48", "shutdown", "end"], spec)
@@ -494,6 +600,7 @@ def test_leftover_unsaved_changes_and_other_firmware_are_refused(tmp_path, devic
     with pytest.raises(Rejected) as caught:
         approved_apply(make_runtime(tmp_path / "b", device), "lab-nxos", request(request_id="req-unsaved"))
     assert "unsaved configuration changes" in caught.value.reasons[0]
+    assert caught.value.reason_codes == ["unsaved_configuration"]
     device.saved = device._config()
     device.firmware = "10.3(4a)"
     with pytest.raises(Rejected):
@@ -577,25 +684,39 @@ def test_doctor_reports_the_missing_scheduler_feature(tmp_path, device):
 
 # ---- review: interrupted installation, ownership, protection of the whole change, recover by state ----
 
-def test_measured_checkpoint_creation_time():
-    text = fixture("show-checkpoint-summary-user__one.txt")
-    assert exec_nxos.checkpoint_created(text, "netops-c6-2") == datetime.datetime(2026, 11, 16, 1, 10, 16)
-    assert exec_nxos.checkpoint_created(text, "netops-c6-3") is None
-    assert exec_nxos.checkpoint_created(fixture("show-checkpoint-summary-user__empty.txt"), "netops-c6-2") is None
+def test_device_time_of_a_configuration_answer():
+    assert exec_nxos.device_time(BASELINE) == datetime.datetime(2026, 11, 16, 1, 4, 39)
+    assert exec_nxos.device_time(BASELINE.replace("!Time: Mon Nov", "!Time: Mon Xyz")) is None
+    assert exec_nxos.device_time("") is None
+
+
+def test_the_scheduler_is_read_from_its_section_or_the_whole_configuration(device):
+    device.jobs["netops-0123456789ab"], device.jobs["backup"] = ["show clock"], ["show clock"]
+    lines, when = exec_nxos.scheduled(device)
+    assert lines == ["scheduler job name netops-0123456789ab", "scheduler job name backup"] and when == device.now
+    assert device.queries == ["show running-config scheduler"]
+    assert exec_nxos.leftovers(device) == ["scheduler netops-0123456789ab"]
+    device.jobs.clear()
+    # without feature scheduler NX-OS does not know the command; the whole configuration answers then
+    device.scheduler_enabled = False
+    device.queries.clear()
+    assert exec_nxos.scheduled(device) == ([], device.now)
+    assert device.queries == ["show running-config scheduler", "show running-config"]
 
 
 def killed_before(device, prefix, occurrence=1):
-    """The Admin process dies right before the install line starting with prefix (its occurrence) is sent."""
+    """The Admin process dies right before the install line or the query starting with prefix (its occurrence) is
+    sent."""
     seen = []
 
     def kill(fake, step):
         if step.startswith(prefix):
             seen.append(step)
             if len(seen) == occurrence:
-                fake.on_line = None
+                fake.on_line = fake.on_query = None
                 raise KeyboardInterrupt
 
-    device.on_line = kill
+    device.on_line = device.on_query = kill
 
 
 def install_killed(tmp_path, device, prefix, occurrence=1):
@@ -608,19 +729,23 @@ def install_killed(tmp_path, device, prefix, occurrence=1):
     return record
 
 
-def test_an_interrupted_installation_left_alone_blocks_the_scheduler(tmp_path, device):
-    # the danger of finding 1: the job is armed while its checkpoint is still the placeholder without the job
-    record = install_killed(tmp_path, device, "no checkpoint")
-    assert record["safeguard"]["phase"] == "armed before the checkpoint holds the job"
-    assert record["safeguard"]["own"] == {"checkpoint": True, "job": True, "schedule": True, "file": False}
+def test_an_interrupted_installation_left_alone_changes_nothing_and_is_removed(tmp_path, device):
+    """A job that runs before its checkpoint file exists fails without a change and does not block the scheduler."""
+    record = install_killed(tmp_path, device, "checkpoint file")
+    assert record["safeguard"]["phase"] == "armed before its checkpoint exists"
+    assert record["safeguard"]["own"] == {"checkpoint": False, "job": True, "schedule": True}
     device.advance(600)
-    assert device.stuck_jobs == {record["safeguard"]["name"]} and device.rollback_log["status"] == "Failed"
+    assert device.stuck_jobs == set() and device.rollback_log is None and len(device.logfile) == 1
+    assert "Job Status: Failed (16)" in device.logfile[0]
+    settled = execute.recover(make_runtime(tmp_path, device), "lab-nxos")
+    assert [item["result"] for item in settled] == ["reverted"], [steps(item) for item in settled]
+    assert device.clean() and device._config() == device.saved
 
 
 def test_recover_removes_the_job_of_an_interrupted_installation_before_it_runs(tmp_path, device):
-    """Finding 1: killed between time start and no checkpoint; recover recognises the phase and deletes the own
-    schedule first, then the job and the placeholder checkpoint, without waiting for the job."""
-    record = install_killed(tmp_path, device, "no checkpoint")
+    """Finding 1: killed between time start and the checkpoint; recover recognises the phase and deletes the own
+    schedule first, then the job, without waiting for the job."""
+    record = install_killed(tmp_path, device, "checkpoint file")
     label = record["safeguard"]["name"]
     settled = execute.recover(make_runtime(tmp_path, device), "lab-nxos")
     assert [item["result"] for item in settled] == ["reverted"], [steps(item) for item in settled]
@@ -629,15 +754,15 @@ def test_recover_removes_the_job_of_an_interrupted_installation_before_it_runs(t
     assert names[names.index("recovery_start"):][:3] == ["recovery_start", "installation_interrupted",
                                                          "safeguard_removed"]
     removal = [block for block in device.applied_blocks if block[1:2] and block[1].startswith("no scheduler")]
-    assert removal == [["configure terminal", "no scheduler schedule name %s" % label, "end"],
-                       ["configure terminal", "no scheduler job name %s" % label, "end"]]
+    assert removal == [["configure terminal", "no scheduler schedule name %s" % label,
+                        "no scheduler job name %s" % label, "end"]]
     assert device.uptime < 60 and device.clean() and device._config() == device.saved
     device.advance(900)
     assert device.logfile == [] and device.stuck_jobs == set() and device.rollback_log is None
 
 
 def test_recover_blocks_when_snapshot_is_lost_after_safeguard_cleanup(tmp_path, device):
-    installed = install_killed(tmp_path, device, "no checkpoint")
+    installed = install_killed(tmp_path, device, "show diff rollback-patch")
     runtime = make_runtime(tmp_path, device)
     writes = len(device.applied_blocks)
     persisted = deepcopy(device.saved)
@@ -654,21 +779,19 @@ def test_recover_blocks_when_snapshot_is_lost_after_safeguard_cleanup(tmp_path, 
     assert runtime.store.blocked("lab-nxos")["change_id"] == installed["change_id"]
     label = installed["safeguard"]["name"]
     assert device.applied_blocks[writes:] == [
-        ["configure terminal", f"no scheduler schedule name {label}", "end"],
-        ["configure terminal", f"no scheduler job name {label}", "end"],
-        [f"no checkpoint {label}"],
+        ["configure terminal", f"no scheduler schedule name {label}", f"no scheduler job name {label}", "end"],
+        [f"delete bootflash:{label}.chk no-prompt"],
     ]
     assert device.clean() and device._config() == device.saved == persisted
     assert "synthetic private NX-OS diagnostic" not in repr(runtime.store.records())
 
 
 @pytest.mark.parametrize("prefix, occurrence, phase", [
-    ("configure terminal", 1, "placeholder checkpoint"),
+    ("scheduler job name", 1, "installing"),
     ("scheduler schedule name", 1, "job created"),
     ("time start", 1, "schedule created"),
-    ("end", 1, "armed before the checkpoint holds the job"),
-    ("checkpoint", 2, "placeholder checkpoint removed"),
-    ("copy running-config bootflash:", 1, "checkpoint holds the job and the schedule"),
+    ("end", 1, "armed before its checkpoint exists"),
+    ("show diff rollback-patch", 1, "installed"),
 ])
 def test_recover_discards_an_installation_interrupted_in_any_phase(tmp_path, device, prefix, occurrence, phase):
     record = install_killed(tmp_path, device, prefix, occurrence)
@@ -680,10 +803,11 @@ def test_recover_discards_an_installation_interrupted_in_any_phase(tmp_path, dev
     assert device.logfile == [] and device.stuck_jobs == set()
 
 
-def test_recover_after_the_blocked_job_ran_is_unknown_with_the_manual_procedure(tmp_path, device):
-    record = install_killed(tmp_path, device, "no checkpoint")
+def test_recover_with_a_blocked_job_is_unknown_with_the_manual_procedure(tmp_path, device):
+    record = install_killed(tmp_path, device, "show diff rollback-patch")
     label = record["safeguard"]["name"]
     device.advance(600)
+    device.stuck_jobs.add(label)
     runtime = make_runtime(tmp_path, device)
     settled = execute.recover(runtime, "lab-nxos")
     assert settled[0]["result"] == "unknown", steps(settled[0])
@@ -692,6 +816,8 @@ def test_recover_after_the_blocked_job_ran_is_unknown_with_the_manual_procedure(
     assert "left: checkpoint, job, schedule" in settled[0]["steps"][-1]["detail"]
     manual = settled[0]["safeguard"]["manual_cleanup"]
     assert "no scheduler job name %s" % label in manual and "no feature scheduler" in manual
+    assert "delete bootflash:%s.chk no-prompt" % label in manual and "no checkpoint" not in manual
+    assert not any("delete bootflash" in line for block in device.applied_blocks for line in block)
     assert runtime.store.blocked("lab-nxos") is not None
     assert not any(block == ["configure terminal", "no feature scheduler", "end"] for block in device.applied_blocks)
     assert device.scheduler_enabled is True
@@ -699,16 +825,15 @@ def test_recover_after_the_blocked_job_ran_is_unknown_with_the_manual_procedure(
 
 def test_an_object_whose_creation_answer_was_lost_is_not_removed(tmp_path, device):
     """Finding 2: the answer of "scheduler schedule name L" never reached Admin, so the schedule is not proven own:
-    recover removes the own job and leaves the schedule, the checkpoint (while a schedule exists) and the device
-    blocked with the manual procedure."""
+    recover removes the own job and leaves the schedule and the device blocked with the manual procedure."""
     runtime = make_runtime(tmp_path, device)
 
     def lose_answer(fake, block):
-        if block[:1] and block[0].startswith("checkpoint "):
+        if block[1:2] and block[1].startswith("scheduler job name"):
             inner = fake.line_answered
 
             def answered(number, answer):
-                if number == 6:
+                if number == 5:
                     raise KeyboardInterrupt
                 inner(number, answer)
 
@@ -719,58 +844,59 @@ def test_an_object_whose_creation_answer_was_lost_is_not_removed(tmp_path, devic
         approved_apply(runtime, "lab-nxos", request(request_id="req-lost-answer"))
     record = runtime.store.running("lab-nxos")[0]
     label = record["safeguard"]["name"]
-    assert record["safeguard"]["own"] == {"checkpoint": True, "job": True, "schedule": False, "file": False}
+    assert record["safeguard"]["own"] == {"checkpoint": False, "job": True, "schedule": False}
     device.on_apply = None
     settled = execute.recover(make_runtime(tmp_path, device), "lab-nxos")
     assert settled[0]["result"] == "unknown", steps(settled[0])
-    assert label in device.schedules and label not in device.jobs and label in device.checkpoints
-    assert not any(block[1:2] == ["no scheduler schedule name %s" % label] for block in device.applied_blocks)
+    assert label in device.schedules and label not in device.jobs
+    assert not any("no scheduler schedule name %s" % label in block for block in device.applied_blocks)
 
 
 def test_a_foreign_object_of_the_same_name_before_the_installation_is_left_alone(tmp_path, device):
-    """Finding 2: a checkpoint of the same name appears after the prechecks; the installation does not start and
-    Admin deletes nothing (the foreign checkpoint stays, the device is blocked)."""
+    """Finding 2: a checkpoint file of the same name appears after the prechecks; the installation does not start and
+    Admin deletes nothing (the foreign file stays, the device is blocked)."""
     runtime = make_runtime(tmp_path, device)
     foreign = {}
 
     def appear(fake, command):
-        running = runtime.store.running("lab-nxos") if command == "show checkpoint summary user" else []
+        running = runtime.store.running("lab-nxos") if command == "dir bootflash:" else []
         if running and not foreign and "safeguard_install" in steps(running[0]):
             label = exec_nxos.safeguard_label(running[0]["change_id"])
-            foreign[label] = fake.checkpoints[label] = fake._config()
+            foreign[label + ".chk"] = fake.files[label + ".chk"] = fake._config()
 
     device.on_query = appear
     record = approved_apply(runtime, "lab-nxos", request(request_id="req-foreign"))
     assert foreign, "the foreign checkpoint was not created"
     assert record["result"] == "unknown" and record["reason"] == "safeguard not verified", steps(record)
     assert record["safeguard"]["own"] == dict.fromkeys(exec_nxos.KINDS, False)
-    assert device.applied_blocks == [] and set(device.checkpoints) == set(foreign)
+    assert device.applied_blocks == [] and set(device.files) == set(foreign)
     assert runtime.store.blocked("lab-nxos") is not None
 
 
-def test_a_collision_on_the_first_checkpoint_removes_nothing(tmp_path, device):
-    """Finding 2: the name was free, then a checkpoint of the same name appears right before the own checkpoint
-    line, which the switch refuses; nothing was created by the own session, so nothing is removed."""
+def test_a_foreign_file_that_appears_before_the_own_checkpoint_is_kept(tmp_path, device):
+    """Finding 2: the name was free, then a file of the same name appears right before the own checkpoint line, and the
+    switch asks whether to overwrite it; Admin does not answer, removes its own job and schedule and keeps the file."""
     runtime = make_runtime(tmp_path, device)
 
     def collide(fake, step):
-        if step.startswith("checkpoint netops-"):
+        if step.startswith("checkpoint file "):
             fake.on_line = None
-            fake.checkpoints[step.split()[1]] = fake._config()
+            fake.files[step.split("bootflash:")[1]] = "foreign"
 
     device.on_line = collide
     record = approved_apply(runtime, "lab-nxos", request(request_id="req-collision"))
     assert record["result"] == "unknown" and record["reason"] == "safeguard not verified", steps(record)
-    assert record["safeguard"]["own"] == dict.fromkeys(exec_nxos.KINDS, False)
-    assert len(device.applied_blocks) == 1 and len(device.checkpoints) == 1 and not device.jobs
+    assert record["safeguard"]["own"] == {"checkpoint": False, "job": True, "schedule": True}
+    assert list(device.files.values()) == ["foreign"] and not device.jobs and not device.schedules
     assert "safeguard_removal_unverified" in steps(record)
+    assert not any(block[:2] == ["configure terminal", "interface Ethernet1/48"] for block in device.applied_blocks)
 
 
 def test_a_slow_installation_leaves_the_change_unwritten(tmp_path, device):
     """Finding 3: too little of the own timer is left on the monotonic clock of Admin before the write; nothing is
-    written and the safeguard is removed at once (configure replace of the unchanged state, then the cleanup)."""
-    device.on_apply = lambda fake, block: setattr(fake, "line_seconds", 8 if block[:1] and block[0].startswith(
-        "checkpoint netops-") else 0)
+    written and the safeguard is removed at once (a rollback of the unchanged state, then the cleanup)."""
+    device.on_apply = lambda fake, block: setattr(fake, "line_seconds", 8 if block[1:2] and block[1].startswith(
+        "scheduler job name") else 0)
     record = approved_apply(make_runtime(tmp_path, device), "lab-nxos", request())
     assert record["result"] == "reverted" and record["reason"] == "no time left to write", steps(record)
     assert "change_not_written" in steps(record) and "change_start" not in steps(record)
@@ -780,7 +906,7 @@ def test_a_slow_installation_leaves_the_change_unwritten(tmp_path, device):
 
 def test_a_line_is_not_sent_when_the_job_is_near_and_the_job_returns_the_written_lines(tmp_path, device):
     """Finding 3: every line is sent only while LINE_MARGIN_SECONDS of the own timer are left on the monotonic clock
-    of Admin; with too little left for configure replace the job is awaited and returns the lines already written."""
+    of Admin; with too little left for the rollback the job is awaited and returns the lines already written."""
     def slow_lines(fake, block):
         fake.line_seconds = 45 if block[:2] == ["configure terminal", "interface Ethernet1/48"] else 0
 
@@ -788,15 +914,15 @@ def test_a_line_is_not_sent_when_the_job_is_near_and_the_job_returns_the_written
     record = approved_apply(make_runtime(tmp_path, device), "lab-nxos",
                            request(changes={"description": "netops-c6b-slow", "admin-state": "disabled"}))
     assert record["result"] == "reverted" and record["reason"] == "change failed", steps(record)
-    assert device.unsent_lines == 1 and "revert_now_skipped" in steps(record) and device.replaces == 0
+    assert device.unsent_lines == 1 and "revert_now_skipped" in steps(record) and device.returns == 0
     assert len(device.logfile) == 1 and device.rollback_log["status"] == "Success"
     assert device.interface(KEY) == [] and device.clean() and device._config() == device.saved
 
 
-def test_a_change_left_after_the_job_ran_is_returned_by_configure_replace(tmp_path, device):
+def test_a_change_left_after_the_job_ran_is_returned_by_the_same_rollback(tmp_path, device):
     """Finding 3: the immediate return failed, the job ran, but the port is changed again right after the rollback
-    (a late line or someone else): the own saved file returns it before the result is given up."""
-    device.refuse_replace = True
+    (a late line or someone else): the own checkpoint file returns it before the result is given up."""
+    device.refuse_rollback = True
 
     def lose_check_account(fake, block):
         if block[:2] == ["configure terminal", "interface Ethernet1/48"]:
@@ -804,7 +930,7 @@ def test_a_change_left_after_the_job_ran_is_returned_by_configure_replace(tmp_pa
 
     def late_write(fake, name):
         fake._set(KEY, re.compile(r"^shutdown$"), "shutdown")
-        fake.refuse_replace = False
+        fake.refuse_rollback = False
 
     device.on_apply = lose_check_account
     device.on_fire = late_write
@@ -812,7 +938,7 @@ def test_a_change_left_after_the_job_ran_is_returned_by_configure_replace(tmp_pa
     assert record["result"] == "reverted" and record["reason"] == "check identity unavailable", steps(record)
     names = steps(record)
     assert "revert_now_unverified" in names and "expiry_not_returned" in names and names.count("revert_now_done") == 1
-    assert device.replaces == 1 and len(device.logfile) == 1
+    assert device.returns == 1 and len(device.logfile) == 1
     assert device.interface(KEY) == [] and device.clean() and device._config() == device.saved
 
 

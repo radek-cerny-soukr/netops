@@ -8,6 +8,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from release_pins import without_added_builds
+
 from netops_helper import engine, triage_flow, triage_health, triage_routing
 from netops_core.plugins.ft.read import wifi_rest
 from netops_helper.auth import PolicyScopeError as ScopeError
@@ -146,21 +148,21 @@ def vpn(enabled, texts, tunnel="T1", platform="fortinet", inventory=None):
 
 def test_triage_vpn_with_every_summary_query_enrolled():
     result, sent = vpn(tuple(VPN_TEXT), VPN_TEXT)
-    assert {"result": strip(result), "sent": sent} == PINS["vpn_ok"]
+    assert {"result": strip(without_added_builds(result)), "sent": sent} == PINS["vpn_ok"]
     assert result["verdict"] == "no_fault_in_checked_data" and result["target"] == ALIAS
 
 
 def test_triage_vpn_maps_a_query_outside_the_policy_to_a_missing_step():
     enabled = tuple(query for query in VPN_TEXT if query != "routing_table")
     result, sent = vpn(enabled, VPN_TEXT)
-    assert {"result": strip(result), "sent": sent} == PINS["vpn_no_routes"]
+    assert {"result": strip(without_added_builds(result)), "sent": sent} == PINS["vpn_no_routes"]
     assert {"step": "routing_table", "reason": "permission_denied"} in result["missing"]
 
 
 def test_triage_vpn_reads_the_enrolled_key_detail_of_the_named_tunnel():
     texts = dict(VPN_TEXT, ike_gateway_detail="", ipsec_tunnel_detail="")
     result, sent = vpn(tuple(VPN_COMMANDS), texts, inventory={"ipsec_tunnels": ("T1",)})
-    assert {"result": strip(result), "sent": sent} == PINS["vpn_detail_refused"]
+    assert {"result": strip(without_added_builds(result)), "sent": sent} == PINS["vpn_detail_refused"]
 
 
 def health_plan(read, clock_):

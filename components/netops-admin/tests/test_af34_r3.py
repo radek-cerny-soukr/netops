@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import errno
+import secrets
 
 import pytest
 from fake_fortios_af34 import LOCAL, PHASE1, SNMP, FakeFortiOSAF34
@@ -11,7 +12,7 @@ from test_fortios_tables_registry import runtime_for  # noqa: F401 (fixture)
 
 from netops_admin import access, execute
 from netops_core.plugins.ft.plan import fortios
-from netops_core import session
+from netops_core.plugins.ft.identity import dialog
 
 
 class TargetReply(FakeFortiOSAF34):
@@ -158,8 +159,8 @@ def versions(runtime, create):
 @pytest.mark.parametrize("timestamp", ["tied", "missing"])
 def test_n4_update_finds_the_newest_create_without_distinct_creation_epochs(lab, monkeypatch, timestamp):
     ids = iter((1, 2, 3))
-    token_hex = execute.secrets.token_hex
-    monkeypatch.setattr(execute.secrets, "token_hex",
+    token_hex = secrets.token_hex
+    monkeypatch.setattr(secrets, "token_hex",
                         lambda count=None: f"{next(ids):032x}" if count == 16 else token_hex(count))
     runtime = lab()
     first, second = recreate(runtime)
@@ -213,7 +214,7 @@ def test_secret_create_ssh_disconnect_is_safe(lab, tmp_path, monkeypatch, discon
         # The SSH fixture persists the block and exits before printing its final prompt.
         (runtime.lab.directory / "disconnect-after-write").touch()
 
-    os_write = session.os.write
+    os_write = dialog.os.write
     secret_line = b'set psksecret "' + PSK.encode() + b'"\n'
     prefix_end = len(b'set psksecret "') + 10
     partial_fd = None
@@ -245,7 +246,7 @@ def test_secret_create_ssh_disconnect_is_safe(lab, tmp_path, monkeypatch, discon
     result = None
     with monkeypatch.context() as patch:
         if not written:
-            patch.setattr(session.os, "write", write)
+            patch.setattr(dialog.os, "write", write)
         patch.setattr(access.DeviceAccess, "apply", observe_apply)
         if finish:
             result = execute.apply(runtime, "lab", request, expected_plan_sha256=preview["plan_sha256"])

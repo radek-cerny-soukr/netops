@@ -18,6 +18,7 @@ import netops_helper.engine as engine
 from netops_helper import plugin_host, proxy as proxy_module
 from netops_helper import triage_routing as t
 
+RULES = plugin_host.family_layer("fortinet", "read.routing_parsers")
 ADDRESS = "198.51.100.20"
 STATUS = "Version: FortiGate-60F v7.6.8,build3744,260115 (GA.M)\nVirtual domain configuration: disable\n"
 ROUTE_STATIC = """Routing table for VRF=0
@@ -118,7 +119,7 @@ def test_clean_chain_is_never_called_healthy_and_says_what_is_not_simulated():
     assert result["identity"] == {"product": "FortiGate-60F", "version": "7.6.8", "build": "3744"}
     assert result["verdict"] == "no_fault_in_checked_data" and result["findings"] == [] and result["hypotheses"] == []
     assert result["dataplane_simulated"] is False and len(result["not_simulated"]) == 4
-    assert result["checked"] == list(t.STEPS) and result["missing"] == []
+    assert result["checked"] == list(RULES.STEPS) and result["missing"] == []
     route = result["chain"]["route"]
     assert route["prefix"] == "0.0.0.0/0" and route["protocol"] == "static" and route["best"] is True
     assert [(h["gateway"], h["interface"], h["fib"]) for h in route["next_hops"]] == [
@@ -339,7 +340,7 @@ def test_accepted_802_identities_run_full_chain_on_simulated_output(product):
     status = f"Version: {product} v8.0.2,build0251,260101 (GA.F)\nVirtual domain configuration: disable\n"
     result, calls = run(outputs(system_status=status))
     assert result["identity"] == {"product": product, "version": "8.0.2", "build": "0251"}
-    assert [query for query, _ in calls] == list(t.STEPS)
+    assert [query for query, _ in calls] == list(RULES.STEPS)
     assert result["verdict"] == "no_fault_in_checked_data"
 
 
@@ -354,7 +355,7 @@ def test_accepted_802_identities_run_full_chain_on_simulated_output(product):
 ])
 def test_untested_identity_runs_the_full_chain_without_a_warning(status):
     result, calls = run(outputs(system_status=status + "Virtual domain configuration: disable\n"))
-    assert [query for query, _ in calls] == list(t.STEPS)
+    assert [query for query, _ in calls] == list(RULES.STEPS)
     assert result["ok"] is True and result["verdict"] == "no_fault_in_checked_data"
     assert result["firmware_support"]["status"] == "untested"
     assert 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
@@ -497,7 +498,7 @@ def test_proxy_requires_an_enrolled_address_and_charges_the_whole_plan(monkeypat
     proxy.rate_history["fg"] = deque(proxy.triage_history["fg"])
     proxy._consume_rate_limit("fg", limit, proxy_module.TRIAGE_READS["triage_routing"], triage=True)
     assert len(proxy.triage_history["fg"]) == 30 and len(proxy.rate_history["fg"]) == 30
-    assert proxy_module.TRIAGE_ROUTING_READS == t.PLANNED_READS == 5
+    assert proxy_module.TRIAGE_ROUTING_READS == RULES.PLANNED_READS == 5
     assert proxy_module.TRIAGE_READS["triage_health"] == 10
 
 
@@ -570,7 +571,7 @@ def test_real_80f_802_outputs_run_the_whole_chain_without_unparsed(route, prefix
     result, _ = run(live_outputs(route))
     assert result["identity"] == {"product": "FortiGate-80F", "version": "8.0.2", "build": "0251"}
     assert result["vdom_mode"] == "disable"
-    assert result["missing"] == [] and result["checked"] == list(t.STEPS)
+    assert result["missing"] == [] and result["checked"] == list(RULES.STEPS)
     assert result["verdict"] != "incomplete"
     assert result["chain"]["route"]["prefix"] == prefix and result["chain"]["route"]["best"] is True
     assert [(h["gateway"], h["interface"], h["fib"]) for h in result["chain"]["route"]["next_hops"]] == hops

@@ -451,6 +451,7 @@ def test_archive_not_configured_privilege_and_unsaved_changes_are_refused(tmp_pa
     with pytest.raises(Rejected) as caught:
         approved_apply(make_runtime(tmp_path / "c", device), "lab-ios", request(device))
     assert "unsaved configuration changes" in caught.value.reasons[0]
+    assert caught.value.reason_codes == ["unsaved_configuration"]
     assert device.applied_blocks == []
 
 
@@ -800,11 +801,11 @@ def test_the_enrollment_self_test_is_left_to_the_expiry(tmp_path, node):
     runtime.store.clear_enrollment("lab-ios")
     record = enrollment.run(runtime, "lab-ios", device.port)
     assert record["result"] == "reverted" and record["reason"] == "enrollment self-test", steps(record)
-    assert REVERT_NOW not in device.applied_blocks and device.uptime >= 180
+    assert REVERT_NOW not in device.applied_blocks and exec_ios.ENROLLMENT_TIMER_SECONDS <= device.uptime < 120
 
 
 @pytest.mark.parametrize("scenario,seconds", [
-    ("active", 120), ("active", 121), ("unreadable", 180), ("transport", 180), ("returned", 180),
+    ("active", 60), ("active", 121), ("unreadable", 180), ("transport", 180), ("returned", 180),
     ("early_absence", 180), ("failed_probe_active", 180), ("failed_probe_unreadable", 180),
     ("foreign", 180), ("failed_probe_returned", 180), ("paused_clock", 180), ("max_active", 900),
     ("stuck_active", 120),
@@ -820,18 +821,20 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
     runtime.notifier = lambda record: "sent"
     runtime.store.clear_enrollment("lab-ios")
     before = device.snapshot()
-    nominal = ((seconds + 59) // 60) * 60
+    nominal = exec_ios.ENROLLMENT_TIMER_SECONDS  # whatever safeguard_seconds is
     last_observations = []
     if scenario in returns:
         # FakeIos returns the measured IOL-L2 XE no-pending response after the rollback.
-        device.timer_shift = -90 if scenario in ("early_absence", "paused_clock") else 10
+        device.timer_shift = -20 if scenario in ("early_absence", "paused_clock") else 10
         if scenario == "paused_clock":
-            def pause_clock_after_early_rollback(fake, command):
-                if command == exec_ios.QUERY_TIMER and fake.timer is None and fake.uptime and not last_observations:
-                    last_observations.append(fake.uptime)
-                    runtime.monotonic = lambda: last_observations[0]
+            wait_for_end = execute._wait_for_ios_enrollment_expiry
 
-            device.on_query = pause_clock_after_early_rollback
+            def pause_clock(runtime, *arguments):
+                last_observations.append(runtime.monotonic() + 1)
+                runtime.monotonic = lambda: last_observations[0]
+                return wait_for_end(runtime, *arguments)
+
+            monkeypatch.setattr(execute, "_wait_for_ios_enrollment_expiry", pause_clock)
         if scenario == "missing_minutes":
             wait = execute._wait_for_ios_enrollment_expiry
 
@@ -840,10 +843,10 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
 
             monkeypatch.setattr(execute, "_wait_for_ios_enrollment_expiry", missing_duration)
     else:
-        capture = Path(__file__).parent / "fixtures" / "ios_enrollment_expiry" / f"iosvl2-timer-{min(nominal, 180)}.txt"
-        measured = capture.read_text(encoding="utf-8")
+        capture = Path(__file__).parent / "fixtures" / "ios_enrollment_expiry" / "iosvl2-timer-180.txt"
+        # derived: the measured 3-minute answer with the minutes of the self-test
+        measured = capture.read_text(encoding="utf-8").replace("3 min", "1 min")
         if scenario == "max_active":
-            measured = measured.replace("3 min", "15 min")
             device.read_seconds = None
         # The acceptance transcript omits User. The fake supplies its known write account on readable polls.
         active = measured + f"User: {device.timer_user}\n"
@@ -893,14 +896,14 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
     if scenario in ("returned", "early_absence"):
         assert record["result"] == "reverted" and record["enrollment"] == "valid"
         assert device.timer is None and device.snapshot() == before
-        assert (190 if scenario == "returned" else nominal) <= device.uptime <= 240
+        assert nominal + (10 if scenario == "returned" else 0) <= device.uptime <= nominal + 60
         return
     if scenario == "failed_probe_returned":
         assert record["result"] == "reverted" and record["reason"] == "check identity mismatch"
         assert record.get("enrollment") is None and runtime.store.enrollment("lab-ios") is None
         assert "revert_now_unverified" in steps(record)
         assert device.timer is None and device.snapshot() == before
-        assert 190 <= device.uptime <= 240
+        assert nominal + 10 <= device.uptime <= nominal + 60
         return
     code = "revert_timer_still_active" if scenario.endswith("active") else "revert_timer_read_failed"
     assert record["result"] == "unknown" and record.get("reason_codes") == [code], record["steps"]
@@ -916,7 +919,7 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
     # The device decides: a pending own timer is read up to one more full timer past the nominal end plus the
     # one-minute reserve; the last read starts with five seconds left.
     assert code in steps(record) and last_observations[-1] == 2 * nominal + 55
-    assert device.uptime == (1860 if scenario == "max_active" else 2 * nominal + 55)
+    assert device.uptime == 2 * nominal + (60 if scenario == "max_active" else 55)
     if scenario.endswith("active"):
         for identity in (timer["configured"].strftime("%Y-%m-%d %H:%M:%S"),
                          timer["zone"], timer["user"], f"{timer['minutes']} min"):
@@ -931,10 +934,10 @@ def test_enrollment_timer_expiry_readback(tmp_path, monkeypatch, scenario, secon
 
 
 @pytest.mark.parametrize("node,snapshot_seconds,result", [
-    ("iolxe-l2", 2, "reverted"), ("iolxe-l2", 10, "reverted"), ("iolxe-l2", 45, "unknown"),
+    ("iolxe-l2", 2, "reverted"), ("iolxe-l2", 10, "reverted"), ("iolxe-l2", 45, "reverted"), ("iolxe-l2", 75, "unknown"),
     ("iosv", 10, "reverted"),
 ])
-def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
+def test_late_ios_enrollment_expiry_gives_the_readback_its_own_budget(
         tmp_path, monkeypatch, node, snapshot_seconds, result):
     from netops_admin import enrollment
 
@@ -949,7 +952,7 @@ def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
     observations = {}
 
     def read_timer(fake, command):
-        if (command == exec_ios.QUERY_TIMER and fake.timer is None and fake.uptime >= 950
+        if (command == exec_ios.QUERY_TIMER and fake.timer is None and fake.uptime >= 110
                 and "timer_read" not in observations):
             observations["timer_read"] = fake.uptime
             fake.advance(1)
@@ -970,11 +973,11 @@ def test_late_ios_enrollment_expiry_shares_its_budget_with_grace_and_readback(
     monkeypatch.setattr(device, "snapshot", snapshot)
     record = enrollment.run(runtime, "lab-ios", device.port)
 
-    # A timer that ends late (here 50 s after nominal) gives the grace and the readback the reserve from the read
+    # A timer that ends late (here 50 s after nominal) gives the readback the reserve from the read
     # that saw it gone (60 s, IOSv 90 s), not only what was left of the nominal end plus the reserve.
     reserve = 90 if node == "iosv" else 60
-    assert observations["timer_read"] == 950
-    assert observations["snapshot"] == observations["timer_read"] + 1 + execute.EXPIRY_GRACE_SECONDS
+    assert observations["timer_read"] == 110
+    assert observations["snapshot"] == observations["timer_read"] + 1
     assert observations["settlement_snapshot_end"] <= observations["timer_read"] + reserve
     assert record["result"] == result, record["steps"]
     assert CONFIRM not in device.applied_blocks and device.timer is None
@@ -1020,7 +1023,7 @@ def test_a_confirmed_timer_is_disarmed_by_the_log():
     assert exec_ios.safeguard_state(device, record) == "disarmed" and exec_ios.safeguard_disarmed(device, record)
 
 
-def test_recover_after_an_interrupted_apply_waits_for_the_timer(tmp_path):
+def test_recover_after_an_interrupted_apply_waits_for_the_timer_while_someone_is_logged_in(tmp_path, monkeypatch):
     device = FakeIos("iolxe")
     runtime = make_runtime(tmp_path, device)
 
@@ -1037,6 +1040,7 @@ def test_recover_after_an_interrupted_apply_waits_for_the_timer(tmp_path):
     with pytest.raises(Killed):
         approved_apply(runtime, "lab-ios", request(device))
     assert device.timer is not None and "description netops-c45-test" in device.interface(device.port)
+    monkeypatch.setattr(exec_ios, "foreign_sessions", lambda _access, _device: 1)
     settled = execute.recover(runtime, "lab-ios")
     assert len(settled) == 1 and settled[0]["result"] == "reverted", steps(settled[0])
     assert device.timer is None and device.lines == device.saved
@@ -1063,7 +1067,7 @@ def interrupted(tmp_path, node):
 
 
 @pytest.mark.parametrize("node", ("iosv", "iolxe-l2"))
-def test_recover_reads_the_timer_until_it_ends_without_the_device_clock(tmp_path, node):
+def test_recover_reads_the_timer_until_it_ends_without_the_device_clock(tmp_path, monkeypatch, node):
     """Review finding 4: recover decides by the state of the timer, read again and again within a limit on the
     monotonic clock of Admin; show clock is never needed (here it is refused) and failed timer reads do not end it."""
     device, runtime = interrupted(tmp_path, node)
@@ -1076,19 +1080,21 @@ def test_recover_reads_the_timer_until_it_ends_without_the_device_clock(tmp_path
             raise Rejected(["read failed"])
 
     device.on_query = flaky
+    monkeypatch.setattr(exec_ios, "foreign_sessions", lambda _access, _device: 1)
     settled = execute.recover(runtime, "lab-ios")
     assert len(settled) == 1 and settled[0]["result"] == "reverted", steps(settled[0])
     assert len(failures) == 3 and "show clock" not in device.queries
     assert device.timer is None and device.lines == device.saved and device.saved_while_pending == 0
 
 
-def test_recover_gives_up_at_its_monotonic_limit_when_the_timer_does_not_end(tmp_path):
+def test_recover_gives_up_at_its_monotonic_limit_when_the_timer_does_not_end(tmp_path, monkeypatch):
     device, runtime = interrupted(tmp_path, "iolxe")
+    monkeypatch.setattr(exec_ios, "foreign_sessions", lambda _access, _device: 1)
     device.timer["fire"] += datetime.timedelta(hours=2)
     settled = execute.recover(runtime, "lab-ios")
     assert settled[0]["result"] == "unknown" and settled[0]["reason"] == "interrupted", steps(settled[0])
     assert "revert_unverified" in steps(settled[0])
-    assert execute.EXPIRY_WAIT_LIMIT_SECONDS <= device.uptime < execute.EXPIRY_WAIT_LIMIT_SECONDS + 60
+    assert execute._expiry_wait_limit_seconds() <= device.uptime < execute._expiry_wait_limit_seconds() + 60
     assert cleanup_blocks(device) == [] and device.timer is not None and "show clock" not in device.queries
 
 

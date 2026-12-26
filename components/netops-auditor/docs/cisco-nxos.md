@@ -56,7 +56,9 @@ of mode. Exact `[no] system default switchport` and `[no] system default
 switchport shutdown` lines override the platform defaults for Layer 2 mode
 and administrative shutdown, respectively. Inferring that a port with no
 local shutdown setting is administratively enabled requires a verified
-complete snapshot.
+complete snapshot. On NX-OS 9.3(x) a routed port without a local shutdown
+setting is administratively down by default, regardless of `system default
+switchport shutdown`.
 
 Running-config output from accounts with unverified visibility can support a
 direct finding when the relevant commands are explicit. Missing commands and

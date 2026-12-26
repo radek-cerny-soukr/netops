@@ -18,6 +18,7 @@ from test_config_diff_ios_family import env  # noqa: F401
 from test_config_history_fortios import fortios_spec  # noqa: F401
 from test_fortiadc_adc_health import adc_spec, fixture as adc_capture  # noqa: F401
 import test_config_junos_junos_config as junos
+from test_ruckus_sessions import BUSY, unit  # noqa: F401
 from test_wireless_network_services_ruckus import fixture as ruckus_fixture, public_ruckus, SYSINFO, unleashed  # noqa: F401
 
 REAL = Path(__file__).parent / "fixtures" / "real"
@@ -241,7 +242,8 @@ def test_ruckus_second_page_and_diff_after_restart(monkeypatch, public_ruckus, w
     assert diff["status"] == "incomplete" and diff["identical"] is False
     assert diff["redaction_version"] == 2
     assert "ntp.example.net" in diff["untrusted_device_output"]
-    assert sent[3::4] == ["show config", "show sysinfo"] * 2
+    assert [line for line in sent if line.startswith("show ")] == ["show config", "show sysinfo"] * 2
+    assert sent.count("enable") == 2  # one login for each backup
 
 
 @pytest.mark.parametrize("env", ["fortios"], indirect=True)
@@ -858,3 +860,11 @@ def test_switch_engine_backup_stays_untested(env, monkeypatch, switch, configura
     assert not reply["isError"], reply
     fresh = reply["structuredContent"]
     assert fresh["firmware"] == first["firmware"] and "firmware_support" not in fresh
+
+
+def test_ruckus_backup_names_a_second_privileged_user(unit, public_ruckus):  # noqa: F811
+    prepare, seen = unit
+    prepare({}, busy=BUSY)
+    refused = public_ruckus()("config_backup")
+    assert (refused["error_code"], refused["history_retained"]) == ("privileged_user_active", False)
+    assert seen() == ["login", "closed"]

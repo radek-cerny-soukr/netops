@@ -936,11 +936,9 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
                                                    "parameters": supplied["parameters"]}, auth, section,
                                       table_source=tool == "switch_read")
                 sources.commands(supplied, auth.read_inventory)
-                if sources.needs_fortios_scope(supplied) and plugin_host.plugin_call(
-                        "history.check_output_scope", "fortinet", dict(
-                            supplied=supplied, item=item, standard_verified=auth.fortios_output_standard_verified,
-                            current_scope=data_scope, read_inventory=auth.read_inventory)):
-                    membership = sources.source("fortinet", plugin_host.capability("fortios_vdom.MEMBERSHIP_QUERY", "fortinet", services=()))
+                membership = plugin_host.family_layer("fortinet", "read.topology_fortinet").membership_source(
+                    supplied, item, auth, data_scope, source=sources.source, call=plugin_host.plugin_call)
+                if membership is not None:
                     required.add(_canonical(sources.session_scope(membership)))
             verified.add(key)
         if record["rows"] and (auth.ssh_platform, arguments.get("table")) == ("juniper_junos_els", "mac_entry"):

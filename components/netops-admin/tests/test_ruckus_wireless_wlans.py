@@ -596,9 +596,9 @@ def test_delete_refuses_unrestorable_group_membership(tmp_path, group_change):
     assert target.applied == before and TEST in target.wlans
 
 
-def test_a_failed_group_read_leaves_a_snapshot_without_groups(monkeypatch):
+def test_a_failed_group_read_refuses_the_deletion(tmp_path, monkeypatch):
     """The access raises the Admin AccessError; the adapter in the plugin must recognize it as its own."""
-    target = FakeRuckus()
+    runtime, target = created(tmp_path)
     query = target.query
 
     def failing(command):
@@ -607,9 +607,19 @@ def test_a_failed_group_read_leaves_a_snapshot_without_groups(monkeypatch):
         return query(command)
 
     monkeypatch.setattr(target, "query", failing)
-    text = exec_ruckus.snapshot(target)
-    assert ruckus.GROUPS_HEADER not in text
-    assert ruckus.load(text, None).group_memberships is None
+    assert exec_ruckus.group_memberships(target) is None
+    preview = execute.preview(runtime, "ap", request(op="delete", changes={}, request_id="req-ruckus-group-unread"))
+    assert preview["reason_codes"] == ["wlan_delete_not_restorable"], preview
+
+
+def test_a_deletion_that_leaves_a_group_member_is_not_confirmed(tmp_path):
+    runtime, target = created(tmp_path)
+    # the group list of the check account still names the WLAN; the listing no longer does
+    config = target._answer("show config")
+    target.config_view = lambda text: text if TEST in target.wlans else config
+    record = apply_approved(runtime, request(op="delete", changes={}, request_id="req-ruckus-group-member"))
+    assert "check_identity_failed" in names(record) and record["result"] == "revert-failed", steps(record)
+    assert TEST in target.wlans
 
 
 def test_compensation_refuses_to_delete_a_wlan_with_a_new_group_override(tmp_path):
@@ -655,6 +665,28 @@ def test_login_answers_the_prompts_in_the_measured_order_and_enters_enable():
     shell = Shell([(exec_ruckus.LOGIN_PROMPT, b"Please login: "), (exec_ruckus.PASSWORD_PROMPT, b"Password: "),
                    (exec_ruckus.USER_PROMPT, b"\nruckus>"), (exec_ruckus.ENABLE_PROMPT, b"\nruckus# ")])
     exec_ruckus.login(shell, Credential(), 30)
+    assert shell.sent == ["operator", "the-password", "enable"]
+
+
+def test_login_refuses_at_once_when_another_session_is_privileged():
+    class Credential:
+        login = "operator"
+
+        def use(self):
+            return "the-password"
+
+    class Busy(Shell):
+        def expect(self, patterns, seconds):
+            index, data = super().expect(patterns, seconds)
+            if self.sent[-1:] == ["enable"]:
+                assert exec_ruckus.ENABLE_BUSY in patterns
+            return index, data
+
+    shell = Busy([(exec_ruckus.LOGIN_PROMPT, b"Please login: "), (exec_ruckus.PASSWORD_PROMPT, b"Password: "),
+                  (exec_ruckus.USER_PROMPT, b"\nruckus>"), (exec_ruckus.ENABLE_BUSY, b"enable\r\r\n" + exec_ruckus.ENABLE_BUSY)])
+    with pytest.raises(Rejected) as caught:
+        exec_ruckus.login(shell, Credential(), 30)
+    assert caught.value.reason_codes == ["ruckus_privileged_session_busy"]
     assert shell.sent == ["operator", "the-password", "enable"]
 
 
@@ -754,7 +786,7 @@ def test_without_enrollment_nothing_is_written(tmp_path):
 
 def test_the_ruckus_adapter_follows_the_hook_contract():
     assert exec_ruckus.COMPENSATING is True and exec_ruckus.AUDIT_RULES is False
-    assert execute.ADAPTERS["ruckus"] is exec_ruckus and engine.ADAPTERS["ruckus"] is ruckus
+    assert execute._adapters()["ruckus"] is exec_ruckus and engine._adapters()["ruckus"] is ruckus
     with pytest.raises(exec_ruckus.NotRead):
         exec_ruckus.foreign_sessions(None, None)
 
@@ -971,6 +1003,17 @@ def test_device_access_redacts_passphrase_before_storing_pty_answer(monkeypatch,
         assert len(seen) == 1 and fictitious not in seen[0]
     assert len(access.last_answers) == 1
     assert fictitious not in access.last_answers[0]
+
+
+def test_the_answer_to_a_passphrase_line_is_never_shown(tmp_path):
+    target = FakeRuckus()
+    runtime = make_runtime(tmp_path, target)
+    target.refuse["open wpa2"] = "part-of-the-passphrase\nPSK Passphrase is invalid."
+    record = apply_approved(runtime, request())
+    assert record["result"] == "reverted", steps(record)
+    detail = next(step["detail"] for step in record["steps"] if step["step"] == "change_failed")
+    assert re.fullmatch(r"AccessError after \d+ lines: line \d+ carries a secret; its answer is not shown", detail), detail
+    assert "part-of-the-passphrase" not in json.dumps(record)
 
 
 def test_quoted_description_survives_update_undo_and_compensation(tmp_path):

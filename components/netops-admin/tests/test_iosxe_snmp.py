@@ -193,6 +193,45 @@ def test_group_readback_refuses_incomplete_or_denied_answers(equipment, answer):
     assert not device.applied_blocks
 
 
+DENIED = 'Line has invalid autocommand "%s"'
+SCOPED = ("show running-config | include ^hostname |^snmp-server view example-new( |$)"
+          "|^no snmp-server view example-new( |$)")
+
+
+@pytest.mark.parametrize(("command", "answer", "fields", "code", "reason"), [
+    ("show snmp view", DENIED % "show snmp view",
+     dict(op="create", table="snmp-view", key="example-new", changes={"included": ["sysUpTime"]}),
+     "snmp_vacm_readback_unverified", "the device refused show snmp view to the check account"),
+    (SCOPED, DENIED % SCOPED,
+     dict(op="create", table="snmp-view", key="example-new", changes={"included": ["sysUpTime"]}),
+     "snmp_vacm_readback_unverified", f"the device refused {SCOPED} to the check account"),
+    ("show snmp group", DENIED % "show snmp group",
+     dict(op="update", table="snmpv3-group", key="ExamplePeer", changes={"level": "noauth"}),
+     "snmp_vacm_readback_unverified", "the device refused show snmp group to the check account"),
+    ("show snmp group", "groupname: ExamplePeer",
+     dict(op="update", table="snmpv3-group", key="ExamplePeer", changes={"level": "noauth"}),
+     "snmp_vacm_readback_unverified", "the show snmp group inventory is incomplete"),
+    ("show snmp view", "example-read sysUpTime\n --More-- ",
+     dict(op="create", table="snmp-view", key="example-new", changes={"included": ["sysUpTime"]}),
+     "snmp_vacm_readback_unverified", "the check account did not read show snmp view completely"),
+    ("show snmp user", DENIED % "show snmp user",
+     dict(op="update", table="snmpv3-group", key="ExamplePeer", changes={"level": "noauth"}),
+     "snmp_vacm_readback_unverified", "the device refused show snmp user to the check account"),
+    ("show snmp user", DENIED % "show snmp user",
+     dict(op="delete", table="snmpv3-user", key="example-monitor", changes={}),
+     "secret_readback_unverified", "the device refused show snmp user to the check account"),
+    ("show snmp user", "User name: example-monitor",
+     dict(op="delete", table="snmpv3-user", key="example-monitor", changes={}),
+     "secret_readback_unverified", "the show snmp user inventory is incomplete"),
+])
+def test_a_refusal_names_the_snmp_command(equipment, command, answer, fields, code, reason):
+    device, runtime, name, request = equipment
+    device.check_answers[command] = (0, answer)
+    response = execute.preview(runtime, name, request(**fields))
+    assert (response["reason_codes"], response["reasons"]) == ([code], [reason]), response
+    assert not device.applied_blocks
+
+
 def test_snmp_mcp_routes_requests_and_declares_tool_changes(equipment, monkeypatch):
     from netops_admin import mcp_server
     from test_mcp_server import approved_call, call, fastmcp
@@ -322,6 +361,7 @@ def test_create_user_in_group_with_trap_host(trap_equipment, configured):
     if configured:
         line = "snmp-server group ExampleReaders v3 priv read example-read"
         device.lines[device.lines.index(line)] = f"{line} notify {generated}"
+        device.saved = list(device.lines)
     device.vault = {"DEMO_AUTH": uuid4().hex, "DEMO_PRIV": uuid4().hex}
     approved(equipment, request(op="create", table="snmpv3-user", key="example-new",
                                 changes={"group": "ExampleReaders", "auth-pwd-ref": "DEMO_AUTH",

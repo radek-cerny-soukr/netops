@@ -142,10 +142,17 @@ def redact_ipsec(normalized, query, output):
 
 
 def diagnose_refusal(normalized, query, rc, command, cleaned, found, index, global_read, in_context):
-    """Measured: in a verified VDOM context a profile without diagnose answers `Unknown action 0`."""
-    if (in_context or global_read) and fortios_vdom.diagnose_refused(command, cleaned):
+    """Measured: a profile without diagnose answers `Unknown action 0`, in a verified VDOM context and without VDOMs.
+
+    A `get` answered with the same words alone is refused by the profile too. `Return code -61` is not classified: it
+    is also the answer to a command that the model or the build does not have.
+    In multi-VDOM outside a verified context the same answer can be a matter of scope and is not classified."""
+    single = found is None or found["vdom_mode"] == "disable"
+    diagnose = fortios_vdom.diagnose_refused(command, cleaned)
+    denied = diagnose or (command.startswith("get ") and cleaned.strip() == "Unknown action 0")
+    if (in_context or global_read or single) and denied:
         return {"ok": False, "platform": normalized, "query": query, "rc": rc, "reason": "permission_denied",
-                "error_code": "permission_denied", "detail": "diagnose_not_permitted",
+                "error_code": "permission_denied", **({"detail": "diagnose_not_permitted"} if diagnose else {}),
                 **fortios_vdom.label(found, query, index),
                 **({"context": fortios_vdom.GLOBAL_CONTEXT} if global_read else {})}
     return None

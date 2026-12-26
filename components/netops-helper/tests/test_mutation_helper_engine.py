@@ -13,6 +13,7 @@ from pathlib import Path
 import threading
 from types import SimpleNamespace
 
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_core.hostkey import fingerprint_of
 import pytest
 
@@ -98,7 +99,7 @@ def test_the_pty_body_drops_echo_blank_lines_and_prompt_only() -> None:
 
 
 def test_fortinet_output_with_invalid_utf8_is_replaced_not_fatal(monkeypatch) -> None:
-    result = engine.core_session.FortinetResult(0, b"status \xff\xfe ok\n", "", "", "")
+    result = fortinet_dialog.FortinetResult(0, b"status \xff\xfe ok\n", "", "", "")
     terminal = SimpleNamespace(run=lambda *args, **options: result)
     monkeypatch.setattr(engine.core_session, "fortinet_session", lambda *args, **options: nullcontext(terminal))
     rc, text = engine._exec_read(_auth(), "fortinet", "get system status")

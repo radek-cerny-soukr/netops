@@ -1,0 +1,47 @@
+Version: FortiGate-80F v8.0.3,build0253,261125 (GA.F)
+First GA patch build date: 260421
+Current Security Level: High
+Firmware Signature: certified
+Virus-DB: 93.08518(2026-12-24 01:24)
+Extended DB: 93.08518(2026-12-24 01:24)
+OCR DB: 1.00005(2026-04-16 12:36)
+AV AI/ML Model: 4.05520(2026-12-24 01:21)
+IPS-DB: 6.00741(2015-12-01 02:30)
+IPS-ETDB: 38.00380(2026-12-23 18:40)
+IPS-MLDB: 2611.00300(2026-11-28 02:00)
+APP-DB: 38.00378(2026-12-22 16:40)
+Telemetry-DB: 1.00012(2026-12-24 10:42)
+AIAP-DB: 38.00379(2026-12-23 16:51)
+Proxy-IPS-DB: 6.00741(2015-12-01 02:30)
+Proxy-IPS-ETDB: 38.00380(2026-12-23 18:40)
+Proxy-APP-DB: 38.00378(2026-12-22 16:40)
+Proxy-AIAP-DB: 38.00379(2026-12-23 16:51)
+FMWP-DB: 0.00000(2001-01-01 00:00)
+IMCL version: 0.00000(2001-01-01 00:00)
+IPS Malicious URL Database: 5.00877(2026-12-21 05:12)
+IoT-Detect: 38.00378(2026-12-22 09:01)
+OT-Detect-DB: 38.00378(2026-12-22 07:49)
+OT-Patch-DB: 38.00379(2026-12-22 13:13)
+OT-Threat-DB: 38.00374(2026-12-17 16:19)
+IPS-Engine: 8.00056(2026-11-04 20:57)
+Timezone DB Version: 1.016
+Timezone DB IANA Version: 2026f
+Serial-Number: SSS00SSS00000001
+BIOS version: 05000100
+System Part-Number: P25604-21
+Log hard disk: Not available
+Hostname: host01
+Private Encryption: Disable
+Operation Mode: NAT
+Current virtual domain: root
+Max number of virtual domains: 10
+Virtual domains status: 1 in NAT mode, 0 in TP mode
+Virtual domain configuration: disable
+FIPS-CC mode: disable
+Current HA mode: a-p, primary
+Cluster uptime: 16 hours, 10 minutes, 26 seconds
+Cluster state change time: 2026-12-23 19:39:29
+Branch point: 0253
+Release Version Information: GA
+System time: Thu Dec 24 11:50:44 2026
+Last reboot reason: shutdown

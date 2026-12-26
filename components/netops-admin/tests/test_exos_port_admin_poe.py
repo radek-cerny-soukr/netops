@@ -610,6 +610,26 @@ def test_poe_cycle_is_confirmed_with_the_configuration_unchanged(legacy_cycle, t
     assert events[-1]["event"] == "result" and events[-1]["result"] == "confirmed"
 
 
+@pytest.mark.parametrize("cut, last, answer", [
+    (1, "configuration_saved", ("confirmed", None)),
+    (2, "saved_check_failed", ("unknown", "saved configuration unverified"))], ids=["once", "twice"])
+def test_poe_cycle_reads_an_incomplete_dump_after_the_save_once_more(legacy_cycle, tmp_path, cut, last, answer):
+    device = FakeExos()
+    snapshot, after_save = device.snapshot, []
+
+    def cut_after_the_save():
+        if device.saves:
+            after_save.append(True)
+        if 0 < len(after_save) <= cut:
+            raise Rejected(["cut off"], reason_codes=["device_answer_unreadable"])
+        return snapshot()
+
+    device.snapshot = cut_after_the_save
+    record = approved_cycle(exos_poe, poe_runtime(tmp_path, device), "sw", cycle_request())
+    assert steps(record)[-1] == last and len(after_save) == 2
+    assert (record["result"], record["reason"]) == answer
+
+
 def test_powered_device_is_waited_for(legacy_cycle, tmp_path):
     device = FakeExos()
     device.powered_devices.add("10")
@@ -646,7 +666,7 @@ def test_power_that_stays_off_is_settled_by_the_safeguard(legacy_cycle, tmp_path
     assert not device.poe_disabled and clean(device)
 
 
-def test_lost_readback_during_the_cycle_is_reverted_by_the_safeguard(legacy_cycle, tmp_path):
+def test_lost_readback_during_the_cycle_is_returned_at_once(legacy_cycle, tmp_path):
     device = FakeExos()
 
     def lose_check_account(fake, steps):
@@ -657,7 +677,7 @@ def test_lost_readback_during_the_cycle_is_reverted_by_the_safeguard(legacy_cycl
     record = approved_cycle(exos_poe, poe_runtime(tmp_path, device), "sw", cycle_request())
     assert record["result"] == "reverted" and record["reason"] == "check identity unavailable", record
     assert not device.poe_disabled and not device.poe_off and clean(device)
-    assert ["enable inline-power ports 10"] not in plain_blocks(device)
+    assert plain_blocks(device).count(["enable inline-power ports 10"]) == 1 and not device.history
 
 
 def test_failed_enable_is_left_to_the_safeguard(legacy_cycle, tmp_path):

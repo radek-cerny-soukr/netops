@@ -121,8 +121,49 @@ def test_x440_partial_read_and_untested_release(public):
     assert [item["state"] for item in result["power"]] == ["Powered On", "Empty"]
     assert result["temperature"][0]["state"] == "Normal"
     assert {item["step"]: item["reason"] for item in result["missing"]} == {
-        "memory": "truncated", "mlag_peer": "unparsed",
+        "memory": "truncated",
     }
+
+
+@pytest.fixture
+def x440(public):
+    for query, command in HEALTH.items():
+        public[1][command] = captured("x440-" + query)
+    return public
+
+
+def test_a_switch_without_mlag_has_a_complete_result(x440):
+    assert x440[1]["show mlag peer"] == "Multi-switch Link Aggregation Peers:\n"
+    result = x440[0]("triage_health", enabled=list(HEALTH))
+    assert result["mlag_peer"] == {"state": "not_configured", "peers": [], "missing_fields": []}
+    assert result["missing"] == [] and result["complete"] is True
+    assert result["findings"] == [{"query": "ntp", "rule": "ntp_disabled"}] and result["verdict"] == "fault_found"
+    assert x440[2] == list(HEALTH.values())
+
+
+@pytest.mark.parametrize("reply", [
+    "Multi-switch Link Aggregation Pee", "Multi-switch Link Aggregation Peers:",
+    "Multi-switch Link Aggregation Peers:\n\nMLAG Peer         : peer-b\nVLAN              : isc\n",
+    "Multi-switch Link Aggregation Peers:\nAn unknown line\n", "Multi-switch Link Aggregation Peers:\n--More--", "\n",
+])
+def test_a_cut_or_unknown_mlag_reply_stays_unknown(x440, reply):
+    x440[1]["show mlag peer"] = reply
+    result = x440[0]("triage_health", enabled=list(HEALTH))
+    assert [item["step"] for item in result["missing"]] == ["mlag_peer"] and result["verdict"] == "incomplete"
+
+
+PEER = captured("vm-mlag_peer")
+
+
+@pytest.mark.parametrize("end", [PEER.index("Checkpoint Status"), PEER.index("Up    ") + 1, PEER.index("Peer Tx-Interval")],
+                         ids=["no-status", "in-status", "after-status"])
+def test_a_cut_mlag_peer_is_not_read(x440, end):
+    # Derived: the recorded reply of the virtual pair, cut before, inside and after its checkpoint status.
+    x440[1]["show mlag peer"] = PEER[:end]
+    result = x440[0]("triage_health", enabled=list(HEALTH))
+    assert result["mlag_peer"]["state"] == "partial" and result["mlag_peer"]["missing_fields"]
+    assert result["missing"] == [{"step": "mlag_peer", "reason": "unparsed"}] and result["verdict"] == "incomplete"
+    assert [source["status"] for source in result["sources"] if source["query"] == "mlag_peer"] == ["incomplete"]
 
 
 def test_health_enrollment_requires_identity_and_skips_unenrolled_reads(public):

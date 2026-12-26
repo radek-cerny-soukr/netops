@@ -3,11 +3,12 @@
 import pytest
 
 from netops_admin import execute, plugin_host
+from netops_admin.fortinet_execution import exec_schema_fortios
 
 
 BOOL_HOOKS = {
     "TIMER_WATCH", "COMPENSATING", "AUDIT_RULES", "REVERT_NOW_KEEPS_SAFEGUARD",
-    "REVERT_AFTER_EXPIRY", "INSTALL_JOURNAL",
+    "REVERT_NOW_OBJECT_ONLY", "REVERT_AFTER_EXPIRY", "INSTALL_JOURNAL",
 }
 SECONDS_HOOKS = {"FIRING_SLACK_SECONDS", "REVERT_NOW_SECONDS"}
 CALLABLE_HOOKS = {
@@ -26,10 +27,10 @@ HOOK_PREFIXES = (
 NON_HOOK_NAMES = {"TIMER_TOLERANCE_SECONDS", "FIRING_OBSERVED", "REVERT_NOW", "INSTALL_EFFECTS"}
 
 
-@pytest.mark.parametrize("platform,adapter", [*execute.ADAPTERS.items(),
+@pytest.mark.parametrize("platform,adapter", [*execute._adapters().items(),
                                             ("fabric_engine", plugin_host.xt_layer("adapter.exec_fabric_engine")),
-                                            ("fortios-schema", execute.exec_schema_fortios)],
-                         ids=[*execute.ADAPTERS, "fabric_engine", "fortios-schema"])
+                                            ("fortios-schema", exec_schema_fortios)],
+                         ids=[*execute._adapters(), "fabric_engine", "fortios-schema"])
 def test_adapter_hook_contract(platform, adapter):
     attributes = vars(adapter)
     unknown = {name for name in attributes if name.startswith(HOOK_PREFIXES)} - HOOKS - NON_HOOK_NAMES

@@ -169,28 +169,36 @@ def check(op_kind, firmware_support, modes, accept, *, platform=None, device=Non
     return {"gate": REFUSED, "gate_basis": None, "refusal": detail}
 
 
-def _measured_operations(platform, firmware, supports) -> dict:
+def _measured_operations(platform, firmware, supports, listed) -> dict:
     """The Linux operations with live evidence on this host, named as in the operations of the doctor. The support of
-    a table is tested only when all its operations are, but a preview decides by the evidence of its own operation."""
+    a table is tested only when all its operations are, but a preview decides by the evidence of its own operation.
+    An operation of a service (create@timesyncd) is named only when listed, the operations of the doctor, has it: that
+    service runs on the host."""
     if platform != "linux":
         return {}
     from .registry import tested_identities
 
+    present = {name for names in (listed or {}).values() for name in names}
     found = {}
     for row in tested_identities():
         table, _, operation = (row.function or "").removeprefix("admin_profile:").partition(":")
         support = supports.get(table)
         if (row.os, row.build) == (platform, firmware) and support and support["status"] != tested.UNKNOWN \
                 and row.model == support["model"]:
-            found["%s:%s" % (table, operation)] = (CHANGE, tested.identity_support(
+            name = "%s:%s" % (table, operation)
+            if "@" in operation and name not in present:
+                continue
+            found[name] = (CHANGE, tested.identity_support(
                 platform, firmware, row.model, row.function))
     return found
 
 
-def doctor(platform, device, firmware, supports, operations=None, *, value=DEFAULT, commands=None) -> dict:
+def doctor(platform, device, firmware, supports, operations=None, *, listed=None, value=DEFAULT,
+           commands=None) -> dict:
     """The gate report of the doctor: the mode and, for each table (a change) and for each operation with a firmware
     support of its own (operations: {name: (kind, firmware_support)}, a field such as PoE, a one-shot action, a
-    scoped clear, a Linux operation with live evidence), whether it would pass the gate."""
+    scoped clear, a Linux operation with live evidence), whether it would pass the gate. listed: the operations that the
+    doctor of a Linux host lists, {group: names}."""
     effective = modes(device, value)
     report = {AXIS: effective[AXIS], AXIS + "_source": effective[AXIS + "_source"]}
     if effective.get("config_error"):
@@ -213,7 +221,7 @@ def doctor(platform, device, firmware, supports, operations=None, *, value=DEFAU
             return UNSUPPORTED
         return decided(CHANGE, support)
 
-    operations = {**(operations or {}), **_measured_operations(platform, firmware, supports)}
+    operations = {**(operations or {}), **_measured_operations(platform, firmware, supports, listed)}
     report["gate"] = {table: table_gate(support) for table, support in supports.items()}
     report["gate_operations"] = {name: decided(kind, support)
                                  for name, (kind, support) in sorted(operations.items())}

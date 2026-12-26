@@ -32,7 +32,7 @@ def snapshot_after(text, plan, *, host: AdminHost):
     header = text.splitlines()[0]
     if vdom is not None:
         header += "\n" + fortios_write_scope.MARKER + vdom
-    tree = snapshot.root
+    tree = fortios.own_tree(snapshot.root)
     if fortios.rename_plan(plan):
         fortios.predict_rename(tree, plan["predicted"]["before"][fortios.RENAME], state[fortios.RENAME])
         return header + "\n" + "\n".join(fortios_text(tree)) + "\n"

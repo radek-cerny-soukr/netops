@@ -36,7 +36,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Admin writes only its own drop-in /etc/rsyslog.d/90-netops.conf. Before the write it saves the drop-in (or its absence) with its sha256 and enables the persistent safeguard netops-guard-<change>.service and .timer (OnActiveSec = safeguard_seconds) and reads the timer back; the service restores the saved drop-in and restarts rsyslog (the new drop-in passes rsyslogd -N1 first). The check account reads systemctl is-active rsyslog (forwarding delivery is not read) and the sha256 of the drop-in; confirmation stops and removes the units. Undo is the inverse operation behind the same safeguard and is refused when the drop-in or the object changed outside Admin.",
+  "rollback_evidence": "Admin writes only its own drop-in /etc/rsyslog.d/90-netops.conf. Before the write it saves the drop-in (or its absence) with its sha256 and enables the persistent safeguard netops-guard-<change>.service and .timer (OnStartupSec = safeguard_seconds, for a reboot; in the boot of the change a drop-in of the timer under /run holds the deadline in OnBootSec, with OnActiveSec beside it) and reads the timer back; the service restores the saved drop-in and restarts rsyslog (the new drop-in passes rsyslogd -N1 first). The check account reads systemctl is-active rsyslog (forwarding delivery is not read) and the sha256 of the drop-in; confirmation stops and removes the units. Undo is the inverse operation behind the same safeguard and is refused when the drop-in or the object changed outside Admin.",
   "measured": true,
   "measured_evidence": [
     {

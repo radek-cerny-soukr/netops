@@ -1,0 +1,9 @@
+
+Interface  IPV6 Address                  AREA ID         Flags Cost    State    Nbrs
+V-KEEP     2001:db8:1::1/64     0.0.0.0         ------ 50/A    -----    ---
+
+Flags : (a) Authentication configured, (b) BFD protection configured,
+        (f) Interface Forwarding Enabled,(i) Interface OSPFv3 Enabled,
+        (p) Passive Interface, (r) Router OSPFv3 Enable.
+Cost  : (A) Automatic cost, (C) Configured cost.
+

@@ -5,7 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from .errors import Rejected
+from .errors import Rejected, VALUE_INVALID
 
 OSPF = {"ospf-interface": "ospf", "ospf3-interface": "ospf3"}
 PREFIX_LIST = "prefix-list"
@@ -54,7 +54,7 @@ def canonical_changes(table, changes):
         try:
             result["area"] = str(ipaddress.IPv4Address(changes["area"]))
         except ValueError:
-            raise Rejected(["OSPF area must be a dotted IPv4 area ID"]) from None
+            raise Rejected(["OSPF area must be a dotted IPv4 area ID"], reason_codes=[VALUE_INVALID]) from None
     try:
         if table == PREFIX_LIST and "prefixes" in changes:
             result["prefixes"] = _prefixes(changes["prefixes"])
@@ -68,7 +68,7 @@ def canonical_changes(table, changes):
                     raise ValueError("invalid or duplicate BGP policy name")
                 result[field] = " ".join(values)
     except ValueError as exc:
-        raise Rejected(["invalid Junos routing attribute: %s" % exc]) from None
+        raise Rejected(["invalid Junos routing attribute: %s" % exc], reason_codes=[VALUE_INVALID]) from None
     return result
 
 
@@ -351,7 +351,8 @@ def prechecks(snapshot, table, key, before, after, protected, impact, undo):
             if str(ipaddress.ip_address(address)) != address:
                 raise ValueError("noncanonical")
         except ValueError:
-            raise Rejected(["the BGP neighbor must use a canonical IP address"]) from None
+            raise Rejected(["the BGP neighbor must use a canonical IP address"],
+                           reason_codes=[VALUE_INVALID]) from None
         if group not in groups or groups[group].unsupported:
             raise Rejected(["the BGP neighbor requires a supported configured group"],
                            reason_codes=["junos_routing_dependency"])
@@ -381,5 +382,5 @@ def prechecks(snapshot, table, key, before, after, protected, impact, undo):
             raise Rejected(["BGP import and export need configured prefix policies"],
                            reason_codes=["junos_routing_dependency"])
     if table == GROUP and after and after.get("type") == "external" and "peer-as" not in after:
-        raise Rejected(["an external BGP group requires peer-as"])
+        raise Rejected(["an external BGP group requires peer-as"], reason_codes=[VALUE_INVALID])
     return []

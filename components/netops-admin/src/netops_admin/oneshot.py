@@ -3,13 +3,14 @@ from __future__ import annotations
 
 import json
 
-from netops_core.host import role_callback
 from netops_core.port_protection import port_name as port_name, port_protected as port_protected
 
-from netops_admin import endpoint_neighbors, plugin_host, port_guard, profiles, slots
-from netops_admin.errors import Rejected
+from netops_admin import audit_gate, endpoint_neighbors, plugin_host, port_guard, profiles, slots
+from netops_admin.errors import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, PRECONDITION_FAILED, Rejected
 
 _ft = plugin_host.exports("oneshot")
+_fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
+_extreme = plugin_host.xt_layer("adapter.readiness_extreme")
 
 
 ONESHOT = slots.ONESHOT_ACTIONS
@@ -19,9 +20,10 @@ if set(profiles.ACTIONS) != set(ONESHOT):
 
 def action_adapter(platform):
     # Lazy imports keep the platform modules free to use the journal helpers below.
-    if platform == "fortios":
-        from netops_admin.fortinet_execution import exec_fortios
-        return exec_fortios
+    execution = _fortinet.execution_actions.get(platform)
+    if execution is not None:
+        from netops_admin import fortinet_execution
+        return getattr(fortinet_execution, execution)
     if platform == "eos":
         from netops_admin import eos_cycle
         return eos_cycle if hasattr(eos_cycle, "ONESHOT_DRIVER") else None
@@ -31,9 +33,8 @@ def action_adapter(platform):
     if platform == "junos":
         from netops_admin import junos_cycle
         return junos_cycle if hasattr(junos_cycle, "ONESHOT_DRIVER") else None
-    if platform == "exos":
-        return plugin_host.xt_layer("plan.exos_poe")
-    return None
+    layer = _extreme.action_layers.get(platform)
+    return None if layer is None else plugin_host.family_layer(platform, layer)
 
 
 def kind(profile, platform):
@@ -101,7 +102,7 @@ def send(access, commands, spec, mutation_line, *, answered=None):
         access.line_answered = on_answer
     try:
         if access.apply(commands, spec) != len(commands):
-            raise Rejected(["the port commands were not fully acknowledged"])
+            raise Rejected(["the port commands were not fully acknowledged"], reason_codes=[ANSWER_UNREADABLE])
     except Exception:
         if tracked and position < mutation_line:
             raise NotSent from None
@@ -238,16 +239,9 @@ class OffOn:
 
 def driver_for(plan):
     adapter = action_adapter(plan["platform"])
-    if plan["platform"] == "exos" and adapter is not None:
+    if plan["platform"] in _extreme.action_layers and adapter is not None:
         # Keep the journal driver in Admin. Resolve its plugin callbacks only for this operation.
-        return OffOn(
-            lambda access, *args: adapter._action_state(plugin_host.as_api(access), *args),
-            adapter._action_off, adapter._action_restored, adapter._action_ready,
-            adapter._action_send, adapter.RECOVERY_INSTRUCTION,
-            read_neighbors=lambda query, port: adapter._read_neighbors(role_callback(query), port),
-            read_link=lambda access, *args: adapter._action_link(plugin_host.as_api(access), *args),
-            neighbor_ages=adapter._neighbor_ages,
-        )
+        return _extreme.oneshot_driver(plan, adapter, OffOn, plugin_host.as_api)
     return getattr(adapter, "ONESHOT_DRIVER", adapter)
 
 
@@ -268,7 +262,7 @@ def recheck(access, device, adapter, plan):
             port_guard.before_consent(fresh, facts, exc)
             raise
     if reasons:
-        raise Rejected(reasons)
+        raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
     port_guard.enforce(fresh, facts)
     if any(fresh.get(field) != plan.get(field) for field in ("cycle_state", "port_impact")):
         raise Rejected(["port usage changed after preflight"], reason_codes=["plan_changed"])
@@ -299,14 +293,16 @@ def _observed(runtime, record, adapter, access, baseline, side, event, *, option
     from netops_admin import execute
 
     plan = record["plan"]
-    if (plan["platform"], plan["oneshot"]["action"]) == ("fortios", "port-bounce"):
-        options = {"samples": record["cycle"].setdefault("samples", {}).setdefault(side, [])}
+    wait_options = audit_gate.own(plan["platform"], "wait_options")
+    if wait_options is not None:
+        options = wait_options(plan, record["cycle"], side) or options
     try:
         state = adapter.oneshot_wait(runtime, access, plan, baseline, side, **(options or {}))
     except Exception as exc:
         execute._step(runtime, record, event + "_unverified", type(exc).__name__)
         return False
-    if options and (failure := _ft.observation_failure(state, options["samples"])):
+    failure = _fortinet.observation_failure(state, options)
+    if failure:
         record["cycle"].setdefault("phase_failures", {})[side] = failure
         execute._step(runtime, record, event + "_unverified", failure)
         return False
@@ -338,29 +334,27 @@ def _postcheck(runtime, record, adapter, access, device):
 
     plan = record["plan"]
     try:
-        raw = None
-        if plan["platform"] == "fortios":
-            snapshot, raw = exec_fortios.snapshot_for_audit(access)
-        else:
-            snapshot = access.snapshot()
+        audit_export = audit_gate.has(plan["platform"], "audit_export")
+        snapshot, raw = _fortinet.audit_snapshot(exec_fortios, access) if audit_export else (access.snapshot(), None)
         if engine.verify(plan, snapshot.encode("utf-8"), expect="before")["result"] != "match":
-            raise Rejected(["configuration differs from before the action"])
-        options = {"before": True} if plan["platform"] == "fortios" else {}
+            raise Rejected(["configuration differs from before the action"], reason_codes=[DEVICE_STATE_CHANGED])
+        options = {"before": True} if audit_export else {}
         expected = engine.check_view(plan, plan["predicted"]["before"])
         if engine.observed_state(plan, adapter.observe(access, plan, **options)) != expected:
-            raise Rejected(["the check account sees different configuration"])
+            raise Rejected(["the check account sees different configuration"], reason_codes=[DEVICE_STATE_CHANGED])
         accounts = admin_accounts.observe(runtime, adapter, access, device, snapshot)
         if not admin_accounts.match(record, accounts):
-            raise Rejected(["the administrator accounts changed during the action"])
+            raise Rejected(["the administrator accounts changed during the action"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         policy = record["audit_policy"]
-        if plan["platform"] == "fortios":
-            raw = exec_fortios.audit_source(access, snapshot, raw)
+        if audit_export:
+            raw = _fortinet.audit_source(exec_fortios, access, snapshot, raw)
         audited = prediction.audited(raw or snapshot, plan)
         coverage = audit_gate.evaluate(device.platform, audited, policy, audit_gate.plan_tables(plan),
                                        record["audit_before"])
         audit_gate.check_policy(plan, policy, audited, record["audit_before"])
         if audit_gate.new_blocking(device.platform, record["audit_before"], audited, device.name, policy):
-            raise Rejected(["the action introduced blocking audit findings"])
+            raise Rejected(["the action introduced blocking audit findings"], reason_codes=[DEVICE_STATE_CHANGED])
         record["audit_coverage"] = coverage
     except Exception as exc:
         execute._step(runtime, record, "postcheck_failed", type(exc).__name__)
@@ -374,8 +368,9 @@ def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=No
 
     action = plan["oneshot"]
     driver = driver_for(plan)
-    reset = action["primitive"] == "reset"
-    fortios_poe = reset and plan["platform"] == "fortios"
+    reset = _fortinet.is_reset(action)
+    own_recheck = audit_gate.has(plan["platform"], "own_recheck")
+    checked_reset = reset and own_recheck
 
     def check_approval():
         now = runtime.store.budget_now() if approval_issued_at is not None else None
@@ -388,15 +383,12 @@ def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=No
 
     try:
         spec = execute._spec(record)
-        if plan["platform"] != "fortios":
+        if not own_recheck:
             recheck(access, device, adapter, plan)
         baseline = driver.oneshot_prepare(access, plan)
         before = driver.oneshot_baseline(plan, baseline)
-        if plan["platform"] == "fortios" and not reset:
-            approved = plan["cycle_state"]
-            _ft.check_port_state(approved, before, complete=False)
-            before = driver.switch_port_preflight(access, plan, state=before)
-            _ft.check_port_state(approved, before, complete=True)
+        if own_recheck and not reset:
+            before = _fortinet.approved_port_state(driver, access, plan, before)
     except Exception as exc:
         execute._step(runtime, record, "action_preflight_failed", type(exc).__name__)
         code = next(iter(exc.reason_codes), "state_unreadable") if isinstance(exc, Rejected) else "state_unreadable"
@@ -405,7 +397,7 @@ def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=No
     execute._step(runtime, record, "change_start")
     try:
         first = _phase(runtime, record, "reset" if reset else "off", driver, access, spec,
-                       action["steps"][0]["commands"], before_send=before_reset if fortios_poe else None)
+                       action["steps"][0]["commands"], before_send=before_reset if checked_reset else None)
     except Rejected as exc:
         execute._step(runtime, record, "reset_not_sent")
         return _rejected(runtime, record, "could not recheck the port before the action",
@@ -413,7 +405,7 @@ def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=No
     if first == "not_sent":
         return _rejected(runtime, record, "the action was not sent", "interrupted_before_mutation")
 
-    off = (first == "sent" or fortios_poe) and _observed(
+    off = (first == "sent" or checked_reset) and _observed(
         runtime, record, driver, access, baseline, "down", "depleted_observed" if reset else "off_observed")
     if not reset:
         runtime.sleep(action["criteria"]["pause_seconds"])
@@ -425,8 +417,8 @@ def run(runtime, adapter, access, record, plan, device, *, approval_issued_at=No
         return execute._finish(runtime, record, "confirmed")
     code = "action_up_failed" if not reset and not after else "action_effect_unverified"
     detail = None
-    if fortios_poe:
-        detail = _ft.reset_failure_detail(first, off, after, action["criteria"])
+    if checked_reset:
+        detail = _fortinet.reset_failure_detail(first, off, after, action["criteria"])
     elif failures := record["cycle"].get("phase_failures"):
         detail = _ft.bounce_failure_detail(failures, driver.oneshot_recovery_instruction(plan))
     return _unknown(runtime, record, driver, access, code, detail=detail)
@@ -436,7 +428,7 @@ def recover(runtime, device, record, plan, adapter):
     from netops_admin import execute
     from netops_admin.access import operation
 
-    reset = plan["oneshot"]["primitive"] == "reset"
+    reset = _fortinet.is_reset(plan["oneshot"])
     driver = driver_for(plan)
     first = "reset" if reset else "off"
     required = ({"reset_sending", "reset_sent", "depleted_observed", "restored_observed"} if reset else

@@ -42,6 +42,17 @@ _LINUX_COMMANDS = frozenset({
     SYSTEM_SUPPORT_TEMPLATE,
 })
 
+
+def fixed_command(platform, command):
+    """Whether the command is a whole reviewed Linux command; a `RuntimeError` for another one of the platform."""
+    if platform == "linux":
+        # Exact membership; the fixed shell text of system_support is one whole reviewed command.
+        if command not in _LINUX_COMMANDS:
+            raise RuntimeError("Linux query is outside the reviewed templates")
+        return True
+    return False
+
+
 # journalctl reports missing rights only on stderr (systemd 252 to 260): the hint when the account sees at most its own
 # messages, with exit status 0 and "-- No entries --" for a persistent journal; the second line with exit status 1 when
 # it may open no file (a volatile journal, the default of Raspberry Pi OS).

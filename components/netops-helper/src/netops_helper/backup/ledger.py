@@ -7,7 +7,7 @@ import os
 import re
 
 from netops.files import MAX_MESSAGE, read_private, write_private
-from ..history import store
+from ..history import kinds, store
 
 _NAME = "admin-ledger.json"
 _MARGIN = 5
@@ -25,8 +25,7 @@ _FIELDS = {"start": {"op"}, "change": set(), "step": {"step"}, "result": {"statu
            "changeset-step": {"changeset_id", "phase", "run", "state"},
            "changeset-result": {"changeset_id", "phase", "run", "result"}}
 _CHANGESET_WIDE = {"changeset-preview", "changeset-start", "changeset-result"}
-_EXOS_OPERATIONS = {"exos-maintenance", "exos-restore"}
-_OPERATION_EVENTS = {"start", "change", "step", "result", "administrative", "certificate-import"} | _EXOS_OPERATIONS
+_OPERATION_EVENTS = {"start", "change", "step", "result", "administrative", "certificate-import"}
 _BASE_EVENT = {"event", "at", "device", "change_id"}
 
 
@@ -204,10 +203,11 @@ def _unavailable(reason):
 
 def _intervals(events, end):
     """Reconstruct each operation, including recoveries using an already closed change ID."""
+    extreme = kinds.extreme()
     active, finished, boundaries = {}, [], []
     previous = None
     for event in events:
-        if event["event"] not in _OPERATION_EVENTS:
+        if event["event"] not in _OPERATION_EVENTS | extreme._EXOS_OPERATIONS:
             continue
         at = _timestamp(event["at"])
         if previous is not None and at < previous:
@@ -232,16 +232,9 @@ def _intervals(events, end):
                 finished.append((start, at, change))
         elif kind in ("administrative", "certificate-import"):
             finished.append((at, at, change))
-        elif kind in _EXOS_OPERATIONS:
-            action = event.get("action")
-            status = event.get("status")
-            if not action or status not in {"started", "confirmed", "restarting", "unknown", "refused", "incomplete"}:
+        elif kind in extreme._EXOS_OPERATIONS:
+            if not extreme.ledger_operation(event, kind, at, active, finished):
                 return None, "audit_unreadable"
-            operation = (kind, action)
-            if status == "started":
-                active.setdefault(operation, at)
-            else:
-                finished.append((active.pop(operation, at), at, None))
     if any(start <= end for start in active.values()):
         return None, "operation_unfinished"
     return (finished, boundaries), None

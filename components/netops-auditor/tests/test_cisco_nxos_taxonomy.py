@@ -65,7 +65,7 @@ def framed(body):
 
 
 def audit(name, body, *, intent=None, full=(), answers=None):
-    transport = Transport(collect.RUNNING, framed(body), answers)
+    transport = Transport(l1_cli.RUNNING, framed(body), answers)
     snapshot, _ = transport.collect(ALIAS)
     assert snapshot.metadata.complete
     proven = dict.fromkeys(full, platforms.SectionVisibility(platforms.VISIBLE, "verified-profile"))
@@ -164,7 +164,7 @@ def test_snmp_user_table_reads_implicit_des_and_effective_auto_user():
 def test_real_ro_refusal_never_yields_a_snapshot():
     denied = FIXTURES / "nxos_9_3_12" / "ro__show-running-config-denied.txt"
     with pytest.raises(collect.CollectError, match="permission-denied"):
-        Transport(collect.RUNNING, denied.read_bytes()).collect(ALIAS)
+        Transport(l1_cli.RUNNING, denied.read_bytes()).collect(ALIAS)
 
 
 @pytest.mark.parametrize("auxiliary", [b"% Authorization failed\n", None])
@@ -172,7 +172,7 @@ def test_missing_auxiliary_leaves_vty_and_snmp_direct_evidence(auxiliary):
     body = ("!Command: show running-config\n" + BASE +
             "line vty\n  exec-timeout 0\n"
             "snmp-server user example-user network-operator auth sha [redacted] priv [redacted]\n")
-    transport = Transport(collect.RUNNING, framed(body.encode()), {"show snmp user": auxiliary})
+    transport = Transport(l1_cli.RUNNING, framed(body.encode()), {"show snmp user": auxiliary})
     snapshot, _ = transport.collect(ALIAS)
     names = ("mgmt.idle-timeout", "snmp.v3-auth-priv")
     hits, states = engine.evaluate(snapshot.metadata.tree, TENANT, DEVICE, tuple(RULES[n] for n in names),
@@ -190,7 +190,7 @@ def test_real_cli_parser_audit_store_and_mcp(tmp_path, monkeypatch, capsys):
         "snmp-server community " + short_secret + " use-acl EXAMPLE\n"
     ).encode()
     data = payload(ALIAS).replace(b"\nline vty\n", extra + b"line vty\n  exec-timeout 0\n", 1)
-    transport = Transport(collect.RUNNING, data)
+    transport = Transport(l1_cli.RUNNING, data)
     transport.install(monkeypatch)
     assert invoke(tmp_path, transport, ALIAS) == cli.EXIT_INCOMPLETE
     collected = capsys.readouterr()
@@ -273,6 +273,48 @@ def test_system_default_switchport_matches_exact_tokens():
     unused = "no system default switchport shutdown\ninterface Ethernet1/1\n"
     hits, state = replay("ports.unused-up", unused, full=PROFILE)
     assert [dict(hit.evidence) for hit in hits] == [{"state": "admin-up"}]
+
+
+ADMIN_UP = [(PORT, {"state": "admin-up"})]
+ROUTED = "interface Ethernet1/1\n  no switchport\n  ip address 198.51.100.9/30\n"
+BARE = "interface Ethernet1/1\n"
+
+
+@pytest.mark.parametrize("body, found", [
+    # A routed port is down by default. The switchport default does not change it.
+    (ROUTED, []),
+    ("system default switchport shutdown\n" + ROUTED, []),
+    ("no system default switchport shutdown\n" + ROUTED, []),
+    ("no system default switchport\n" + BARE, []),
+    (ROUTED + "  shutdown\n", []),
+    (ROUTED + "  no shutdown\n", ADMIN_UP),
+    ("no system default switchport\n" + BARE + "  no shutdown\n", ADMIN_UP),
+    # A switched port follows `system default switchport shutdown`.
+    (BARE, ADMIN_UP),
+    ("no system default switchport\n" + BARE + "  switchport\n", ADMIN_UP),
+    ("system default switchport shutdown\n" + BARE, []),
+    ("no system default switchport\nsystem default switchport shutdown\n" + BARE + "  switchport\n", []),
+])
+def test_unused_port_without_a_shutdown_line_has_the_default_state_of_its_mode(body, found):
+    hits, state = replay("ports.unused-up", body, full=PROFILE)
+    assert [(hit.object_key, dict(hit.evidence)) for hit in hits] == found
+    assert state == (engine.EVALUATED, "")
+
+
+@pytest.mark.parametrize("body, full", [
+    (ROUTED, ()),  # no proof that the section is complete
+    (ROUTED, ("global",)),
+    ("no system default switchport\n" + BARE, ()),
+    (BARE, ("interface",)),  # routed or switched is not known
+])
+def test_unused_port_with_an_uncertain_default_stays_not_evaluated(body, full):
+    assert replay("ports.unused-up", body, full=full) == ((), (engine.NOT_EVALUATED, "visibility-unproven"))
+
+
+def test_unused_routed_port_of_another_release_stays_not_evaluated():
+    text = ("!Command: show running-config\n" + BASE.replace("9.3(12)", "10.4(5)") + ROUTED).encode()
+    hits, state = audit("ports.unused-up", text, full=PROFILE)
+    assert (hits, state[0]) == ((), engine.NOT_EVALUATED)
 
 
 def test_real_admin_baseline_access_ports():

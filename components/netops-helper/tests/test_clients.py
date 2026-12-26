@@ -423,7 +423,7 @@ def test_ruckus_cli_capture_roaming_and_history(history, monkeypatch):
     unit, = result["devices"][0]["units"]
     assert unit["status"] == "ok", result
     read, = unit["reads"]
-    assert read["sessions"] == 2  # One PTY for system_info and one for the client list.
+    assert read["sessions"] == 1  # One PTY for system_info and the client list.
     history.clock.advance(600)
     capture(history, "wifi_clients")
     assert sent.count("show current-active-clients all") == 2

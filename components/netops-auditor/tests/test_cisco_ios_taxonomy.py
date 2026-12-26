@@ -44,7 +44,7 @@ def evaluate(name, body, *, full=True, answers=None, intent=None, alias="cisco_x
     replies = {} if full else {"show privilege": b"Current privilege level is 1\n",
                               "show parser view": b"% Authorization failed.\n"}
     replies.update(answers or {})
-    transport = Transport(collect.RUNNING, body, replies)
+    transport = Transport(l1_cli.RUNNING, body, replies)
     snapshot, _ = transport.collect(alias)
     assert snapshot.metadata.complete
     context = platforms.AuditContext(INTENTS.get(name, {}) if intent is None else intent,
@@ -199,7 +199,7 @@ def test_historical_ntp_external_and_xe_read_only_refusal():
         assert state == (engine.EVALUATED, "")
     denied = (FIXTURES / "iosxe_xe_access_control/ro-show-running-config__denied.txt").read_bytes()
     with pytest.raises(collect.CollectError, match="permission-denied"):
-        Transport(collect.RUNNING, denied).collect("cisco_xe")
+        Transport(l1_cli.RUNNING, denied).collect("cisco_xe")
 
 
 def test_cli_audit_store_and_mcp_keep_fingerprints_and_credentials_private(tmp_path, monkeypatch, capsys):
@@ -211,7 +211,7 @@ def test_cli_audit_store_and_mcp_keep_fingerprints_and_credentials_private(tmp_p
               f"snmp-server community {canaries[2]} RO\nntp authentication-key 19 md5 {canaries[3]}\n"
               "line vty 0 4\n transport input telnet\nline vty 1 4\n transport input ssh\n")
     body = payload("cisco_ios").replace(b"\nend", b"\n" + insert.encode() + b"end", 1)
-    transport = Transport(collect.RUNNING, body)
+    transport = Transport(l1_cli.RUNNING, body)
     transport.install(monkeypatch)
     live_rc = invoke(tmp_path, transport)
     live_out, live_err = capsys.readouterr()

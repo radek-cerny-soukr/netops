@@ -5,10 +5,11 @@ from dataclasses import dataclass, replace
 
 from netops_admin import plugin_host
 from netops_admin import audit, cisco_accounts
-from netops_admin.errors import Rejected
+from netops_admin.errors import DEVICE_STATE_CHANGED, OPERATION_UNFINISHED, Rejected, STATE_UNREADABLE
 
 fortios = plugin_host.exports("fortios")
 fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
+_fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
 
 
 @dataclass(frozen=True)
@@ -19,8 +20,9 @@ class Fingerprints:
 
 
 def observe(runtime, adapter, access, device, text):
-    if device.platform == "fortios":
-        return Fingerprints(*adapter.accounts_check(access, device, text, tag_key=runtime.store.secret_tag_key()))
+    if device.platform in _fortinet.tagged_accounts:
+        return Fingerprints(*_fortinet.account_fingerprints(adapter, access, device, text,
+                                                            runtime.store.secret_tag_key()))
     if device.platform in ("ios", "iosxe", "nxos", "eos"):
         baseline = runtime.store.baseline_document(device.name)
         expected = cisco_accounts.inventory(device, baseline)
@@ -184,8 +186,10 @@ def check_baseline(runtime, device, observed, *, preview=False, reconcile=True):
                 finalize(runtime, matches[0])
             return
     if isinstance(observed, Fingerprints) and known.get("accounts") == observed.accounts:
-        raise Rejected(["the administrator trusthost slots changed since the last operation"])
-    raise Rejected(["the administrator accounts changed since the last operation"])
+        raise Rejected(["the administrator trusthost slots changed since the last operation"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
+    raise Rejected(["the administrator accounts changed since the last operation"],
+                   reason_codes=[DEVICE_STATE_CHANGED])
 
 
 def validate_record(runtime, device, record, observed, side):
@@ -195,13 +199,15 @@ def validate_record(runtime, device, record, observed, side):
             or known["accounts"] != record.get("accounts") or known["accounts"] != plan.get("accounts_fp")
             or known["trust"] != record.get("trust") or known["trust"] != plan.get("trust_before")
             or not match(record, observed, side=side)):
-        raise Rejected(["the administrator account and trusthost fingerprints could not be proved"])
+        raise Rejected(["the administrator account and trusthost fingerprints could not be proved"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
 
 
 def finalize(runtime, record):
     plan = record["plan"]
     if not may_confirm(record):
-        raise Rejected(["the trusthost confirmation evidence could not be verified"])
+        raise Rejected(["the trusthost confirmation evidence could not be verified"],
+                       reason_codes=[STATE_UNREADABLE])
     retry = "trust_baseline_finalize_start" in _steps(record)
     if not retry:
         record["steps"].append({"step": "trust_baseline_finalize_start", "at": audit.now_utc()})
@@ -246,29 +252,31 @@ def recover(runtime, device, adapter, access, record, plan, *, monotonic):
         side = next((side for side in ("after", "before")
                      if verify(runtime, plan, text.encode(), side)["result"] == "match"), None)
         if side is None:
-            raise Rejected(["trusthost state does not match either recorded side"])
+            raise Rejected(["trusthost state does not match either recorded side"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         validate_record(runtime, device, record, current, side)
         if side == "after" and ("change_start" not in steps or not may_confirm(record)):
-            raise Rejected(["trusthost confirmation was not proved before interruption"])
+            raise Rejected(["trusthost confirmation was not proved before interruption"],
+                           reason_codes=[OPERATION_UNFINISHED])
         verify_fresh(access, device, plan, side, adapter.clock, monotonic)
         if side == "after":
             policy = record.get("audit_policy")
             audited = prediction.audited(text, plan)
             audit_gate.evaluate(device.platform, audited, policy, audit_gate.plan_tables(plan), record["audit_before"])
             audit_gate.check_policy(plan, policy, audited, record["audit_before"])
-            if audit_gate.new_blocking(device.platform, record["audit_before"], audited, device.name, policy,
-                                       fortios.SAFEGUARD_PREFIX + record["change_id"][:12] + "-",
-                                       audit_tolerance(plan)):
-                raise Rejected(["trusthost recovery audit found a blocking change"])
+            _fortinet.check_recovery_audit(device, record, plan, audited, policy,
+                                           new_blocking=audit_gate.new_blocking, tolerance=audit_tolerance)
         if not absent:
             if not adapter.remove_remaining(access, record, execute._spec(record)):
-                raise Rejected(["trusthost safeguard cleanup could not be verified"])
+                raise Rejected(["trusthost safeguard cleanup could not be verified"],
+                               reason_codes=[OPERATION_UNFINISHED])
             execute._step(runtime, record, "safeguard_removed")
         if not adapter.safeguard_absent(access, record):
-            raise Rejected(["trusthost safeguard absence could not be verified"])
+            raise Rejected(["trusthost safeguard absence could not be verified"],
+                           reason_codes=[OPERATION_UNFINISHED])
         final = access.snapshot()
         if verify(runtime, plan, final.encode(), side)["result"] != "match":
-            raise Rejected(["trusthost state changed during recovery"])
+            raise Rejected(["trusthost state changed during recovery"], reason_codes=[DEVICE_STATE_CHANGED])
         validate_record(runtime, device, record, observe(runtime, adapter, access, device, final), side)
     except Exception:
         return execute._finish(runtime, record, "unknown",

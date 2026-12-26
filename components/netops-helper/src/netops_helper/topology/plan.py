@@ -16,13 +16,21 @@ LINK_KINDS = ("lldp", "interface", "lag", "port_vlan", "vlan")
 FORTINET = "fortinet"
 
 
+def _fortinet():
+    return plugin_host.family_layer(FORTINET, "read.topology_fortinet")
+
+
+def _extreme():
+    return plugin_host.family_layer("exos", "read.topology_exos")
+
+
 def redundancy_specs(scope):
     """Reuse the overview's read declarations for redundancy, including its data dependencies."""
     module = adapter(scope.platform)
     if module is None:
         return {}
     result = {"system_status": ReadSpec(*plugin_host.capability("history.REDUNDANCY_READ", FORTINET))} \
-        if scope.platform == FORTINET else {}
+        if scope.platform in _fortinet().PLATFORMS else {}
     for spec in module.plan(scope):
         if "redundancy" in spec.fields and spec.transport == "ssh" and not spec.parameters:
             result[spec.id] = spec
@@ -44,10 +52,10 @@ def snapshot_kind(spec):
 def plan(scope, arguments):
     """Order the authorized prefix so neighbor and port identity evidence run first."""
     profile = scope.platform
-    if profile == FORTINET:
-        return plugin_host.plugin_call("history.topology_plan", FORTINET, dict(
-            scope=scope, switch_sources=sources.switch_sources, ssh_step=ssh_step,
-            redundancy_queries=[(name, spec.query) for name, spec in redundancy_specs(scope).items()]))
+    fortinet = _fortinet()
+    if profile in fortinet.PLATFORMS:
+        return fortinet.topology_plan(scope, switch_sources=sources.switch_sources, ssh_step=ssh_step,
+                                      redundancy=redundancy_specs(scope), call=plugin_host.plugin_call)
     specs = []
 
     def add(kind, table, serial=None):
@@ -63,9 +71,7 @@ def plan(scope, arguments):
     add("interface", "interface")
     if profile in CDP_PROFILES:
         add("cdp", "cdp_neighbor")
-    if profile == "exos":
-        query = "edp_ports" if "edp_ports" in scope.enabled_queries else "edp_neighbors"
-        specs.append(ssh_step("edp", profile, query))
+    specs.extend(_extreme().edp_steps(scope, ssh_step=ssh_step))
 
     add("port_vlan", "port_vlan")
     add("lag", "lag")
@@ -78,8 +84,9 @@ def plan(scope, arguments):
 
 def unavailable(scope, specs):
     """Required coverage that has no qualified read for this profile or FortiLink child."""
-    if scope.platform == FORTINET:
-        return plugin_host.plugin_call("history.unavailable", FORTINET, dict(scope=scope, specs=specs))
+    fortinet = _fortinet()
+    if scope.platform in fortinet.PLATFORMS:
+        return fortinet.topology_unavailable(scope, specs, call=plugin_host.plugin_call)
     available = {snapshot_kind(spec) for spec in specs}
     coverage = [("lldp", None)]
     if ("lldp", None) in available:

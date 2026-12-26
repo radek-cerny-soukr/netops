@@ -134,6 +134,8 @@ def test_upm_membership_must_restore_persistable_state_not_only_live_state(tmp_p
     from test_operations_020 import runtime_for, request
     runtime, target, name = runtime_for(tmp_path, "exos")
     monkeypatch.setattr(exos, "safeguard_script", lambda inverse: list(inverse))
+    # the timer returns the change: with this reserve Admin never sends the inverse itself
+    monkeypatch.setattr(exec_exos, "REVERT_NOW_SECONDS", 10_000)
     def fail_after_change(fake, _lines):
         if len(fake.applied_blocks) == 2:
             fake.check_unreadable = True

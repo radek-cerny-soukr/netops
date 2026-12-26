@@ -425,7 +425,7 @@ def helper(os):
                                             fortinet_sequences=commands.FORTINET_SEQUENCES),
             validate_slot=policy.validate_slot, validate_recipes=policy.validate_recipes,
             validate_fortiadc_only=policy.validate_fortiadc_only, render_bgp_prefix=policy.render_bgp_prefix,
-            bgp_prefix_queries=policy.BGP_PREFIX_QUERIES,
+            platforms=policy.FORTINET_PLATFORMS,
             interfaces=slots.INTERFACE_CANONICALIZERS, extender_serial=slots.SLOT_KIND_PATTERNS["fortios_extender_serial"],
             safe_adc_object=policy.SAFE_FORTIADC_OBJECT, family=fortigate_tables,
             register=partial(fortigate_tables.register, fortios_ipv6=fortios_ipv6),

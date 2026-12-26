@@ -8,10 +8,15 @@ logs in to the switch itself. Every switch is its own inventory device, so histo
 
 What the tests replay: SSH sessions captured through a FortiGate 60F with FortiOS 7.6.9 build3752
 (FortiSwitch 108E, FortiSwitchOS 7.4.9 build0946) and through an HA pair of FortiGate 80F with
-FortiOS 8.0.3 build0253 (two FortiSwitch 224E-POE, FortiSwitchOS 8.0.2 build0107). The captures cover
+FortiOS 8.0.3 build0253 (two FortiSwitch 224E-POE, FortiSwitchOS 8.0.2 build0107). These captures cover
 a default and a changed configuration, three accounts (`super_admin`, `super_admin_readonly` and a
 read-only profile with CLI diagnose) and the HA secondary. Guard flags, enabled overrides, a cut
 record and a foreign serial are marked derived fixtures.
+
+A further capture of 2026-12-24 through the same controller build covers two FortiSwitch 324G without PoE
+(FortiSwitchOS 8.0.2 build0107) with one configuration and the read-only profile with CLI diagnose. The
+324G does not count collisions: its port statistics print `n/a collisions` and a note about the switch
+ASIC, which the Auditor accepts. Any other unknown line leaves the step `unrecognized-output`.
 
 The live matrix of 2026-12-07 collected the 108E (FortiSwitchOS 7.4.9 build0946) through the
 FortiGate 60F over pinned SSH: 10 rules were evaluated, 15 not evaluated and two not applicable; six
@@ -185,8 +190,8 @@ the serial is refused (`switch-not-managed`) and no run is recorded.
 
 The collection result reports a firmware warning when the controller's FortiOS build is not in the
 list of tested FortiOS builds or when the switch build is not one of the FortiSwitch builds the
-Auditor was tested on (108E 7.4.9 build0946, 224E-POE 8.0.2 build0107). A build that cannot be read is
-reported as unknown. Warnings appear in the collection result and the text report only; they do not
+Auditor was tested on (108E 7.4.9 build0946, 224E-POE 8.0.2 build0107, 324G 8.0.2 build0107 by replay only). A build
+that cannot be read is reported as unknown. Warnings appear in the collection result and the text report only; they do not
 change findings, rule status or the score.
 
 ## Limits
@@ -203,7 +208,7 @@ change findings, rule status or the score.
 - **VDOM.** Only controllers without VDOMs are audited; otherwise every rule is `vdom-unverified`.
 - **Overrides.** Enabled per-switch overrides were not verified live, so their effective values stay
   `effective-value-unresolved`. A storm-control policy in `override` or `disabled` mode is not evaluated.
-- **IP source guard.** The 108E record prints no `ip-source-guard`, so `dhcp.ip-source-guard-off` is
-  `field-absent` there.
+- **IP source guard.** The 108E and 324G records print no `ip-source-guard`, so
+  `dhcp.ip-source-guard-off` is `field-absent` there.
 - **Delegation.** `audit_collect` does not collect FortiSwitch devices in 1.0.18.
   [Delegated SSH collection](tools.md#delegated-ssh-collection)

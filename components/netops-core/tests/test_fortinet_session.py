@@ -501,3 +501,25 @@ def test_terminal_fault_during_captured_command(fake_ssh, monkeypatch, operation
     assert faults == [operation]
     assert not workspace.exists()
     assert events() == ["ssh"]
+
+
+@pytest.mark.parametrize("answer, denied", [
+    ([b"Unknown action 0\r\n\r\n"], True),
+    ([b"Unknown act", b"ion 0\r\n\r\n"], True),
+    # -61 is also the answer to a command the model or the build does not have
+    ([b"command parse error before 'performance'\r\nCommand fail. Return code -61\r\n\r\n"], False),
+    # outside a VDOM context the same words are a matter of scope (197-33-diag-noconfig)
+    ([b"8462: Unknown action 0\r\nCommand fail. Return code -1\r\n\r\n"], False),
+    ([b"Unknown action 0\r\nCommand fail. Return code -1\r\n\r\n"], False),
+    ([b"CPU states: 0% user\r\nUnknown action 0\r\n"], False),
+    ([b"\r\n"], False),
+])
+def test_only_the_bare_unknown_action_marks_a_command_the_profile_denies(fake_ssh, answer, denied):
+    prompt = b"FortiGate-60F $ "
+    fake_ssh(prompt, [(b"get system performance status", [*answer, prompt])])
+    with session.fortinet_session(_device(), key_credential()) as shell:
+        result = shell.run("get system performance status")
+    assert result.action_denied is denied
+    refused = answer != [b"\r\n"]
+    assert result.rc == int(refused) and result.refusal == ("device_cli_error" if refused else None)
+    assert not result.stdout.strip()

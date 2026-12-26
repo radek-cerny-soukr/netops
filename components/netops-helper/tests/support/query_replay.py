@@ -4,6 +4,7 @@ import inspect
 import json
 from pathlib import Path
 
+from netops_core.disclosure_strict import strict_layer
 from netops_core.platforms import HELPER_CATALOGS
 from netops_helper import read_policy, read_visibility, tables
 from netops_helper.query_catalog import READ_QUERIES
@@ -121,14 +122,22 @@ STRICT_PROFILE_ON_PAGE = frozenset({
 })
 
 
+# The strict layer id of 1.0.23. NetOps 1.0.28 added the Fabric Engine command "ip-source-address" to the strict tables,
+# which changes the id that every platform reports. The projected content is compared as it is.
+RECORDED_LAYER = "strict-allowlist-1:743076527869"
+
+
 def replay(case, captures):
     recorded, current = case["binding"]["platform"], _profile(case["binding"])
 
-    # Restore the spelling in the private recorder, before computing every digest.
+    # Restore the spelling and the layer id in the private recorder, before computing every digest.
     normalize = record.normalizuj
 
     def recorded_value(value):
+        # The recorder calls this for every nested value, so one level is enough here.
         item = as_recorded(normalize(value), current, recorded)
+        if isinstance(item, dict) and item.get("strict_layer") == strict_layer():
+            item["strict_layer"] = RECORDED_LAYER
         # In strict mode only values found on the delivered page survive _normalized_page.
         # A page may contain the short profile name but not its original spelling.
         if (case["id"] in STRICT_PROFILE_ON_PAGE and isinstance(item, dict)
@@ -140,8 +149,7 @@ def replay(case, captures):
         return item
 
     try:
-        if recorded != current:
-            record.normalizuj = recorded_value
+        record.normalizuj = recorded_value
         actual = _observe(case, captures)
     finally:
         record.normalizuj = normalize

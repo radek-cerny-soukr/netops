@@ -1,0 +1,83 @@
+Vdom: root
+
+Managed Switch : S000SSSS00000005 0
+
+flag bit pattern: 0x00000000
+flag bit Mask:    0x00000000
+vlan map: 0-4094
+port-id map: 0-29
+trunk-id map: 0-127
+
+MAC: 00:00:5e:00:53:02	VLAN: 46 Trunk: _FlInK1_ICL0_(trunk-id 3)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:03	VLAN: 1 Port: port13(port-id 13)
+  Flags: 0x12000000 [ dynamic forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:04	VLAN: 4094 Port: internal(port-id 29)
+  Flags: 0x12000030 [ static l3-lookup forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:05	VLAN: 46 Trunk: _FlInK1_ICL0_(trunk-id 3)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:06	VLAN: 4094 Trunk: _FlInK1_ICL0_(trunk-id 3)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:07	VLAN: 4094 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:08	VLAN: 4094 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 80 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:0a	VLAN: 46 Trunk: _FlInK1_ICL0_(trunk-id 3)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 71 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 70 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 100 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 45 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 46 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 60 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 50 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 4092 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 4093 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 4094 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:09	VLAN: 4088 Trunk: SS00SSS00000001(trunk-id 2)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:0b	VLAN: 46 Trunk: _FlInK1_ICL0_(trunk-id 3)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:0c	VLAN: 45 Trunk: _FlInK1_ICL0_(trunk-id 3)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:0d	VLAN: 100 Port: port12(port-id 12)
+  Flags: 0x13000000 [ dynamic age forward-dst forward-src ]
+
+MAC: 00:00:5e:00:53:0e	VLAN: 4094 Trunk: SS00SSS00000002(trunk-id 1)
+  Flags: 0x13000080 [ dynamic trunk age forward-dst forward-src ]
+
+Total Displayed: 24

@@ -1,0 +1,30 @@
+config extension-controller extender
+    edit "FEX-1"
+        set id "FXE11FTQ00000001"
+        set authorized enable
+        set ext-name "FEX-1"
+        set description "FEX-1 on wan2 of both HA members, SIM operator 1"
+        set device-id 0
+        set extension-type wan-extension
+        set profile "FXE11F-LAB"
+        set override-allowaccess enable
+        set allowaccess ping https ssh
+        config wan-extension
+            set modem1-extension "WAN-XX1"
+        end
+    next
+    edit "FEX-2"
+        set id "FXE11FTQ00000002"
+        set authorized enable
+        set ext-name "FEX-2"
+        set description "FEX-2 on internal4 of both HA members, SIM operator 2"
+        set device-id 1
+        set extension-type wan-extension
+        set profile "FXE11F-LAB"
+        set override-allowaccess enable
+        set allowaccess ping https ssh
+        config wan-extension
+            set modem1-extension "WAN-XX2"
+        end
+    next
+end

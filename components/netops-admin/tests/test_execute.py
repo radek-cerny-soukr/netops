@@ -340,10 +340,10 @@ def test_foreign_change_in_the_window_is_reverted_and_blocks(tmp_path):
     runtime = make_runtime(tmp_path, device)
     record = approved_apply(runtime, "lab", request(op="update", key="spare-host", changes={"comment": "mine"}))
     assert record["result"] == "reverted"
-    assert record["reason"] == "foreign change"
+    assert record["reason"] == "the configuration also changed outside the plan"
     assert device.addresses["spare-host"]["comment"] == "unused"
     assert device.addresses["srv-web"]["comment"] == "changed by someone else"
-    assert runtime.store.blocked("lab")["reason"] == "foreign change"
+    assert runtime.store.blocked("lab")["reason"] == "the configuration also changed outside the plan"
 
 
 def test_running_operation_without_a_safeguard_still_blocks_new_changes(tmp_path):
@@ -389,11 +389,11 @@ def test_foreign_change_before_the_safeguard_is_removed_is_returned_by_the_safeg
 
     device.check_query = reading
     record = approved_apply(runtime, "lab", request())
-    assert record["result"] == "reverted" and record["reason"] == "foreign change"
+    assert record["result"] == "reverted" and record["reason"] == "the configuration also changed outside the plan"
     assert "confirm_start" not in steps(record)
     assert "new-host" not in device.addresses and device.addresses["srv-web"]["comment"] == "changed by someone else"
     assert not device.stitches and not device.triggers and not device.actions
-    assert runtime.store.blocked("lab")["reason"] == "foreign change"
+    assert runtime.store.blocked("lab")["reason"] == "the configuration also changed outside the plan"
 
 
 def test_foreign_change_after_the_safeguard_is_removed_blocks(tmp_path):

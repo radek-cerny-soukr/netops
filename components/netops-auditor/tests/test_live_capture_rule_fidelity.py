@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from netops_auditor import checks_juniper_junos, cli, collect, engine, l1_junos
+from netops_auditor import checks_juniper_junos, cli, engine, family_junos, l1_cli, l1_junos
 from netops_auditor.management import validate_intent
 from netops_auditor.platforms import AuditContext
 from test_channel_events_on_failure import DEVICE, LOGIN, TENANT
@@ -51,7 +51,7 @@ IOS_ROOT = {
 
 
 def _ios(body, answers):
-    snapshot, _ = Transport(collect.RUNNING, body, answers).collect("cisco_ios")
+    snapshot, _ = Transport(l1_cli.RUNNING, body, answers).collect("cisco_ios")
     assert snapshot.metadata.complete
     return snapshot.metadata
 
@@ -161,7 +161,7 @@ def _nxos(snmp=NXOS_SNMP, body=NXOS_RUNNING, *, full=True):
         accounts = session("cisco_nxos", full=False)["show user-account"]
     answers = {"show snmp user": snmp, "show user-account": accounts,
                "show nxapi": b"                  ^\n% Incomplete command at '^' marker.\n"}
-    snapshot, _ = Transport(collect.RUNNING, body, answers).collect("cisco_nxos")
+    snapshot, _ = Transport(l1_cli.RUNNING, body, answers).collect("cisco_nxos")
     assert snapshot.metadata.complete
     return snapshot.metadata
 
@@ -269,7 +269,7 @@ def _eos_part(command):
 def _eos(extra, *, snmp=b"", full=True):
     body = EOS_RUNNING.replace(b"!\nend", b"!\n" + extra + b"!\nend")
     answers = {"show snmp user": snmp, **session("arista_eos", full=full, login=LOGIN)}
-    snapshot, _ = Transport(collect.RUNNING, body, answers).collect("arista_eos")
+    snapshot, _ = Transport(l1_cli.RUNNING, body, answers).collect("arista_eos")
     assert snapshot.metadata.complete
     return snapshot.metadata
 
@@ -371,8 +371,8 @@ def _junos(config=JUNOS_CONFIG, *, full=True):
     vlans = [line for line in lines if line.startswith("set vlans ")]
     preceding = [line for line in lines if not line.startswith("set vlans ")]
     body = ("\n".join(preceding + vlans) + "\n").encode()
-    answers = {collect.JUNOS_INHERITANCE: body, **session(alias, full=full)}
-    snapshot, _ = Transport(collect.JUNOS_CONFIG, body, answers).collect(alias)
+    answers = {family_junos.JUNOS_INHERITANCE: body, **session(alias, full=full)}
+    snapshot, _ = Transport(family_junos.JUNOS_CONFIG, body, answers).collect(alias)
     assert snapshot.metadata.complete
     assert (snapshot.metadata.visibility("interfaces").reason == "verified-profile") is full
     return snapshot.metadata

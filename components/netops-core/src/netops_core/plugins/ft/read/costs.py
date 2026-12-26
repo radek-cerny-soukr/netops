@@ -22,6 +22,16 @@ from .fortios_diagnostics import ADC_RECIPES, PROBE_RECIPES
 from .proxy_tools import TRIAGE_FLOW_READS, TRIAGE_SLB_REQUIRED_QUERIES, WIFI_REST_TOOLS
 from .triage_vpn import DETAIL_STEPS, STEPS
 
+TRIAGE_IDENTITY = {"fortinet": "system_status"}
+WIFI_TRIAGE_PROFILES = ("fortinet",)
+LEASE_PROFILES = ("fortinet",)
+# The profiles whose switch_read and locate_endpoint tables the plugin parses.
+TABLE_PROFILES = frozenset({"fortinet"})
+# The platforms whose ssh_read has a certificate inventory read over REST.
+CERTIFICATE_PLATFORMS = ("fortiadc",)
+# A value outside the enrolled list that the Helper engine verifies against what the target itself listed.
+LISTED_SLOT_KINDS = ("fortios_wtp_id",)
+
 
 def configuration_arguments(tool: str, args: dict[str, Any]) -> dict[str, Any]:
     """The arguments under which a configuration tool is authorized and charged."""
@@ -34,6 +44,14 @@ def configuration_arguments(tool: str, args: dict[str, Any]) -> dict[str, Any]:
         return {"target": args["target"], "platform": args["platform"],
                 **{name: args[name] for name in ("base_snapshot", "other_snapshot") if name in args}}
     return args
+
+
+def adc_read_command(platform: str, section: Any, include_all: Any, defaults: Any, *,
+                     read_command: Callable[..., str]) -> str | None:
+    """The FortiADC capture command, or None for another platform; `read_command` is that of the FortiADC grammar."""
+    if platform == "fortiadc":
+        return read_command(section, include_all, defaults)
+    return None
 
 
 def recipe_limits(arguments: dict[str, Any], limits) -> None:
@@ -153,6 +171,16 @@ def authorize_fortios_diagnostics(args: dict[str, Any], section: Any, *,
     enrolled_address("source_address")
 
 
+def authorize_diagnostics_tool(tool: str, args: dict[str, Any], section: Any, *,
+                               probe_target_kind: Callable[[object], object], diagnostics: Callable[[], Any]) -> bool:
+    """True when the tool is `fortios_diagnostics` and it is permitted; `diagnostics` builds the role's `Diagnostics`."""
+    if tool == "fortios_diagnostics":
+        authorize_fortios_diagnostics(
+            args, section, probe_target_kind=probe_target_kind, adc_validate=diagnostics().adc_validate)
+        return True
+    return False
+
+
 def authorize_wifi_rest(section: Any) -> None:
     """A Wi-Fi or FortiSwitch REST tool (`WIFI_REST_TOOLS`)."""
     require(section.catalog_platform() == "fortinet", "platform")
@@ -177,6 +205,45 @@ def authorize_schema_read(args: dict[str, Any], section: Any) -> None:
     require(section.catalog_platform() == "fortinet", "platform")
     require("system_status" in section.enabled_queries, "enabled_queries")
     require(args["path"] in section.read_inventory.get("schema_paths", ()), "schema_paths")
+
+
+def refuse_table_selector(profile: str, args: dict[str, Any], message: str) -> None:
+    """The refused selector of a FortiGate-local table."""
+    if profile == 'fortinet' and args.get('managed_switch') is None and args['table'] != 'route':
+        # FortiGate-local tables: the fixed message of fortigate_tables.request names the cause.
+        raise tools.PlanArgumentError('address_family' if 'address_family' in message else
+                                      'interface' if 'interface' in message else 'table', message)
+
+
+def authorize_managed_switch(profile: str, table: object, args: dict[str, Any], entry: Any, section: Any, *,
+                             step_queries: Mapping[str, Any], readers: Mapping[str, Any],
+                             sources: Callable[[object, object, Any], Any], authorize: Callable[..., None]) -> bool:
+    """True when every read of a multi-read FortiLink table is permitted; False leaves its one query to the role.
+
+    `step_queries`, `readers` and `sources` are the role's managed-table data, `authorize` its check of one tool."""
+    if profile == 'fortinet' and args.get('managed_switch') is not None and table in step_queries:
+        # Every further FortiLink read of a multi-read table must be enabled; its slots are checked by the
+        # reader against the enrolled values before each read.
+        require(all(name in section.enabled_queries for name in step_queries[table]),
+                "enabled_queries")
+    if profile == 'fortinet' and args.get('managed_switch') is not None and table in readers:
+        try:
+            plan = sources(table, args['managed_switch'], section.read_inventory)
+        except ValueError:
+            refuse("managed_switches")
+        for source in plan:
+            authorize("ssh_read", {"platform": profile, "query": source["query"],
+                                   "parameters": source["parameters"]}, entry, section,
+                      table_source=True)
+        return True
+    return False
+
+
+def authorize_query(platform: str, query: str, section: Any) -> None:
+    """What the FortiADC certificate inventory needs besides its enabled query."""
+    if platform == "fortiadc" and query == "certificate_inventory":
+        require(section.fortios_rest_certificate_sha256 is not None, "fortios_rest_certificate_sha256")
+        require(port_allowed(section.fortios_rest_port, section.egress, "tcp"), "egress")
 
 
 # --- cost -------------------------------------------------------------------------------------------------------

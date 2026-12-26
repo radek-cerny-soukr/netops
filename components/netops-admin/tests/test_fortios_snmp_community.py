@@ -10,7 +10,7 @@ from test_fortios_tables_registry import runtime_for  # noqa: F401
 from netops_admin import plugin_host
 from netops_core.plugins.ft.plan import fortios_tables, fortios_tab_snmp as snmp
 from netops_core.api import Rejected
-from netops_admin import access, execute, mcp_server, profiles
+from netops_admin import access, execute, mcp_server, profiles, secret_object
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_core.plugins.ft.plan import fortios_secrets
 from netops_admin.fortinet_execution import exec_fortios
@@ -223,7 +223,7 @@ def test_community_update_compares_tags_on_the_public_snapshots(lab, tmp_path, m
     runtime = lab(existing(hosts={"1": {"ip": "203.0.113.1 255.255.255.255", "host-type": "query"}}),
                   entries={SLOT: VALUE})
     compared = []
-    original = execute.secret_object.matching_community_tag
+    original = secret_object.matching_community_tag
 
     def matching(snapshot, targeted, key):
         assert isinstance(snapshot, fortios_redact.Public)
@@ -232,7 +232,7 @@ def test_community_update_compares_tags_on_the_public_snapshots(lab, tmp_path, m
         compared.append(key)
         return original(snapshot, targeted, key)
 
-    monkeypatch.setattr(execute.secret_object, "matching_community_tag", matching)
+    monkeypatch.setattr(secret_object, "matching_community_tag", matching)
     request = ask(COMMUNITY, ID, "update", {"hosts": "1=trap"})
     approval = execute.preview(runtime, "lab", request)
     assert approval["result"] == "ready", approval

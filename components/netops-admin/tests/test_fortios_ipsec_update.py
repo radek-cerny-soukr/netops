@@ -161,9 +161,12 @@ def test_enabling_pfs_needs_the_dh_groups_and_dh_groups_need_pfs(ipsec_lab):
 
 @pytest.mark.parametrize("changes,extra,code", [
     ({"dhgrp": "21"}, {"endpoint_impact": None}, "fortios_ipsec_impact_required"),
-    ({"src-subnet": "192.0.2.0 255.255.255.0"}, {}, "unspecified_refusal"),
-    ({"phase1name": "host02"}, {}, "unspecified_refusal"),
-    ({"auto-negotiate": "disable"}, {}, "unspecified_refusal"),
+    pytest.param({"src-subnet": "192.0.2.0 255.255.255.0"}, {}, "attribute_unsupported",
+                 id="changes1-extra1-unspecified_refusal"),
+    pytest.param({"phase1name": "host02"}, {}, "attribute_unsupported",
+                 id="changes2-extra2-unspecified_refusal"),
+    pytest.param({"auto-negotiate": "disable"}, {}, "attribute_unsupported",
+                 id="changes3-extra3-unspecified_refusal"),
 ])
 def test_only_proposals_pfs_and_dh_groups_change_with_the_impact_named(ipsec_lab, changes, extra, code):
     runtime = ipsec_lab(FakeFortiOSIPsec().seed())
@@ -302,7 +305,7 @@ def test_phase2_update_on_8_0_3_installs_a_rest_put_of_the_earlier_values_and_re
     assert runtime.lab.device.issued and not any(token in text for token in runtime.lab.device.issued)
 
 
-def test_firing_on_8_0_3_returns_the_selector_by_rest_put(ipsec_lab):
+def test_firing_on_8_0_3_returns_the_selector_by_rest_put(ipsec_lab, timed_return):
     device = FakeFortiOSIPsecWebhook().seed()
     device.check_after_write[SHOW_SELECTOR] = device.check_query(SHOW_SELECTOR)  # the check account sees no change
     runtime = ipsec_lab(device)
@@ -386,7 +389,7 @@ def test_phase1_update_of_proposals_and_dh_keeps_the_psk_and_returns_by_undo(ips
     assert "psksecret" not in json.dumps([record["plan"]["commands"], record["plan"]["inverse"]])
 
 
-def test_firing_on_8_0_3_returns_the_gateway_and_keeps_its_psk(ipsec_lab):
+def test_firing_on_8_0_3_returns_the_gateway_and_keeps_its_psk(ipsec_lab, timed_return):
     device = gateway_device(True)
     device.check_after_write[SHOW_GATEWAY] = device.check_query(SHOW_GATEWAY)  # the check account sees no change
     runtime = ipsec_lab(device)
@@ -396,6 +399,16 @@ def test_firing_on_8_0_3_returns_the_gateway_and_keeps_its_psk(ipsec_lab):
     current = runtime.lab.device
     assert current.calls == [("put", "api/v2/cmdb/vpn.ipsec/phase1-interface/host01", 200)]
     assert current.rest_bodies == [{"dhgrp": "14"}] and attrs(runtime, PHASE1, GATEWAY) == before
+
+
+def test_a_failed_change_on_8_0_3_is_returned_at_once_and_keeps_the_psk(ipsec_lab):
+    device = gateway_device(True)
+    device.check_after_write[SHOW_GATEWAY] = device.check_query(SHOW_GATEWAY)  # the check account sees no change
+    runtime = ipsec_lab(device)
+    before = attrs(runtime, PHASE1, GATEWAY)
+    _preview, record = approve(runtime, ask(PHASE1, GATEWAY, "update", {"dhgrp": "21"}))
+    assert record["result"] == "reverted" and "revert_now_done" in steps(record), steps(record)
+    assert runtime.lab.device.calls == [] and attrs(runtime, PHASE1, GATEWAY) == before
 
 
 def test_phase1_create_stays_refused_and_a_referenced_gateway_is_not_updated_on_8_0_3(ipsec_lab):
@@ -679,7 +692,7 @@ def test_a_selector_with_comments_is_updated_and_returned_with_its_comments_kept
     assert attrs(runtime) == before and attrs(runtime)["comments"] == COMMENT
 
 
-def test_the_expiry_return_keeps_the_comments(ipsec_lab):
+def test_the_expiry_return_keeps_the_comments(ipsec_lab, timed_return):
     device = commented(True)
     device.check_after_write[SHOW_SELECTOR] = device.check_query(SHOW_SELECTOR)  # the check account sees no change
     runtime = ipsec_lab(device)

@@ -1200,6 +1200,113 @@ def test_readonly_server_opens_valid_store_and_reports_wrong_object(tmp_path, na
     assert path.read_bytes() == before
 
 
+FOREIGN_OBJECTS = {
+    "virtual": ("runs", ("ALTER TABLE runs RENAME TO saved_runs", "CREATE VIRTUAL TABLE runs USING fts5(id, tenant, device)")),
+    "virtual-index": ("notes", ("CREATE VIRTUAL TABLE notes USING fts5(text)",)),
+    "trigger": ("drop_findings", ("CREATE TRIGGER drop_findings AFTER INSERT ON runs BEGIN DELETE FROM findings; END",)),
+    "trigger-named-as-table": ("runs", ("CREATE TRIGGER runs AFTER INSERT ON runs BEGIN DELETE FROM findings; END",)),
+    "table": ("notes", ("CREATE TABLE notes (text)",)),
+    "view": ("notes", ("CREATE VIEW notes AS SELECT 1 AS text",)),
+    "index": ("runs_source", ("CREATE INDEX runs_source ON runs(snapshot_source)",)),
+}
+# SQL creates names with the sqlite_ prefix only while the schema table is writable.
+_TRIGGER = "CREATE TRIGGER %s AFTER INSERT ON runs BEGIN DELETE FROM findings; END"
+_FORGED_ROOT = "UPDATE sqlite_master SET rootpage = (SELECT rootpage FROM sqlite_master WHERE name = 'runs') WHERE name = '%s'"
+FOREIGN_OBJECTS.update({
+    case: (name, ("PRAGMA writable_schema = ON", *statements))
+    for case, name, statements in (
+        ("prefix-virtual", "sqlite_notes", ("CREATE VIRTUAL TABLE sqlite_notes USING fts5(text)",)),
+        ("prefix-trigger", "sqlite_drop_findings", (_TRIGGER % "sqlite_drop_findings",)),
+        ("prefix-table", "sqlite_notes", ("CREATE TABLE sqlite_notes (text)",)),
+        ("prefix-view", "sqlite_notes", ("CREATE VIEW sqlite_notes AS SELECT 1 AS text",)),
+        ("prefix-index", "sqlite_runs_source", ("CREATE INDEX sqlite_runs_source ON runs(snapshot_source)",)),
+        ("statistics-virtual", "sqlite_stat1", ("CREATE VIRTUAL TABLE sqlite_stat1 USING fts5(tbl, idx, stat)",)),
+        ("statistics-trigger", "sqlite_stat1", (_TRIGGER % "sqlite_stat1",)),
+        ("statistics-view", "sqlite_stat1", ("CREATE VIEW sqlite_stat1 AS SELECT 1 AS tbl, 2 AS idx, 3 AS stat",)),
+        ("statistics-unknown", "sqlite_statistics", ("CREATE TABLE sqlite_statistics (text)",)),
+        ("sequence-view", "sqlite_sequence", ("CREATE VIEW sqlite_sequence AS SELECT 1 AS name, 2 AS seq",)),
+        ("automatic-index-created", "sqlite_autoindex_runs_9",
+         ("CREATE INDEX sqlite_autoindex_runs_9 ON runs(snapshot_source)",)),
+        ("automatic-index-trigger", "sqlite_autoindex_runs_9", (_TRIGGER % "sqlite_autoindex_runs_9",)),
+        ("statistics-virtual-with-root-page", "sqlite_stat1",
+         ("CREATE VIRTUAL TABLE sqlite_stat1 USING fts5(tbl, idx, stat)", _FORGED_ROOT % "sqlite_stat1")),
+        # Without the entries of the FTS5 shadow tables nothing else in the schema is foreign.
+        ("virtual-with-root-page", "rule_status",
+         ("DROP TABLE rule_status",
+          "CREATE VIRTUAL TABLE rule_status USING fts5(run_id, rule_id, status, reason, required)",
+          "DELETE FROM sqlite_master WHERE name LIKE 'rule_status_%'", _FORGED_ROOT % "rule_status")),
+    )
+})
+
+
+@pytest.mark.parametrize("connection", ["writer", "reader", "export", "operator"])
+@pytest.mark.parametrize("case", FOREIGN_OBJECTS)
+def test_a_store_with_a_foreign_object_is_refused_without_changing_data(tmp_path, case, connection):
+    from netops.operator import _latest_run_id
+    from netops_auditor.export_state import baseline
+    from netops_auditor.mcp_server import ConfigurationError, ReadOnlyStore
+
+    path = tmp_path / "audit.db"
+    with Store(path) as store:
+        record(store, (make_finding(),))
+    name, statements = FOREIGN_OBJECTS[case]
+    con = sqlite3.connect(path)
+    for statement in statements:
+        con.execute(statement)
+    con.commit()
+    con.close()
+    before = path.read_bytes()
+    if connection == "operator":
+        assert _latest_run_id(path) is None
+    else:
+        opened, error = {
+            "writer": (lambda: Store(path).close(), StoreError),
+            "reader": (lambda: ReadOnlyStore(path).close(), ConfigurationError),
+            "export": (lambda: baseline(path), StoreError),
+        }[connection]
+        with pytest.raises(error, match="store schema object %s: " % name):
+            opened()
+    assert path.read_bytes() == before
+
+
+def test_a_foreign_database_is_not_turned_into_a_store(tmp_path):
+    path = tmp_path / "foreign.db"
+    con = sqlite3.connect(path)
+    con.execute("CREATE TABLE notes (text)")
+    con.close()
+    before = path.read_bytes()
+    with pytest.raises(StoreError, match="store schema object notes: "):
+        Store(path).close()
+    assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(("statements", "kept"), [
+    ((), {"sqlite_autoindex_rule_status_1"}),
+    (("ANALYZE",), {"sqlite_autoindex_rule_status_1", "sqlite_stat1"}),
+    (("CREATE TABLE notes (id INTEGER PRIMARY KEY AUTOINCREMENT)", "DROP TABLE notes"),
+     {"sqlite_autoindex_rule_status_1", "sqlite_sequence"}),
+], ids=["plain", "statistics", "sequence"])
+def test_objects_kept_by_sqlite_do_not_refuse_the_store(tmp_path, statements, kept):
+    from netops.operator import _latest_run_id
+    from netops_auditor.export_state import baseline
+    from netops_auditor.mcp_server import ReadOnlyStore
+
+    path = tmp_path / "audit.db"
+    with Store(path) as store:
+        run_id = record(store, (make_finding(),))
+        store.accept_baseline(TENANT, DEVICE, run_id, "operator", "accepted")
+        for statement in statements:
+            store._connection.execute(statement)
+        names = {row[0] for row in store._connection.execute("SELECT name FROM sqlite_master")}
+    assert kept <= names
+    with Store(path) as store:
+        assert store.last_run(TENANT, DEVICE)["id"] == run_id
+    with ReadOnlyStore(path) as store:
+        assert store.last_run(TENANT, DEVICE)["id"] == run_id
+    assert len(baseline(path)) == 1
+    assert _latest_run_id(path) == run_id
+
+
 def test_readonly_missing_object_offers_writable_repair(tmp_path):
     from netops_auditor.mcp_server import ConfigurationError, ReadOnlyStore
 

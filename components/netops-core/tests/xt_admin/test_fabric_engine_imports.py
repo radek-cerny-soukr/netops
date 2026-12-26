@@ -14,8 +14,8 @@ REDACTION = {"netops_core.secret_classes.ADMIN_SNAPSHOT_INPUTS",
 ALLOWED = {
     "backup_fabric_engine": HOST | REDACTION | {
         "datetime.datetime", "datetime.timezone", "netops_core.hostkey", "netops_core.session", "netops_core.ssh",
-        "netops_core.sftp.FABRIC_ENGINE_CONFIG_PATH", "netops_core.sftp.SftpError",
-        "netops_core.sftp.read_fabric_engine_configuration", "..identity.fabric_engine",
+        ".sftp_fabric_engine.FABRIC_ENGINE_CONFIG_PATH", "netops_core.sftp.SftpError",
+        ".sftp_fabric_engine.read_fabric_engine_configuration", "..identity.fabric_engine",
         "..identity.fabric_engine_config", "..identity.fabric_engine_ssh", ".exec_fabric_engine",
     },
     "exec_fabric_engine": HOST | SESSION | {
@@ -30,7 +30,7 @@ ALLOWED = {
     },
     "fabric_engine_restore": HOST | {
         "difflib", "collections.abc.Callable", "hmac.compare_digest", "netops_core.api.Refused",
-        "netops_core.files.write_private", "netops_core.sftp.FABRIC_ENGINE_CONFIG_PATH", ".backup_fabric_engine",
+        "netops_core.files.write_private", ".sftp_fabric_engine.FABRIC_ENGINE_CONFIG_PATH", ".backup_fabric_engine",
     },
     "fabric_engine_save": HOST | SESSION | REDACTION | {"difflib.SequenceMatcher", "..identity.fabric_engine_config"},
 }

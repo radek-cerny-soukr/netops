@@ -5,6 +5,7 @@ from contextlib import ExitStack, contextmanager
 from netops_core import prompt as core_prompt, session as core_session, ssh as core_ssh
 from netops_core.transport_read import PlannedCommands as PlannedCommands
 
+from ..identity.dialog import DENIED_ACTION, FortinetResult
 from ..identity.scope import ProductIdentityRefused
 from . import fortiadc_diagnostics
 
@@ -82,9 +83,12 @@ def fortinet_needs_refusal_text(platform, command):
         return command in fortiadc_diagnostics.INTERFACE_EXEC_WORDS or command == "diagnose netlink neighbor6 list"
     # A managed switch without PSE ports answers its PoE summary with `switch:<serial> is not PoE capable`
     # before the refusal line (FortiOS 7.6.8); the overview reports that as not applicable.
+    # The stacking status and IP source guard reads also name their reason there (FortiSwitch-324G, FortiOS 8.0.3).
     # A FortiExtender read names its cause before the refusal line, for example a missing modem ID (8.0.3).
     return command.startswith(("diagnose wireless-controller ", "diagnose switch-controller switch-info mclag ",
                                "diagnose switch-controller switch-info poe summary ",
+                               "diagnose switch-controller switch-info stacking status ",
+                               "diagnose switch-controller switch-info ip-source-guard violations ",
                                "get router info bgp neighbors ", "get router info6 bgp neighbors ",
                                "get extender modem-status ", "get extender sys-info "))
 
@@ -97,7 +101,7 @@ def fortinet_exec(reader, platform, command, stdout_consumer=None, *,
         shell = reader.shell(cli, platform, answer_refusal_raises=False)
         text = shell.exec_text(command, timeout)
         rc = int(platform == "fortiadc" and cli_refused(platform, text))
-        return core_session.FortinetResult(rc, text.encode(), "", "", "")
+        return FortinetResult(rc, text.encode(), "", "", "")
     options = {"timeout_seconds": timeout, "capture_max_bytes": core_ssh.CAPTURE_MAX_BYTES}
     if stdout_consumer is not None:
         limits = reader.auth.configuration_limits
@@ -157,6 +161,9 @@ def exec_read(reader, platform, command, stdout_consumer=None, *, execute, ident
         if result.stdout:
             raise ValueError("streaming transport returned unexpected accumulated output")
         return result.rc, ""
+    if platform == "fortinet" and not result.stdout and getattr(result, "action_denied", False):
+        # The dialog discards a refusal; the diagnostics need these fixed words to name the missing right.
+        return result.rc, DENIED_ACTION
     text = result.stdout.decode("utf-8", "replace")
     if platform == "fortinet":
         # schema_read and the table parsers read this text: pattern rules could destroy CLI syntax.

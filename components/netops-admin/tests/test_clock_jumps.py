@@ -121,7 +121,7 @@ def test_a_forward_jump_past_the_timer_waits_until_the_timer_has_fired(tmp_path)
     record = approved_apply(runtime, "sw", request())
     assert record["result"] == "reverted" and record["reason"] == "prediction mismatch"
     assert moments(device) == [SAFEGUARD]
-    assert device.uptime >= SAFEGUARD + execute.EXPIRY_GRACE_SECONDS
+    assert SAFEGUARD <= device.uptime < SAFEGUARD + execute.EXPIRY_GRACE_SECONDS
     assert "guest" not in device.vlans and not device.timers and not device.profiles and device.saves == 1
 
 
@@ -155,7 +155,9 @@ def test_a_timer_not_seen_fired_stays_installed_and_ends_unknown(tmp_path):
     assert limit <= device.uptime <= limit + execute.EXPIRY_POLL_SECONDS
 
 
-def test_a_backward_jump_still_follows_the_device_clock(tmp_path):
+def test_a_backward_jump_still_follows_the_device_clock(tmp_path, monkeypatch):
+    # the subject is the wait: with this reserve Admin never sends the inverse itself
+    monkeypatch.setattr(exec_exos, "REVERT_NOW_SECONDS", 10_000)
     device, runtime = failing_change(tmp_path, seconds=-300)
     record = approved_apply(runtime, "sw", request())
     assert record["result"] == "reverted" and record["reason"] == "prediction mismatch"
@@ -177,7 +179,7 @@ def test_enrollment_after_a_forward_jump_waits_until_the_timer_has_fired(tmp_pat
     jump_with_the_change(device, seconds=300)
     record = enrollment.run(runtime, name, "3998")
     assert record["result"] == "reverted" and record.get("enrollment") == "valid"
-    assert moments(device) == [SAFEGUARD]
+    assert moments(device) == [exec_exos.ENROLLMENT_SECONDS]
     assert not device.timers and not device.profiles
 
 

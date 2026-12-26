@@ -200,9 +200,10 @@ class Channel:
 @contextmanager
 def open_channel(device, platform, address, port, credential, host_key_fingerprint, first_command, *,
                  legacy_ssh_profile=None, timeout=SSH_TIMEOUT_SECONDS, max_response_bytes=SSH_MAX_RESPONSE_BYTES,
-                 run=None, keyscan=None, now=None, host_key=None, separate_log=False, before_open=None):
+                 run=None, keyscan=None, now=None, host_key=None, separate_log=False, before_open=None, session=None):
     """Verify the pinned host key and yield the Channel. `platform` names the device in firmware warnings; an
-    enrolled `host_key` replaces the key scan; `separate_log` keeps client messages apart from the answers."""
+    enrolled `host_key` replaces the key scan; `separate_log` keeps client messages apart from the answers; every
+    command runs in the connection of `session` (ssh.command_session) when the caller has one."""
     remaining = rest.checked_budget(max_response_bytes)
     seconds = rest.checked_timeout(timeout)
     rest.checked_credential(credential)
@@ -265,7 +266,7 @@ def open_channel(device, platform, address, port, credential, host_key_fingerpri
                     address, port, login, credential, host_key_line, command, legacy_ssh=profile,
                     timeout_seconds=available, idle_timeout_seconds=idle, capture_max_bytes=remaining,
                     suppress_login_banner=separate_log or readback,
-                    separate_client_log=separate_log or readback, session=readback_session if readback else None,
+                    separate_client_log=separate_log or readback, session=readback_session if readback else session,
                     run=run,
                 )
             except ssh.SshError as error:
@@ -390,8 +391,9 @@ def _collect_steps(layer, device, platform, opened, exos_intent) -> tuple:
 
 def collect_ssh(layers, device, platform, address, port, credential, host_key_fingerprint, *, legacy_ssh=None,
                 timeout=SSH_TIMEOUT_SECONDS, run=None, keyscan=None, now=None, host_key=None, inventory_platform=None,
-                max_response_bytes=SSH_MAX_RESPONSE_BYTES, exos_intent=None) -> tuple:
-    """Collect a snapshot with the steps of the platform's plugin layer (`layers`: platform -> layer module)."""
+                max_response_bytes=SSH_MAX_RESPONSE_BYTES, exos_intent=None, session=None) -> tuple:
+    """Collect a snapshot with the steps of the platform's plugin layer (`layers`: platform -> layer module), in the
+    connection of `session` when the caller already has one."""
     rest.checked_text("device", device)
     transport_ssh.checked_platform(platform, dict.fromkeys(SSH_PLATFORMS, ()))
     layer = layers.get(platform)
@@ -400,5 +402,5 @@ def collect_ssh(layers, device, platform, address, port, credential, host_key_fi
     with open_channel(device, inventory_platform or platform, address, port, credential, host_key_fingerprint,
                       layer.SSH_STEPS[0].command, legacy_ssh_profile=legacy_ssh, timeout=timeout,
                       max_response_bytes=max_response_bytes, run=run, keyscan=keyscan, now=now,
-                      host_key=host_key) as opened:
+                      host_key=host_key, session=session, separate_log=session is not None) as opened:
         return _collect_steps(layer, device, platform, opened, exos_intent or {})

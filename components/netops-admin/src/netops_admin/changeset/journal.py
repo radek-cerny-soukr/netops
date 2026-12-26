@@ -7,7 +7,7 @@ import secrets
 
 from netops_admin import execute, state
 from netops_admin.changeset.model import valid_state, refuse
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, without_own_code
 from netops_admin.jsontext import parse
 from netops_core.inputs import InputError, read_regular
 
@@ -33,7 +33,7 @@ class Journal:
             lock = state.DeviceLock(self.directory("locks") / (self.id + ".lock"))
             lock.__enter__()
         except Rejected as error:
-            if error.reason_codes == ["unspecified_refusal"]:
+            if without_own_code(error):
                 raise refuse("changeset_running", "Another process holds this changeset") from None
             raise
         except OSError:

@@ -1,0 +1,345 @@
+{
+ "arp_address": {
+  "command": "show iparp 198.51.100.1",
+  "rc": 0,
+  "lines": 18,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:38Z"
+ },
+ "arp_table": {
+  "command": "show iparp",
+  "rc": 0,
+  "lines": 30,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:38Z"
+ },
+ "arp_table_vr": {
+  "command": "show iparp vr VR-Default",
+  "rc": 0,
+  "lines": 30,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:42Z"
+ },
+ "bfd_sessions": {
+  "command": "show bfd session vr all",
+  "rc": 250,
+  "lines": 1,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:43Z"
+ },
+ "bgp_neighbor": {
+  "command": "show bgp neighbor 198.51.100.1",
+  "rc": 254,
+  "lines": 2,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:47Z"
+ },
+ "bgp_routes": {
+  "command": "show bgp routes all",
+  "rc": 0,
+  "lines": 20,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:47Z"
+ },
+ "bgp_summary": {
+  "command": "show bgp neighbor",
+  "rc": 0,
+  "lines": 12,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:48Z"
+ },
+ "cpu_monitoring": {
+  "command": "show cpu-monitoring",
+  "rc": 0,
+  "lines": 96,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:54:53Z"
+ },
+ "fans": {
+  "command": "show fans",
+  "rc": 0,
+  "lines": 6,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:02Z"
+ },
+ "inline_power": {
+  "command": "show inline-power",
+  "rc": 0,
+  "lines": 9,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:10Z"
+ },
+ "inline_power_port": {
+  "command": "show inline-power info ports 11",
+  "rc": 0,
+  "lines": 4,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:10Z"
+ },
+ "interface_details": {
+  "command": "show port 1 information detail",
+  "rc": 250,
+  "lines": 71,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:13Z"
+ },
+ "interface_rx_errors": {
+  "command": "show ports 1 rxerrors no-refresh",
+  "rc": 0,
+  "lines": 7,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:14Z"
+ },
+ "interface_statistics": {
+  "command": "show ports 1 statistics no-refresh",
+  "rc": 0,
+  "lines": 8,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:14Z"
+ },
+ "interface_transceiver": {
+  "command": "show ports 1 transceiver information detail",
+  "rc": 0,
+  "lines": 7,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:18Z"
+ },
+ "interface_transceiver_sfp": {
+  "command": "show ports 13 transceiver information detail",
+  "rc": 0,
+  "lines": 7,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:18Z"
+ },
+ "interface_tx_errors": {
+  "command": "show ports 1 txerrors no-refresh",
+  "rc": 0,
+  "lines": 8,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:18Z"
+ },
+ "ipconfig": {
+  "command": "show ipconfig",
+  "rc": 0,
+  "lines": 25,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:51Z"
+ },
+ "ipv6_route_table": {
+  "command": "show iproute ipv6",
+  "rc": 0,
+  "lines": 31,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:51Z"
+ },
+ "lacp": {
+  "command": "show lacp",
+  "rc": 0,
+  "lines": 10,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:22Z"
+ },
+ "lacp_member": {
+  "command": "show lacp member-port 1 detail",
+  "rc": 250,
+  "lines": 2,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:22Z"
+ },
+ "lag_summary": {
+  "command": "show sharing",
+  "rc": 250,
+  "lines": 16,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:22Z"
+ },
+ "lldp_interface": {
+  "command": "show lldp port 1 neighbors",
+  "rc": 0,
+  "lines": 8,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:25Z"
+ },
+ "lldp_interface_details": {
+  "command": "show lldp port 1 neighbors detailed",
+  "rc": 0,
+  "lines": 36,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:26Z"
+ },
+ "mac_interface": {
+  "command": "show fdb ports 1",
+  "rc": 0,
+  "lines": 33,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:26Z"
+ },
+ "memory": {
+  "command": "show memory",
+  "rc": 0,
+  "lines": 98,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:54:53Z"
+ },
+ "ntp": {
+  "command": "show ntp",
+  "rc": 0,
+  "lines": 4,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:06Z"
+ },
+ "ntp_association": {
+  "command": "show ntp association",
+  "rc": 0,
+  "lines": 6,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:06Z"
+ },
+ "ospf_interfaces": {
+  "command": "show ospf interfaces",
+  "rc": 0,
+  "lines": 10,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:52Z"
+ },
+ "ospf_lsdb": {
+  "command": "show ospf lsdb",
+  "rc": 250,
+  "lines": 1,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:54Z"
+ },
+ "ospf_neighbors": {
+  "command": "show ospf neighbor",
+  "rc": 250,
+  "lines": 1,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:55Z"
+ },
+ "ospfv3_interfaces": {
+  "command": "show ospfv3 interfaces",
+  "rc": 0,
+  "lines": 8,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:56Z"
+ },
+ "ospfv3_neighbors": {
+  "command": "show ospfv3 neighbor",
+  "rc": 0,
+  "lines": 5,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:58Z"
+ },
+ "peer_mlag": {
+  "command": "show mlag peer",
+  "rc": 0,
+  "lines": 1,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:06Z"
+ },
+ "port_qos_drops": {
+  "command": "show ports 1 qosmonitor congestion no-refresh",
+  "rc": 0,
+  "lines": 6,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:29Z"
+ },
+ "ports_configuration": {
+  "command": "show ports configuration no-refresh",
+  "rc": 0,
+  "lines": 27,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:30Z"
+ },
+ "power": {
+  "command": "show power",
+  "rc": 0,
+  "lines": 10,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:02Z"
+ },
+ "route_summary": {
+  "command": "show iproute summary",
+  "rc": 0,
+  "lines": 11,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:59Z"
+ },
+ "route_table": {
+  "command": "show iproute",
+  "rc": 0,
+  "lines": 37,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:59Z"
+ },
+ "route_table_vr": {
+  "command": "show iproute vr VR-Default",
+  "rc": 0,
+  "lines": 37,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:56:02Z"
+ },
+ "sntp_client": {
+  "command": "show sntp-client",
+  "rc": 0,
+  "lines": 24,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:09Z"
+ },
+ "stacking": {
+  "command": "show stacking",
+  "rc": 0,
+  "lines": 11,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:02Z"
+ },
+ "stp_domain_ports": {
+  "command": "show stpd s0 ports",
+  "rc": 0,
+  "lines": 31,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:30Z"
+ },
+ "stp_port_detail": {
+  "command": "show stpd s0 ports 1 detail",
+  "rc": 0,
+  "lines": 19,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:34Z"
+ },
+ "stp_summary": {
+  "command": "show stpd",
+  "rc": 0,
+  "lines": 18,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:34Z"
+ },
+ "switch": {
+  "command": "show switch",
+  "rc": 0,
+  "lines": 35,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:54:53Z"
+ },
+ "temperature": {
+  "command": "show temperature",
+  "rc": 0,
+  "lines": 3,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:54:57Z"
+ },
+ "version": {
+  "command": "show version",
+  "rc": 0,
+  "lines": 10,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:54:52Z"
+ },
+ "vlan_detail": {
+  "command": "show vlan detail",
+  "rc": 250,
+  "lines": 276,
+  "account": "netops-ro",
+  "captured_at": "2026-12-24T10:55:35Z"
+ }
+}

@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from fake_fortiadc import DeviceRefused
-from netops_admin import audit_gate, execute
+from netops_admin import audit_gate, execute, plugin_host
 from netops_admin.fortinet_execution import exec_fortiadc, fortiadc_admin_session_scope
 from netops_admin.access import fortiadc_audit_rejected
 from netops_admin.errors import Rejected
@@ -151,7 +151,7 @@ def test_preview_ciphertext_coverage_survives_apply_and_readback(tmp_path, basel
     if baseline == "rotated":
         device.audit_text = device.audit_text.replace("ENC value-a", "ENC value-b")
     elif baseline == "withdrawn":
-        runtime.store.withdraw_preview("adc", execute.ADC_ENC_PREVIEW)
+        runtime.store.withdraw_preview("adc", plugin_host.exports("meta").ADC_ENC_PREVIEW)
     record = execute.apply(runtime, "adc", change, expected_plan_sha256=approved)
     assert record["result"] == "confirmed", steps(record)
     prefix = "fortiadc.configuration-scope.enc/"

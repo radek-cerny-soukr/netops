@@ -4,17 +4,25 @@ import datetime
 import ipaddress
 import re
 
-from netops_core.api import AccessError, Rejected
+from netops_core.api import ANSWER_UNREADABLE, AccessError, DEVICE_STATE_CHANGED, PRECONDITION_FAILED, Rejected
 from netops_core.domain import Role
 from netops_core.host import current_host
 from netops_core.port_protection import port_protected
 
 from ..audit import management_exos as _management_exos
 from ..plan import exos, exos_aaa as aaa, exos_access_profiles as access_profiles, exos_acl as acl
-from ..plan import exos_g44, exos_g46, exos_services, membership
-from . import exos_save
+from ..plan import exos_g44, exos_g46, exos_secrets, exos_services, membership
+from . import device_access_extreme, exos_save
 
 TIMER_TOLERANCE_SECONDS = 10
+# The enrollment self-test proves that the UPM timer returns a change by itself; the timer takes seconds, so the proof
+# needs no longer countdown than the write and its readback (about 15 s on X440-G2).
+ENROLLMENT_SECONDS = 60
+# A failed or interrupted change is returned at once (revert_now) while this much of the own timer is left. The timer
+# and its profile stay until a fresh snapshot proves the state before.
+REVERT_NOW_SECONDS = 30
+REVERT_NOW_KEEPS_SAFEGUARD = True
+REVERT_NOW_OBJECT_ONLY = True
 UNSAVED_MARKER = b"*"
 SEPARATE_SAVE = frozenset((exos_g44.JUMBO, exos_g44.PEER, exos_g44.STP_BINDING))
 RUNNING_ONLY = SEPARATE_SAVE.union(exos.SCOPED_TABLES)
@@ -41,9 +49,16 @@ def safeguard_label(change_id: str) -> str:
     return exos.safeguard_names(change_id)["timer"]
 
 
+def _identity_text(access, section, command) -> str:
+    """The version or the model answer that the snapshot of this operation read, else a new read. For the release, the
+    system name and the System Type only; the clock and the saved state are always read again."""
+    known = device_access_extreme.identity_answers(access).get(section)
+    return access.query(command) if known is None else known
+
+
 def hostname(access, snapshot_text: str) -> str:
     access = current_host(Role.ADMIN).execute.as_api(access)
-    return exos.switch_field(exos.SYSNAME, access.query(exos.QUERY_SWITCH), "system name")
+    return exos.switch_field(exos.SYSNAME, _identity_text(access, "model", exos.QUERY_SWITCH), "system name")
 
 
 def link_model(access, snapshot_text: str):
@@ -52,14 +67,14 @@ def link_model(access, snapshot_text: str):
     access = current_host(Role.ADMIN).execute.as_api(access)
     if "# Module %s configuration." % exos_g44.MODULE[exos_g44.BINDING] in snapshot_text:
         return None
-    return exos.system_type(access.query(exos.QUERY_SWITCH))
+    return exos.system_type(_identity_text(access, "model", exos.QUERY_SWITCH))
 
 
 def vr_model(access):
     """System Type of show switch for a virtual-router plan: the option of create virtual-router depends on the model
     (exos_vlan_vr.vr_type)."""
     access = current_host(Role.ADMIN).execute.as_api(access)
-    return exos.system_type(access.query(exos.QUERY_SWITCH))
+    return exos.system_type(_identity_text(access, "model", exos.QUERY_SWITCH))
 
 
 def clock(access) -> datetime.datetime:
@@ -74,7 +89,7 @@ def accounts_check(access, device, snapshot_text) -> str:
     present = exos.accounts(snapshot, managed)
     if present != sorted(device.accounts):
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
-                        % (len(present), len(device.accounts))])
+                        % (len(present), len(device.accounts))], reason_codes=[DEVICE_STATE_CHANGED])
     return exos.account_fingerprint(snapshot, managed)
 
 
@@ -98,15 +113,16 @@ UNSAVED = ("the switch has unsaved configuration changes (the running configurat
 
 
 def prechecks(access, device, snapshot_text, spec, *, allow_unsaved=False) -> list:
-    """The reasons that refuse a change before any write."""
+    """The reasons that refuse a change before any write; unsaved changes are refused here with their own code."""
     access = current_host(Role.ADMIN).execute.as_api(access)
     reasons = []
-    base, build = exos.image_versions(access.query(exos.QUERY_VERSION))
+    base, build = exos.image_versions(_identity_text(access, "version", exos.QUERY_VERSION))
     if device.firmware != base and (build is None or device.firmware != build):
         reasons.append("the switch runs %s, not the configured %s; update firmware in the Admin configuration"
                        % (build or f"an unknown build of {base}", device.firmware))
     if not allow_unsaved and UNSAVED_MARKER in access.login_prefix(spec) and not running_is_saved(access):
-        reasons.append(UNSAVED)
+        raise Rejected([*reasons, UNSAVED],
+                       reason_codes=["unsaved_configuration", *([PRECONDITION_FAILED] if reasons else [])])
     return reasons
 
 
@@ -258,6 +274,30 @@ def fresh_logins(access, device, plan) -> str:
         checked += ["%s (disabled before the change)" % name for name in disabled]
         checked += ["%s (not listed before the change)" % name for name in absent]
     return ", ".join(checked)
+
+
+def _dump_unreadable(exc) -> bool:
+    return device_access_extreme.DUMP_UNREADABLE in getattr(exc, "reason_codes", ())
+
+
+def saved_snapshot(access) -> str:
+    """The snapshot after the save. The change is already proven and saved, so an incomplete dump is read once more."""
+    try:
+        return access.snapshot()
+    except Exception as exc:
+        if not _dump_unreadable(exc):
+            raise
+        incomplete = exc
+    try:
+        return access.snapshot()
+    except Exception as exc:
+        # without a whole dump the first refusal stays the result, also when the second read failed otherwise
+        raise (exc if _dump_unreadable(exc) else incomplete) from None
+
+
+def saved_check_result(exc) -> str:
+    """The result of a saved change whose last snapshot failed: a dump that arrived incomplete twice never confirms."""
+    return "unknown" if _dump_unreadable(exc) else "confirmed"
 
 
 def observe_clear(access, table, target):
@@ -1048,6 +1088,10 @@ def leftovers(access) -> list:
 
 
 def install_safeguard(access, record, plan, device, spec) -> list:
+    # Recovery starts a new operation. Keep the end of an unknown model for its first readback.
+    end = getattr(access, "exos_unverified_end", None)
+    if end is not None:
+        record["safeguard"]["last_module"] = end[2]
     access = current_host(Role.ADMIN).execute.as_api(access)
     names = exos.safeguard_names(record["change_id"])
     access.apply(exos.render_safeguard(record["change_id"], plan["inverse"], device.safeguard_seconds), spec)
@@ -1116,6 +1160,40 @@ def safeguard_disarmed(access, record) -> bool:
         return False
     return (exos.upm_listing_complete(timers, "Timers")
             and exos.safeguard_names(record["change_id"])["timer"] not in exos.listed_names(timers))
+
+
+def _pending_seconds(access, record) -> float:
+    """The seconds until the own timer runs, on the clock of the switch; 0 when it is not the own pending timer."""
+    names = exos.safeguard_names(record["change_id"])
+    timers = access.query(exos.QUERY_TIMERS)
+    row = exos.timer_row(timers, names["timer"])
+    if (not exos.upm_listing_complete(timers, "Timers") or row is None or row["profile"] != names["profile"]
+            or "o" not in row["flags"] or not row["next"]):
+        return 0
+    return (datetime.datetime.strptime(row["next"], exos.TIME_FORMAT) - clock(access)).total_seconds()
+
+
+def revert_now(access, record, spec) -> bool:
+    """Send the inverse of the plan, the same lines as in the profile of the own pending timer. False leaves the return
+    to the timer. Like the profile (ignore-error) a refused line does not stop the lines after it: a change that failed
+    halfway has nothing to return for some of them, and the caller decides by a fresh snapshot. No line is sent twice.
+
+    An inverse with a secret waits: the plan holds only a placeholder of the value, the profile on the switch holds the
+    value. So does a port cycle that recover could not prove, as every interrupted cycle does (execute_recover)."""
+    access = current_host(Role.ADMIN).execute.as_api(access)
+    lines = [line.strip() for line in record["plan"]["inverse"]]
+    if (not lines or any(map(exos_secrets.names_placeholder, lines))
+            or any(step["step"] == "cycle_unproven" for step in record["steps"])):
+        return False
+    while lines:
+        if _pending_seconds(access, record) < REVERT_NOW_SECONDS:
+            return False
+        try:
+            access.apply(lines, spec)
+            break
+        except AccessError as exc:
+            lines = lines[exc.accepted_lines + 1:]
+    return True
 
 
 FIRING_OBSERVED = True
@@ -1192,7 +1270,7 @@ def observe(access, plan):
         vlan, _vrid = exos.vrrp_key(plan["key"])
         state = exos.shown_vrrp(access.check_query("show vrrp vlan %s" % vlan), plan["key"])
         if state is None and not exos.vrrp_absent_from_list(access.check_query("show vrrp"), plan["key"]):
-            raise Rejected(["the check account cannot establish the VRRP state"])
+            raise Rejected(["the check account cannot establish the VRRP state"], reason_codes=[ANSWER_UNREADABLE])
         return state
     predicted = plan.get("predicted") or {}
     kind = exos.plan_kind(predicted.get("before"), predicted.get("after"))
@@ -1203,7 +1281,8 @@ def observe(access, plan):
                  if state is not None}
         if len(found) != 1:
             raise Rejected(["the check account sees %s of the VLAN names %s" % ("both" if found else "neither",
-                                                                                 " and ".join(names))])
+                                                                                 " and ".join(names))],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         name, state = found.popitem()
         state[exos.RENAME] = name
         return state

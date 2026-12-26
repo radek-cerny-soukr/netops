@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from netops_admin import family_ruckus, plugin_host
+from netops_admin import plugin_host
 import functools
 import json
 import os
@@ -31,19 +31,23 @@ except ModuleNotFoundError:
 from netops_core.firmware_warnings import with_firmware_warnings
 
 from netops_admin import (
-    __version__, approval, changeset, eos_cycle, exec_nxos, execute, gate, ios, ios_cycle,
-    junos_cycle, public_output,
+    __version__, approval, changeset, execute, family_cisco_cli, family_eos_cli, family_junos_cli, gate, ios,
+    ios_cycle, public_output,
 )
-from netops_admin.fortinet_execution import exec_fortios
+from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios
 from netops_admin.cli import build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
-from netops_admin.errors import DeviceBusy, Rejected, StateUnreadable, require_current_plan
+from netops_admin.errors import DeviceBusy, OPERATION_RUNNING, Rejected, StateUnreadable, require_current_plan
 from netops_admin.request import parse_request
 from netops_admin.slots import SECRET_REMOVE
 from netops_admin.state import APPLY_SUBMISSION_TOOLS, REQUEST_NAME, SUBMISSION_FINGERPRINT_PREFIX
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
-fortios_maintenance = plugin_host.exports("fortios_maintenance")
+# The parts of the plugin families, through the registry; Cisco, EOS and Junos have theirs in the role.
+cli_extreme = plugin_host.xt_layer("adapter.cli_extreme")
+cli_fortinet = plugin_host.family_layer("fortios", "adapter.cli_fortinet")
+cli_ruckus = plugin_host.ru_layer("adapter.cli_ruckus")
+CYCLE_FAMILIES = (family_eos_cli, cli_fortinet, family_junos_cli, family_cisco_cli)
 fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
 parse_schema_request = plugin_host.exports("schema_request").parse
 
@@ -216,7 +220,7 @@ def _firmware_support(plan, record):
     """firmware_support of the plan; on ExtremeXOS with the model that this result read from show switch, as the
     preview reply has it (the plan and its digest stay without a model), or else the model the operation kept in its
     record (device_model: admin_status in a later call)."""
-    if plan.get("platform") != "exos" or not record.get("device"):
+    if not cli_extreme.switch_engine(plan) or not record.get("device"):
         return plan.get("firmware_support")
     support = execute._support_model(plan, SimpleNamespace(name=record["device"]))
     if isinstance(support, dict) and support.get("model") is None and isinstance(record.get("device_model"), str):
@@ -229,9 +233,8 @@ def _configuration_saved(record, steps) -> bool:
     the outcome of its save as the step configuration_saved; running_configuration_only, persist_failed or a change
     that never reached the save leave the startup file as it was. The explicit startup-config save saved it when its
     write was accepted and read back."""
-    if record.get("kind") == execute.exos_save.KIND:
-        return "change_applied" in steps and "postcheck_passed" in steps
-    return "configuration_saved" in steps
+    saved = cli_extreme.explicit_save(record, steps)
+    return "configuration_saved" in steps if saved is None else saved
 
 
 def summary(record) -> dict[str, Any]:
@@ -242,9 +245,7 @@ def summary(record) -> dict[str, Any]:
                     if step in ("safeguard_cleanup_pending", "safeguard_removal_unverified",
                                 "safeguard_token_revoke_unverified", "safeguard_removed")), None)
     # Use the CLI instruction without exposing arbitrary step details. A later recovery can prove removal.
-    instruction = None
-    if plan.get("platform") == "fortios" and cleanup and cleanup != "safeguard_removed":
-        instruction = exec_fortios.cleanup_pending(record)
+    instruction = cli_fortinet.cleanup_instruction(plan, record, cleanup)
     return {
         "change_id": record.get("change_id"),
         "request_id": record.get("request_id"),
@@ -253,7 +254,7 @@ def summary(record) -> dict[str, Any]:
         "op": plan.get("op"),
         "key": plan.get("key"),
         "commands": (sum(len(peer["commands"]) for peer in plan["peers"])
-                     if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else len(plan.get("commands") or [])),
+                     if cli_extreme.is_pair(record) else len(plan.get("commands") or [])),
         "firmware_support": _firmware_support(plan, record),
         "status": record.get("status"),
         "result": record.get("result"),
@@ -265,31 +266,31 @@ def summary(record) -> dict[str, Any]:
         "differences": differences[:MAX_DIFFERENCES],
         "differences_total": len(differences),
         "safeguard": record.get("safeguard"),
-        **({"transaction_phase": record["fabric_engine_transaction"]["phase"],
+        **({"transaction_phase": cli_extreme.transaction(record)["phase"],
             "recovery_required": record.get("status") == "running" and record.get("result") == "unknown"}
-           if record.get("kind") == execute.FABRIC_ENGINE_KIND and record.get("fabric_engine_transaction") else {}),
-        **({"transaction_phase": record["zoneflex_transaction"]["phase"],
+           if cli_extreme.transaction(record) else {}),
+        **({"transaction_phase": cli_ruckus.transaction(record)["phase"],
             "recovery_required": record.get("status") == "running"}
-           if record.get("kind") == family_ruckus.ZONEFLEX_KIND and record.get("zoneflex_transaction") else {}),
+           if cli_ruckus.transaction(record) else {}),
         **({"peers": record["pair_devices"], "recovery_required": record.get("status") == "running"
-            and record.get("result") == "unknown"} if record.get("kind") == execute.FABRIC_ENGINE_PAIR_KIND else {}),
+            and record.get("result") == "unknown"} if cli_extreme.is_pair(record) else {}),
         **({"safeguard_cleanup": instruction} if instruction else {}),
         **({"operation": record["kind"], "readback": record.get("port") or record.get("poe")}
-           if plan.get("platform") == "exos" and record.get("kind") in execute.CYCLE_KINDS else {}),
+           if cli_extreme.switch_engine(plan) and record.get("kind") in execute.CYCLE_KINDS else {}),
         **({"operation": record["kind"], "cycle": record.get("cycle")}
            if plan.get("platform") in ios.PLATFORMS and record.get("kind") in execute.CYCLE_KINDS else {}),
         **({"operation": record["kind"], "readback": record.get("cycle")}
-           if plan.get("oneshot") or (plan.get("platform") == "fortios" and record.get("kind") in execute.CYCLE_KINDS)
+           if plan.get("oneshot") or (cli_fortinet.fortios(plan) and record.get("kind") in execute.CYCLE_KINDS)
            else {}),
         **({"device_blocked": record["device_blocked"]} if plan.get("oneshot") and "device_blocked" in record else {}),
-        **({"return_mechanism": (execute.exec_fortiadc.action_return(plan["table"])
-                                  if record["kind"] == execute.ADC_ACTION_KIND else execute.CLEAR_RETURN),
+        **({"return_mechanism": (exec_fortiadc.action_return(plan["table"])
+                                  if record["kind"] == plugin_host.exports("meta").ADC_ACTION_KIND else execute.CLEAR_RETURN),
             "readback": record.get("readback")}
-           if record.get("kind") in execute.IRREVERSIBLE_KINDS else {}),
+           if record.get("kind") in execute._irreversible_kinds() else {}),
         **({"return_mechanism": "undo", "readback": record.get("readback")}
-           if plan.get("platform") == "fortios" and plan.get("table") == fortios_scoped_actions.QUARANTINE else {}),
+           if cli_fortinet.fortios(plan) and plan.get("table") == fortios_scoped_actions.QUARANTINE else {}),
         "steps": steps,
-        **({"configuration_saved": _configuration_saved(record, steps)} if plan.get("platform") == "exos" else {}),
+        **({"configuration_saved": _configuration_saved(record, steps)} if cli_extreme.switch_engine(plan) else {}),
         "foreign_sessions": record.get("foreign_sessions"),
         "notification": record.get("notification"),
         "audit_delivery": record.get("audit_delivery"),
@@ -297,7 +298,7 @@ def summary(record) -> dict[str, Any]:
         **({"operations": record["batch_results"]} if "batch_results" in record else {}),
         **({"operation": plan.get("op"), "plan_sha256": plan.get("plan_sha256"),
             "readback": record.get("readback"), "restart_sent": record.get("sent_at") is not None}
-           if record.get("kind") in (fortios_maintenance.KIND, "fortios-restore") else {}),
+           if record.get("kind") in cli_fortinet.MAINTENANCE_KINDS else {}),
     }
 
 
@@ -368,7 +369,8 @@ def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] 
                               expected_plan_sha256: str | None = None,
                               change_id: str | None = None) -> dict[str, Any]:
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         runtime = configured_runtime()
         body = {"device": device, "action": action, "request": request}
@@ -386,11 +388,17 @@ def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] 
         _release_operation()
 
 
+def _family_cycles(platform):
+    """The cycle module of the family takes (runtime, device, action, request); the one of Switch Engine does not."""
+    return any(platform in family.CYCLE_PLATFORMS for family in CYCLE_FAMILIES)
+
+
 def _cycle(runtime, body):
     target = runtime.config.devices.get(body["device"])
     if target is None:
         return None, None
-    module = {"eos": eos_cycle, "fortios": exec_fortios, "junos": junos_cycle, "nxos": exec_nxos}.get(target.platform)
+    module = {**dict.fromkeys(cli_fortinet.CYCLE_PLATFORMS, exec_fortios), **family_eos_cli.cycle_modules(),
+              **family_junos_cli.cycle_modules(), **family_cisco_cli.cycle_modules()}.get(target.platform)
     if target.platform in ios.PLATFORMS:
         module = ios_cycle
     if module is not None:
@@ -399,12 +407,8 @@ def _cycle(runtime, body):
     if target.platform in ios.PLATFORMS:
         action = next((action for action, name in ios_cycle.TABLES.items() if name == body["table"]), None)
         return (ios_cycle, action) if action else (None, None)
-    if target.platform == "exos":
-        if body["table"] == exos_poe.ACTION:
-            return exos_poe, exos_poe.ACTION
-        if body["table"] == exos_poe.BOUNCE:
-            return exos_poe, exos_poe.BOUNCE
-    return None, None
+    action = cli_extreme.cycle_action(target.platform, body["table"])
+    return (exos_poe, action) if action else (None, None)
 
 
 @mcp.tool(
@@ -504,19 +508,20 @@ def admin_apply(
 
 def _admin_apply(device, body, expected_plan_sha256, admin_gate):
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         runtime = configured_runtime()
         def run():
             module, action = _cycle(runtime, body)
             request = parse_request(json.dumps(body).encode("utf-8"))
             _approved(runtime, "admin_apply", device, body, expected_plan_sha256, body["request_id"])
-            if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
+            if module is not None and _family_cycles(runtime.config.devices[device].platform):
                 return summary(module.apply(runtime, device, action, request,
                                                expected_plan_sha256=expected_plan_sha256))
-            if module is not None and runtime.config.devices[device].platform == "exos":
-                return summary(module.apply(runtime, device, request, action=action, require_preview=True,
-                                               expected_plan_sha256=expected_plan_sha256))
+            if module is not None and cli_extreme.cycles(runtime.config.devices[device].platform):
+                return summary(cli_extreme.apply_approved_cycle(module, runtime, device, request, action,
+                                                                expected_plan_sha256))
             return summary(execute.apply(runtime, device, request, expected_plan_sha256=expected_plan_sha256,
                                          allow_lab=False))
         return _direct_apply(runtime, admin_apply, body, expected_plan_sha256, run, admin_gate=admin_gate)
@@ -531,7 +536,8 @@ def _admin_apply(device, body, expected_plan_sha256, admin_gate):
 @_tool_errors
 def admin_poe_status(device: str, key: str) -> dict[str, Any]:
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         return execute.read_fortios_poe(configured_runtime(), device, key)
     finally:
@@ -683,16 +689,17 @@ def admin_preview(
 
 def _admin_preview(device, body):
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         runtime = configured_runtime()
         try:
             module, action = _cycle(runtime, body)
             request = parse_request(json.dumps(body).encode("utf-8"))
-            if module in (eos_cycle, exec_fortios, ios_cycle, junos_cycle, exec_nxos):
+            if module is not None and _family_cycles(runtime.config.devices[device].platform):
                 result = module.preview(runtime, device, action, request)
-            elif module is not None and runtime.config.devices[device].platform == "exos":
-                result = module.preview(runtime, device, request, action=action)
+            elif module is not None and cli_extreme.cycles(runtime.config.devices[device].platform):
+                result = cli_extreme.preview_requested_cycle(module, runtime, device, request, action)
             else:
                 result = execute.preview(runtime, device, request, allow_lab=False)
             return _approval_issued(runtime, "admin_apply", device, body, result)
@@ -707,7 +714,8 @@ def _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id,
     fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
 
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         runtime = configured_runtime()
         try:
@@ -766,7 +774,8 @@ def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
     from netops_admin import readiness
 
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         try:
             return readiness.doctor(configured_runtime(), device, local=local, allow_lab=False)
@@ -793,7 +802,8 @@ def admin_doctor(device: str, local: bool = False) -> dict[str, Any]:
 @_tool_errors
 def admin_undo_preview(change_id: str, reason: str, endpoint_impact: str | None = None) -> dict[str, Any]:
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         runtime = configured_runtime()
         try:
@@ -826,7 +836,8 @@ def admin_undo(change_id: str, reason: str, expected_plan_sha256: str, endpoint_
     if refused is not None:
         return refused
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         record = execute.undo(runtime, change_id, reason, expected_plan_sha256=expected_plan_sha256, allow_lab=False,
                               endpoint_impact=endpoint_impact)
@@ -857,7 +868,8 @@ def admin_unblock_preview(device: str) -> dict[str, Any]:
     if refused is not None:
         return refused
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         return execute.preview_unblock(runtime, device, issue=True)
     finally:
@@ -886,7 +898,8 @@ def admin_unblock(device: str, reason: str, expected_unblock_sha256: str) -> dic
     if refused is not None:
         return refused
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         return execute.unblock_observed(runtime, device, reason, expected_unblock_sha256)
     finally:
@@ -904,7 +917,8 @@ def _schema_call(device, operations, reason, user_request, request_id, preview, 
 
 def _schema_run(device, body, preview, expected_plan_sha256, admin_gate):
     if not _acquire_operation():
-        return rejected(Rejected(["another operation of this server is running; ask admin_status later"]))
+        return rejected(Rejected(["another operation of this server is running; ask admin_status later"],
+                                 reason_codes=[OPERATION_RUNNING]))
     try:
         runtime = configured_runtime()
         if preview:
@@ -1164,7 +1178,7 @@ _SUBMIT_HANDLERS = {handler.__name__: handler for handler in (
 
 def _status_summary(runtime, record, refresh):
     plan = record.get("plan") or {}
-    if plan.get("platform") == "fortios" and (plan.get("oneshot") or record.get("kind") in execute.CYCLE_KINDS):
+    if cli_fortinet.needs_current_plan(plan, record, execute.CYCLE_KINDS):
         require_current_plan(plan)
     return summary(execute.status_record(runtime, record) if refresh else record)
 
@@ -1203,12 +1217,9 @@ def _journal_replay(runtime, record, tool, arguments, refresh):
             if key not in ("expected_plan_sha256", gate.AXIS) and (key != "endpoint_impact" or value is not None)}
     parser = parse_schema_request if tool == "admin_schema_apply" else parse_request
     try:
-        if tool == "admin_fabric_engine_pair_apply":
-            fabric_engine_pair = plugin_host.xt_layer("plan.fabric_engine_pair")
-
-            requests = fabric_engine_pair.requests(**body)
-            request = requests[0]
-            fingerprint = fabric_engine_pair.request_fingerprint(requests)
+        paired = cli_extreme.journal_request(tool, body)
+        if paired is not None:
+            request, fingerprint = paired
         else:
             request = parser(json.dumps(body).encode())
             fingerprint = request.fingerprint()

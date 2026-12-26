@@ -37,6 +37,21 @@ With --family lx, ru or c9800 (only the Catalyst 9800 capture set, not the rest 
   snapshots under all rules, and the Unleashed and ZoneFlex collections through `auditor collect --json` with a
   scripted ssh client.
 
+With --family cs, ar or ju (Cisco with the Catalyst 9800 set, Arista, Juniper), replay:
+* Helper answers whose command and exit status a manifest records: `index.json` and `index-extra.json` ({key: {command,
+  rc, lines|file|text}}, also below `captures`), a `<capture>.json` record next to its capture, and the JSON documents
+  that hold the answers themselves (`{profile, captures: [{command, rc, stdout}]}` or `{<profile>/...: {command, rc,
+  output}}`). They run like the Catalyst 9800 captures; the identity is the `show version` answer of the same manifest,
+  of the same account when it records one. Without it the read path is a gap.
+* Auditor rule cases of the four platforms, with the audit intent under which each case is written. A file audit proves
+  no section, so each case is also audited as a complete snapshot of a verified profile (`verified`), with the rules
+  that depend on each configuration section (`sections`). A positive case whose own rule stays not evaluated is
+  listed among the aspects not compared.
+
+An `index.json` of a new Extreme capture directory binds the same way as those of `real/exos/`: the path has to name the
+system (`fabric_engine`, `fabric-engine` or `voss`; any other Extreme name is Switch Engine). Below `fabric_engine/`
+an entry may hold its answer as `text`. A refused command binds with its recorded exit status like any other answer.
+
 Aspects (plan 6.1): command, parser, state, completeness, rejection, masking, audit, firmware_support. An aspect
 the read path of a kind does not produce is recorded as not evaluated (with the reason) in both trees; the report
 lists it as a gap ("aspects not compared"), never as a match. A Helper capture gets audit and firmware_support when
@@ -226,11 +241,20 @@ REASONS = {
                       "command is only in the file name.",
     "query_sequence": "The query is a fixed sequence of commands and the capture is one of its answers.",
 }
-RULE_CASE = re.compile(r"components/netops-auditor/tests/fixtures/rules/(?P<rule>(?P<os>fortios|fortiadc|fortiswitch|exos|fabric-engine|linux|ruckus)"
+RULE_CASE = re.compile(r"components/netops-auditor/tests/fixtures/rules/(?P<rule>(?P<os>fortios|fortiadc|fortiswitch|exos|fabric-engine|linux|ruckus"
+                       r"|cisco-ios|cisco-nxos|arista-eos|juniper-junos)"
                        r"\.[^/]+)/(?P<case>[^/]+?)(?P<policy>\.policy\.json|\.conf)$")
-HELPER_REAL = re.compile(r"components/netops-helper/tests/fixtures/real/(?P<dir>fortinet|fortiadc|fortios|exos|extreme_exos)/")
+HELPER_FIXTURES = "components/netops-helper/tests/fixtures/"
+CLI_OS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos", "juniper_junos_els")
+CLI_FAMILIES = ("cs", "ar", "ju")
+# Directory of the captures -> catalogue profile
 PROFILE = {"fortinet": "fortinet", "fortios": "fortinet", "fortiadc": "fortiadc",
-           "exos": "extreme_exos", "extreme_exos": "extreme_exos"}
+           "exos": "extreme_exos", "extreme_exos": "extreme_exos", **{name: name for name in CLI_OS}}
+# Extreme captures with an index that the recorded replays of earlier releases do not bind; the xt inputs stay the same.
+UNBOUND_INDEX = HELPER_FIXTURES + "real/lab_endpoints_20261110/exos/"
+# Auditor rule prefix -> OS id, where they differ
+RULE_OS = {"fabric-engine": "fabric_engine", "cisco-ios": "cisco_ios", "cisco-nxos": "cisco_nxos",
+           "arista-eos": "arista_eos", "juniper-junos": "juniper_junos"}
 
 
 def _json(path):
@@ -244,16 +268,33 @@ def _lines(data):
     return len(data.decode("utf-8", "replace").splitlines())
 
 
+def index_profile(path):
+    """The catalogue profile of the captures of an index, from the directory names of its path; None: not bound."""
+    if not path.startswith(HELPER_FIXTURES) or path.startswith(UNBOUND_INDEX):
+        return None
+    directories = path[len(HELPER_FIXTURES):].split("/")[:-1]
+    if "nxos" in directories:  # an inventory name, not a platform alias
+        return "cisco_nxos"
+    named = next((PROFILE[name] for name in directories if name in PROFILE), None)
+    if named is None and fixture_family(path) == "xt":
+        return "fabric_engine" if os_of(path) == "fabric_engine" else "extreme_exos"
+    return named
+
+
 def helper_bindings(root, files):
-    """Inputs bound by index.json (key -> command, rc, lines|file); text in <key>.txt/.out or captures.json."""
+    """Inputs bound by index.json (key -> command, rc, lines|file|text); text in <key>.txt/.out, captures.json or the
+    index itself. An index may hold its entries below `captures`, and index-extra.json adds to it."""
     root = Path(root)
     inputs, reasons, used = [], {}, set()
     present = set(files)
-    for manifest in sorted(f for f in files if f.endswith("/index.json") and HELPER_REAL.match(f)):
+    for manifest in sorted(f for f in files if f.endswith(("/index.json", "/index-extra.json"))):
+        profile = index_profile(manifest)
         directory = manifest.rsplit("/", 1)[0]
-        index = _json(root / manifest)
-        if not isinstance(index, dict) or "captures" in index:
+        index = _json(root / manifest) if profile else None
+        if not isinstance(index, dict):
             continue
+        nested = isinstance(index.get("captures"), dict)
+        index = index["captures"] if nested else index
         captures = _json(root / directory / "captures.json")
         for key, item in sorted(index.items()):
             if not isinstance(item, dict):
@@ -261,28 +302,105 @@ def helper_bindings(root, files):
             named = item.get("file")
             candidates = [named] if named else [key + ".txt", key + ".out"]
             path = next((f"{directory}/{c}" for c in candidates if f"{directory}/{c}" in present), None)
-            if path is None and isinstance(captures, dict) and isinstance(captures.get(key), str):
+            inline = keys = None
+            if isinstance(item.get("text"), str):
+                path, keys = manifest, ["captures", key] if nested else [key]
+            elif path is None and isinstance(captures, dict) and isinstance(captures.get(key), str):
                 path, inline = f"{directory}/captures.json", key
-            else:
-                inline = None
             if path is None:
                 continue
-            if "command" not in item or "rc" not in item or not isinstance(item.get("command"), str):
+            # The key of an answer inside a JSON file that the read of this profile cannot select: never the whole file.
+            lost = inline is not None if profile in CLI_OS else keys is not None
+            if lost or "command" not in item or "rc" not in item or not isinstance(item.get("command"), str):
                 reasons.setdefault(path, "binding_incomplete")
+                if inline is not None or keys is not None:
+                    reasons[f"{path}#{key}"] = "binding_incomplete"
                 continue
-            if inline is None and not named:
+            if inline is None and keys is None and not named:
                 data = (root / path).read_bytes()
                 if item.get("lines") != _lines(data):
                     reasons.setdefault(path, "binding_unreliable")
                     continue
-            os_id = "fortiadc" if "/real/fortiadc/" in path else os_of(path)
-            inputs.append({
-                "id": path + ("#" + inline if inline else ""), "kind": "helper_read", "files": [path, manifest],
-                "path": path, "key": inline, "profile": PROFILE[HELPER_REAL.match(path)["dir"]], "os": os_id,
-                "family": family(path, os_id), "command": item["command"], "rc": item["rc"], "manifest": manifest,
-            })
+            if profile in CLI_OS:
+                inputs.append(cli_read(profile, path, manifest, item, keys, "text"))
+            else:
+                os_id = "fortiadc" if "/real/fortiadc/" in path else os_of(path)
+                inputs.append({
+                    "id": path + ("#" + inline if inline else ""), "kind": "helper_read", "files": [path, manifest],
+                    "path": path, "key": inline, "profile": profile, "os": os_id,
+                    "family": family(path, os_id), "command": item["command"], "rc": item["rc"], "manifest": manifest,
+                })
             used.update((path, manifest))
     return inputs, reasons, used
+
+
+def cli_read(profile, path, manifest, item, keys=None, field=None):
+    """A Cisco, Arista or Juniper answer: a file, or the `field` at `keys` of the JSON document `path`."""
+    entry = {"id": path, "kind": "helper_read", "os": profile, "profile": profile, "family": fixture_family(path),
+             "path": path, "files": list(dict.fromkeys((path, manifest))), "manifest": manifest,
+             "command": item["command"], "rc": item["rc"], "session": [item.get("target"), item.get("role")]}
+    if keys:
+        entry.update(id=path + "#" + "/".join(map(str, keys)), keys=keys, field=field)
+    return entry
+
+
+def document_bindings(root, files, bound):
+    """Cisco, Arista and Juniper answers whose command is recorded outside an index: a JSON document with the answers
+    in it, or a `<capture>.json` record of one capture that no index binds (`bound`)."""
+    inputs, reasons = [], {}
+    for path in sorted(files):
+        if not (path.startswith(HELPER_FIXTURES) and path.endswith(".json") and fixture_family(path) in CLI_FAMILIES
+                and not path.startswith(C9800_DIR)):
+            continue
+        document = _json(Path(root) / path)
+        if not isinstance(document, dict):
+            continue
+        captures, capture = document.get("captures"), path.removesuffix(".json") + ".txt"
+        if isinstance(captures, list) and document.get("profile") in CLI_OS:
+            found = [(document["profile"], ["captures", i], item, "stdout") for i, item in enumerate(captures)]
+        elif isinstance(document.get("command"), str) and capture in files:
+            if capture in bound:
+                continue
+            profile = index_profile(path)
+            if profile and "rc" in document:
+                inputs.append(cli_read(profile, capture, path, document))
+            else:
+                reasons[capture] = "binding_incomplete"
+            continue
+        else:
+            found = [(key.split("/", 1)[0], [key], item, "output") for key, item in document.items()]
+        for profile, keys, item, field in found:
+            if (profile in CLI_OS and isinstance(item, dict) and isinstance(item.get("command"), str) and "rc" in item
+                    and isinstance(item.get(field), str)):
+                inputs.append(cli_read(profile, path, path, item, keys, field))
+            elif profile in CLI_OS and isinstance(item, dict) and isinstance(item.get(field), str):
+                reasons.setdefault(path, "binding_incomplete")
+                reasons[path + "#" + "/".join(map(str, keys))] = "binding_incomplete"
+    return inputs, reasons
+
+
+def version_command(profile):
+    return "show version | no-more" if profile.startswith("juniper_") else "show version"
+
+
+def add_cli_identities(entries):
+    """The successful `show version` answer of the same manifest and device, of the same account when it has one."""
+    versions = defaultdict(list)
+    for entry in entries:
+        if entry["command"] == version_command(entry["profile"]) and entry["rc"] == 0:
+            versions[entry["manifest"], entry["profile"]].append(entry)
+    for entry in entries:
+        target, role = entry["session"]
+        entry["identity"] = None
+        options = [v for v in versions[entry["manifest"], entry["profile"]] if v["session"][0] == target]
+        version = min(options, key=lambda v: (v["session"][1] != role, v["id"]), default=None)
+        if version and "keys" in version:
+            entry["identity_keys"] = [*version["keys"], version["field"]]
+        elif version:
+            entry["identity"] = version["path"]
+            entry["files"] = list(dict.fromkeys((*entry["files"], version["path"])))
+    for entry in entries:
+        del entry["session"]
 
 
 def rule_bindings(files):
@@ -298,8 +416,8 @@ def rule_bindings(files):
         entry["files"] = [path] + ([policy] if entry["policy"] else [])
         if entry["os"] == "fabric-engine":
             entry.update(os="fabric_engine", family="fabric_engine")
-        elif entry["os"] in ("linux", "ruckus"):
-            entry["family"] = fixture_family(path)
+        elif entry["os"] in ("linux", "ruckus") or entry["os"] in RULE_OS:
+            entry.update(os=RULE_OS.get(entry["os"], entry["os"]), family=fixture_family(path))
         inputs[path] = entry
         used.update(entry["files"])
     return list(inputs.values()), used
@@ -533,14 +651,16 @@ XT_LOG = ("show log messages nvram severity warning starting date 12/05/2026 tim
 def _fabric_captures(data, keys=()):
     if isinstance(data, dict):
         if isinstance(data.get("command"), str) and isinstance(data.get("text"), str):
-            yield keys, data["command"]
+            yield keys, data
         else:
             for key, value in data.items():
                 yield from _fabric_captures(value, (*keys, key))
 
 
-def xt_bindings(root, files, reasons):
-    """Pairs and commands documented by the Switch Engine and Fabric Engine capture sets."""
+def xt_bindings(root, files, reasons, unbound):
+    """Pairs and commands documented by the Switch Engine and Fabric Engine capture sets. An answer in an index.json
+    has the exit status recorded there, without one it goes to `unbound`; the other documents hold only successful
+    reads and record none."""
     inputs = []
 
     def add(kind, os_id, paths, suffix="", **fields):
@@ -562,9 +682,13 @@ def xt_bindings(root, files, reasons):
                     add("helper_read", "exos", [answer, path], command=item["command"], rc=item["rc"],
                         profile="extreme_exos")
         if path.startswith(XT_HELPER + "fabric_engine/") and path.endswith(".json"):
-            for keys, command in _fabric_captures(_json(Path(root) / path)):
-                add("helper_read", "fabric_engine", [path], "#" + "/".join(keys), keys=list(keys),
-                    profile="fabric_engine", command=command, rc=0)
+            for keys, item in _fabric_captures(_json(Path(root) / path)):
+                suffix = "#" + "/".join(keys)
+                if path.endswith("/index.json") and "rc" not in item:
+                    unbound[path + suffix] = "binding_incomplete"
+                    continue
+                add("helper_read", "fabric_engine", [path], suffix, keys=list(keys),
+                    profile="fabric_engine", command=item["command"], rc=item.get("rc", 0))
         if path.startswith(XT_HELPER + "real/exos/") and path.endswith("/version.txt"):
             add("identity", "exos", [path, path.removesuffix("version.txt") + "switch.txt"], "#identity")
         if path.startswith(XT_CORE + "fabric-engine-") and re.search(r"/sys-info(-4220)?\.txt$", path):
@@ -595,9 +719,8 @@ def xt_bindings(root, files, reasons):
 
 
 # Linux, Ruckus and Catalyst 9800: what the scenario files, transcripts, manifests and rule cases record.
-HELPER_FIXTURES = "components/netops-helper/tests/fixtures/"
 AUDITOR_FIXTURES = "components/netops-auditor/tests/fixtures/"
-DEVICE_OS = ("linux", "ruckus", "ruckus_unleashed", "ruckus_zoneflex", "cisco_xe")
+DEVICE_OS = ("linux", "ruckus", "ruckus_unleashed", "ruckus_zoneflex", *CLI_OS)
 LINUX_VARIANTS = AUDITOR_FIXTURES + "linux/variants.json"
 UNLEASHED_LIVE = AUDITOR_FIXTURES + "ruckus-unleashed-live/"
 UNLEASHED_COMMANDS = {"show sysinfo": "show_sysinfo.out", "show wlan all": "show_wlan_all.out",
@@ -709,11 +832,21 @@ def make_plan(root, selected="ft"):
     files = inventory(root, selected, evidence=True)
     present = set(files)
     helper, reasons, used = helper_bindings(root, files)
+    if selected not in ("ft", "xt"):
+        documents, document_reasons = document_bindings(root, present, used)
+        helper += documents
+        reasons.update(document_reasons)
+        used.update(f for e in documents for f in e["files"])
+        add_cli_identities([e for e in helper if e["os"] in CLI_OS])
+    # Answers left out of a JSON file whose other answers are bound: the file itself is not unreplayable.
+    unbound = {key: reason for key, reason in sorted(reasons.items()) if "#" in key and key.split("#")[0] in used}
     for entry in helper:
+        if entry["os"] in CLI_OS:
+            continue
         if entry["os"] == "exos":
             directory = entry["path"].rsplit("/", 1)[0]
-            version = directory + "/version.txt"
-            entry["identity"] = version if version in present else None
+            entry["identity"] = next((directory + name for name in ("/version.txt", "/version.out")
+                                      if directory + name in present), None)
         else:
             entry["identity"] = directory_identity(root, files, entry["path"])
         if entry["identity"]:
@@ -725,7 +858,7 @@ def make_plan(root, selected="ft"):
     reasons.update(collector_reasons)
     identities = identity_bindings(root, [f for f in files if is_fortinet(f)], used)
     if selected in ("xt", "all"):
-        extra = xt_bindings(root, present, reasons)
+        extra = xt_bindings(root, present, reasons, unbound)
         used.update(f for e in extra for f in e["files"])
         identities.extend(extra)
     if selected not in ("ft", "xt"):
@@ -742,6 +875,8 @@ def make_plan(root, selected="ft"):
     # A manifest that bound an input is part of it; captures.json bound by key is the input file itself.
     inputs = helper + rules + collector + identities
     plan = {"files": files, "inputs": sorted(inputs, key=lambda e: e["id"]), "unreplayable": unreplayable}
+    if unbound:
+        plan["unbound_answers"] = unbound
     if selected != "ft":
         plan["family"] = selected
     return plan
@@ -1001,8 +1136,79 @@ RUCKUS_PROBE = ("  Password= synthetic-canary\n  Passphrase = synthetic-canary\n
                 "  RW Community= synthetic-canary\n  Shared Secret= synthetic-canary\n")
 
 
+# The edge port and the values of the audit intent under which the Cisco, Arista and Juniper rule cases are written
+# (an input of the audit, not a device answer): (port, management prefix, native VLAN, snooping VLANs, trusted ports).
+CLI_CASES = {
+    "cisco-ios": ("GigabitEthernet0/1", "192.0.2.0/24", 40, [20, 22, 30], []),
+    "cisco-nxos": ("Ethernet1/1", "192.0.2.0/24", 20, [20], ["Ethernet1/1"]),
+    "arista-eos": ("Ethernet12", "192.0.2.0/24", 20, [21], ["Ethernet12"]),
+    "juniper-junos": ("ge-0/0/1", "198.51.100.0/24", 20, [20], []),
+}
+
+
+def cli_intent(rule):
+    """The audit intent of a Cisco, Arista or Juniper rule case; None: the rule needs none."""
+    platform, _, name = rule.partition(".")
+    port, prefix, native, vlans, trusted = CLI_CASES[platform]
+    ports = {"services.edge-discovery": {"role": "edge", "discovery_allowed": False},
+             "l2.bpdu-guard": {"role": "edge"},
+             "l2.default-vlan": {"role": "edge", "default_vlan_allowed": False},
+             "l2.trunk-native": {"role": "trunk", "native_vlan": native},
+             "l2.storm-control": {"role": "edge", "storm_control_required": True},
+             "ports.unused-up": {"role": "unused"}}
+    if name in ports:
+        return {"ports": {port: ports[name]}}
+    return {"mgmt.access-acl": {"management_prefixes": [prefix]},
+            "aaa.external-login": {"external_aaa_required": True},
+            "time.ntp-auth": {"ntp_auth_required": True},
+            "logging.syslog-level": {"syslog_severity": "info"},
+            "l2.dhcp-snooping": {"dhcp_snooping_vlans": vlans, "trusted_dhcp_ports": trusted}}.get(name)
+
+
+class ProvenSections(dict):
+    """Every configuration section visible to a verified profile, except the unproven `hidden` one; `asked` collects
+    the names the product asks for."""
+
+    def __init__(self, visible, unproven, hidden=None):
+        super().__init__(any=visible)
+        self.unproven, self.hidden, self.asked = unproven, hidden, set()
+
+    def get(self, section, _default=None):
+        self.asked.add(section)
+        # An explicit state, not the default: the IOS rules take a known section without a state as visible.
+        return self.unproven if section == self.hidden else self["any"]
+
+
+def verified_audit(platforms, cli, entry, platform, text, rules, intent, policy):
+    """(findings, states, sections) of a rule case read as a complete snapshot by an account that sees the whole
+    configuration; sections: {section: rules whose state or findings change when only this section is unproven}."""
+    visible = platforms.SectionVisibility(platforms.VISIBLE, "verified-profile")
+    unproven = platforms.SectionVisibility(platforms.UNPROVEN, "visibility-unproven")
+    system = "juniper_junos_els" if entry["os"] == "juniper_junos" else entry["os"]
+    tree = platforms.PLATFORMS[platform].parser.parse(text)
+
+    def audit(hidden=None):
+        sections = ProvenSections(visible, unproven, hidden)
+        snapshot = platforms.SnapshotMetadata(system, sections, complete=True, tree=tree)
+        findings, states = cli._audit(platform, text, "example", entry["rule"], rules, policy,
+                                      platforms.AuditContext(intent, snapshot, True, policy))
+        observed = {rule: (state, [hit for hit in _hits(findings) if hit["rule"] == rule])
+                    for rule, state in states.items()}
+        return sections.asked, findings, states, observed
+
+    asked, findings, states, proven = audit()
+    needs = {}
+    for section in sorted(asked):
+        without = audit(section)[3]
+        changed = sorted(rule for rule in proven if proven[rule] != without[rule])
+        if changed:
+            needs[section] = changed
+    return findings, states, needs
+
+
 def rule_policy(entry, inputs_root, work):
-    """The policy file of a rule case: next to the case, the recorded Linux intent or the fixed Ruckus policy."""
+    """The policy file of a rule case: next to the case, the recorded Linux intent, the fixed Ruckus policy or the
+    intent of a Cisco, Arista or Juniper case."""
     if entry.get("policy"):
         return Path(inputs_root) / entry["policy"]
     if entry["kind"] != "auditor_rule" or entry["os"] == "linux" and not entry.get("intent"):
@@ -1012,6 +1218,8 @@ def rule_policy(entry, inputs_root, work):
     elif entry["os"] == "linux":
         variants = json.loads((Path(inputs_root) / entry["intent"]).read_text())
         document = {"audit_intent": variants[entry["rule"].removeprefix("linux.")]["intent"]}
+    elif entry["os"] in CLI_OS and cli_intent(entry["rule"]):
+        document = {"audit_intent": cli_intent(entry["rule"])}
     else:
         return None
     path = Path(tempfile.mkdtemp(prefix="policy-", dir=work)) / "policy.json"
@@ -1114,7 +1322,7 @@ def replay_device_read(pr, entry, inputs_root):
         gap = {NOT_EVALUATED: "no identity capture of the same session: the read path stops before the query"}
         return {"point": query, "aspects": dict(aspects, audit=gap, firmware_support=gap)}
     # An Unleashed read has no identity gate; it only labels its result from `show sysinfo`.
-    identity_command = {"linux": "uname -a", "cisco_xe": "show version", "ruckus_unleashed": "show sysinfo"}[profile]
+    identity_command = {"linux": "uname -a", "ruckus_unleashed": "show sysinfo"}.get(profile, version_command(profile))
     target = pr._cil(profile, query, parameters)
     if profile == "ruckus_unleashed":
         target = replace(target, enabled_queries=tuple(dict.fromkeys((query, "system_info"))))
@@ -1303,9 +1511,19 @@ def replay_ruckus_collector(entry, inputs_root, work):
     return collect_report(entry, place, bin_dir, [device], credentials, "ap")
 
 
+def _hits(findings):
+    return sorted(({"rule": f.rule_id, "object": stable(getattr(f, "object_key", None)),
+                    "fingerprint": f.fingerprint(), "finding_sha256": sha(stable(f))} for f in findings),
+                  key=lambda h: (h["rule"], h["fingerprint"]))
+
+
+def _states(states):
+    return {rule: list(value) for rule, value in sorted(states.items())}
+
+
 def replay_rule(entry, text, inputs_root, work=None):
     from netops_auditor import cli, management, platforms
-    platform = "fabric-engine" if entry["os"] == "fabric_engine" else entry["os"]
+    platform = {os_id: prefix for prefix, os_id in RULE_OS.items()}.get(entry["os"], entry["os"])
     rules, version = cli._load_rules(platform)
     policy, intent = (None, {})
     rejection = {"refused": False}
@@ -1327,24 +1545,27 @@ def replay_rule(entry, text, inputs_root, work=None):
         context = platforms.AuditContext(intent, None, False, policy)
         findings, states = cli._audit(platform, text, "example", entry["rule"], rules, policy, context)
         status = cli._rule_status(platform, rules, states, policy)
+        verified = verified_audit(platforms, cli, entry, platform, text, rules, intent, policy) \
+            if entry["os"] in CLI_OS else None
     except Exception as exc:
         failure = refusal(exc)
         return {"point": entry["rule"], "aspects": {
             "command": not_command, "parser": parser,
             "state": failure, "completeness": failure, "rejection": dict(rejection, refused=True, audit=failure),
             "masking": not_masking, "audit": failure, "firmware_support": not_support}}
-    hits = sorted(({"rule": f.rule_id, "object": stable(getattr(f, "object_key", None)),
-                    "fingerprint": f.fingerprint(), "finding_sha256": sha(stable(f))} for f in findings),
-                  key=lambda h: (h["rule"], h["fingerprint"]))
-    rule_states = {rule: list(value) for rule, value in sorted(states.items())}
+    hits, rule_states = _hits(findings), _states(states)
+    audit, completeness = _audit_fields(platform, hits), {"states": rule_states}
+    if verified:
+        audit["verified"], completeness["verified"] = _hits(verified[0]), _states(verified[1])
+        completeness["sections"] = verified[2]
     return {"point": entry["rule"], "aspects": {
         "command": not_command,
         "parser": parser,
         "state": {"rule_status_sha256": sha(stable(status)), "own_rule": stable(status.get(entry["rule"]))},
-        "completeness": {"states": rule_states},
+        "completeness": completeness,
         "rejection": rejection,
         "masking": not_masking,
-        "audit": _audit_fields(platform, hits),
+        "audit": audit,
         "firmware_support": not_support,
     }}
 
@@ -1834,6 +2055,10 @@ def not_compared(value):
     return None
 
 
+# The gap of a positive rule case whose own rule is not evaluated even in the verified snapshot.
+OWN_RULE = "own rule"
+
+
 def compare_input(entry, old, new, declared):
     """-> (status, details, gaps): match | declared | undeclared | incomplete | unreplayable; gaps are the aspects
     that neither tree evaluated ({aspect: reason}); a match covers only the compared aspects."""
@@ -1874,6 +2099,11 @@ def compare_input(entry, old, new, declared):
                 detail["declaration"] = {k: item[k] for k in ("operation", "aspect", "point")}
                 detail["changed"] = {k: [before[k], after[k]] for k in before if before[k] != after[k]}
             differences.append(dict(detail, reason=item["reason"]))
+    if entry["kind"] == "auditor_rule" and entry.get("case", "").startswith("positive"):
+        for result in (old, new):
+            state = (result["aspects"]["completeness"].get("verified") or {}).get(entry["rule"])
+            if state and state[0] != "evaluated":
+                gaps[OWN_RULE] = state[1]
     if undeclared:
         return "undeclared", undeclared + differences, gaps
     if differences:
@@ -2031,7 +2261,9 @@ def report(result, plan, commits=None):
     lines += ["", "## Aspects not compared per input", ""]
     for row in result["inputs"]:
         if row.get("not_compared"):
-            lines.append("- `%s` (%s): %s" % (row["id"], row["kind"], ", ".join(sorted(row["not_compared"]))))
+            lines.append("- `%s` (%s): %s" % (row["id"], row["kind"], ", ".join(
+                f"{name} ({reason})" if name == OWN_RULE else name
+                for name, reason in sorted(row["not_compared"].items()))))
     lines += ["", "## Replayed files whose answer was not consumed", ""]
     idle = [(path, item) for path, item in result["files"].items()
             if item["status"] in ("match", "declared", "undeclared") and not item.get("consumed")]
@@ -2043,6 +2275,9 @@ def report(result, plan, commits=None):
     for path, item in result["files"].items():
         if item["status"] == "unreplayable":
             lines.append("- `%s`: %s" % (path, item["reason"]))
+    if plan.get("unbound_answers"):
+        lines += ["", "## Answers without a complete binding in replayed files", ""]
+        lines += [f"- `{key}`: {reason}" for key, reason in plan["unbound_answers"].items()]
     if label == "xt":
         policies = [(e["policy"], e["path"]) for e in plan["inputs"] if e.get("policy")]
         if policies:

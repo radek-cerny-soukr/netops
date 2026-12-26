@@ -1,0 +1,9 @@
+if=site-w1 family=00 type=1 index=32 mtu=1500 link=0 master=0
+ref=20 state=start present fw_flags=c00 flags=up broadcast run promsic multicast 
+Qdisc=noqueue hw_addr=00:00:5e:00:53:13 broadcast_addr=ff:ff:ff:ff:ff:ff
+stat: rxp=575 txp=5497 rxb=27349 txb=1236618 rxe=0 txe=0 rxd=0 txd=1 mc=0 collision=0 @ time=1798109468
+re: rxl=0 rxo=0 rxc=0 rxf=0 rxfi=0 rxm=0
+te: txa=0 txc=0 txfi=0 txh=0 txw=0
+misc rxc=0 txc=0
+input_type=0 state=3 arp_entry=0 refcnt=20
+session_count4=0, session_count6=0

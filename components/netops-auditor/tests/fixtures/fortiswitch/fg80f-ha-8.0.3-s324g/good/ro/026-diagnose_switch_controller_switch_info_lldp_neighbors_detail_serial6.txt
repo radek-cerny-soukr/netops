@@ -1,0 +1,174 @@
+diagnose switch-controller switch-info lldp neighbors-detail S000SSSS00000006
+Vdom: root
+Managed Switch : S000SSSS00000006	0
+
+Capability codes:
+	R:Router, B:Bridge, T:Telephone, C:DOCSIS Cable Device
+	W:WLAN Access Point, P:Repeater, S:Station, O:Other
+
+MED TLV Capability codes:
+	C:Capabilities, P:Network Policies, L:Location, S:MDI PSE
+	D:MDI PD, I:Inventory
+
+_______________________________________________________________
+Neighbor learned on port port1 by LLDP protocol
+Last change 49351 seconds ago
+Last packet received 16 seconds ago
+
+Chassis ID: 00:00:5e:00:53:20 (mac)
+System Name: SSS00SSS00000001
+System Description:
+FortiGate-80F v8.0.3,build0253,261125 (GA.F)
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: R
+MED type: Network Connectivity Device
+MED Capabilities: CPI
+Software Rev: FortiGate-80F v8.0.3,build0253,2
+Manufacturer: Fortinet
+Model: FGT_80F
+
+Port ID: b (ifname)
+IEEE802.1, VLAN Names:
+ ID: 1 Name: _default
+ ID: 100 Name: ap-mgmt
+ ID: 60 Name: site0-iot
+ ID: 80 Name: site-office000
+ ID: 50 Name: site0-lab
+ ID: 45 Name: site0-mgmt
+ ID: 70 Name: site0-ot
+ ID: 71 Name: site0-ot-l2
+ ID: 46 Name: site-servers
+ ID: 4088 Name: nac_segment
+ ID: 4089 Name: onboarding
+ ID: 4093 Name: quarantine
+ ID: 4092 Name: rspan
+ ID: 4090 Name: video
+ ID: 4091 Name: voice
+
+_______________________________________________________________
+Neighbor learned on port port23 by LLDP protocol
+Last change 49348 seconds ago
+Last packet received 6 seconds ago
+
+Chassis ID: 00:00:5e:00:53:21 (mac)
+System Name: SSS00SSS00000002
+System Description:
+FortiGate-80F v8.0.3,build0253,261125 (GA.F)
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: R
+MED type: Network Connectivity Device
+MED Capabilities: CPI
+Software Rev: FortiGate-80F v8.0.3,build0253,2
+Manufacturer: Fortinet
+Model: FGT_80F
+
+Port ID: a (ifname)
+IEEE802.1, VLAN Names:
+ ID: 1 Name: _default
+ ID: 100 Name: ap-mgmt
+ ID: 60 Name: site0-iot
+ ID: 80 Name: site-office000
+ ID: 50 Name: site0-lab
+ ID: 45 Name: site0-mgmt
+ ID: 70 Name: site0-ot
+ ID: 71 Name: site0-ot-l2
+ ID: 46 Name: site-servers
+ ID: 4088 Name: nac_segment
+ ID: 4089 Name: onboarding
+ ID: 4093 Name: quarantine
+ ID: 4092 Name: rspan
+ ID: 4090 Name: video
+ ID: 4091 Name: voice
+
+_______________________________________________________________
+Neighbor learned on port port26 by LLDP protocol
+Last change 49348 seconds ago
+Last packet received 3 seconds ago
+
+Chassis ID: 00:00:5e:00:53:1e (mac)
+System Name: S000SSSS00000005
+System Description:
+FortiSwitch-324G v8.0.2,build0107,261116 (GA)
+System Serial-num: S000SSSS00000005
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: BR
+Management IP Address: 198.51.100.5
+Management IP Interface Subtype: ifindex, Index: 30
+
+Port ID: port26 (ifname)
+Port description: port26
+IEEE802.3, MAC/PHY Configuration/Status:
+ Autoneg support: Supported
+ Autoneg enabled: Disabled
+ Autoneg advertised: 0x0
+ MAU type: 1000BASELXFD - Fiber over long-wavelength laser, full duplex mode
+IEEE802.3, Link Aggregation Port ID: 3
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 1
+ Info: (17 bytes)
+  [S000SSSS00000005]   5330 3030 5353 5353 3030 3030 3030 3035 
+  [.]                  00
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 2
+ Info: (16 bytes)
+  [S000SSSS00000005]   5330 3030 5353 5353 3030 3030 3030 3035 
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 3
+ Info: (22 bytes)
+  [......S000SSSS00]   0000 0202 0010 5330 3030 5353 5353 3030 
+  [000005]             3030 3030 3035 
+
+_______________________________________________________________
+Neighbor learned on port port27 by LLDP protocol
+Last change 49398 seconds ago
+Last packet received 3 seconds ago
+
+Chassis ID: 00:00:5e:00:53:1e (mac)
+System Name: S000SSSS00000005
+System Description:
+FortiSwitch-324G v8.0.2,build0107,261116 (GA)
+System Serial-num: S000SSSS00000005
+
+Time To Live: 120 seconds
+System Capabilities: BR
+Enabled Capabilities: BR
+Management IP Address: 198.51.100.5
+Management IP Interface Subtype: ifindex, Index: 30
+
+Port ID: port27 (ifname)
+Port description: port27
+IEEE802.3, MAC/PHY Configuration/Status:
+ Autoneg support: Supported
+ Autoneg enabled: Disabled
+ Autoneg advertised: 0x0
+ MAU type: 1000BASELXFD - Fiber over long-wavelength laser, full duplex mode
+IEEE802.3, Link Aggregation Port ID: 3
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 1
+ Info: (17 bytes)
+  [S000SSSS00000005]   5330 3030 5353 5353 3030 3030 3030 3035 
+  [.]                  00
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 2
+ Info: (16 bytes)
+  [S000SSSS00000005]   5330 3030 5353 5353 3030 3030 3030 3035 
+Organizationally Specific TLV:
+ OUI: 08:5b:0e
+ Subtype: 3
+ Info: (22 bytes)
+  [......S000SSSS00]   0000 0202 0010 5330 3030 5353 5353 3030 
+  [000005]             3030 3030 3035 
+
+
+SSS00SSS00000001(Primary) $ 

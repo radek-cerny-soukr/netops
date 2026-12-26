@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_helper import proxy as MODULE
+from netops_helper import family_cisco_slots as slots, proxy as MODULE
 
 Proxy = MODULE.Proxy
 ALIAS = "lab-fw"
@@ -286,29 +286,29 @@ def test_paths_are_confined_to_roots_without_double_slash_or_suffix_tricks() -> 
 
 
 @pytest.mark.parametrize(("function", "value", "expected"), [
-    (lambda value: MODULE._canonical_cisco_ios_interface(value, False), "Gi0/99", "GigabitEthernet0/99"),
-    (lambda value: MODULE._canonical_cisco_ios_interface(value, False), "Gi0/100", None),
-    (lambda value: MODULE._canonical_cisco_ios_interface(value, False), "Gi0/5/0", "GigabitEthernet0/5/0"),
-    (lambda value: MODULE._canonical_cisco_ios_interface(value, False), "Gi0/9/0", None),
-    (lambda value: MODULE._canonical_cisco_ios_interface(value, False), "Gi0/0", "GigabitEthernet0/0"),
-    (lambda value: MODULE._canonical_cisco_ios_interface(value, False), "Gi1/0/1", "GigabitEthernet1/0/1"),
-    (lambda value: MODULE._canonical_cisco_nxos_interface(value, False), "Ethernet1/1.1", "Ethernet1/1.1"),
-    (lambda value: MODULE._canonical_cisco_nxos_interface(value, False), "Port-channel1.1", "Port-channel1.1"),
-    (lambda value: MODULE._canonical_cisco_nxos_interface(value, False), "Port-channel1.4094", "Port-channel1.4094"),
-    (lambda value: MODULE._canonical_cisco_nxos_interface(value, False), "Port-channel1.4095", None),
-    (lambda value: MODULE._canonical_cisco_nxos_interface(value, False), "Vlan1", "Vlan1"),
-    (lambda value: MODULE._canonical_cisco_nxos_interface(value, False), "Tunnel0", "Tunnel0"),
-    (lambda value: MODULE._canonical_cisco_xe_interface(value, False), "Port-channel1", "Port-channel1"),
-    (lambda value: MODULE._canonical_cisco_xe_interface(value, False), "Vlan1", "vlan 1"),
-    (MODULE._canonical_cisco_xe_physical, "FiveGigabitEthernet1/0/1", "FiveGigabitEthernet1/0/1"),
-    (MODULE._canonical_cisco_xe_physical, "TwentyFiveGigE1/1/1", "TwentyFiveGigE1/1/1"),
-    (MODULE._canonical_cisco_xe_physical, "HundredGigE1/0/1", "HundredGigE1/0/1"),
-    (MODULE._canonical_cisco_xe_physical, "HundredGigE1/1/1", "HundredGigE1/1/1"),
-    (MODULE._canonical_cisco_xe_physical, "Gi1/0/48", "GigabitEthernet1/0/48"),
-    (MODULE._canonical_cisco_xe_physical, "Gi1/1/1", "GigabitEthernet1/1/1"),
-    (MODULE._canonical_cisco_xe_physical, "Gi1/0/49", None),
-    (MODULE._canonical_cisco_xe_physical, "Gi0/0/1", None),
-    (MODULE._canonical_cisco_xe_physical, "Gi1/2/1", None),
+    (lambda value: slots._canonical_cisco_ios_interface(value, False), "Gi0/99", "GigabitEthernet0/99"),
+    (lambda value: slots._canonical_cisco_ios_interface(value, False), "Gi0/100", None),
+    (lambda value: slots._canonical_cisco_ios_interface(value, False), "Gi0/5/0", "GigabitEthernet0/5/0"),
+    (lambda value: slots._canonical_cisco_ios_interface(value, False), "Gi0/9/0", None),
+    (lambda value: slots._canonical_cisco_ios_interface(value, False), "Gi0/0", "GigabitEthernet0/0"),
+    (lambda value: slots._canonical_cisco_ios_interface(value, False), "Gi1/0/1", "GigabitEthernet1/0/1"),
+    (lambda value: slots._canonical_cisco_nxos_interface(value, False), "Ethernet1/1.1", "Ethernet1/1.1"),
+    (lambda value: slots._canonical_cisco_nxos_interface(value, False), "Port-channel1.1", "Port-channel1.1"),
+    (lambda value: slots._canonical_cisco_nxos_interface(value, False), "Port-channel1.4094", "Port-channel1.4094"),
+    (lambda value: slots._canonical_cisco_nxos_interface(value, False), "Port-channel1.4095", None),
+    (lambda value: slots._canonical_cisco_nxos_interface(value, False), "Vlan1", "Vlan1"),
+    (lambda value: slots._canonical_cisco_nxos_interface(value, False), "Tunnel0", "Tunnel0"),
+    (lambda value: slots._canonical_cisco_xe_interface(value, False), "Port-channel1", "Port-channel1"),
+    (lambda value: slots._canonical_cisco_xe_interface(value, False), "Vlan1", "vlan 1"),
+    (slots._canonical_cisco_xe_physical, "FiveGigabitEthernet1/0/1", "FiveGigabitEthernet1/0/1"),
+    (slots._canonical_cisco_xe_physical, "TwentyFiveGigE1/1/1", "TwentyFiveGigE1/1/1"),
+    (slots._canonical_cisco_xe_physical, "HundredGigE1/0/1", "HundredGigE1/0/1"),
+    (slots._canonical_cisco_xe_physical, "HundredGigE1/1/1", "HundredGigE1/1/1"),
+    (slots._canonical_cisco_xe_physical, "Gi1/0/48", "GigabitEthernet1/0/48"),
+    (slots._canonical_cisco_xe_physical, "Gi1/1/1", "GigabitEthernet1/1/1"),
+    (slots._canonical_cisco_xe_physical, "Gi1/0/49", None),
+    (slots._canonical_cisco_xe_physical, "Gi0/0/1", None),
+    (slots._canonical_cisco_xe_physical, "Gi1/2/1", None),
 ])
 def test_cisco_interface_names_are_canonical_only_inside_their_ranges(function, value, expected) -> None:
     assert function(value) == expected

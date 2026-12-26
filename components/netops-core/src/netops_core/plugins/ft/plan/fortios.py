@@ -4,13 +4,16 @@ import hashlib
 import ipaddress
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from hmac import digest as keyed_digest
 from dataclasses import dataclass, replace
 
 from netops_core import profile_request
 from netops_core.api import (
-    SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_SCOPE_UNSUPPORTED,
-    SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected, StateUnreadable,
+    ACTION_UNSUPPORTED, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, DEVICE_STATE_CHANGED, OBJECT_EXISTS,
+    OBJECT_MISSING, OUTSIDE_PROFILE, Rejected, SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE,
+    SNAPSHOT_SCOPE_UNSUPPORTED, SNAPSHOT_UNREADABLE, SnapshotRejected, StateUnreadable, VALUE_INVALID,
 )
 from netops_core.host import AdminProfiles, AdminRequests
 from netops_core.plan_state import SAFEGUARD_PREFIX
@@ -279,9 +282,75 @@ def _named_values(node):
         yield name, attr.values
 
 
-def parse_snapshot(text: str):
+class ParsedText:
+    """One parsed whole configuration. The tree is shared: whoever changes it takes a copy (own_tree). The repr names
+    no content, because an unmasked configuration is parsed here too."""
+
+    __slots__ = ("root", "_repeated")
+
+    def __init__(self, text):
+        self.root = l1_fortios.parse(text)
+        self._repeated = None
+
+    def repeated(self, text) -> dict:
+        if self._repeated is None:
+            self._repeated = _repetitions(text)
+        return self._repeated
+
+    def __repr__(self):
+        return "<ParsedText>"
+
+
+# The parsed configurations of the running operation under the digest of their whole text, None outside an operation.
+_PARSED: ContextVar = ContextVar("netops_fortios_parsed", default=None)
+
+
+@contextmanager
+def parsed_texts():
+    """Keep the parsed configurations for one operation of a device access; nothing outlives the block."""
+    kept = {}
+    token = _PARSED.set(kept)
     try:
-        return l1_fortios.parse(text)
+        yield
+    finally:
+        _PARSED.reset(token)
+        kept.clear()
+
+
+def forget_parsed() -> None:
+    """A new read of the whole configuration: it is parsed again, also when its text equals an earlier one."""
+    kept = _PARSED.get()
+    if kept is not None:
+        kept.clear()
+
+
+def parsed_text(text: str) -> ParsedText:
+    """The parsed whole configuration, one per text until the next read. Raises the errors of l1_fortios.parse."""
+    kept = _PARSED.get()
+    if kept is None:
+        return ParsedText(text)
+    name = hashlib.sha256(text.encode("utf-8", "surrogatepass")).digest()
+    parsed = kept.get(name)
+    if parsed is None:
+        parsed = kept[name] = ParsedText(text)
+    return parsed
+
+
+def shared_tree(text: str):
+    """The tree of a whole configuration, only for reading."""
+    return parsed_text(text).root
+
+
+def own_tree(node):
+    """A copy of a tree that its caller may change. The attribute values are immutable and stay shared."""
+    return l1_fortios.Node(node.path, node.line, dict(node.attrs),
+                           {name: own_tree(item) for name, item in node.sub.items()},
+                           {name: own_tree(item) for name, item in node.entries.items()}, node.config_tokens)
+
+
+def parse_snapshot(text: str, parse=None):
+    try:
+        return (parse or l1_fortios.parse)(text)
     except l1_fortios.TruncatedError as exc:
         raise SnapshotRejected(["snapshot is cut off: %s" % exc], SNAPSHOT_INCOMPLETE) from None
     except l1_fortios.ParseError as exc:
@@ -335,13 +404,14 @@ class Snapshot:
         if vdom is not None:
             if match["vdom"] == "0":
                 raise fortios_write_scope.refuse("the FortiOS snapshot does not have VDOMs enabled")
-            text = fortios_write_scope.project(text, vdom)
+            text = fortios_write_scope.project(text, vdom, parse=shared_tree)
         elif match["vdom"] != "0":
             raise SnapshotRejected(["snapshot has VDOMs enabled; only single-VDOM configurations are evaluated"],
                                    SNAPSHOT_SCOPE_UNSUPPORTED)
-        self.root = parse_snapshot(text)
+        self._parsed = parse_snapshot(text, parsed_text)
+        # shared within the operation: a prediction changes its own copy (own_tree)
+        self.root = self._parsed.root
         self._text = text
-        self._repeated = None
         present = [name for name in MULTI_VDOM_SECTIONS if name in self.root.sub]
         if present:
             raise SnapshotRejected(["snapshot holds %s sections that this profile does not evaluate" % ", ".join(present)],
@@ -431,23 +501,22 @@ class Snapshot:
             unsupported.append("nested configuration")
         unsupported.extend("unset %s" % name for name, attr in entry.attrs.items()
                            if attr.unset and not service_unset_shown(entry, name))
-        if self._repeated is None:
-            self._repeated = _repetitions(self._text)
-        unsupported.extend(self._repeated.get(entry.path, ()))
+        repeated_at = self._parsed.repeated(self._text)
+        unsupported.extend(repeated_at.get(entry.path, ()))
         if entry.path[:1] in ((fortios_tab_wifi.WTP,), (fortios_tab_wifi.WTP_PROFILE,)):
-            repeated = [name for path, names in self._repeated.items()
+            repeated = [name for path, names in repeated_at.items()
                         if path[:len(entry.path)] == entry.path for name in names]
             return fortios_tab_wifi.ap_state(entry), repeated
         if entry.path[:1] == ("system api-user",) and len(entry.path) == 2:
-            unsupported.extend(item for path, repeated in self._repeated.items()
+            unsupported.extend(item for path, repeated in repeated_at.items()
                                if len(path) > 2 and path[:2] == entry.path for item in repeated)
         if registered is not None and registered.managed_attrs:
             values = _shown_attributes(entry, requests=self.requests)
             names = fortios_tables.managed_names(registered, values)
-            return {name: values[name] for name in names}, list(self._repeated.get(entry.path, ()))
+            return {name: values[name] for name in names}, list(repeated_at.get(entry.path, ()))
         if entry.path[:1] == (MANAGED_SWITCH,) and entry.path[-2:-1] == ("ports",):
             for parent in (entry.path[:2], entry.path[:3]):
-                unsupported.extend(self._repeated.get(parent, ()))
+                unsupported.extend(repeated_at.get(parent, ()))
             return switch_port_state(entry, requests=self.requests), unsupported
         return attributes, unsupported
 
@@ -716,7 +785,8 @@ def typed(line: str) -> str:
 
 def _quoted(value: str) -> str:
     if CONTROL.search(value):
-        raise Rejected(["a value holds a control character and cannot be written safely"])
+        raise Rejected(["a value holds a control character and cannot be written safely"],
+                       reason_codes=[VALUE_INVALID])
     return '"%s"' % value.replace("\\", "\\\\").replace('"', '\\"')
 
 
@@ -796,9 +866,10 @@ def interface_create_after(changes: dict, after: dict) -> None:
     role = changes.get("role") or "undefined"
     if role != "undefined":
         raise Rejected(["a VLAN is created with role undefined; change its role with a separate update (role %s)"
-                        % role])
+                        % role], reason_codes=[VALUE_INVALID])
     if changes.get(IDENTIFICATION) not in (None, "enable"):
-        raise Rejected(["device-identification follows the role of the interface and is not written by Admin"])
+        raise Rejected(["device-identification follows the role of the interface and is not written by Admin"],
+                       reason_codes=[ATTRIBUTE_UNSUPPORTED])
     after.pop("role", None)
     after[IDENTIFICATION] = "enable"
 
@@ -825,16 +896,17 @@ def interface_role_after(key: str, before: dict, after: dict, changes: dict, und
         if new != old:
             raise Rejected(["role lan makes FortiOS create the firewall address \"%s address\" (interface-subnet), which"
                             " no later role removes and which blocks the delete of the VLAN (-23); Admin never sets"
-                            " or leaves role lan" % key])
+                            " or leaves role lan" % key], reason_codes=[OUTSIDE_PROFILE])
         if set(changes) - set(ROLE_ISOLATED):
-            raise Rejected(["interface %s has role lan; Admin changes only its alias, description and status" % key])
+            raise Rejected(["interface %s has role lan; Admin changes only its alias, description and status" % key],
+                           reason_codes=[OUTSIDE_PROFILE])
     if IDENTIFICATION in changes and not (undo and old != "undefined" and new == "undefined"):
         raise Rejected(["device-identification follows the role of the interface; Admin writes it only when an undo"
-                        " returns the role to undefined"])
+                        " returns the role to undefined"], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if new == old:
         return
     if not (before.get("interface") and before.get("vlanid")):
-        raise Rejected(["Admin changes the role of a VLAN interface only"])
+        raise Rejected(["Admin changes the role of a VLAN interface only"], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if old == "undefined":
         after.pop(IDENTIFICATION, None)
     elif IDENTIFICATION not in changes:
@@ -1487,30 +1559,34 @@ def resolve_nested_key(snapshot, table: str, key: str, op: str, changes: dict) -
                                             if node.value("interface") == name]
         if len(found) != 1:
             raise Rejected(["interface %s has %s" % (name, "no DHCP server" if not found else
-                                                      "several DHCP servers; name the reservation by server and id")])
+                                                      "several DHCP servers; name the reservation by server and id")],
+                           reason_codes=[VALUE_INVALID if found else OBJECT_MISSING])
         parent = found[0]
     else:
         parent = name if parents is not None and name in parents.entries else None
         if parent is None:
-            raise Rejected(["the DNS zone %s does not exist in the snapshot" % name])
+            raise Rejected(["the DNS zone %s does not exist in the snapshot" % name], reason_codes=[OBJECT_MISSING])
     section = parents.entries[parent].section(child_table)
     entries = {} if section is None else section.entries
     matching = [cid for cid, node in entries.items() if (node.value(attribute) or "").casefold() == wanted]
     given = changes.get(attribute)
     if op == "create":
         if given is not None and given.casefold() != wanted:
-            raise Rejected(["%s in the changes differs from the %s in the key" % (attribute, attribute)])
+            raise Rejected(["%s in the changes differs from the %s in the key" % (attribute, attribute)],
+                           reason_codes=[VALUE_INVALID])
         if table == DHCP_TABLE and matching:
-            raise Rejected(["the MAC %s is already reserved on interface %s (reservation %s)" % (ident, name, matching[0])])
+            raise Rejected(["the MAC %s is already reserved on interface %s (reservation %s)" % (ident, name, matching[0])],
+                           reason_codes=[OBJECT_EXISTS])
         number = max([int(cid) for cid in entries if cid.isdigit()] + [0]) + 1
         return "%s:%d" % (parent, number), {**changes, attribute: ident.lower() if table == DHCP_TABLE else ident}
     if attribute in changes:
-        raise Rejected(["%s is part of the key %r; to change it address the object by its numeric key" % (attribute, key)])
+        raise Rejected(["%s is part of the key %r; to change it address the object by its numeric key" % (attribute, key)],
+                       reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if len(matching) != 1:
         raise Rejected(["%s %s names %s; address the object by its numeric key %s:<id>" % (
             "interface" if table == DHCP_TABLE else "zone", name,
             "no object with %s %s" % (attribute, ident) if not matching else "several objects with %s %s" % (attribute, ident),
-            parent)])
+            parent)], reason_codes=[VALUE_INVALID if matching else OBJECT_MISSING])
     return "%s:%s" % (parent, matching[0]), changes
 
 
@@ -1547,13 +1623,15 @@ def canonical_value(attribute, value, *, requests: AdminRequests) -> str:
             if not isinstance(value, list) or len(value) > 128 or not all(
                 isinstance(item, str) and FORTIOS_VLAN_NAME.fullmatch(item) for item in value
             ) or len(value) != len({item.casefold() for item in value}):
-                raise Rejected(["attribute %s must be a list of distinct FortiLink VLAN interface names" % name])
+                raise Rejected(["attribute %s must be a list of distinct FortiLink VLAN interface names" % name],
+                               reason_codes=[VALUE_INVALID])
             return requests.group_members_text(value)
         if name in FORTIOS_POLICY_LIST_FIELDS | {"member"}:
             if not isinstance(value, list) or len(value) > 128 or not all(
                 isinstance(item, str) and FORTIOS_GROUP_MEMBER.fullmatch(item) for item in value
             ) or len(value) != len(set(value)):
-                raise Rejected(["attribute %s must be a list of distinct object names" % name])
+                raise Rejected(["attribute %s must be a list of distinct object names" % name],
+                               reason_codes=[VALUE_INVALID])
             return requests.group_members_text(value)
     return profile_request.canonical_value(attribute, value, reject=Rejected)
 
@@ -1613,17 +1691,19 @@ def _interface_subnet(snapshot, name) -> str:
     entry = (snapshot.entries(INTERFACE_TABLE) or {}).get(name)
     network = _network(entry.value("ip", "")) if entry is not None and entry.value("mode", "static") == "static" else None
     if network is None or network.prefixlen == 0:
-        raise Rejected(["interface %r has no static IPv4 subnet in the visible snapshot" % name])
+        raise Rejected(["interface %r has no static IPv4 subnet in the visible snapshot" % name],
+                       reason_codes=[OBJECT_MISSING if entry is None else OUTSIDE_PROFILE])
     return "%s %s" % (network.network_address, network.netmask)
 
 
 def predict_interface_subnet(snapshot, key, state) -> None:
     if "interface" not in state:
-        raise Rejected(["create needs interface"])
+        raise Rejected(["create needs interface"], reason_codes=[VALUE_INVALID])
     name = state["interface"]
     for other, entry in (snapshot.entries(ADDRESS_TABLE) or {}).items():
         if other != key and entry.value("type") == INTERFACE_SUBNET and entry.value("interface") == name:
-            raise Rejected(["interface %r already has an interface-subnet address object" % name])
+            raise Rejected(["interface %r already has an interface-subnet address object" % name],
+                           reason_codes=[OBJECT_EXISTS])
     state["subnet"] = _interface_subnet(snapshot, name)
 
 
@@ -1669,9 +1749,11 @@ def rename_request(profile, op, changes) -> bool:
     if profile.platform != "fortios" or profile.table != ADDRESS_TABLE or RENAME not in (changes or {}):
         return False
     if op != "update":
-        raise Rejected(["a firewall address is named by its key; %s takes no name attribute" % op])
+        raise Rejected(["a firewall address is named by its key; %s takes no name attribute" % op],
+                       reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if set(changes) != {RENAME}:
-        raise Rejected(["a firewall address rename is a separate request: it changes only the name"])
+        raise Rejected(["a firewall address rename is a separate request: it changes only the name"],
+                       reason_codes=[VALUE_INVALID])
     return True
 
 
@@ -1689,7 +1771,8 @@ def rename_plan(plan) -> bool:
 def rename_state(state: dict, name: str, uuid) -> dict:
     """The state of a renamed address: its profile attributes, its name and its uuid (the identity the rename keeps)."""
     if uuid is None:
-        raise Rejected(["the firewall address has no readable uuid; a rename cannot prove it keeps the object"])
+        raise Rejected(["the firewall address has no readable uuid; a rename cannot prove it keeps the object"],
+                       reason_codes=[OUTSIDE_PROFILE])
     return {**state, RENAME: name, "uuid": uuid}
 
 
@@ -2149,13 +2232,14 @@ def policy_position(op, changes):
     positions = {name: attributes.pop(name) for name in ("before", "after") if name in attributes}
     if (len(positions) > 1 or (op == "move" and (not positions or attributes))
             or (positions and op not in ("create", "move"))):
-        raise Rejected(["a policy move requires exactly one of before or after; creation may also specify one"])
+        raise Rejected(["a policy move requires exactly one of before or after; creation may also specify one"],
+                       reason_codes=[VALUE_INVALID])
     position = next(iter(positions.items()), None)
     if position is not None:
         direction, anchor = position
         anchor = str(anchor) if type(anchor) is int else anchor
         if not valid_policy_id(anchor):
-            raise Rejected(["the position anchor must be a valid policy ID"])
+            raise Rejected(["the position anchor must be a valid policy ID"], reason_codes=[VALUE_INVALID])
         position = direction, anchor
     return attributes, position
 
@@ -2172,7 +2256,8 @@ def object_uuid(value):
 
 def require_policy_uuid(value):
     if not valid_policy_uuid(value):
-        raise Rejected(["the original firewall policy UUID is unavailable; its identity cannot be restored"])
+        raise Rejected(["the original firewall policy UUID is unavailable; its identity cannot be restored"],
+                       reason_codes=[OUTSIDE_PROFILE])
     return value.lower()
 
 
@@ -2252,7 +2337,7 @@ def plan_policy_order(snapshot, key, op, position, undo_plan):
         index = len(after) if position is None else after.index(position[1]) + (position[0] == "after")
         after.insert(index, key)
         if op == "move" and order == after:
-            raise Rejected(["the policy is already in that position"])
+            raise Rejected(["the policy is already in that position"], reason_codes=[OBJECT_EXISTS])
     return {"before": order, "after": after}, position
 
 
@@ -2410,7 +2495,8 @@ def _policy_vip_bindings(snapshot, destinations, guarded_ips):
         group = groups[key]
         bindings.add(group.value("interface", "any"))
         if any(member not in vips for member in group.values("member")):
-            raise Rejected(["the members of a destination VIP group cannot be verified"])
+            raise Rejected(["the members of a destination VIP group cannot be verified"],
+                           reason_codes=[ANSWER_UNREADABLE])
     names.update(member for key in names & groups.keys() for member in groups[key].values("member"))
     for key in names & vips.keys():
         vip = vips[key]
@@ -2533,7 +2619,8 @@ def safeguard_names(change_id: str) -> dict:
 
 def _script_lines(inverse: list) -> list:
     if any("%%" in line for line in inverse):
-        raise Rejected(["automation placeholders cannot be restored as literal values by the timed safeguard"])
+        raise Rejected(["automation placeholders cannot be restored as literal values by the timed safeguard"],
+                       reason_codes=[OUTSIDE_PROFILE])
     return [line.strip() for line in inverse]
 
 
@@ -2654,7 +2741,7 @@ def leftover_safeguards(text: str) -> list:
     try:
         root = l1_fortios.parse(text)
     except l1_fortios.ParseError as exc:
-        raise Rejected(["automation stitches cannot be read: %s" % exc]) from None
+        raise Rejected(["automation stitches cannot be read: %s" % exc], reason_codes=[ANSWER_UNREADABLE]) from None
     node = root.sub.get("system automation-stitch")
     if node is None:
         return []
@@ -2786,10 +2873,12 @@ def runtime_addresses(text: str) -> list:
             continue
         match = _ADDRESS_ROW.fullmatch(line)
         if match is None:
-            raise Rejected(["the addresses the interfaces hold cannot be read (%s)" % QUERY_ADDRESSES])
+            raise Rejected(["the addresses the interfaces hold cannot be read (%s)" % QUERY_ADDRESSES],
+                           reason_codes=[ANSWER_UNREADABLE])
         rows.append((match["name"], match["ip"]))
     if not rows:
-        raise Rejected(["the addresses the interfaces hold cannot be read (%s)" % QUERY_ADDRESSES])
+        raise Rejected(["the addresses the interfaces hold cannot be read (%s)" % QUERY_ADDRESSES],
+                       reason_codes=[ANSWER_UNREADABLE])
     return rows
 
 
@@ -2910,7 +2999,7 @@ def rest_inverse(profile, op: str, key: str, inverse: list, address: str) -> dic
         path = "%s/%s/%s" % (path, _percent(parent), NESTED[profile.table][1])
     item = path + "/" + _percent(child_id)
     if profile.table == fortios_tab_wifi.WTP_PROFILE and (op != "update" or len(assign) != 1):
-        raise Rejected(["a WTP profile inverse must address one radio VAP list"])
+        raise Rejected(["a WTP profile inverse must address one radio VAP list"], reason_codes=[OUTSIDE_PROFILE])
     if op == "create":
         method, uri, body = "delete", item, None
     elif op == "move" and move is not None:
@@ -2949,9 +3038,10 @@ def rest_inverse(profile, op: str, key: str, inverse: list, address: str) -> dic
         method, uri, body = "post", path, assign
     text = "" if body is None else json.dumps(body, sort_keys=True, ensure_ascii=True, separators=(",", ":"))
     if len(text.encode("ascii")) > SAFEGUARD_SCRIPT_LIMIT:
-        raise Rejected(["the inverse exceeds the safeguard request body limit"])
+        raise Rejected(["the inverse exceeds the safeguard request body limit"], reason_codes=[OUTSIDE_PROFILE])
     if "%%" in text:
-        raise Rejected(["automation placeholders cannot be restored as literal values by the timed safeguard"])
+        raise Rejected(["automation placeholders cannot be restored as literal values by the timed safeguard"],
+                       reason_codes=[OUTSIDE_PROFILE])
     return {"method": method, "uri": "%s/%s" % (address, uri), "body": text}
 
 
@@ -2979,7 +3069,7 @@ def api_key(text: str, *, response=False) -> str:
     """Extract one key. The access layer can pass only its matched line to the installer."""
     found = list(API_KEY.finditer(text or ""))
     if len(found) != 1:
-        raise Rejected(["the device did not return one API key for the safeguard"])
+        raise Rejected(["the device did not return one API key for the safeguard"], reason_codes=[ANSWER_UNREADABLE])
     return found[0].group(0 if response else 1)
 
 
@@ -2987,19 +3077,19 @@ def admin_sport(text: str) -> str:
     try:
         node = l1_fortios.parse(text).sub.get("system global")
     except l1_fortios.ParseError:
-        raise Rejected(["the HTTPS administration port cannot be read"]) from None
+        raise Rejected(["the HTTPS administration port cannot be read"], reason_codes=[ANSWER_UNREADABLE]) from None
     if node is None:
-        raise Rejected(["the HTTPS administration port cannot be read"])
+        raise Rejected(["the HTTPS administration port cannot be read"], reason_codes=[ANSWER_UNREADABLE])
     port = node.value("admin-sport", HTTPS_PORT)
     if not re.fullmatch(r"[1-9][0-9]{0,4}", port) or int(port) > 65535:
-        raise Rejected(["the HTTPS administration port cannot be read"])
+        raise Rejected(["the HTTPS administration port cannot be read"], reason_codes=[ANSWER_UNREADABLE])
     return port
 
 
 def render_webhook_safeguard(change_id: str, request: dict, port: str, token: str, fire_at: str) -> list:
     names = safeguard_names(change_id)
     if not re.fullmatch(r"[0-9A-Za-z]+", token):
-        raise Rejected(["the device did not return one API key for the safeguard"])
+        raise Rejected(["the device did not return one API key for the safeguard"], reason_codes=[ANSWER_UNREADABLE])
     lines = ["config system automation-action", 'edit "%s"' % names["action"], "set action-type webhook",
              "set protocol https", "set method %s" % request["method"], "set uri %s" % _quoted(request["uri"]),
              "set port %s" % port, "set verify-host-cert disable"]
@@ -3078,7 +3168,7 @@ def webhook_absent(change_id: str, answers: dict, parts=WEBHOOK_PARTS) -> bool:
 def clock_text(text: str) -> str:
     match = CLOCK_LINE.search(text)
     if match is None:
-        raise Rejected(["the device clock cannot be read from the system status"])
+        raise Rejected(["the device clock cannot be read from the system status"], reason_codes=[ANSWER_UNREADABLE])
     return " ".join(match.group(1).split())
 
 
@@ -3086,12 +3176,15 @@ def _admin_table(text: str):
     try:
         root = l1_fortios.parse(text)
     except l1_fortios.ParseError as exc:
-        raise Rejected(["the administrator table cannot be read: %s" % exc]) from None
+        raise Rejected(["the administrator table cannot be read: %s" % exc],
+                       reason_codes=[ANSWER_UNREADABLE]) from None
     node = root.sub.get("system admin")
     if node is None:
-        raise Rejected(["the administrator table is not visible to the write account"])
+        raise Rejected(["the administrator table is not visible to the write account"],
+                       reason_codes=[ANSWER_UNREADABLE])
     if (_repetitions(text) or len({name.casefold() for name in node.entries}) != len(node.entries)):
-        raise Rejected(["the administrator table contains ambiguous repeated configuration"])
+        raise Rejected(["the administrator table contains ambiguous repeated configuration"],
+                       reason_codes=[ANSWER_UNREADABLE])
     return node
 
 
@@ -3101,7 +3194,8 @@ def visible_admins(text: str) -> list:
 
 def admin_fingerprint(text: str, snapshot_text=None, immutable_profiles=(), *, tag_key=None):
     if immutable_profiles not in ((), ("super_admin",), BUILTIN_ADMIN_PROFILES):
-        raise Rejected(["only the built-in FortiOS administrator profiles may be omitted from a profile export"])
+        raise Rejected(["only the built-in FortiOS administrator profiles may be omitted from a profile export"],
+                       reason_codes=[ACTION_UNSUPPORTED])
     table = _admin_table(text)
     from . import fortios_tab_admin
 
@@ -3126,7 +3220,7 @@ def admin_fingerprint(text: str, snapshot_text=None, immutable_profiles=(), *, t
     body = {name: packed(entry) if tag_key is None else profile_state(entry, omit_slots=True)
             for name, entry in sorted(table.entries.items())}
     if snapshot_text is not None:
-        tree = parse_snapshot(snapshot_text)
+        tree = parse_snapshot(snapshot_text, shared_tree)
         section = tree.section("system accprofile")
         names = {entry.value("accprofile") for entry in table.entries.values() if entry.value("accprofile")}
         omitted = names.intersection(immutable_profiles)
@@ -3136,7 +3230,8 @@ def admin_fingerprint(text: str, snapshot_text=None, immutable_profiles=(), *, t
         mutable = names - omitted
         if mutable and (section is None or mutable - set(section.entries)):
             missing = sorted(mutable if section is None else mutable - set(section.entries))
-            raise Rejected(["an administrator access profile is not visible in the snapshot: " + ", ".join(missing)])
+            raise Rejected(["an administrator access profile is not visible in the snapshot: " + ", ".join(missing)],
+                           reason_codes=[ANSWER_UNREADABLE])
         body = {"accounts": body, "profiles": {name: profile_state(section.entries[name]) for name in mutable}}
         if omitted:
             body["immutable_profiles"] = sorted(omitted)
@@ -3306,26 +3401,33 @@ def shown_registered(text: str, table: str, key: str, *, requests: AdminRequests
         return None
     start = text.find("config %s" % table)
     if start < 0 or "--More--" in text:
-        raise Rejected(["the check account answer holds no complete %s section" % table])
+        raise Rejected(["the check account answer holds no complete %s section" % table],
+                       reason_codes=[ANSWER_UNREADABLE])
     try:
         root = l1_fortios.parse(text[start:])
     except (l1_fortios.ParseError, l1_fortios.TruncatedError) as exc:
-        raise Rejected(["the check account answer does not parse: %s" % exc]) from None
+        raise Rejected(["the check account answer does not parse: %s" % exc],
+                       reason_codes=[ANSWER_UNREADABLE]) from None
     section = root.sub.get(table)
     if section is None or set(root.sub) != {table} or _repetitions(text[start:]):
-        raise Rejected(["the check account returned incomplete or ambiguous configuration of %s" % table])
+        raise Rejected(["the check account returned incomplete or ambiguous configuration of %s" % table],
+                       reason_codes=[ANSWER_UNREADABLE])
     if registered.kind == "singleton":
         node = section
         if node.sub or node.entries:
-            raise Rejected(["the check account sees nested configuration in %s" % table])
+            raise Rejected(["the check account sees nested configuration in %s" % table],
+                           reason_codes=[DEVICE_STATE_CHANGED])
     else:
         node = section.entries.get(key)
         if node is None or len(section.entries) != 1:
-            raise Rejected(["the check account answer names no single object %s" % key])
+            raise Rejected(["the check account answer names no single object %s" % key],
+                           reason_codes=[ANSWER_UNREADABLE])
         if node.entries or set(node.sub) - set(registered.child_sections):
-            raise Rejected(["the check account sees nested configuration in %s %s" % (table, key)])
+            raise Rejected(["the check account sees nested configuration in %s %s" % (table, key)],
+                           reason_codes=[DEVICE_STATE_CHANGED])
     if any(attr.unset for attr in node.attrs.values()):
-        raise Rejected(["the check account returned an unset attribute of %s" % table])
+        raise Rejected(["the check account returned an unset attribute of %s" % table],
+                       reason_codes=[ANSWER_UNREADABLE])
     if table == "system snmp community":
         from .fortios_tab_snmp import community_attributes
 
@@ -3346,18 +3448,21 @@ def _shown_parent_scope(text: str, registered, table: str, key: str) -> None:
     if start < 0:
         return  # shown_object names the missing parent
     if "--More--" in text:
-        raise Rejected(["the check account answer holds no complete %s section" % parent_table])
+        raise Rejected(["the check account answer holds no complete %s section" % parent_table],
+                       reason_codes=[ANSWER_UNREADABLE])
     try:
         parents = l1_fortios.parse(text[start:]).section(parent_table)
     except (l1_fortios.ParseError, l1_fortios.TruncatedError) as exc:
-        raise Rejected(["the check account answer does not parse: %s" % exc]) from None
+        raise Rejected(["the check account answer does not parse: %s" % exc],
+                       reason_codes=[ANSWER_UNREADABLE]) from None
     parent = None if parents is None else parents.entries.get(split_nested(table, key)[0])
     if parent is None:
         return
     names = fortios_tables.excluded_names(registered, [*parent.attrs, *parent.sub])
     if names:
         raise Rejected(["the check account sees attributes Admin does not manage on %s %s: %s"
-                        % (parent_table, split_nested(table, key)[0], ", ".join(names))])
+                        % (parent_table, split_nested(table, key)[0], ", ".join(names))],
+                       reason_codes=[DEVICE_STATE_CHANGED])
 
 
 def shown_nested(text: str, table: str, key: str):
@@ -3366,13 +3471,14 @@ def shown_nested(text: str, table: str, key: str):
     start = text.find("config " + parent_table)
     if start < 0:
         if table == DNS_TABLE and _answers_not_found(text):
-            raise Rejected(["the check account cannot see the DNS zone"])
-        raise Rejected(["the check account cannot read %s" % parent_table])
+            raise Rejected(["the check account cannot see the DNS zone"], reason_codes=[ANSWER_UNREADABLE])
+        raise Rejected(["the check account cannot read %s" % parent_table], reason_codes=[ANSWER_UNREADABLE])
     tree = l1_fortios.parse(text[start:])
     parents = tree.section(parent_table)
     parent = None if parents is None else parents.entries.get(parent_key)
     if parent is None:
-        raise Rejected(["the check account cannot see %s %s" % (parent_table, parent_key)])
+        raise Rejected(["the check account cannot see %s %s" % (parent_table, parent_key)],
+                       reason_codes=[ANSWER_UNREADABLE])
     section = parent.section(child_table)
     entry = None if section is None else section.entries.get(child_key)
     return None if entry is None else {name: attr.value() for name, attr in entry.attrs.items() if not attr.unset}
@@ -3391,25 +3497,27 @@ def shown_object(text: str, table: str, key: str, *, requests: AdminRequests):
         return None
     start = text.find("config %s" % table)
     if start < 0:
-        raise Rejected(["the check account answer holds no %s section" % table])
+        raise Rejected(["the check account answer holds no %s section" % table], reason_codes=[ANSWER_UNREADABLE])
     try:
         root = l1_fortios.parse(text[start:])
     except (l1_fortios.ParseError, l1_fortios.TruncatedError) as exc:
         if table == POLICY_TABLE:
             raise Rejected(["the policy could not be read completely"],
                            reason_codes=["fortios_policy_order_unreadable"]) from None
-        raise Rejected(["the check account answer does not parse: %s" % exc]) from None
+        raise Rejected(["the check account answer does not parse: %s" % exc],
+                       reason_codes=[ANSWER_UNREADABLE]) from None
     section = root.sub.get(table)
     entry = None if section is None else section.entries.get(key)
     if entry is None:
-        raise Rejected(["the check account answer names no object %s" % key])
+        raise Rejected(["the check account answer names no object %s" % key], reason_codes=[ANSWER_UNREADABLE])
     if exact_read:
         list_fields = FORTIOS_POLICY_LIST_FIELDS if table == POLICY_TABLE else ("member", "macaddr")
         if (NOT_FOUND in text[:start] or "--More--" in text or len(section.entries) != 1 or entry.sub
                 or _repetitions(text[start:]).get(entry.path)
                 or any(attr.unset or (name in list_fields and _list_has_unsupported_whitespace(entry, name, attr.values))
                        for name, attr in entry.attrs.items())):
-            raise Rejected(["the check account returned incomplete or ambiguous configuration of %s" % key])
+            raise Rejected(["the check account returned incomplete or ambiguous configuration of %s" % key],
+                           reason_codes=[ANSWER_UNREADABLE])
     if table in (*NAT_TABLES, ISDB_TABLE):
         mandatory = ("extip", "mappedip", "extintf") if table == VIP_TABLE else ("startip", "endip")
         if table == ISDB_TABLE:
@@ -3417,7 +3525,8 @@ def shown_object(text: str, table: str, key: str, *, requests: AdminRequests):
         if (set(root.sub) != {table} or text[:start].strip()
                 or text[start:].splitlines().count("config " + table) != 1
                 or any(not entry.value(name) for name in mandatory)):
-            raise Rejected(["the check account returned incomplete NAT object configuration"])
+            raise Rejected(["the check account returned incomplete NAT object configuration"],
+                           reason_codes=[ANSWER_UNREADABLE])
     if table == PHASE2_TABLE and (set(root.sub) != {table} or not entry.value("phase1name")):
         raise ipsec_refused("the check account returned incomplete Phase 2 configuration", "clear_readback_unreadable")
     return _shown_attributes(entry, requests=requests)
@@ -3432,7 +3541,7 @@ def foreign_sessions(text: str, own: set) -> int:
     header = next((index for index, line in enumerate(lines)
                    if "username" in line.split() and "profile" in line.split()), None)
     if header is None:
-        raise Rejected(["the administrator session list is not readable"])
+        raise Rejected(["the administrator session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
     count = 0
     for line in lines[header + 1:]:
         words = line.split()

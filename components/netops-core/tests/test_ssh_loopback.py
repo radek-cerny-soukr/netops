@@ -5,12 +5,28 @@ import pwd
 import shutil
 import socket
 import subprocess
+import termios
 import time
 
 import pytest
 
 from netops_core import session, ssh
 from netops_core.vault import Credential
+
+
+def _wait_until_raw(terminal):
+    """Wait until the client has switched our terminal to raw mode.
+
+    With a shared login the first client process writes the output to the terminal, while the new one switches it.
+    Output written before the switch gets a second carriage return from the terminal (\\r\\r\\n).
+    """
+    deadline = time.monotonic() + 10
+    while True:
+        _, output, _, local, *_ = termios.tcgetattr(terminal._fd)
+        if not output & termios.OPOST and not local & termios.ECHO:
+            return
+        assert time.monotonic() < deadline, "the client did not switch the terminal to raw mode"
+        time.sleep(0.01)
 
 
 def test_one_login_for_exec_and_pty(tmp_path):
@@ -55,6 +71,7 @@ def test_one_login_for_exec_and_pty(tmp_path):
                 assert first.stdout == b"first" and control.connected
                 with session.Session(host, port, user, auth, key_line, legacy_ssh=None,
                                      timeout_seconds=10, session=control) as terminal:
+                    _wait_until_raw(terminal)
                     terminal.send("printf '%s\\n' netops-multiplex-proof")
                     terminal.expect([b"\r\nnetops-multiplex-proof\r\n"], 10)
                 last = ssh.run_command(host, port, user, auth, key_line, "printf last", session=control)

@@ -4,7 +4,7 @@ simulated R610 of fake_ruckus_e23 (an interpreter of the documented Unleashed 20
 line to its configuration model). Every write test compares independent copies of the device model before, after and
 after the return; where a return cannot restore everything (the undo of enabling the SNMPv2 agent keeps the
 communities of the change: the earlier ones are never read into Admin) the test compares exactly what is returned and
-asserts what is not. Verified only against fixtures and the vendor documentation (no live Unleashed write).
+asserts what is not. WLAN tuning was also verified live on an R610.
 """
 from __future__ import annotations
 
@@ -13,7 +13,10 @@ import re
 from pathlib import Path
 
 import pytest
-from fake_ruckus_e23 import AAA_CREATED, AAA_LOADED, AAA_SAVED, RESTORE_FAILED, RESTORE_PROGRESS, SNMP_UPDATED, FakeRuckusE23
+from fake_ruckus_e23 import (
+    AAA_CREATED, AAA_LOADED, AAA_SAVED, BAND_REFUSED, MINRATE_FIELDS, MINRATE_FOLLOWS, MINRATE_LISTED, MINRATE_LISTED_OFDM,
+    MINRATE_REFUSED_OFDM, MINRATE_RESET, MINRATE_RESET_OFDM, OFDM_DISABLED, OFDM_DISABLED_FOLLOWS, OFDM_ENABLED, OK,
+    RESTORE_FAILED, RESTORE_PROGRESS, SNMP_UPDATED, THRESHOLD_REFUSED, FakeRuckusE23)
 from test_ruckus_wireless_wlans import make_runtime, names, request, steps
 
 from netops_admin import engine, execute, plugin_host
@@ -87,7 +90,8 @@ def test_fake_answers_are_documented_ones():
 def test_profiles_and_adapter_agree():
     for table in ("wlan-tuning", "snmpv2-agent", "aaa-server"):
         profile = find_profile("ruckus", table, FIRMWARE)
-        assert profile.ops == ("update",) and not profile.measured
+        assert profile.ops == ("update",)
+        assert profile.measured is (table == "wlan-tuning")
     assert set(find_profile("ruckus", "wlan-tuning", FIRMWARE).attributes) == set(radio.FIELDS)
 
 
@@ -120,19 +124,18 @@ def test_an_undocumented_wlan_setting_is_not_in_the_profile(tmp_path):
 def test_measured_listing_states_are_read_as_tuning():
     snapshot = ruckus.load(FakeRuckusE23().snapshot(), None)
     entries = snapshot.entries("wlan-tuning")
-    assert entries[WLAN].attributes == {"band-balancing": "disabled", "load-balancing": "disabled",
-                                        "ofdm-only": "disabled", "bss-minrate": "5.5", "directed-threshold": "1"}
+    assert entries[WLAN].attributes == {"load-balancing": "disabled", "ofdm-only": "disabled", "bss-minrate": "5.5",
+                                        "directed-threshold": "1"}
     assert not entries[WLAN].unsupported
-    state, unsupported = radio.listed_state({"Band Balancing": "Maybe", "Load Balancing": "Enabled",
-                                             "OFDM-Only State": "Enabled", "BSS Minrate": "12.0 Mbps",
-                                             "Directed MC/BC Threshold": "300"})
-    assert state == {"load-balancing": "enabled", "ofdm-only": "enabled", "bss-minrate": "12"}
-    assert unsupported == ["Band Balancing Maybe", "Directed MC/BC Threshold 300"]
+    state, unsupported = radio.listed_state({"Load Balancing": "Maybe", "OFDM-Only State": "Enabled",
+                                             "BSS Minrate": "12.0 Mbps", "Directed MC/BC Threshold": "11"})
+    assert state == {"ofdm-only": "enabled", "bss-minrate": "12"}
+    assert unsupported == ["Load Balancing Maybe", "Directed MC/BC Threshold 11"]
 
 
 def test_tuning_approval_binds_configuration_outside_the_target(tmp_path):
     runtime, target = lab(tmp_path)
-    req = change("wlan-tuning", WLAN, band_balancing="enabled")
+    req = change("wlan-tuning", WLAN, load_balancing="enabled")
     preview = execute.preview(runtime, "ap", req)
     assert preview["result"] == "ready", preview
 
@@ -150,7 +153,7 @@ def test_tuning_approval_binds_configuration_outside_the_target(tmp_path):
 def test_legacy_ruckus_plan_needs_a_new_preview():
     target = FakeRuckusE23()
     snapshot = target.snapshot().encode()
-    req = change("wlan-tuning", WLAN, band_balancing="enabled")
+    req = change("wlan-tuning", WLAN, load_balancing="enabled")
     plan = engine.build_plan("ruckus", snapshot, req)
     legacy = dict(plan, admin_version="1.0.15")
     del legacy["ruckus_rest_bound"]
@@ -163,20 +166,20 @@ def test_legacy_ruckus_plan_needs_a_new_preview():
 def test_tuning_is_applied_read_back_and_the_undo_restores_the_exact_block(tmp_path):
     runtime, target = lab(tmp_path)
     before = target.snapshot_state()
-    preview, record = approved(runtime, change("wlan-tuning", WLAN, band_balancing="enabled", load_balancing="enabled",
-                                                bss_minrate="12", directed_threshold=10))
-    assert preview["commands"] == ["config", "wlan " + WLAN, "bss-minrate 12", "band-balancing", "load-balancing",
+    preview, record = approved(runtime, change("wlan-tuning", WLAN, load_balancing="enabled", bss_minrate="12",
+                                                directed_threshold=10))
+    assert preview["commands"] == ["config", "wlan " + WLAN, "bss-minrate 12", "load-balancing",
                                    "directed-threshold 10", "end", "exit"]
     assert record["result"] == "confirmed", (steps(record), record.get("postcheck_differences"))
     after = target.snapshot_state()
-    assert tuning(target) == {"Band Balancing": "Enabled", "Load Balancing": "Enabled", "OFDM-Only State": "Disabled",
-                              "BSS Minrate": "12.0 Mbps", "Directed MC/BC Threshold": "10"}
+    assert tuning(target) == {"Load Balancing": "Enabled", "OFDM-Only State": "Disabled", "BSS Minrate": "12.0 Mbps",
+                              "Directed MC/BC Threshold": "10"}
     assert after["wlans"] != before["wlans"] and after["agent"] == before["agent"] and after["aaa"] == before["aaa"]
     assert {name: lines for name, lines in after["wlans"].items() if name != WLAN} == {
         name: lines for name, lines in before["wlans"].items() if name != WLAN}
     undone = execute.undo(runtime, record["change_id"], "back")
     assert undone["result"] == "confirmed", steps(undone)
-    assert target.applied[-1] == ["config", "wlan " + WLAN, "bss-minrate 5.5", "no band-balancing", "no load-balancing",
+    assert target.applied[-1] == ["config", "wlan " + WLAN, "bss-minrate 5.5", "no load-balancing",
                                   "directed-threshold 1", "end", "exit"]
     assert target.snapshot_state() == before
 
@@ -185,14 +188,56 @@ def test_a_refused_tuning_line_is_returned_in_the_same_run(tmp_path):
     runtime, target = lab(tmp_path)
     before = target.snapshot_state()
     target.refuse["directed-threshold"] = "The command is either unrecognized or incomplete."
-    _preview, record = approved(runtime, change("wlan-tuning", WLAN, ofdm_only="enabled", directed_threshold=20))
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, load_balancing="enabled", directed_threshold=10))
     assert record["result"] == "reverted", steps(record)
     assert target.snapshot_state() == before
 
 
+def failure(record):
+    return next(step["detail"] for step in record["steps"] if step["step"] == "change_failed")
+
+
+def test_a_refused_line_is_reported_with_the_answer_of_the_device(tmp_path):
+    runtime, target = lab(tmp_path)
+    target.refuse["bss-minrate"] = "The BSS minrate\x07 is invalid. Password: Fictitious-pw-01"
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, bss_minrate="12", load_balancing="enabled"))
+    assert record["result"] == "reverted", steps(record)
+    assert failure(record) == ("AccessError after 2 lines: line 3 refused: The BSS minrate is invalid."
+                               " Password: [REDACTED]")
+    # the stored operation and the audit file hold the same masked text
+    assert failure(runtime.store.operation(record["change_id"])) == failure(record)
+    audit = Path(runtime.config.audit_file).read_text(encoding="utf-8")
+    assert "line 3 refused: The BSS minrate" in audit and "Fictitious-pw-01" not in audit
+
+
+def test_a_long_answer_is_cut_to_the_limit_of_the_journal(tmp_path):
+    runtime, target = lab(tmp_path)
+    target.refuse["load-balancing"] = "The value is invalid. " * 20
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, load_balancing="enabled"))
+    assert record["result"] == "reverted", steps(record)
+    detail = failure(record)
+    assert detail.startswith("AccessError after 2 lines: line 3 refused: The value is invalid.")
+    assert detail.endswith("...") and len(detail) == execute.FAILURE_DETAIL_LIMIT
+
+
+def test_the_answer_to_a_line_with_a_secret_is_never_shown(tmp_path):
+    runtime, target = lab(tmp_path)
+    # a wrapped echo leaves a part of the community on its own row, which no mask of the whole value finds
+    target.refuse["ro-community"] = COMMUNITY[-9:] + "\nThe community is invalid."
+    _preview, record = approved(runtime, change("snmpv2-agent", "agent", status="enabled", ro_community_ref=COMMUNITY_REF))
+    assert record["result"] == "reverted", steps(record)
+    commands = record["plan"]["commands"]
+    number = next(index for index, line in enumerate(commands, 1) if line.startswith("ro-community"))
+    assert failure(record) == ("AccessError after %d lines: line %d carries a secret; its answer is not shown"
+                               % (number - 1, number))
+    stored = json.dumps(runtime.store.operation(record["change_id"]))
+    audit = Path(runtime.config.audit_file).read_text(encoding="utf-8")
+    assert COMMUNITY[-9:] not in stored and COMMUNITY[-9:] not in audit
+
+
 def test_a_tuning_change_outside_admin_between_preview_and_apply_is_refused(tmp_path):
     runtime, target = lab(tmp_path)
-    req = change("wlan-tuning", WLAN, band_balancing="enabled")
+    req = change("wlan-tuning", WLAN, directed_threshold=10)
     preview = execute.preview(runtime, "ap", req)
     target._set(target.wlans[WLAN], "Load Balancing", "Enabled")
     with pytest.raises(Rejected) as caught:
@@ -203,8 +248,335 @@ def test_a_tuning_change_outside_admin_between_preview_and_apply_is_refused(tmp_
 
 def test_tuning_of_an_unselected_wlan_is_refused(tmp_path):
     runtime, target = lab(tmp_path)
-    preview = execute.preview(runtime, "ap", change("wlan-tuning", "host01", band_balancing="enabled"))
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", "host01", load_balancing="enabled"))
     assert preview["reason_codes"] == ["wlan_not_selected"]
+
+
+# --- the BSS minimum rate as measured on the R610 ----------------------------------------------------------------------
+
+# each file holds the measurement of bss-minrate and, after the heading, the one of every WLAN tuning line
+MINRATE_CLI, TUNING_CLI = (FIXTURES / "cli_bss_minrate.out").read_text(encoding="utf-8").split(
+    "\n===== WLAN tuning =====\n\n")
+MINRATE_LISTING, TUNING_LISTING = (FIXTURES / "show_wlan_bss_minrate.out").read_text(encoding="utf-8").split(
+    "\n===== WLAN tuning =====\n\n")
+
+
+def rates(target, name=WLAN):
+    values = target.values(name)
+    return tuple(values[field] for field in MINRATE_FIELDS)
+
+
+def test_the_fake_bss_minrate_is_the_measured_one():
+    for rate in ("5.5", "12", "2"):
+        assert "bss-minrate %s\n%s\n%s\n" % (rate, MINRATE_FOLLOWS, OK) in MINRATE_CLI
+    assert MINRATE_CLI.count("no bss-minrate\n%s\n%s\n" % (MINRATE_RESET, OK)) == 3
+    for rate, listed in MINRATE_LISTED.items():
+        heading = "===== after %s =====\n" % ("no bss-minrate" if rate is None else "bss-minrate " + rate)
+        block = MINRATE_LISTING.split(heading)[1].split("\n\n")[0]
+        assert tuple(re.split(r" *= ", line)[1] for line in block.strip().split("\n")) == listed
+
+
+def test_every_measured_answer_is_accepted_and_only_for_its_own_line():
+    answers = re.split(r"(?m)^ruckus(?:\([a-z-]+\))?# $\n", MINRATE_CLI)
+    lines = [answer for answer in answers if "bss-minrate" in answer.split("\n")[0]]
+    assert len(lines) == 6 and [exec_ruckus.refusal(answer) for answer in answers if answer] == [None] * 30
+    for command, sentence in (("load-balancing", MINRATE_FOLLOWS), ("end", MINRATE_FOLLOWS), ("ofdm-only", MINRATE_RESET),
+                              ("no bss-minrate", MINRATE_FOLLOWS), ("bss-minrate 12", MINRATE_RESET), ("", MINRATE_FOLLOWS)):
+        assert exec_ruckus.refusal("%s\n%s\n%s\nruckus(config-wlan)# " % (command, sentence, OK)) == sentence
+    for other in ("The mgmt-tx-rate will be set to 6Mbps.", MINRATE_FOLLOWS + " Reboot now.", "The rate is invalid."):
+        assert exec_ruckus.refusal("bss-minrate 12\n%s\n%s\nruckus(config-wlan)# " % (other, OK)) == other
+
+
+@pytest.mark.parametrize("start,wanted", [(None, "5.5"), (None, "12"), (None, "2"), ("12", "disabled"), ("5.5", "12"),
+                                          ("5.5", "2")])
+def test_a_bss_minrate_change_and_its_undo_carry_the_management_frame_rate(tmp_path, start, wanted):
+    runtime, target = lab(tmp_path)
+    target._minrate(target.wlans[WLAN], start)
+    before, others = target.snapshot_state(), {name: rates(target, name) for name in target.wlans if name != WLAN}
+    listed = MINRATE_LISTED[None if wanted == "disabled" else wanted]
+    preview, record = approved(runtime, change("wlan-tuning", WLAN, bss_minrate=wanted))
+    assert ("bss-minrate also sets the management frame rate of WLAN %s: 2.4 GHz %s -> %s, 5 GHz %s -> %s; the return"
+            " restores it" % (WLAN, MINRATE_LISTED[start][1], listed[1], MINRATE_LISTED[start][2], listed[2])
+            ) in preview["prechecks"]
+    assert record["result"] == "confirmed", (steps(record), record.get("postcheck_differences"))
+    assert rates(target) == listed and {name: rates(target, name) for name in others} == others
+    undone = execute.undo(runtime, record["change_id"], "back")
+    assert undone["result"] == "confirmed", steps(undone)
+    assert target.snapshot_state() == before
+
+
+def test_a_change_without_bss_minrate_names_no_management_frame_rate(tmp_path):
+    runtime, _target = lab(tmp_path)
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, load_balancing="enabled"))
+    assert preview["result"] == "ready" and "management frame" not in " ".join(preview["prechecks"])
+
+
+def test_a_management_frame_rate_other_than_predicted_is_returned(tmp_path):
+    runtime, target = lab(tmp_path)
+    target._minrate(target.wlans[WLAN], None)
+    before = target.snapshot_state()
+    target.keep_management_rate = True
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, bss_minrate="12"))
+    assert record["result"] == "reverted", steps(record)
+    assert target.snapshot_state() == before
+
+
+def test_a_management_frame_rate_of_another_wlan_is_a_foreign_change(tmp_path):
+    runtime, target = lab(tmp_path)
+    other = next(name for name in target.wlans if name != WLAN)
+    # derived: only the management frame rate changes, not the BSS Minrate of that WLAN
+    target.after_write = lambda fake: fake._set(fake.wlans[other], MINRATE_FIELDS[1], "11.0Mbps")
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, bss_minrate="12"))
+    assert record["result"] != "confirmed", steps(record)
+    assert record["postcheck_differences"] == ["configuration outside the planned object changed"]
+
+
+def test_a_management_frame_rate_changed_outside_admin_refuses_the_approved_plan(tmp_path):
+    runtime, target = lab(tmp_path)
+    req = change("wlan-tuning", WLAN, load_balancing="enabled")
+    preview = execute.preview(runtime, "ap", req)
+    target._set(target.wlans[WLAN], MINRATE_FIELDS[1], "11.0Mbps")
+    with pytest.raises(Rejected) as caught:
+        execute.apply(runtime, "ap", req, expected_plan_sha256=preview["plan_sha256"])
+    assert caught.value.reason_codes == ["plan_changed"] and target.sent == []
+
+
+@pytest.mark.parametrize("field,value", [(MINRATE_FIELDS[1], "11.0Mbps"), (MINRATE_FIELDS[2], "24.0Mbps"),
+                                         (MINRATE_FIELDS[0], "24.0 Mbps")])
+def test_a_rate_the_return_cannot_restore_refuses_the_change(tmp_path, field, value):
+    runtime, target = lab(tmp_path)
+    target._set(target.wlans[WLAN], field, value)
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, bss_minrate="12"))
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["bss_minrate_not_restorable"], preview
+    assert value in " ".join(preview["reasons"])
+    # the other settings of that WLAN do not touch the rates
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, load_balancing="enabled"))
+    assert record["result"] == "confirmed", steps(record)
+    assert target.values(WLAN)[field] == value
+
+
+@pytest.mark.parametrize("value", ["7", "99", "1", "24", "11", "5"])
+def test_a_rate_without_evidence_is_refused_before_the_write(tmp_path, value):
+    runtime, target = lab(tmp_path)
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, bss_minrate=value))
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["bss_minrate_unsupported"], preview
+    assert "disabled, 2, 5.5, 12" in " ".join(preview["reasons"]) and target.sent == []
+
+
+# --- every WLAN tuning line as measured on the R610 --------------------------------------------------------------------
+
+# the pairs (ofdm-only, bss-minrate) the AP accepts, with the listing lines MINRATE_FIELDS of each
+PAIRS = {**{("disabled", rate or "disabled"): listed for rate, listed in MINRATE_LISTED.items()},
+         **{("enabled", rate or "disabled"): listed for rate, listed in MINRATE_LISTED_OFDM.items()}}
+TRANSITIONS = [(start, wanted) for start in PAIRS for wanted in PAIRS if start != wanted]
+REFUSED_PAIRS = [("enabled", "2"), ("enabled", "5.5")]
+
+
+def sessions(text):
+    """(typed lines, body) of each measured session."""
+    parts = re.split(r"(?m)^===== (.*) =====\n", text)[1:]
+    return [(head.split("; "), body.strip("\n")) for head, body in zip(parts[::2], parts[1::2])]
+
+
+def answers(body):
+    """typed line -> the answer of the AP, of one session."""
+    rows = re.split(r"(?m)^ruckus(?:\([a-z-]+\))?# ?$\n?", body)
+    return [row.strip("\n").split("\n", 1) for row in rows if row.strip()]
+
+
+def set_pair(target, pair, name=WLAN):
+    ofdm, rate = pair
+    target._set(target.wlans[name], "OFDM-Only State", ofdm.capitalize())
+    target._minrate(target.wlans[name], None if rate == "disabled" else rate, ofdm == "enabled")
+
+
+def difference(start, wanted):
+    return {name: after for name, before, after in zip(("ofdm_only", "bss_minrate"), start, wanted) if before != after}
+
+
+def test_the_fake_repeats_every_measured_session():
+    listed = dict(enumerate(sessions(TUNING_LISTING)))
+    for number, (lines, body) in enumerate(sessions(TUNING_CLI)):
+        if number % 12 == 0:  # each half of the sessions started on a new WLAN
+            target = FakeRuckusE23()
+            _answer, _mode, block, name = target._line("wlan netops-tuning-test", "config", None, None)
+            target._line("end", "wlan", block, name)
+        before, mode, pending, name = list(target.wlans["netops-tuning-test"]), "enable", None, None
+        for typed, answer in answers(body):
+            found, mode, pending, name = target._line(typed, mode, pending, name)
+            assert found == answer, (number, typed)
+        after = target.wlans["netops-tuning-test"]
+        changed = ["- " + row.strip() for row in before if row not in after] + [
+            "+ " + row.strip() for row in after if row not in before]
+        assert listed[number][0] == lines and changed == listed[number][1].split("\n") * bool(listed[number][1]), number
+    assert number == 23
+
+
+def test_the_adapter_judges_every_measured_line_as_the_ap_did():
+    refused = {"band-balancing": BAND_REFUSED, "no band-balancing": BAND_REFUSED, "bss-minrate 5.5": MINRATE_REFUSED_OFDM,
+               "directed-threshold 64": THRESHOLD_REFUSED, "directed-threshold 0": THRESHOLD_REFUSED}
+    seen = set()
+    for _lines, body in sessions(TUNING_CLI):
+        for typed, answer in answers(body):
+            wanted = refused.get(typed) if OK not in answer else None
+            assert exec_ruckus.refusal("%s\n%s\nruckus(config-wlan)# " % (typed, answer)) == wanted, (typed, answer)
+            seen.add(answer)
+    for sentence in (OFDM_ENABLED, OFDM_DISABLED, OFDM_DISABLED_FOLLOWS, MINRATE_FOLLOWS, MINRATE_RESET, MINRATE_RESET_OFDM):
+        assert sentence + "\n" + OK in seen
+
+
+@pytest.mark.parametrize("command,sentences", [
+    ("ofdm-only", {OFDM_ENABLED}), ("no ofdm-only", {OFDM_DISABLED, OFDM_DISABLED_FOLLOWS}),
+    ("bss-minrate 12", {MINRATE_FOLLOWS}), ("no bss-minrate", {MINRATE_RESET, MINRATE_RESET_OFDM}),
+    ("load-balancing", set()), ("directed-threshold 5", set()), ("end", set())])
+def test_a_management_rate_answer_belongs_to_its_own_line_only(command, sentences):
+    for sentence in (OFDM_ENABLED, OFDM_DISABLED, OFDM_DISABLED_FOLLOWS, MINRATE_FOLLOWS, MINRATE_RESET, MINRATE_RESET_OFDM,
+                     OFDM_ENABLED + " Reboot now.", "The mgmt-tx-rate will be set to 9Mbps due to ofdm-only enable."):
+        assert exec_ruckus.refusal("%s\n%s\n%s\nruckus(config-wlan)# " % (command, sentence, OK)) == (
+            None if sentence in sentences else sentence)
+
+
+@pytest.mark.parametrize("start,wanted", TRANSITIONS)
+def test_every_accepted_pair_is_previewed_written_and_undone(tmp_path, start, wanted):
+    runtime, target = lab(tmp_path)
+    set_pair(target, start)
+    before = target.snapshot_state()
+    changes = difference(start, wanted)
+    preview, record = approved(runtime, change("wlan-tuning", WLAN, **changes))
+    effect, = [check for check in preview["prechecks"] if "management frame rate" in check]
+    assert effect.startswith(" and ".join(name.replace("_", "-") for name in changes))
+    assert "2.4 GHz %s -> %s, 5 GHz %s -> %s; the return restores it" % (
+        PAIRS[start][1], PAIRS[wanted][1], PAIRS[start][2], PAIRS[wanted][2]) in effect
+    assert record["result"] == "confirmed", (steps(record), record.get("postcheck_differences"))
+    assert target.values(WLAN)["OFDM-Only State"] == wanted[0].capitalize() and rates(target) == PAIRS[wanted]
+    undo_preview = execute.preview_undo(runtime, record["change_id"], "back")
+    assert "2.4 GHz %s -> %s, 5 GHz %s -> %s" % (
+        PAIRS[wanted][1], PAIRS[start][1], PAIRS[wanted][2], PAIRS[start][2]) in " ".join(undo_preview["prechecks"])
+    undone = execute.undo(runtime, record["change_id"], "back")
+    assert undone["result"] == "confirmed", steps(undone)
+    assert target.snapshot_state() == before
+
+
+class Interrupted(BaseException):
+    pass
+
+
+@pytest.mark.parametrize("start,wanted", TRANSITIONS)
+def test_recover_returns_every_accepted_pair(tmp_path, start, wanted):
+    runtime, target = lab(tmp_path)
+    set_pair(target, start)
+    before, written = target.snapshot_state(), len(target.applied)
+    query = target.check_query
+
+    def interrupted(command):
+        if len(target.applied) > written:
+            raise Interrupted()
+        return query(command)
+
+    target.check_query = interrupted
+    with pytest.raises(Interrupted):
+        approved(runtime, change("wlan-tuning", WLAN, **difference(start, wanted)))
+    assert rates(target) == PAIRS[wanted]
+    target.check_query = query
+    settled, = execute.recover(runtime, "ap")
+    assert (settled["result"], settled["reason"]) == ("reverted", "interrupted"), steps(settled)
+    assert target.snapshot_state() == before
+
+
+def test_enabling_ofdm_only_types_only_measured_transitions(tmp_path):
+    runtime, target = lab(tmp_path)
+    set_pair(target, ("disabled", "12"))
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, ofdm_only="enabled"))
+    assert preview["commands"][2:-2] == ["no bss-minrate", "ofdm-only", "bss-minrate 12"]
+    assert "bss-minrate is cleared before ofdm-only and set again" in " ".join(preview["prechecks"])
+
+
+def test_a_named_value_the_wlan_already_has_is_not_typed(tmp_path):
+    runtime, target = lab(tmp_path)
+    set_pair(target, ("enabled", "12"))
+    before = target.snapshot_state()
+    preview, record = approved(runtime, change("wlan-tuning", WLAN, ofdm_only="enabled", bss_minrate="12",
+                                                load_balancing="enabled"))
+    assert preview["commands"][2:-2] == ["load-balancing"] and record["result"] == "confirmed", steps(record)
+    assert "management frame" not in " ".join(preview["prechecks"])
+    assert execute.undo(runtime, record["change_id"], "back")["result"] == "confirmed"
+    assert target.snapshot_state() == before
+
+
+@pytest.mark.parametrize("start", PAIRS)
+@pytest.mark.parametrize("wanted", REFUSED_PAIRS)
+def test_a_pair_the_ap_does_not_accept_is_refused_before_the_write(tmp_path, start, wanted):
+    runtime, target = lab(tmp_path)
+    set_pair(target, start)
+    for changes in (difference(start, wanted), {"ofdm_only": wanted[0], "bss_minrate": wanted[1]}):
+        preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, **changes))
+        assert preview["result"] == "rejected" and preview["reason_codes"] == ["ofdm_only_bss_minrate_conflict"], preview
+        text = " ".join(preview["reasons"])
+        assert "bss-minrate %s" % wanted[1] in text and "disabled or 12" in text
+    assert target.sent == []
+
+
+def test_a_refused_pair_the_wlan_already_has_blocks_only_its_own_change(tmp_path):
+    runtime, target = lab(tmp_path)
+    # derived: no measured line leads to this state
+    target._set(target.wlans[WLAN], "OFDM-Only State", "Enabled")
+    before = target.snapshot_state()
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, load_balancing="enabled"))
+    assert record["result"] == "confirmed", steps(record)
+    undone = execute.undo(runtime, record["change_id"], "back")
+    assert undone["result"] == "confirmed" and target.snapshot_state() == before, steps(undone)
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, ofdm_only="disabled"))
+    assert preview["result"] == "rejected" and preview["reason_codes"] == ["bss_minrate_not_restorable"], preview
+
+
+def test_an_ofdm_only_change_is_returned_when_the_rates_differ_or_the_answer_is_unknown(tmp_path):
+    runtime, target = lab(tmp_path)
+    set_pair(target, ("disabled", "disabled"))
+    before = target.snapshot_state()
+    target.keep_management_rate = True
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, ofdm_only="enabled"))
+    assert record["result"] == "reverted", steps(record)
+    target.keep_management_rate = False
+    assert target.snapshot_state() == before
+    target.refuse["ofdm-only"] = "The mgmt-tx-rate will be set to 9Mbps due to ofdm-only enable.\n" + OK
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, ofdm_only="enabled"))
+    assert record["result"] == "reverted" and "set to 9Mbps" in failure(record), steps(record)
+    assert target.snapshot_state() == before
+
+
+@pytest.mark.parametrize("value", [2, 9, 10])
+def test_a_threshold_the_ap_accepts_is_written_and_undone(tmp_path, value):
+    runtime, target = lab(tmp_path)
+    before = target.snapshot_state()
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, directed_threshold=value))
+    assert record["result"] == "confirmed" and target.values(WLAN)["Directed MC/BC Threshold"] == str(value)
+    assert execute.undo(runtime, record["change_id"], "back")["result"] == "confirmed"
+    assert target.applied[-1][2] == "directed-threshold 1" and target.snapshot_state() == before
+
+
+@pytest.mark.parametrize("value", [0, 11, 64, 128, 129])
+def test_a_threshold_the_ap_refuses_is_refused_before_the_write(tmp_path, value):
+    runtime, target = lab(tmp_path)
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, directed_threshold=value))
+    assert preview["result"] == "rejected" and "directed-threshold must lie in 1..10" in " ".join(preview["reasons"]), preview
+    assert target.sent == []
+
+
+@pytest.mark.parametrize("value", ["enabled", "disabled"])
+def test_band_balancing_is_an_unknown_setting(tmp_path, value):
+    runtime, target = lab(tmp_path)
+    preview = execute.preview(runtime, "ap", change("wlan-tuning", WLAN, band_balancing=value))
+    assert preview["result"] == "rejected", preview
+    assert "attribute band-balancing is not in the profile" in " ".join(preview["reasons"])
+    assert target.sent == []
+
+
+def test_band_balancing_of_the_changed_wlan_is_bound_as_foreign_configuration(tmp_path):
+    runtime, target = lab(tmp_path)
+    target.after_write = lambda fake: fake._set(fake.wlans[WLAN], "Band Balancing", "Enabled")
+    _preview, record = approved(runtime, change("wlan-tuning", WLAN, load_balancing="enabled"))
+    assert record["result"] != "confirmed", steps(record)
+    assert record["postcheck_differences"] == ["configuration outside the planned object changed"]
 
 
 # --- R26 SNMPv2 agent --------------------------------------------------------------------------------------------------
@@ -310,7 +682,7 @@ def test_the_community_tag_needs_the_key_and_follows_the_communities():
     target.agent["RW Community"] = "FAKE-SECRET-06"
     assert management.community_tag(target._answer("show config", reveal_passphrases=True), b"k" * 32) != tag
     # a snapshot without the tag cannot carry an SNMPv2 plan
-    snapshot = ruckus.load(exec_ruckus.with_management(target, target.snapshot()), None)
+    snapshot = ruckus.load(exec_ruckus.with_management(target, target.snapshot(), management.SNMP_TABLE), None)
     assert snapshot.management.community_tag is None
     reasons = management.prechecks(snapshot, management.SNMP_TABLE, "update", "agent", {"status": "disabled"},
                                    {"status": "disabled"}, {})
@@ -377,6 +749,7 @@ def test_aaa_changes_are_refused_while_the_admin_login_is_not_local(tmp_path):
     target.admin_mode = "Authenticate with the authentication server radius-auth"
     preview = execute.preview(runtime, "ap", change("aaa-server", "radius-auth", port=1645))
     assert preview["result"] == "rejected" and "administrator login" in " ".join(preview["reasons"]), preview
+    assert preview["reason_codes"] == ["configuration_outside_profile"]
     assert target.sent == []
 
 
@@ -395,13 +768,14 @@ def test_an_aaa_server_that_does_not_exist_is_not_created(tmp_path):
 
 def test_management_snapshot_holds_no_secret():
     target = FakeRuckusE23()
-    text = exec_ruckus.with_management(target, target.snapshot())
-    assert "FAKE-SECRET" not in text and "<redacted>" in text
-    snapshot = ruckus.load(text, None)
-    assert snapshot.management.admin_local()
-    assert snapshot.entries("snmpv2-agent")["agent"].attributes == {"status": "disabled"}
-    assert snapshot.entries("aaa-server")["radius-auth"].attributes == {"type": "radius-auth", "ip-addr": "192.0.2.99",
-                                                                        "port": "1812"}
+    texts = {table: exec_ruckus.with_table(target, target.snapshot(), table) for table in ("snmpv2-agent", "aaa-server")}
+    assert all("FAKE-SECRET" not in text and "<redacted>" in text for text in texts.values())
+    snapshots = {table: ruckus.load(text, None) for table, text in texts.items()}
+    assert snapshots["snmpv2-agent"].entries("snmpv2-agent")["agent"].attributes == {"status": "disabled"}
+    assert snapshots["aaa-server"].entries("aaa-server")["radius-auth"].attributes == {
+        "type": "radius-auth", "ip-addr": "192.0.2.99", "port": "1812"}
+    # show aaa all lists the server, so the slow show config is not part of its snapshot
+    assert snapshots["snmpv2-agent"].management.blocks and not snapshots["aaa-server"].management.blocks
 
 
 # --- R28 restore, R29 upgrade --------------------------------------------------------------------------------------------
@@ -544,6 +918,23 @@ def test_a_refused_backup_file_restores_nothing(tmp_path):
     document = preflight(target, tmp_path, execute=True, confirm=plan_hash)
     assert document["result"] == "rejected" and RESTORE_FAILED in document["reasons"][0]
     assert target.snapshot_state() == before
+
+
+def test_a_busy_privileged_mode_rejects_the_restore_before_its_first_line(tmp_path, monkeypatch):
+    target = FakeRuckusE23()
+    plan_hash = preflight(target, tmp_path)["plan_sha256"]
+
+    def busy(steps, spec):  # the answer of exec_ruckus.login when another user holds the privileged mode
+        raise Rejected(["another user is in the privileged mode"], reason_codes=["ruckus_privileged_session_busy"])
+
+    monkeypatch.setattr(target, "apply", busy)
+    audit = AuditLog(tmp_path / "audit.jsonl")
+    document = preflight(target, tmp_path, execute=True, confirm=plan_hash, audit=audit)
+    assert document["result"] == "rejected", document
+    assert document["reason_codes"] == ["ruckus_privileged_session_busy"]
+    assert document["reasons"] == ["another user is in the privileged mode"]
+    assert target.sent == [] and target.restored == []
+    assert "ruckus-restore rejected plan_sha256=" + plan_hash in (tmp_path / "audit.jsonl").read_text()
 
 
 def test_aps_that_do_not_return_leave_the_outcome_unknown(tmp_path):

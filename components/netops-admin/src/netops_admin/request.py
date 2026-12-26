@@ -5,10 +5,10 @@ import json
 import re
 
 from netops_admin import plugin_host
-from netops_admin.errors import Rejected, shown
+from netops_admin.errors import Rejected, STATE_UNREADABLE, VALUE_INVALID, shown
 from netops_admin.jsontext import loads
 from netops_admin.junos_access_profiles import DHCP as JUNOS_DHCP_SECURITY
-from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS
+from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS, family_answer, family_rule
 from netops_core.profile_request import ProfileBatch, Request
 
 REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
@@ -34,13 +34,6 @@ UNICODE_TEXT = {("eos", "description")}
 MAC_ADDRESS = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"
 MAC_RANGE = re.compile(rf"({MAC_ADDRESS})(?:-({MAC_ADDRESS}))?", re.IGNORECASE)
 OBJECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}")
-FORTIOS_GROUP_MEMBER = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9_. -]{0,77}[A-Za-z0-9_.-])?")
-FORTIOS_POLICY_LIST_FIELDS = frozenset((
-    "srcintf", "dstintf", "srcaddr", "dstaddr", "srcaddr6", "dstaddr6", "service", "poolname", "groups", "users",
-    "internet-service-name", "internet-service-group", "internet-service-custom", "internet-service-custom-group",
-))
-FORTIOS_PORT_VLAN_LISTS = frozenset(("allowed-vlans", "untagged-vlans"))
-FORTIOS_VLAN_NAME = re.compile(r"[A-Za-z0-9_.-](?:[A-Za-z0-9_. -]{0,13}[A-Za-z0-9_.-])?")
 
 
 def inverse_profile_changes(op, before, after):
@@ -57,16 +50,12 @@ def endpoint_impact_scope(table, key):
 
 
 def fabric_engine_restore_request(device, candidate, reason, user_request, request_id):
-    """Create the local operator request. The runtime binds the sealed archive to its preview separately."""
-    request = parse_request(json.dumps(dict(device=device, table="fabric-engine-restore", op="update",
-                                            key=candidate, changes={}, reason=reason, user_request=user_request,
-                                            request_id=request_id)).encode("utf-8"))
-    return request
+    extreme = plugin_host.xt_layer("plan.profile_rules_extreme")
+    return extreme.fabric_engine_restore_request(device, candidate, reason, user_request, request_id,
+                                                 parse_request=parse_request)
 
 
 def profile_undo_request(profile, op, key, changes, *, before, device, impact, change_id, reason):
-    fortios_tables = plugin_host.exports("fortios_tables")
-
     if op == "update":
         for name, values in (profile.value_requires or {}).items():
             value = changes.get(name)
@@ -74,23 +63,20 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
                 value = profile.attributes[name].default
             for other in values.get(value, ()):
                 changes.setdefault(other, before.get(other))
-    policy = (profile.platform, profile.table) == ("fortios", "firewall policy")
+    policy = family_answer(profile.platform, "undo_policy", profile)
     if profile.table == JUNOS_DHCP_SECURITY and impact == key:
         # Older journals recorded the group key. Bind their undo preview to the entire VLAN.
         impact = endpoint_impact_scope(profile.table, key)
-    registered = fortios_tables.hooks(profile.table) if profile.platform == "fortios" else None
-    if op == "create" and registered is not None and registered.restore is not None:
-        # the recreation of a deleted object names the measured defaults its create needs
-        with plugin_host.converting():
-            changes = registered.restore(profile, dict(changes))
+    if restore := family_rule(profile.platform, "restored_changes"):
+        changes = restore(profile, op, changes)
     for name, value in changes.items():
-        if op == "move" and policy and name in ("before", "after"):
+        if family_answer(profile.platform, "undo_position", profile, op, name):
             continue
         attribute = profile.attributes.get(name)
         if attribute is None or not (value is None or isinstance(value, str)):
-            raise Rejected(["the plan of the operation holds attribute %s outside the profile" % shown(name)])
-        if value is None and registered and fortios_tables.explicit_default(attribute):
-            # The undo planner restores the measured default explicitly.
+            raise Rejected(["the plan of the operation holds attribute %s outside the profile" % shown(name)],
+                           reason_codes=[STATE_UNREADABLE])
+        if family_answer(profile.platform, "undo_explicit_default", profile, attribute, value):
             continue
         if value is None and not attribute.unset and attribute.undo_to_default:
             value = attribute.default
@@ -108,9 +94,9 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
 
 def _text(value, label, limit):
     if not isinstance(value, str) or not value.strip():
-        raise Rejected(["%s must be a non-empty string" % label])
+        raise Rejected(["%s must be a non-empty string" % label], reason_codes=[VALUE_INVALID])
     if len(value) > limit:
-        raise Rejected(["%s is longer than %d characters" % (label, limit)])
+        raise Rejected(["%s is longer than %d characters" % (label, limit)], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -125,20 +111,21 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
         if isinstance(document, dict) and "operations" in document:
             parse = plugin_host.exports("schema_request").parse
             return parse(raw)
-        raise Rejected(["request is larger than %d bytes" % MAX_REQUEST_BYTES])
+        raise Rejected(["request is larger than %d bytes" % MAX_REQUEST_BYTES], reason_codes=[VALUE_INVALID])
     data = loads(raw, "request")
     if isinstance(data, dict) and "operations" in data:
         parse = plugin_host.exports("schema_request").parse
         return parse(raw)
     if not isinstance(data, dict):
-        raise Rejected(["request must be a JSON object"])
+        raise Rejected(["request must be a JSON object"], reason_codes=[VALUE_INVALID])
     unknown = set(data) - REQUEST_FIELDS
     missing = REQUIRED_FIELDS - set(data)
     if unknown or missing:
-        raise Rejected(["request fields differ: missing %s, unknown %s" % (sorted(missing), sorted(unknown))])
+        raise Rejected(["request fields differ: missing %s, unknown %s" % (sorted(missing), sorted(unknown))],
+                       reason_codes=[VALUE_INVALID])
     device = data.get("device")
     if device is not None and (not isinstance(device, str) or not DEVICE.fullmatch(device)):
-        raise Rejected(["device must be an inventory alias"])
+        raise Rejected(["device must be an inventory alias"], reason_codes=[VALUE_INVALID])
     table = _text(data["table"], "table", 64)
     ops = REQUEST_OPS
     if data["op"] == "execute":
@@ -147,13 +134,14 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
         if table not in fortiadc_ha_action.TABLES | fortiadc_maintenance.TABLES:
             ops = tuple(op for op in REQUEST_OPS if op != "execute")
     if data["op"] not in ops:
-        raise Rejected(["op must be one of %s" % ", ".join(ops)])
+        raise Rejected(["op must be one of %s" % ", ".join(ops)], reason_codes=[VALUE_INVALID])
     key = _text(data["key"], "key", MAX_KEY_LENGTH)
     changes = data["changes"]
     if table == BATCH:
         if (data["op"] != "update" or key != BATCH or "endpoint_impact" in data
                 or not isinstance(changes, list) or not 2 <= len(changes) <= MAX_BATCH_STEPS):
-            raise Rejected(["batch requires op update, key batch and 2 to 32 profile changes"])
+            raise Rejected(["batch requires op update, key batch and 2 to 32 profile changes"],
+                           reason_codes=[VALUE_INVALID])
         common = {name: value for name, value in data.items() if name not in ("table", "op", "key", "changes")}
         child_fields = {"table", "op", "key", "changes"}
         steps = []
@@ -161,30 +149,33 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
             if (not isinstance(item, dict) or not child_fields <= item.keys()
                     or item.keys() - child_fields - {"endpoint_impact"}
                     or item["table"] == BATCH or item["op"] not in OPS):
-                raise Rejected(["each batch step needs table, op, key and changes, with optional endpoint_impact"])
+                raise Rejected(["each batch step needs table, op, key and changes, with optional endpoint_impact"],
+                               reason_codes=[VALUE_INVALID])
             steps.append(parse_request(json.dumps(common | item).encode("utf-8")))
         return ProfileBatch(device, table, data["op"], key, tuple(steps), steps[0].reason,
                             steps[0].user_request, steps[0].request_id)
     if not isinstance(changes, dict):
-        raise Rejected(["changes must be an object"])
+        raise Rejected(["changes must be an object"], reason_codes=[VALUE_INVALID])
     max_changes = FORTIOS_POLICY_MAX_CHANGES if table == "firewall policy" else MAX_CHANGES
     if _trusthost_undo and table == "system admin":
         max_changes = 20
     if len(changes) > max_changes:
-        raise Rejected(["changes name more than %d attributes" % max_changes])
+        raise Rejected(["changes name more than %d attributes" % max_changes], reason_codes=[VALUE_INVALID])
     for name, value in changes.items():
         if not ATTRIBUTE_NAME.fullmatch(name):
-            raise Rejected(["attribute name %r is not a CLI attribute name" % name[:64]])
+            raise Rejected(["attribute name %r is not a CLI attribute name" % name[:64]],
+                           reason_codes=[VALUE_INVALID])
         if value is not None and (isinstance(value, bool) or not isinstance(value, (str, int, list))):
-            raise Rejected(["attribute %s: value must be a string, an integer or null" % name])
+            raise Rejected(["attribute %s: value must be a string, an integer or null" % name],
+                           reason_codes=[VALUE_INVALID])
     request_id = data["request_id"]
     if not isinstance(request_id, str) or not REQUEST_ID.fullmatch(request_id):
-        raise Rejected(["request_id must match %s" % REQUEST_ID.pattern])
+        raise Rejected(["request_id must match %s" % REQUEST_ID.pattern], reason_codes=[VALUE_INVALID])
     impact = data.get("endpoint_impact")
     if impact is not None and (not isinstance(impact, str) or impact != endpoint_impact_scope(table, key)):
         target = "the entire VLAN (the VLAN part of VLAN@GROUP)" if table == JUNOS_DHCP_SECURITY else (
             "the affected object (the request key)")
-        raise Rejected(["endpoint_impact must explicitly name " + target])
+        raise Rejected(["endpoint_impact must explicitly name " + target], reason_codes=[VALUE_INVALID])
     return Request(
         device=device, table=table, op=data["op"], key=key, changes=dict(changes),
         reason=_text(data["reason"], "reason", MAX_REASON),
@@ -194,27 +185,19 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
 
 
 def group_members_text(values) -> str:
-    # Keep existing plan strings for unquoted names and preserve token boundaries for names with spaces.
-    items = []
-    for value in sorted(values):
-        if not value or value == "''" or any(c in value for c in ' "\\'):
-            value = '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
-        items.append(value)
-    return " ".join(items)
+    return family_rule("fortios", "group_members_text")(values)
 
 
 def list_items(attribute, value: str, platform: str) -> list:
-    if platform == "fortios" and attribute.name in FORTIOS_POLICY_LIST_FIELDS | FORTIOS_PORT_VLAN_LISTS | {"member"}:
-        # FortiOS token syntax of the Fortinet plugin, through the Admin registry
-        return plugin_host.exports("fortios").l1_fortios.tokenize(value)
-    return value.split()
+    items = family_answer(platform, "list_items", attribute, value, platform)
+    return value.split() if items is None else items
 
 
 def canonical_value(attribute, value, platform: str) -> str:
     name = attribute.name
     if platform in ("ios", "iosxe") and name == "voice-vlan" and type(value) is int:
         if not 1 <= value <= 4094:
-            raise Rejected(["voice-vlan must lie in 1..4094"])
+            raise Rejected(["voice-vlan must lie in 1..4094"], reason_codes=[VALUE_INVALID])
         value = str(value)
     if platform in ("ios", "iosxe") and name in ("next-hop", "ipv4-address", "ipv6-address"):
         # 1.0.12 xe static routing (IOS XE) and ios static routing (IOS): addresses of a static route and an L3 interface in their canonical form
@@ -223,10 +206,9 @@ def canonical_value(attribute, value, platform: str) -> str:
     if platform == "nxos" and name in ("next-hop", "ipv4-address", "ipv6-address"):
         from netops_admin.nxos import canonical_address
         return canonical_address(name, value)
-    if platform == "exos" and name in ("gateway", "virtual-ip", "ipv6-address"):
-        # switch ip routing: a route gateway, a VRRP virtual address and a VLAN IPv6 address in their canonical form
-        exos_address = plugin_host.xt_layer("plan.exos").canonical_address
-        return exos_address(name, value)
+    address = family_answer(platform, "canonical_address", platform, name, value)
+    if address is not None:
+        return address
     if platform == "junos" and name in ("name-servers", "ntp-source-address"):
         # junos port ownership: addresses in the form Junos shows them; name-servers is an ordered list
         from netops_admin.junos import canonical_address, canonical_addresses
@@ -240,41 +222,36 @@ def canonical_value(attribute, value, platform: str) -> str:
             if (not isinstance(value, list) or len(value) > 128
                     or not all(isinstance(item, str) and PHYSICAL.fullmatch(item) for item in value)
                     or len(value) != len(set(value))):
-                raise Rejected(["Junos members must be a list of distinct physical Ethernet ports"])
+                raise Rejected(["Junos members must be a list of distinct physical Ethernet ports"],
+                               reason_codes=[VALUE_INVALID])
             return " ".join(sorted(value))
-        if platform == "exos" and name in ("tagged-ports", "untagged-ports", "members", "ports"):
-            PORT_NUMBER = plugin_host.xt_layer("plan.membership").PORT_NUMBER
-            if (not isinstance(value, list) or len(value) > 128
-                    or not all(isinstance(item, str) and PORT_NUMBER.fullmatch(item) for item in value)
-                    or len(value) != len(set(value))):
-                raise Rejected(["attribute %s must be a list of distinct port numbers or slot:port values" % name])
-            return " ".join(sorted(value))
-        if platform == "fortios" and name in FORTIOS_PORT_VLAN_LISTS:
-            if not isinstance(value, list) or len(value) > 128 or not all(
-                isinstance(item, str) and FORTIOS_VLAN_NAME.fullmatch(item) for item in value
-            ) or len(value) != len({item.casefold() for item in value}):
-                raise Rejected(["attribute %s must be a list of distinct FortiLink VLAN interface names" % name])
-            return group_members_text(value)
-        quoted_fortios_list = platform == "fortios" and name in FORTIOS_POLICY_LIST_FIELDS | {"member"}
-        pattern = FORTIOS_GROUP_MEMBER if quoted_fortios_list else OBJECT_NAME
+        names = family_answer(platform, "canonical_name_list", platform, name, value)
+        if names is not None:
+            return names
+        quoted_member = family_answer(platform, "quoted_member", platform, name)
+        pattern = OBJECT_NAME if quoted_member is None else quoted_member
         if not isinstance(value, list) or len(value) > 128 or not all(
             isinstance(item, str) and pattern.fullmatch(item) for item in value
         ) or len(value) != len(set(value)):
-            raise Rejected(["attribute %s must be a list of distinct object names" % name])
-        if quoted_fortios_list:
+            raise Rejected(["attribute %s must be a list of distinct object names" % name],
+                           reason_codes=[VALUE_INVALID])
+        if quoted_member is not None:
             return group_members_text(value)
         return " ".join(sorted(value))
     if attribute.type == "mac-address-list":
         if not isinstance(value, list) or not 1 <= len(value) <= 128:
-            raise Rejected(["attribute %s needs a nonempty list of MAC addresses or ranges" % name])
+            raise Rejected(["attribute %s needs a nonempty list of MAC addresses or ranges" % name],
+                           reason_codes=[VALUE_INVALID])
         addresses = []
         for item in value:
             match = MAC_RANGE.fullmatch(item) if isinstance(item, str) else None
             if match is None or (match[2] and match[1].lower() > match[2].lower()):
-                raise Rejected(["attribute %s needs MAC addresses or ascending MAC ranges" % name])
+                raise Rejected(["attribute %s needs MAC addresses or ascending MAC ranges" % name],
+                               reason_codes=[VALUE_INVALID])
             addresses.append(item.lower())
         if len(addresses) != len(set(addresses)):
-            raise Rejected(["attribute %s needs distinct MAC addresses or ranges" % name])
+            raise Rejected(["attribute %s needs distinct MAC addresses or ranges" % name],
+                           reason_codes=[VALUE_INVALID])
         return " ".join(addresses)
     if attribute.type == "ipv4-address":
         try:
@@ -282,23 +259,25 @@ def canonical_value(attribute, value, platform: str) -> str:
                 raise ValueError("type")
             return str(ipaddress.IPv4Address(value))
         except ValueError:
-            raise Rejected(["attribute %s must be an IPv4 address" % name]) from None
+            raise Rejected(["attribute %s must be an IPv4 address" % name], reason_codes=[VALUE_INVALID]) from None
     if attribute.type == "mac-address":
         if not isinstance(value, str) or not re.fullmatch(r"(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}", value):
-            raise Rejected(["attribute %s must be a MAC address" % name])
+            raise Rejected(["attribute %s must be a MAC address" % name], reason_codes=[VALUE_INVALID])
         if int(value[:2], 16) & 1 or int(value.replace(":", ""), 16) == 0:
-            raise Rejected(["attribute %s must be a nonzero unicast MAC address" % name])
+            raise Rejected(["attribute %s must be a nonzero unicast MAC address" % name],
+                           reason_codes=[VALUE_INVALID])
         return value.lower()
     if attribute.type == "integer":
         if isinstance(value, str) and re.fullmatch(r"[0-9]{1,10}", value):
             value = int(value)
         if not isinstance(value, int) or isinstance(value, bool):
-            raise Rejected(["attribute %s must be an integer" % name])
+            raise Rejected(["attribute %s must be an integer" % name], reason_codes=[VALUE_INVALID])
         if not attribute.minimum <= value <= attribute.maximum:
-            raise Rejected(["attribute %s must lie in %d..%d" % (name, attribute.minimum, attribute.maximum)])
+            raise Rejected(["attribute %s must lie in %d..%d" % (name, attribute.minimum, attribute.maximum)],
+                           reason_codes=[VALUE_INVALID])
         return str(value)
     if not isinstance(value, str):
-        raise Rejected(["attribute %s must be a string" % name])
+        raise Rejected(["attribute %s must be a string" % name], reason_codes=[VALUE_INVALID])
     if attribute.type == "ipv6-address":
         # a unicast IPv6 address in the compressed form FortiOS shows
         try:
@@ -306,7 +285,8 @@ def canonical_value(attribute, value, platform: str) -> str:
             if address.is_unspecified or address.is_multicast or address.ipv4_mapped is not None:
                 raise ValueError(value)
         except ValueError:
-            raise Rejected(["attribute %s must be a unicast IPv6 address" % name]) from None
+            raise Rejected(["attribute %s must be a unicast IPv6 address" % name],
+                           reason_codes=[VALUE_INVALID]) from None
         return address.compressed
     if attribute.type == "ipv6-network":
         # an IPv6 prefix without host bits, compressed (2001:db8::/48)
@@ -315,7 +295,8 @@ def canonical_value(attribute, value, platform: str) -> str:
             if "/" not in value:
                 raise ValueError(value)
         except ValueError:
-            raise Rejected(["attribute %s must be an IPv6 prefix without host bits" % name]) from None
+            raise Rejected(["attribute %s must be an IPv6 prefix without host bits" % name],
+                           reason_codes=[VALUE_INVALID]) from None
         return network.compressed
     if attribute.type == "ipv4-interface":
         # firewall routing admin: "a.b.c.d/len" or "a.b.c.d m.m.m.m"; a usable host address of a /8../30 subnet
@@ -328,10 +309,12 @@ def canonical_value(attribute, value, platform: str) -> str:
             else:
                 raise ValueError(value)
         except ValueError:
-            raise Rejected(["attribute %s must be an IPv4 interface address with its mask" % name]) from None
+            raise Rejected(["attribute %s must be an IPv4 interface address with its mask" % name],
+                           reason_codes=[VALUE_INVALID]) from None
         network = interface.network
         if not 8 <= network.prefixlen <= 30 or interface.ip in (network.network_address, network.broadcast_address):
-            raise Rejected(["attribute %s must be a usable host address of a /8 to /30 subnet" % name])
+            raise Rejected(["attribute %s must be a usable host address of a /8 to /30 subnet" % name],
+                           reason_codes=[VALUE_INVALID])
         return "%s %s" % (interface.ip, network.netmask)
     if attribute.type == "ipv4-network":
         text = value.strip()
@@ -344,29 +327,33 @@ def canonical_value(attribute, value, platform: str) -> str:
                     raise ValueError(text)
                 network = ipaddress.IPv4Network("%s/%s" % tuple(parts), strict=True)
         except ValueError:
-            raise Rejected(["attribute %s must be an IPv4 network without host bits" % name]) from None
-        if platform == "fortiadc":
-            return network.with_prefixlen
-        return "%s %s" % (network.network_address, network.netmask)
+            raise Rejected(["attribute %s must be an IPv4 network without host bits" % name],
+                           reason_codes=[VALUE_INVALID]) from None
+        text = family_answer(platform, "network_text", platform, network)
+        return "%s %s" % (network.network_address, network.netmask) if text is None else text
     if not value:
-        raise Rejected(["attribute %s: use null to remove the value, not an empty string" % name])
+        raise Rejected(["attribute %s: use null to remove the value, not an empty string" % name],
+                       reason_codes=[VALUE_INVALID])
     if len(value) > attribute.max_length:
-        raise Rejected(["attribute %s is longer than %d characters" % (name, attribute.max_length)])
+        raise Rejected(["attribute %s is longer than %d characters" % (name, attribute.max_length)],
+                       reason_codes=[VALUE_INVALID])
     if attribute.type == "text" and (platform, name) in UNICODE_TEXT:
         if not value.isprintable() or "?" in value or value != value.strip():
             raise Rejected(["attribute %s may hold printable characters only, without '?' and without leading or "
-                            "trailing spaces" % name])
+                            "trailing spaces" % name], reason_codes=[VALUE_INVALID])
     elif attribute.type == "text" and platform == "junos" and name == "description":
         # junos vlan admin JP17: Junos stores a quoted description as UTF-8 text, diacritics included (measured)
         from netops_admin.junos import text_value
         text_value(value)
     elif attribute.type == "text" and platform in QUOTED_TEXT_PLATFORMS:
         if not QUOTED_TEXT_VALUE.fullmatch(value):
-            raise Rejected(["attribute %s may hold printable ASCII only" % name])
+            raise Rejected(["attribute %s may hold printable ASCII only" % name], reason_codes=[VALUE_INVALID])
     elif not TEXT_VALUE.fullmatch(value):
-        raise Rejected(["attribute %s may hold printable ASCII only, without quotes or backslashes" % name])
+        raise Rejected(["attribute %s may hold printable ASCII only, without quotes or backslashes" % name],
+                       reason_codes=[VALUE_INVALID])
     if attribute.pattern is not None and not attribute.pattern.fullmatch(value):
-        raise Rejected(["attribute %s must match %s" % (name, attribute.pattern.pattern)])
+        raise Rejected(["attribute %s must match %s" % (name, attribute.pattern.pattern)],
+                       reason_codes=[VALUE_INVALID])
     if value.casefold() in attribute.forbidden_values:
-        raise Rejected(["attribute %s: the value %r is a CLI keyword" % (name, value)])
+        raise Rejected(["attribute %s: the value %r is a CLI keyword" % (name, value)], reason_codes=[VALUE_INVALID])
     return value

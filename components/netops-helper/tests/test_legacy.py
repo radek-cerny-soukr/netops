@@ -79,7 +79,7 @@ def test_exact_helper_bindings_and_order(view):
     assert actual == expected
     native = [op for op in view.operations if op.os in NATIVE]
     assert not NATIVE.keys() & core.helper(READ_QUERIES).keys()
-    assert len(native) == 218 + 19 + 36 and len(actual) + len(native) == 1100 + 12
+    assert len(native) == 226 + 19 + 36 and len(actual) + len(native) == 1108 + 12
     for os, profile in NATIVE.items():
         assert [op.name for op in native if op.os == os] == ["disclosure", *READ_QUERIES[profile]]
         for name, entry in READ_QUERIES[profile].items():

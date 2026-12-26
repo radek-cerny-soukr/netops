@@ -25,7 +25,7 @@ Column layout, blank lines and every other word are unchanged.
 Used by `test_fortios_port_guard.py` (section "management path over an IPsec tunnel"): the session row replaces the
 captured 7.6.9 session row of the simulated lab, the route answers answer the route reads.
 
-## Tunnel underlay (added 2026-12-09, task fos-vpn-r2)
+## Tunnel underlay (added 2026-12-09)
 
 The three files above were read in a second session of the same `super_admin` account on 2026-12-09 (16:03 UTC).
 Lines that hold a secret were filtered on the runner before the text left it; FortiOS 8.0.3 prints the pre-shared
@@ -38,3 +38,28 @@ gateway of the phase1-interface. Every other word, the order and the layout are 
 
 Used by `test_fortios_port_guard.py` (section "management path over an IPsec tunnel"): the real tunnel on an
 independent WAN passes; derived variants move its WAN onto a FortiLink VLAN of the simulated lab.
+
+## FortiExtender of a WAN on the management path (added 2026-12-25, NetOps 1.0.28)
+
+Real output of the same HA pair (FortiOS v8.0.3 build0253, two FortiExtender 101F with 8.0.1 build058, two FortiSwitch
+324G with 8.0.2 build0107), read on 2026-12-25 in two SSH sessions of a read-only account. Only `get`, `show` and
+`diagnose switch-controller switch-info` commands were run; nothing was changed. Both FortiExtenders are plugged
+directly into the FortiGate (`wan2` and `internal4`).
+
+Anonymized by hand with the names of the files above: the serial numbers of the FortiExtenders `FXE11FTQ00000001/2`,
+the FortiExtender WANs `WAN-XX1/2`, the profile name, the free-text descriptions, the IPv4 addresses (RFC 5737), the
+MAC addresses (`00:00:5e:00:53:xx`, RFC 7042) and the names of the VLAN interfaces `servers` and `mgmt-lab`. The MAC
+and IPv4 address of each FortiExtender agree between its `sys-info` and the ARP table as on the device. The
+link-local address of the HA peer on the heartbeat interface `internal5` is `192.0.2.2`. Lines that hold
+a password were filtered before the text was stored; every other word, the order and the layout are unchanged.
+
+| File | Command |
+|---|---|
+| `fg80f__show-extension-controller-extender.txt` | `show extension-controller extender` (`set id` = serial number, `config wan-extension` names the `fext-wan` interface) |
+| `fg80f__get-extender-sys-info-fex1.txt`, `-fex2.txt` | `get extender sys-info <serial number>` (`ip_address` and `ext_mac` of the FortiExtender) |
+| `fg80f__get-system-arp.txt` | `get system arp` (both FortiExtenders on the FortiGate ports they are plugged into) |
+
+In the same session neither FortiSwitch listed a FortiExtender: no row with `ext_mac` in `mac-table`, no FortiExtender
+in `lldp neighbors-summary`. A FortiExtender behind a FortiSwitch was not available. The tests that place it there are
+**DERIVED** from these answers (`extender_behind` in `test_fortios_port_guard.py`): the ARP row of the FortiExtender
+moves from `wan2` to a FortiLink VLAN and its MAC address gets a row in the captured layout of the switch MAC table.

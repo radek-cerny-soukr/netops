@@ -233,7 +233,7 @@ def test_schema_read_through_exec_preserves_password_and_quoted_labels(tmp_path,
               ' set description "token=abc"\r\n next\r\nend\r\n')
 
     from contextlib import nullcontext
-    from netops_core.session import FortinetResult
+    from netops_core.plugins.ft.identity.dialog import FortinetResult
 
     def command(command, stdout_consumer=None, **limits):
         calls.append(command)

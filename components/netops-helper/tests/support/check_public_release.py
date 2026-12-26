@@ -234,18 +234,18 @@ def _nxos_session_summary_nodes(tree: ast.Module, relative: str) -> list[ast.Con
                         and isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
                         and value.func.id == "Query" and value.args
                         and isinstance(value.args[0], ast.Constant) and value.args[0].value == command]
-    if relative == "src/netops_helper/read_policy.py":
+    if relative == "src/netops_helper/family_cisco_policy.py":
         expected = ast.parse(
             'platform == "cisco_nxos" and inspected == "show configuration session summary"',
             mode="eval",
         ).body
         return [node.test.values[1].comparators[0]
                 for function in tree.body
-                if isinstance(function, ast.FunctionDef) and function.name == "_validate_query_command"
+                if isinstance(function, ast.FunctionDef) and function.name == "reviewed_show"
                 for node in function.body
                 if isinstance(node, ast.If) and ast.dump(node.test) == ast.dump(expected)
                 and len(node.body) == 1 and isinstance(node.body[0], ast.Return)
-                and node.body[0].value is None and not node.orelse]
+                and isinstance(node.body[0].value, ast.Constant) and node.body[0].value.value is True and not node.orelse]
     return []
 
 
@@ -425,7 +425,10 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         "query_catalog/extreme.py", "query_catalog/catalog_fabric_engine.py", "edp.py", "exos_ports.py",
         "exos_routing_tables.py", "read_exos_services.py", "exos_stack.py", "overview/overview_exos.py",
         "switch_mlag_exos.py", "log_exos.py", "fabric_engine_reads.py", "fabric_engine_tables.py",
-        "overview/overview_fabric_engine.py")}
+        "fabric_engine_health_tables.py", "triage_health_fabric_engine.py", "triage_port_fabric_engine.py",
+        "triage_routing_exos.py", "triage_routing_fabric_engine.py",
+        "triage_run_fabric_engine.py",
+        "overview/overview_fabric_engine.py", "page_exos.py", "page_fabric_engine.py", "config_read_exos.py")}
     # The Ruckus read and disclosure modules that moved from this role into the Ruckus plugin.
     ruckus = root.parent / "netops-core/src/netops_core/plugins/ru"
     plugins |= {ruckus / name for name in (
@@ -586,7 +589,7 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         # WIRELESS-NETWORK-SERVICES: the one Unleashed `show config` template and its exact read-policy admission; the engine
         # passes only the allowlisted sections with secrets redacted (tests/test_wireless_network_services_ruckus.py).
         ("netops-core/src/netops_core/plugins/ru/read/query_catalog/catalog_ruckus.py", "show configuration"): 1,
-        ("src/netops_helper/read_policy.py", "show configuration"): 1,
+        ("netops-core/src/netops_core/plugins/ru/read/read_policy_ruckus.py", "show configuration"): 1,
     }
     zoneflex_path = ruckus / "read/query_catalog/catalog_ruckus_zoneflex.py"
     if zoneflex_path in source_trees:

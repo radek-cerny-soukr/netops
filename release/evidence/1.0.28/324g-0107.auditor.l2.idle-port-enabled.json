@@ -1,0 +1,34 @@
+{
+  "cause": null,
+  "commit": "382a23188884521eb278aa13d87f9416fa72f6f4",
+  "controller": {
+    "build": "0253",
+    "model": "FortiGate-80F",
+    "os": "fortios",
+    "version": "8.0.3"
+  },
+  "date": "2026-12-24",
+  "device": {
+    "build": "0107",
+    "model": "FortiSwitch-324G",
+    "os": "fortiswitch",
+    "version": "8.0.2"
+  },
+  "digest": null,
+  "function": "fortiswitch.l2.idle-port-enabled",
+  "id": "324g-0107.auditor.l2.idle-port-enabled",
+  "kind": "archive",
+  "limits": "Replay of a capture of two units (no PoE) without a live run of this code",
+  "operation": "fsw_idle_port_enabled",
+  "origin": "archive",
+  "release": "1.0.28",
+  "result": "limited",
+  "role": "Auditor",
+  "run": "fortiswitch-324g-capture-20261224",
+  "scope": {
+    "access": "managed",
+    "ha": "primary",
+    "permissions": "read-only",
+    "vdom": "root"
+  }
+}

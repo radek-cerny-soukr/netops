@@ -695,9 +695,7 @@ def test_group_used_by_a_protected_policy_is_not_changed_even_with_endpoint_impa
         preview = execute.preview(rt, "lab", req)
         assert preview["result"] == "rejected", preview
         assert "protected firewall policy '%s'" % USER_POLICY in " ".join(preview["reasons"]), preview
-        assert preview["reason_codes"] == execute.preview(rt, "lab", request(
-            table=POLICY, op="update", key=USER_POLICY, changes={"comment": "x"}, request_id="firewall-commit-r2-direct-0001"
-        ))["reason_codes"]
+        assert preview["reason_codes"] == ["port_protected"], preview
     assert device.snapshot() == before and len(device.applied_blocks) == writes
 
 

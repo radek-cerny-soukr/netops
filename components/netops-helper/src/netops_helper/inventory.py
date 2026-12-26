@@ -307,6 +307,25 @@ def _checked_egress(where: str, value: Any) -> dict:
     }
 
 
+def _fortinet():
+    """The enrolment conditions of the Fortinet plugin, asked on use (importing this module activates no plugin)."""
+    from . import plugin_host
+
+    return plugin_host.family_layer("fortinet", "read.enrolment_fortinet")
+
+
+def _fabric_engine():
+    from . import plugin_host
+
+    return plugin_host.xt_layer("read.enrolment_fabric_engine")
+
+
+def _zoneflex():
+    from . import plugin_host
+
+    return plugin_host.ru_layer("read.enrolment_zoneflex")
+
+
 def _checked_platform(where: str, value: Any) -> str | None:
     if value is None:
         return None
@@ -316,7 +335,7 @@ def _checked_platform(where: str, value: Any) -> str | None:
             " got %s" % (where, ", ".join(INVENTORY_PLATFORM_NAMES), type(value).__name__)
         )
     profile = PLATFORM_MAP[value]
-    return "fortios" if profile == "fortinet" else profile
+    return _fortinet().INVENTORY_NAMES.get(profile, profile)
 
 
 def _checked_device_types(where: str, value: Any) -> tuple:
@@ -656,21 +675,6 @@ def ios_management_read_only(queries, roots, read_inventory, snmp_credential):
             and populated <= allowed_inventory and snmp_credential is None)
 
 
-def fabric_engine_privileged_access(queries, roots, read_inventory, snmp_credential):
-    from . import plugin_host
-
-    catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
-    return (bool(queries) and set(queries) <= catalog.PRIVILEGED_QUERIES | {"version", "software"}
-            and not roots and snmp_credential is None
-            and (not set(queries) & catalog.SNAPSHOT_QUERIES or "read" in read_inventory.get("config_access", ()))
-            and not any(value for name, value in read_inventory.items() if name != "config_access"))
-
-
-def zoneflex_catalogue_only(queries, roots, read_inventory, snmp_credential):
-    """Limit a privileged ZoneFlex login to the fixed Helper catalogue."""
-    return bool(queries) and not roots and not any(read_inventory.values()) and snmp_credential is None
-
-
 def configuration_access_only(queries, roots, read_inventory, snmp_credential):
     """A privileged configuration login is enrolled only for the fixed configuration tools."""
     return (not queries and not roots and snmp_credential is None
@@ -831,7 +835,7 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
         if rest_pin is not None and (not isinstance(rest_pin, str) or re.fullmatch(r"[0-9a-f]{64}", rest_pin) is None):
             raise InventoryError("fortios_rest_certificate_sha256 must be a lowercase SHA-256 hex digest")
     with _field("helper.fortios_rest_credential"):
-        _checked_rest(rest_credential, rest_pin, platform, item, kinds)
+        _fortinet()._checked_rest(rest_credential, rest_pin, platform, item, kinds, error=InventoryError)
     with _field("helper.fortios_rest_port"):
         if rest_credential is not None and not (rest_port in egress["tcp_ports"] or any(
                 a <= rest_port <= b for a, b in egress["tcp_port_ranges"])):
@@ -849,23 +853,10 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
         with _field("helper.account_role"):
             if not ios_management_read_only(queries, roots, read_inventory, snmp_credential):
                 raise RoleError("%s: an IOS admin-bounded account is limited to supported diagnostic queries" % where)
-    if platform == "fabric_engine":
-        from . import plugin_host
-
-        catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
-        if entry.host_key is None:
-            raise InventoryError("%s: Fabric Engine requires the enrolled SSH host public key" % where)
-        if role == ADMIN_BOUNDED_ROLE and not fabric_engine_privileged_access(queries, roots, read_inventory, snmp_credential):
-            raise RoleError("%s: Fabric Engine admin-bounded enrollment is limited to fixed privileged reads" % where)
-        if role == ACCOUNT_ROLE and set(queries) & catalog.PRIVILEGED_QUERIES:
-            raise RoleError("%s: Fabric Engine privileged queries require an admin-bounded enrollment" % where)
-    if platform == "ruckus_zoneflex":
-        if entry.platform != platform or entry.host_key is None:
-            raise InventoryError("%s: ZoneFlex requires the matching device platform and enrolled SSH public key" % where)
-        if kinds is not None and kinds.get(entry.credential) != "password":
-            raise InventoryError("%s: ZoneFlex requires a vault password record" % where)
-        if role == ADMIN_BOUNDED_ROLE and not zoneflex_catalogue_only(queries, roots, read_inventory, snmp_credential):
-            raise RoleError("%s: ZoneFlex admin-bounded enrollment is limited to fixed reads" % where)
+    _fabric_engine().check_section(where, entry, platform, role, queries, roots, read_inventory, snmp_credential,
+                                   inventory_error=InventoryError, role_error=RoleError)
+    _zoneflex().check_section(where, entry, kinds, platform, role, queries, roots, read_inventory, snmp_credential,
+                              inventory_error=InventoryError, role_error=RoleError)
     if catalog_platform(platform) in CONFIG_ONLY_ADMIN_PROFILES and role == ADMIN_BOUNDED_ROLE:
         with _field("helper.account_role"):
             if not configuration_access_only(queries, roots, read_inventory, snmp_credential):
@@ -899,18 +890,6 @@ def checked_rest_port(value: Any) -> int:
     return value
 
 
-def _checked_rest(rest_credential: Any, rest_pin: Any, platform: str | None, item: dict, kinds: dict | None) -> None:
-    if rest_credential is not None:
-        if not isinstance(rest_credential, str) or not rest_credential.strip():
-            raise InventoryError("fortios_rest_credential must name an api-token credential")
-        if kinds is not None and kinds.get(rest_credential) != "api-token":
-            raise InventoryError("fortios_rest_credential must name an existing api-token credential; value withheld")
-        if platform != "fortios":
-            raise InventoryError("FortiOS REST requires the fortios platform")
-        if rest_pin is None and item.get("tls_ca_certificate") is None:
-            raise InventoryError("FortiOS REST requires a certificate SHA-256 pin or tls_ca_certificate")
-
-
 @cache
 def _fortios_read_only_refused_queries():
     return tuple(name for name, entry in READ_QUERIES["fortinet"].items() if entry.read_only_account == "refused")
@@ -922,25 +901,9 @@ def __getattr__(name):
     raise AttributeError(name)
 
 
-_REST_ALTERNATIVE = {
-    "wifi_clients": ("stations", "wifi_clients"), "wifi_client_detail": ("stations", "wifi_clients"),
-    "wifi_access_points": ("access points", "wifi_aps_live"), "wifi_ap_detail": ("access points", "wifi_aps_live"),
-    "wifi_ssid_mapping": ("access points and SSIDs", "wifi_aps_live"),
-}
-
-
 def section_warnings(name: str, section: Any) -> list:
-    if section.account_role != ACCOUNT_ROLE or section.ssh_platform != "fortios":
-        return []
-    return [
-        "device %s: query %s is enabled for a read-only FortiOS account, which the device refuses"
-        " with 'Return code -61'; enroll an admin-bounded account (access profile 'wifi read-write'"
-        " and 'cli-diagnose enable') or remove the SSH query. For live %s, use the REST tool"
-        " %s with helper.fortios_rest_credential; see docs/fortios-wifi-rest.md"
-        % ((name, query) + _REST_ALTERNATIVE.get(query, ("stations", "wifi_clients")))
-        for query in section.enabled_queries
-        if query in _fortios_read_only_refused_queries()
-    ]
+    return _fortinet().section_warnings(name, section, account_role=ACCOUNT_ROLE,
+                                        refused_queries=_fortios_read_only_refused_queries)
 
 
 def egress_policy(value: Any, where: str = "egress policy") -> dict:

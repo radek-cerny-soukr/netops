@@ -14,6 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
@@ -467,7 +468,7 @@ def test_fortinet_retains_one_session_and_redacts_rest_document_before_assembly(
             assert 0 < options["timeout_seconds"] <= model.READ_SECONDS
             events.append(command)
             data = FORTIOS_STATUS if command == "get system status" else "CPU states: 10% user"
-            return engine.core_session.FortinetResult(0, data.encode(), "", "", "")
+            return fortinet_dialog.FortinetResult(0, data.encode(), "", "", "")
 
     @contextmanager
     def terminal(*args, **kwargs):
@@ -856,7 +857,7 @@ def test_two_fortios_overviews_keep_their_own_physical_identity(setup, monkeypat
             else:
                 assert command == "get system interface physical"
                 body = fixture("physical") + ("" if first else "\nextra\n")
-            return engine.core_session.FortinetResult(0, body.encode(), "", "", "")
+            return fortinet_dialog.FortinetResult(0, body.encode(), "", "", "")
 
         yield SimpleNamespace(run=read)
 

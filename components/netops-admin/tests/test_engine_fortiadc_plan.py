@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from engine_plan_cases import replay
-from netops_admin import engine, errors, gate
+from netops_admin import engine, errors, gate, plugin_host
 from netops_admin.fortinet_execution import exec_fortiadc
 from netops_core import admin_gate
 from test_fortiadc_admin_runtime import Stub, request
@@ -40,7 +40,7 @@ def test_adc_plan_translates_snapshot_refusal(empty, category):
     with pytest.raises(errors.SnapshotRejected) as refused:
         engine.build_plan("fortiadc", raw, request())
     assert refused.value.category == category
-    assert refused.value.reason_codes == ["unspecified_refusal"]
+    assert refused.value.reason_codes == ["device_answer_unreadable"]
     assert refused.value.reason_details == []
 
 
@@ -97,18 +97,18 @@ def test_private_attributes_never_reach_difference(platform, monkeypatch):
 
 
 def test_action_tables_match_the_digest_and_batch_adapters():
-    from netops_admin import plugin_host
-
     adc = plugin_host.capability("plan.digest", "fortiadc")
     counters = plugin_host.capability("plan.counters", "fortiadc")
-    assert engine.ADC_EXECUTE_TABLES | counters.TABLES == adc.ADC_ACTIONS
+    execute_tables = (plugin_host.capability("plan.ha", "fortiadc").TABLES
+                      | plugin_host.capability("plan.maintenance", "fortiadc").TABLES)
+    assert execute_tables | counters.TABLES == adc.ADC_ACTIONS
     assert set(counters.TLS) == adc.ADC_TLS
-    assert engine.REST_SCOPE == adc.REST_SCOPE
+    assert plugin_host.family_layer("fortios", "plan.state_fortinet").REST_SCOPE == adc.REST_SCOPE
     # Action sets recorded from dbb0bece, independent of the current plugin.
-    assert engine.ADC_EXECUTE_TABLES == {"firmware-upgrade", "ha-failover", "ha-return", "reboot"}
-    assert set(engine.CLEAR_TABLES["fortios"]) == {
+    assert execute_tables == {"firmware-upgrade", "ha-failover", "ha-return", "reboot"}
+    assert set(engine._clear_tables()["fortios"]) == {
         "arp", "bgp-soft-reset", "dhcp-lease", "fortiguard-update", "ipsec-tunnel", "sessions", "wireless-client"}
-    assert set(engine.CLEAR_TABLES["fortiadc"]) == {
+    assert set(engine._clear_tables()["fortiadc"]) == {
         "arp-flush", "dos-counters", "slb-persistence", "slb-session", "tls-handshake-counters",
         "tls-session-counters", "waf-block-ip"}
 
@@ -116,7 +116,6 @@ def test_action_tables_match_the_digest_and_batch_adapters():
 def test_only_tls_actions_retry_the_legacy_digest(monkeypatch):
     from types import SimpleNamespace
     from test_fortiadc_e18_actions import operational_request
-    from netops_admin import plugin_host
 
     digests = []
     calculate = engine.plan_digest
@@ -150,8 +149,9 @@ def test_stored_secret_attribute_is_refused_before_comparison(monkeypatch, verif
     # The plugin owns the secret attribute list even if the role has a stale copy.
     from unittest.mock import Mock
 
-    tables = Mock(wraps=engine.fortios_tables)
-    monkeypatch.setattr(engine, "fortios_tables", tables)
+    tables, exports = Mock(wraps=plugin_host.exports("fortios_tables")), plugin_host.exports
+    monkeypatch.setattr(plugin_host, "exports",
+                        lambda name, *more: tables if name == "fortios_tables" else exports(name, *more))
     monkeypatch.setattr(tables, "secret_attrs", lambda table: ())
     plan["predicted"]["after"]["name"] = "private-fixture-marker"
     plan["plan_sha256"] = engine.plan_digest(plan)

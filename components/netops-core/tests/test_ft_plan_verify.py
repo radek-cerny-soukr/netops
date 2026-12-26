@@ -99,7 +99,7 @@ def test_case_collision():
     with pytest.raises(Rejected) as caught:
         check_rename("case")
     assert caught.value.reasons == ["key 'West' differs only in letter case from an existing object"]
-    assert caught.value.reason_codes == ["unspecified_refusal"]
+    assert caught.value.reason_codes == ["object_exists"]
     assert caught.value.reason_details == []
 
 

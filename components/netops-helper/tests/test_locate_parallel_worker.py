@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_core import session
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_core.audit import Recorder
 from netops_core.firmware_warnings import firmware_result
 from netops_helper import audit, engine, endpoint_worker, locate, proxy as p
@@ -183,13 +183,13 @@ def test_arp_firmware_warning_crosses_the_isolated_worker_boundary(monkeypatch, 
     roots = bootstrap[-1].split('; from netops_helper.endpoint_worker import main; main()')[0]
     code = '''
 from contextlib import contextmanager
-from netops_core import session
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_helper import engine
 answers = %r
 
 class Terminal:
     def run(self, command, **options):
-        return session.FortinetResult(0, answers[command].encode(), "", "", "")
+        return fortinet_dialog.FortinetResult(0, answers[command].encode(), "", "", "")
 
 @contextmanager
 def terminal(*args, **kwargs):
@@ -216,7 +216,7 @@ def test_in_process_arp_workers_inherit_only_firmware_observations(monkeypatch, 
     class Terminal:
         def run(self, command, **options):
             probe_states[command] = engine._IDENTITY_PROBE.get()
-            return session.FortinetResult(0, answers[command].encode(), "", "", "")
+            return fortinet_dialog.FortinetResult(0, answers[command].encode(), "", "", "")
 
     @contextmanager
     def terminal(*args, **kwargs):

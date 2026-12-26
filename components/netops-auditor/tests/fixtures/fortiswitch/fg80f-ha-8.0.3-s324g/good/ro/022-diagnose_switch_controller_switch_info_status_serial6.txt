@@ -1,0 +1,20 @@
+diagnose switch-controller switch-info status S000SSSS00000006
+Vdom: root
+Managed Switch : S000SSSS00000006     0
+Version: FortiSwitch-324G v8.0.2,build0107,261116 (GA)
+Serial-Number: S000SSSS00000006
+Firmware Signature: valid(3)
+Boot: N/A
+BIOS version: 04000005
+System Part-Number: P31809-03
+Burn in MAC: 00:00:5e:00:53:3f
+Hostname: S000SSSS00000006
+Security mode: none
+Security level: high
+Distribution: International (r)
+Branch point: 107 
+System time: Thu Dec 24 11:53:21 2026
+Private Data Encryption : Disabled 
+
+
+SSS00SSS00000001(Primary) $ 

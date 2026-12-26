@@ -9,7 +9,7 @@ from netops_admin import audit, blocking, execute, readiness
 from netops_admin.changeset import ID_PATTERN, ORDER_NOTE, UNDO_REQUEST_ID, step_request_id
 from netops_admin.changeset import model
 from netops_admin.changeset.journal import Journal
-from netops_admin.errors import BudgetExhausted, Rejected
+from netops_admin.errors import BudgetExhausted, OUTSIDE_PROFILE, Rejected
 from netops_admin.request import ProfileBatch
 from netops_admin.state import CHANGE_NAME, OPERATION_STATUSES
 
@@ -129,7 +129,7 @@ def _planned_step(runtime, index, device, request):
         inverse = model.inverse(device, request, plan, before_text)
         limit = runtime.config.limits["plan_commands"]
         if any(len(part[field]) > limit for part in inverse for field in ("commands", "inverse")):
-            raise Rejected(["the inverse exceeds the plan size limit"])
+            raise Rejected(["the inverse exceeds the plan size limit"], reason_codes=[OUTSIDE_PROFILE])
     except (Rejected, ValueError, KeyError, AttributeError, TypeError):
         return step | _result_error(["changeset_step_not_returnable"]), None
     binding = dict(step, pin=device.host_key_fingerprint, platform=plan["platform"], firmware=plan["firmware"],

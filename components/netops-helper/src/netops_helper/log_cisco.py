@@ -105,7 +105,7 @@ def _xe_log_stamp(entry, anchor):
 
 def xe_log_history(text, parameters, clock, capture_state, *, profile="cisco_xe"):
     from .query_catalog.cisco import xe_log_window
-    from .read_policy import _canonical_cisco_ios_interface, _canonical_cisco_xe_interface
+    from .family_cisco_slots import _canonical_cisco_ios_interface, _canonical_cisco_xe_interface
 
     start, end = xe_log_window(parameters)
     anchor = _xe_log_clock(clock)

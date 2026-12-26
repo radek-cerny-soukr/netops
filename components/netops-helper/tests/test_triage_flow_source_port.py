@@ -24,13 +24,14 @@ from netops_core.audit import Recorder
 import netops_helper.audit as audit
 import netops_helper.engine as engine
 from support.shells import patch_recipe, recipes as diagnostics
-from netops_helper import proxy as proxy_module
+from netops_helper import plugin_host, proxy as proxy_module
 from netops_helper import triage_flow as t
 from netops_helper.auth import TargetAuth
 import test_proxy_contracts as c
 import test_triage_flow as base
 from test_triage_flow import audit_log  # noqa: F401  (fixture)
 
+RULES = plugin_host.family_layer("fortinet", "read.flow_parsers")
 SRC = "192.0.2.11"
 DST = "203.0.113.53"
 UDP = {"src": SRC, "dst": DST, "port": 53, "proto": "udp"}
@@ -162,8 +163,8 @@ def test_unknown_port_keeps_the_session_report_limit_visible(wire):
                    for n in range(7)) + "total session: 7\n"
     result = wire(UDP, session=many)
     session = result["chain"]["session"]
-    assert session["matching"] == 7 and len(session["sessions"]) == t.SESSION_REPORTED
-    assert session["reported"] == t.SESSION_REPORTED and session["truncated"] is True
+    assert session["matching"] == 7 and len(session["sessions"]) == RULES.SESSION_REPORTED
+    assert session["reported"] == RULES.SESSION_REPORTED and session["truncated"] is True
 
 
 def test_unknown_port_without_the_session_recipe_says_not_enrolled(wire, monkeypatch):
@@ -252,11 +253,11 @@ def test_session_of_another_source_port_is_never_a_false_match(wire):
 
 
 def test_real_sessions_parser_filters_the_source_port_locally():
-    assert t.sessions(SEEN, SRC, DST, 53, "udp")["matching"] == 2
-    only = t.sessions(SEEN, SRC, DST, 53, "udp", 40641)
+    assert RULES.sessions(SEEN, SRC, DST, 53, "udp")["matching"] == 2
+    only = RULES.sessions(SEEN, SRC, DST, 53, "udp", 40641)
     assert only["matching"] == 1 and only["sessions"][0]["source_port"] == 40641 and only["complete"] is False
-    assert t.sessions(ONE_SESSION, SRC, DST, 53, "udp", 40640)["complete"] is True
-    assert t.sessions(ONE_SESSION, SRC, DST, 53, "udp", 40641)["matching"] == 0
+    assert RULES.sessions(ONE_SESSION, SRC, DST, 53, "udp", 40640)["complete"] is True
+    assert RULES.sessions(ONE_SESSION, SRC, DST, 53, "udp", 40641)["matching"] == 0
 
 
 def test_known_port_policy_denial_and_implicit_deny_use_the_given_port(wire):

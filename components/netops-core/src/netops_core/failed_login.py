@@ -9,9 +9,6 @@ account exists (``True``), that it does not exist (``False``) or neither (``None
 decides). Failed lines (``kind="failed"``) are every line of a login attempt that carries the name,
 not only the final failure, so no line of the attempt keeps a name that gets a pseudonym elsewhere.
 
-- Switch Engine (EXOS): ``<Warn:AAA.authFail> Login failed ... for user X through ssh`` and
-  ``<Warn:exsshd.KeyAuthFail> Key authentication failed for user X from`` (``None``); success
-  ``Login passed for user X through``.
 - OpenSSH on Linux and Arista EOS (``/var/log/secure``): ``Invalid user X from``, ``Failed <method>
   for invalid user X``, ``Postponed <method> for invalid user X``, ``Connection closed by invalid user
   X`` and ``error: PAM: ... for illegal user X`` (``False``); ``Failed <method> for X``, ``Connection
@@ -26,15 +23,12 @@ not only the final failure, so no line of the attempt keeps a name that gets a p
   X``, ``SSHD_LOGIN_FAILED: Login failed for user 'X'``, ``Failed <method> for X`` and ``Connection
   closed by authenticating user X`` are written for a non-existent account too (``None``); success
   ``Accepted <method> for X``.
-- FortiOS event log: ``logdesc="Admin login failed"`` with ``reason="name_invalid"`` (``False``) or
-  ``reason="passwd_invalid"`` (``True``), the name in ``user=`` and in ``msg``; success
-  ``logdesc="Admin login successful"``.
 
-``account_names(platform, text)`` reads the local accounts of a saved configuration: FortiOS
-``config system admin`` / ``edit "X"``, IOS, IOS XE, NX-OS and EOS ``username X``, Junos
-``system login user X`` (set and hierarchical form) and EXOS ``create account <level> X``.
+``account_names(platform, text)`` reads the local accounts of a saved configuration: IOS, IOS XE, NX-OS and
+EOS ``username X`` and Junos ``system login user X`` (set and hierarchical form).
 
-This module holds the platform part only: the catalog of line patterns and the account readers.
+This module holds the platform part only: the catalog of line patterns and the account readers. A platform
+whose plugin declares them (``registry.login_patterns``) is answered by the plugin, asked at every use.
 Which name stays visible and the replacement are the common ``netops_core.disclosure.failed_logins``
 (1.0.24); its names stay importable from here.
 """
@@ -43,20 +37,12 @@ from __future__ import annotations
 import re
 from typing import Callable, Iterable, Optional
 
+from . import registry
 from .disclosure import failed_logins
 from .disclosure.failed_logins import (  # noqa: F401  (names of this module before 1.0.24)
     COMMON_NAMES, PLACEHOLDERS, PSEUDONYM, REASONS, VISIBLE, Decision, LinePattern, Result, is_placeholder)
 from .platforms import PlatformError, normalize
 
-
-_EXOS = (
-    LinePattern("exos-aaa-auth-fail", "failed", re.compile(
-        r"<Warn:AAA\.authFail> Login failed due to invalid username/password for user (?P<name>\S+)\s+through \S")),
-    LinePattern("exos-ssh-key-auth-fail", "failed", re.compile(
-        r"<Warn:exsshd\.KeyAuthFail> Key authentication failed for user (?P<name>\S+)\s+from \S")),
-    LinePattern("exos-login-passed", "success", re.compile(
-        r"<Info:AAA\.(?:authPass|LogSsh)> (?:Msg from Master : )?Login passed for user (?P<name>\S+)\s+through \S")),
-)
 
 # The anonymized fixtures widen the spaces after replaced tokens, so no pattern relies on one space.
 _SSHD = r"\bsshd(?:-session)?\[\d+\]:\s+"
@@ -118,21 +104,7 @@ _CISCO_IOS = _cisco(IOS_NAME_LENGTH)
 _CISCO_XE = _cisco(None)
 
 
-def _fortios_failed(reason):
-    return re.compile(r'\blogdesc="Admin login failed"\s.*?\buser="(?P<name>[^"]*)"\s.*?\breason="' + reason
-                      + r'"\s+msg="Administrator (?P<name_msg>\S+)\s+login failed from\s*\S')
-
-
-_FORTIOS = (
-    LinePattern("fortios-admin-login-failed-name-invalid", "failed", _fortios_failed("name_invalid"),
-                account_exists=False),
-    LinePattern("fortios-admin-login-failed-passwd-invalid", "failed", _fortios_failed("passwd_invalid"),
-                account_exists=True),
-    LinePattern("fortios-admin-login-successful", "success", re.compile(
-        r'\blogdesc="Admin login successful"\s.*?\buser="(?P<name>[^"]*)"')),
-)
 CATALOG = {
-    "exos": _EXOS,
     "linux": _OPENSSH,
     "arista_eos": _OPENSSH,
     "cisco_nxos": _NXOS,
@@ -140,7 +112,6 @@ CATALOG = {
     "cisco_xe": _CISCO_XE,
     "juniper_junos": _JUNOS,
     "juniper_junos_els": _JUNOS,
-    "fortios": _FORTIOS,
 }
 
 
@@ -152,7 +123,9 @@ def _platform(platform) -> Optional[str]:
 
 
 def patterns(platform) -> tuple:
-    return CATALOG.get(_platform(platform), ())
+    os = _platform(platform)
+    declared = registry.login_patterns(os)
+    return declared[0] if declared is not None else CATALOG.get(os, ())
 
 
 def successful_logins(platform, text: str) -> frozenset:
@@ -166,29 +139,9 @@ def _unquote(name: str) -> str:
     return name
 
 
-_FORTIOS_EDIT = re.compile(r'edit\s+("(?:[^"\\]|\\.)*"|\S+)\s*$')
 _USERNAME = re.compile(r"username\s+(\S+)")
 _JUNOS_SET = re.compile(r'set\s+system\s+login\s+user\s+("(?:[^"\\]|\\.)*"|\S+)')
 _JUNOS_USER = re.compile(r'user\s+("(?:[^"\\]|\\.)*"|[^\s{]+)\s*\{')
-_EXOS_ACCOUNT = re.compile(r'create\s+account\s+(?:admin|user)\s+("(?:[^"\\]|\\.)*"|\S+)')
-
-
-def _fortios_accounts(lines):
-    depth = 0
-    for line in lines:
-        words = line.strip()
-        if depth == 0:
-            if words == "config system admin":
-                depth = 1
-            continue
-        if words.startswith("config "):
-            depth += 1
-        elif words == "end":
-            depth -= 1
-        elif depth == 1:
-            found = _FORTIOS_EDIT.fullmatch(words)
-            if found:
-                yield _unquote(found.group(1))
 
 
 def _junos_accounts(lines):
@@ -219,20 +172,20 @@ def _prefixed(pattern):
 
 
 _ACCOUNTS = {
-    "fortios": _fortios_accounts,
     "cisco_ios": _prefixed(_USERNAME),
     "cisco_xe": _prefixed(_USERNAME),
     "cisco_nxos": _prefixed(_USERNAME),
     "arista_eos": _prefixed(_USERNAME),
     "juniper_junos": _junos_accounts,
     "juniper_junos_els": _junos_accounts,
-    "exos": _prefixed(_EXOS_ACCOUNT),
 }
 
 
 def account_names(platform, text: str) -> frozenset:
     """Local account names of a saved configuration (casefolded); empty for unknown platforms."""
-    return failed_logins.account_names(_ACCOUNTS.get(_platform(platform)), text)
+    os = _platform(platform)
+    declared = registry.login_patterns(os)
+    return failed_logins.account_names(declared[1] if declared is not None else _ACCOUNTS.get(os), text)
 
 
 def pseudonymize_failed_logins(text: str, platform, *, pseudonym: Callable[[str], str],

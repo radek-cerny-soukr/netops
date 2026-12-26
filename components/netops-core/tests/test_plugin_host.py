@@ -61,6 +61,8 @@ ROLE_MODULES = {
     (AdminHost, "admin_accounts"): "netops_admin.admin_accounts",
     (AdminHost, "audit"): "netops_admin.audit",
     (AdminHost, "backup"): "netops_admin.backup",
+    (AdminHost, "cli"): "netops_admin.cli",
+    (AdminHost, "config"): "netops_admin.config",
     (AdminHost, "configuration"): "netops_helper.configuration",
     (AdminHost, "endpoint_neighbors"): "netops_admin.endpoint_neighbors",
     (AdminHost, "engine"): "netops_admin.engine",
@@ -82,7 +84,9 @@ ROLE_MODULES = {
 
 
 # Members whose role name is not the member name with or without a leading underscore.
-RENAMED = {("execute", "preview_plan"): "_preview", ("execute", "device_lock"): "_target_lock"}
+RENAMED = {("execute", "preview_plan"): "_preview", ("execute", "device_lock"): "_target_lock",
+           # plugin_host.host() stores the value of this function
+           ("execute", "EXPIRY_WAIT_LIMIT_SECONDS"): "_expiry_wait_limit_seconds"}
 
 
 def groups(interface):
@@ -290,6 +294,7 @@ def test_audit_session_lost_reaches_the_admin_audit_refusal(failure, admin_confi
     """A plugin passes the host's lost session on; Admin answers fortiadc_audit_unreadable with its class."""
     from netops_admin import access, errors
     from netops_admin.fortinet_execution import exec_fortiadc
+    from netops_core.plugins.ft.adapter.device_access_fortinet import FORTIADC_AUDIT_UNREADABLE
 
     # The Admin host is complete only with the configuration group that the application boundary supplies (as in
     # netops-admin/tests/conftest.py); the admin_configuration fixture supplies it for this test only.
@@ -302,8 +307,8 @@ def test_audit_session_lost_reaches_the_admin_audit_refusal(failure, admin_confi
 
     with pytest.raises(errors.Rejected) as refused:
         exec_fortiadc.action_snapshot(Lost())
-    assert refused.value.reason_codes == [access.FORTIADC_AUDIT_UNREADABLE]
-    assert refused.value.reason_details == [{"code": access.FORTIADC_AUDIT_UNREADABLE, "class": failure}]
+    assert refused.value.reason_codes == [FORTIADC_AUDIT_UNREADABLE]
+    assert refused.value.reason_details == [{"code": FORTIADC_AUDIT_UNREADABLE, "class": failure}]
     role = access.AuditSessionLost(failure)
     assert isinstance(plugin, api.AccessError) and (str(plugin), plugin.failure) == (str(role), role.failure)
 

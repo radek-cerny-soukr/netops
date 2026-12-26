@@ -6,10 +6,6 @@ file_rules and path_rules add rules by file name and by path.
 
 # (Admin module, layer package or module below P/ru, admitted names) of each plugin_host.ru_layer call.
 LAYERS = (
-    # the ZoneFlex SSH session
-    ("access.py", "identity", ("ruckus_zoneflex_ssh",)),
-    # the ZoneFlex shell and the Unleashed reads of the device access
-    ("family_ruckus.py", "adapter.access", ("ZoneFlexAdminShell", "_ruckus_query", "check_ruckus_user_password")),
     # the Unleashed planning, its profile tables, the execution and the operator's restore and upgrade; the ZoneFlex
     # plan and execution
     ("family_ruckus.py", "plan", ("ruckus", "ruckus_management_profiles", "ruckus_radio_profiles", "ruckus_users",

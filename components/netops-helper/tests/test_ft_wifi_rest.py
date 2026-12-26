@@ -6,7 +6,7 @@ import json
 import pytest
 
 from netops_core.api import PluginResources
-from netops_core.firmware_warnings import observe_fortios_api
+from netops_core.plugins.ft.identity.firmware_fortinet import observe_fortios_api
 from netops_core.plugins.ft.read import wifi_rest as ft
 from netops_helper import inventory, proxy_sanitize, wifi_common, wifi_parse
 from netops_core.plugins.ft.read import fortigate_tables

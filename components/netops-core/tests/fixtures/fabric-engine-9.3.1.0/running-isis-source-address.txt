@@ -1,0 +1,28 @@
+config terminal
+
+#
+# ISIS CONFIGURATION
+#
+
+router isis
+ip-source-address 203.0.113.2
+is-type l1
+exit
+router isis enable
+
+#
+# LOGICAL ISIS CONFIGURATION
+#
+
+#
+# ISIS MULTI-AREA CONFIGURATION
+#
+
+router isis
+exit
+
+end
+
+#
+# ISIS MULTI-AREA APPLY CONFIGURATIONS
+#

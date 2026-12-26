@@ -1,0 +1,324 @@
+AV Engine
+---------
+Version: 8.00018 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Jul 23 22:56:00 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Virus Definitions
+---------
+Version: 93.08518 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Thu Dec 24 10:42:55 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: Updates Installed
+
+Extended set
+---------
+Version: 93.08518 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Thu Dec 24 10:42:55 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: Updates Installed
+
+OCR Set
+---------
+Version: 1.00005
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Oct 22 18:05:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Mobile Malware Definitions
+---------
+Version: 93.08518 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Thu Dec 24 10:42:55 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: Updates Installed
+
+IPS Attack Engine
+---------
+Version: 8.00056 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Fri Dec  4 16:41:02 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Attack Definitions
+---------
+Version: 6.00741 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Tue Dec  1 02:30:00 2015
+Last Update Attempt: n/a
+Result: Updates Installed
+
+Attack Extended Definitions
+---------
+Version: 38.00380 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 21:10:21 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+AI/Machine Learning IPS Definitions
+---------
+Version: 2611.00300 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec  2 00:48:10 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Application Definitions
+---------
+Version: 38.00378 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Tue Dec 22 18:51:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+GenAI Application Definitions
+---------
+Version: 38.00379 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 21:10:21 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+OT Threat Definitions
+---------
+Version: 38.00374 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Fri Dec 18 13:34:51 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+FMWP Definitions
+---------
+Version: 0.00000
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Oct 22 15:38:57 2026
+Last Update Attempt: Thu Oct 22 15:45:05 2026
+Result: No Updates
+
+IPS Malicious URL Database
+---------
+Version: 5.00877 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Mon Dec 21 21:17:43 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+IoT Detect Definitions
+---------
+Version: 38.00378 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Tue Dec 22 18:51:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+OT Detect Definitions
+---------
+Version: 38.00378 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Tue Dec 22 18:51:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+OT Patch Definitions
+---------
+Version: 38.00379 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 21:10:21 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Flow-based Virus Definitions
+---------
+Version: 93.08518 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Thu Dec 24 10:42:55 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: Updates Installed
+
+Botnet Domain Database
+---------
+Version: 3.01743 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 21:10:21 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Proxy Attack Definitions
+---------
+Version: 6.00741 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Tue Dec  1 02:30:00 2015
+Last Update Attempt: n/a
+Result: Updates Installed
+
+Proxy Attack Extended Definitions
+---------
+Version: 38.00380 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 21:10:21 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Proxy Application Definitions
+---------
+Version: 38.00378 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Tue Dec 22 18:51:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Proxy GenAI Application Definitions
+---------
+Version: 38.00379 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 21:10:21 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Internet-service On-Demand Database
+---------
+Version: 7.04533
+Contract Expiry Date: n/a
+Last Updated using manual update on Thu Dec 24 10:42:56 2026
+Last Update Attempt: Thu Dec 24 10:44:18 2026
+Result: Updates Installed
+
+Device and OS Identifications
+---------
+Version: 1.00211
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Sat Dec 19 00:07:05 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+URL Allow list
+---------
+Version: 5.00157
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Wed Dec 23 12:54:54 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+DLP Signatures
+---------
+Version: 1.00061 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Sun Nov  8 01:06:00 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+IP Geography DB
+---------
+Version: 3.00363 signed
+Contract Expiry Date: n/a
+Last Updated using manual update on Tue Dec 15 05:45:00 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Certificate Bundle
+---------
+Version: 1.00067
+Contract Expiry Date: n/a
+Last Updated using manual update on Tue Oct 20 15:00:00 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Malicious Certificate DB
+---------
+Version: 1.00618
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Fri Dec 18 22:37:01 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Image Classification Categories
+---------
+Version: 1.00001
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Tue Dec 22 01:17:11 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Mac Address Database
+---------
+Version: 1.00356
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Tue Dec 22 23:22:38 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+AntiPhish Pattern DB
+---------
+Version: 1.00019
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Oct 22 15:38:57 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+AI/Machine Learning Malware Detection Model
+---------
+Version: 4.05520 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Thu Dec 24 10:42:55 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: Updates Installed
+
+ICDB Database
+---------
+Version: 1.00051 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Oct 22 15:29:59 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Inline CASB Database
+---------
+Version: 1.00011 signed
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Oct 22 18:05:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+SLA Database
+---------
+Version: 1.00005
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using manual update on Thu Oct 22 15:50:37 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+Telemetry Database
+---------
+Version: 1.00012
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Thu Dec 24 10:42:55 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: Updates Installed
+
+Modem List
+---------
+Version: 0.000
+
+Timezone Database
+---------
+Version: 1.016
+IANA Version: 2026f
+
+Security Rating Data Package
+---------
+Version: 7.00011
+Contract Expiry Date: Sat Sep 25 2027
+Last Updated using scheduled update on Fri Dec  4 19:43:07 2026
+Last Update Attempt: Thu Dec 24 10:42:55 2026
+Result: No Updates
+
+FDS Address
+---------
+203.0.113.6:443

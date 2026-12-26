@@ -69,7 +69,7 @@ def test_preview_apply_confirm_and_undo_through_the_dhcp_address(tmp_path):
     assert own_objects(device) == []
 
 
-def test_the_safeguard_fires_through_the_dhcp_address(tmp_path):
+def test_the_safeguard_fires_through_the_dhcp_address(tmp_path, timed_return):
     device = kufr()
 
     def hook(fake, block):

@@ -69,7 +69,7 @@ def test_full_history_pages_bound_the_entire_result_and_keep_every_event():
         rows = page['chain']['events']['timeline']
         assert rows and page['page']['returned'] == len(rows)
         assert all(row['source_sha256'] == 'a' * 64 for row in rows)
-        assert all(set(row) <= set(t.compact_event(row)) | {'source_sha256'} for row in rows)
+        assert all(set(row) <= set(t._fortios().compact_event(row)) | {'source_sha256'} for row in rows)
         seen.extend(row['index'] for row in rows)
         if page['next']:
             assert page['next']['history_offset'] > args['history_offset']

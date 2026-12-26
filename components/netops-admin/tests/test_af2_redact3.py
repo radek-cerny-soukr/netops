@@ -259,7 +259,7 @@ def test_profile_rule_7_refuses_nested_snmp_fields_on_create(table, attribute):
     snapshot = SimpleNamespace(entries=lambda name: {})
     request = SimpleNamespace(key="1", op="create", changes={attribute: CANARY})
     with pytest.raises(Rejected) as caught:
-        engine._fortios_rule_7(profile, snapshot, request)
+        plugin_host.family_layer("fortios", "plan.state_fortinet")._fortios_rule_7(profile, snapshot, request)
     assert caught.value.reason_codes == ["fortios_redacted_in_plan"]
     assert CANARY not in str(caught.value)
 
@@ -270,7 +270,7 @@ def test_profile_rule_7_checks_nested_target_in_its_parent_context():
     snapshot = SimpleNamespace(entries=lambda name: node.section("snmp-community").entries)
     request = SimpleNamespace(key="1", op="update", changes={"status": "enable"})
     with pytest.raises(Rejected) as caught:
-        engine._fortios_rule_7(profile, snapshot, request)
+        plugin_host.family_layer("fortios", "plan.state_fortinet")._fortios_rule_7(profile, snapshot, request)
     assert caught.value.reason_codes == ["fortios_redacted_in_plan"]
     assert CANARY not in str(caught.value)
 

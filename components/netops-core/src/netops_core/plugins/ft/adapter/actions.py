@@ -7,7 +7,10 @@ from __future__ import annotations
 
 import re
 
-from netops_core.api import AccessError, Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected, StateUnreadable
+from netops_core.api import (
+    ACTION_UNSUPPORTED, AccessError, Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected, StateUnreadable,
+    VALUE_INVALID,
+)
 
 from . import exec_fortios
 from ..identity.fortios import CONFIG_HEADER as HEADER
@@ -66,7 +69,7 @@ def transaction_opt_in(request, opt_in_tables) -> None:
         for table in opt_in_tables:
             if path == table or path.startswith(table + " "):
                 raise Rejected(["schema transaction path %r is not supported: %s changes need the %s profile"
-                                % (operation["path"], table, table)])
+                                % (operation["path"], table, table)], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def fortiadc_certificate_pin(device, request) -> None:
@@ -86,11 +89,11 @@ def _runtime_tables(platform):
 def transaction_action(platform, request, action) -> None:
     """action of a schema transaction: no profile action, and no FortiOS runtime table path."""
     if action is not None:
-        raise Rejected(["operation %s takes no schema transaction" % action])
+        raise Rejected(["operation %s takes no schema transaction" % action], reason_codes=[ACTION_UNSUPPORTED])
     for operation in request.operations:
         raw_path = operation.get("path")
         if not isinstance(raw_path, str) or not raw_path:
-            raise Rejected(["schema transaction path is invalid"])
+            raise Rejected(["schema transaction path is invalid"], reason_codes=[VALUE_INVALID])
         path = " ".join(raw_path.replace("/", " ").split())
         if any(path == table or path.startswith(table + " ") for table in _runtime_tables(platform)):
             raise Rejected(["FortiOS runtime actions require individual approval"], reason_codes=["action_unsupported"])

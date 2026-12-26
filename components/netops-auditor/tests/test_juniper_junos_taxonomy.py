@@ -8,7 +8,7 @@ import sqlite3
 
 import pytest
 
-from netops_auditor import cli, collect, engine, l1_junos, mcp_server
+from netops_auditor import cli, engine, family_junos, l1_junos, mcp_server
 from netops_auditor.platforms import AuditContext, SectionVisibility, SnapshotMetadata
 from test_channel_events_on_failure import LOGIN
 from test_multiplatform_collect import DEVICE, FIXTURES, TENANT, Transport, invoke
@@ -39,8 +39,8 @@ def fixture(short_id, form):
 
 
 def replay(data, expanded=None):
-    answers = {} if expanded is None else {collect.JUNOS_INHERITANCE: expanded}
-    transport = Transport(collect.JUNOS_CONFIG, data, answers)
+    answers = {} if expanded is None else {family_junos.JUNOS_INHERITANCE: expanded}
+    transport = Transport(family_junos.JUNOS_CONFIG, data, answers)
     snapshot, events = transport.collect(ALIAS)
     assert snapshot.metadata.complete
     return snapshot.metadata, events
@@ -135,7 +135,7 @@ def test_capture_trunk_native_and_inheritance():
     assert resolved.tree.matching("interfaces", "ge-0/0/7", "unit", "0", "family", "ethernet-switching")
     # The snapshot, its inheritance view and the session role read (proof of the full profile).
     assert [(event.request.split(" ", 1)[1], event.outcome) for event in events] == [
-        (collect.JUNOS_CONFIG, "ok"), (collect.JUNOS_INHERITANCE, "ok"), ("show cli authorization", "ok")]
+        (family_junos.JUNOS_CONFIG, "ok"), (family_junos.JUNOS_INHERITANCE, "ok"), ("show cli authorization", "ok")]
     assert "interfaces" not in resolved.tree.inheritance
 
 
@@ -168,7 +168,7 @@ def test_cli_collect_mcp_and_offline_fingerprints(tmp_path, monkeypatch, capsys)
     data = fixture(short_id, "positive").replace(b"example community", long_canary.encode())
     data += (b"set system root-authentication encrypted-password " + short_canary.encode() + b"\n"
              + b"set interfaces ge-0/0/1 description example\n")
-    transport = Transport(collect.JUNOS_CONFIG, data)
+    transport = Transport(family_junos.JUNOS_CONFIG, data)
     transport.install(monkeypatch)
     assert invoke(tmp_path, transport, ALIAS) == 3
     out, err = capsys.readouterr()

@@ -781,7 +781,7 @@ def check_query_authority_and_typed_pre_auth(
         "linux": 17,
         "fortinet": 161,
         "exos": 119,
-        "fabric_engine": 97,
+        "fabric_engine": 105,
         "cisco_ios": 152,
         "cisco_xe": 179,
         "cisco_nxos": 172,
@@ -803,9 +803,9 @@ def check_query_authority_and_typed_pre_auth(
         for name in sorted(names)
     )
     # The Switch Engine names carry the profile exos since 1.0.25 (xt-id); 1.0.27 adds two ZoneFlex reads and Linux
-    # system_support.
+    # system_support; 1.0.28 adds eight Fabric Engine health, port error and PoE reads.
     assert hashlib.sha256(name_contract.encode()).hexdigest() == (
-        "1bc8aa91def016813277db95fc6b966739978b163cdffafc0fab1091dd673ba9"
+        "75916ccead5ee4fe32594fdfe3aa2825211e0c7348e2003189bad3f2e40f063c"
     )
 
     # The slot tables as they were before the proxy derived them from the catalogue: platform, query, slot,
@@ -819,7 +819,7 @@ def check_query_authority_and_typed_pre_auth(
     assert hashlib.sha256(slot_contract.encode()).hexdigest() == (
         "3180080ee5db042d3d5e713eb4beac06bd0051e3f72aeadc03b00f1b5a02cf72"
     )
-    assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1304
+    assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1312
     # The fixed Linux overview read is declared in the catalogue but is not a general query name of the proxy.
     from netops_helper.query_catalog import READ_QUERIES
     assert "overview_link_statistics" in READ_QUERIES["linux"]

@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import json
 
-from netops_core.api import Rejected
+from netops_core.api import DEVICE_STATE_CHANGED, Rejected
 from netops_core.domain import Role
 from netops_core.host import current_host
 from netops_core.plan_state import SAFEGUARD_PREFIX
@@ -290,7 +290,8 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
     try:
         off_text = access.snapshot()
         if exec_exos.accounts_check(access, device, off_text) != record["accounts"]:
-            raise Rejected(["the administrator accounts changed during the operation"])
+            raise Rejected(["the administrator accounts changed during the operation"],
+                           reason_codes=[DEVICE_STATE_CHANGED])
         cause = "postcheck rejected"
         verdict = engine.verify(plan, off_text.encode("utf-8"), expect="after")
     except Rejected as exc:
@@ -391,10 +392,10 @@ def run(runtime, adapter, access, record, plan, device, due) -> dict:
         return finish(runtime, record, "confirmed", "not persisted")
     if record["steps"][-1]["step"] == "configuration_saved":
         try:
-            saved = engine.verify(plan, access.snapshot().encode("utf-8"), expect="before")
+            saved = engine.verify(plan, exec_exos.saved_snapshot(access).encode("utf-8"), expect="before")
         except Exception as exc:
             step(runtime, record, "saved_check_failed", type(exc).__name__)
-            return finish(runtime, record, "confirmed", "saved configuration unverified")
+            return finish(runtime, record, exec_exos.saved_check_result(exc), "saved configuration unverified")
         if saved["result"] != "match":
             step(runtime, record, "saved_check_failed", "%d differences" % len(saved["differences"]))
             return finish(runtime, record, "confirmed", "foreign change during save", saved["differences"])

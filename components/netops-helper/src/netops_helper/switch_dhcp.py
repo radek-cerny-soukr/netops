@@ -4,119 +4,24 @@ import ipaddress
 import re
 from typing import Any
 
-DHCP_BINDINGS_QUERY = "switch_dhcp_bindings"
 
-_SECTION = re.compile(r"(Client db|Server db|Client6 db|Server6 db):[ \t]*")
-_HEADER = re.compile(r"[ \t]*Flags[ \t]+MAC Address[ \t]+VLAN[ \t]+Client IP\b.*")
-_LEGEND = re.compile(r"Flags: S \(Static\), A \(ARP Monitor\), D \(DHCP Monitor\)[ \t]*")
+from . import plugin_host
+
+
+def _fortinet():
+    """The Fortinet layer, loaded on first use: importing the module loads no plugin."""
+    return plugin_host.family_layer("fortinet", "read.dhcp_fortinet")
+
+
 _IPV4 = r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}"
-_TIME = r"[0-9]{1,5}:[0-9]{1,2}:[0-9]{1,2}:[0-9]{1,2}"
-_ROW = re.compile(
-    r"[ \t]*(?:([SAD]{1,3})[ \t]+)?([0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5})[ \t]+([0-9]{1,4})[ \t]+(" + _IPV4 + r")"
-    r"[ \t]+(" + _TIME + r")[ \t]+(" + _TIME + r")[ \t]+([A-Za-z0-9_][A-Za-z0-9_.-]{0,34})"
-    r"(?:[ \t]+\S+)*?[ \t]+(" + _IPV4 + r")[ \t]*"
-)
-
-_EXOS_LEASE_HEADER = re.compile(r"IP\s+MAC\s+State\s+Lease Time Left")
-_EXOS_POOL = re.compile(rf"DHCP Address Range\s*:\s*(?:{_IPV4}\s*->\s*{_IPV4}|Not configured)")
-_EXOS_PORTS = re.compile(r"Ports DHCP Enabled\s*:\s*(?:[\d,: -]+|No ports enabled)")
-_EXOS_LEASE = re.compile(
-    rf"({_IPV4})\s+([0-9a-fA-F]{{2}}(?::[0-9a-fA-F]{{2}}){{5}})\s+"
-    r"(Assigned|Offered|Declined|Expired)\s+(\d{1,7}):([0-5]\d):([0-5]\d)"
-)
 
 
 def exos_leases(text, command):
-    """Read assigned IPv4 leases from one verified EXOS DHCP server VLAN."""
-    selector = re.fullmatch(r"show dhcp-server vlan (\S+)", command or "")
-    lines = [(number, line.strip()) for number, line in enumerate(text.splitlines(), 1) if line.strip()]
-    error = {"line": 1, "text": "DHCP reply does not identify the selected VLAN and its pool"}
-    if not selector or not lines or lines[0][1] != f'VLAN "{selector[1]}":':
-        return [], [error]
-
-    rows, unparsed = [], []
-    pool = ports = header = False
-    for number, line in lines[1:]:
-        if re.fullmatch(r"=+", line):
-            continue
-        if not header and not pool and _EXOS_POOL.fullmatch(line):
-            pool = True
-            continue
-        if not header and not ports and _EXOS_PORTS.fullmatch(line):
-            ports = True
-            continue
-        if not header and re.fullmatch(r"(?:Netlogin Lease Timer|DHCP Lease Timer|DHCP Option Code\s+\d+)\s*:\s*.+", line):
-            continue
-        if not header and _EXOS_LEASE_HEADER.fullmatch(line):
-            header = True
-            continue
-        match = _EXOS_LEASE.fullmatch(line) if header else None
-        if match:
-            try:
-                address = str(ipaddress.IPv4Address(match[1]))
-            except ValueError:
-                match = None
-            else:
-                if match[3] == "Assigned":
-                    hours, minutes, seconds = map(int, match.groups()[3:])
-                    rows.append({"ip": address, "mac": match[2].lower(), "interface": selector[1],
-                                 "lease_seconds": hours * 3600 + minutes * 60 + seconds, "type": "dynamic"})
-        if match is None:
-            unparsed.append({"line": number, "text": "Unrecognized Switch Engine DHCP reply line"})
-    return (rows, unparsed) if pool and ports else ([], [error])
+    return plugin_host.xt_layer("read.dhcp_exos").exos_leases(text, command)
 
 
 def summarize(text: str, start: int, end: int) -> dict[str, Any]:
-    section = None
-    seen: list[str] = []
-    header = legend = ipv6 = False
-    total = unreadable = 0
-    bindings: list[dict[str, Any]] = []
-    position = 0
-    for raw in text.splitlines(keepends=True):
-        line_start, position = position, position + len(raw.encode("utf-8"))
-        line = raw.rstrip("\r\n")
-        heading = _SECTION.fullmatch(line)
-        if heading:
-            section = heading.group(1)
-            seen.append(section)
-            continue
-        if _LEGEND.fullmatch(line):
-            legend = True
-            section = None
-            continue
-        if not line.strip() or section is None:
-            continue
-        if section == "Client6 db":
-            ipv6 = True
-            continue
-        if section != "Client db":
-            continue
-        if not header and _HEADER.fullmatch(line):
-            header = True
-            continue
-        binding = _binding(line)
-        if binding is None:
-            unreadable += 1
-            continue
-        total += 1
-        if start <= line_start < end:
-            bindings.append(binding)
-    complete = legend and (header or not total + unreadable) and seen[:2] == ["Client db", "Server db"]
-    state = "incomplete" if not complete or unreadable else "ok" if total else "empty"
-    return {"state": state, "total_bindings": total, "unreadable_rows": unreadable,
-            "ipv6_rows_present": ipv6, "bindings": bindings}
-
-
-def _binding(line: str) -> dict[str, Any] | None:
-    row = _ROW.fullmatch(line)
-    if row is None:
-        return None
-    flags, mac, vlan, ip, lease, expiry, port, server = row.groups()
-    if not 1 <= int(vlan) <= 4094 or not _ipv4(ip) or not _ipv4(server):
-        return None
-    return {"flags": flags or "", "mac": mac.lower(), "vlan": int(vlan), "ip": ip,
-            "lease": lease, "expiry": expiry, "port": port, "server_ip": server}
+    return _fortinet().summarize(text, start, end, _ipv4=_ipv4)
 
 
 def _ipv4(value: str) -> bool:
@@ -424,45 +329,9 @@ def nxos_dai(text, vlan_id):
     return result, complete and bool(rows) and all(_NXOS_DAI_REQUIRED <= row.keys() for row in rows.values())
 
 
-# dhcp dns: `execute dhcp lease-list` without an interface prints every lease, one section per DHCP server
-# interface. Measured on FortiGate-60F 7.6.8 build3744 (tests/fixtures/real/fortinet/fortigate60f_7.6.8_g20): the
-# section name is the interface, then the header `IP MAC-Address Hostname VCI SSID AP SERVER-ID Expiry`, then one row
-# per lease. The IP and MAC are separated by tabs. FortiOS 7.6.8 uses 20-character cells. The 8.0.2 capture
-# uses 30-character Hostname and VCI cells, with the same 20-character cells for SSID, AP and SERVER-ID.
-FORTIOS_LEASES_QUERY = "dhcp_leases_all"
-_LEASE_COLUMNS = ("hostname", "vci", "ssid", "ap", "server_id")
-_LEASE_WIDTH = 20
-_LEASE_EXPIRY = re.compile(r"[A-Z][a-z]{2} [A-Z][a-z]{2} [ 0-9][0-9] [0-9]{2}:[0-9]{2}:[0-9]{2} [0-9]{4}")
-
-
 def fortios_leases(text: str, start: int, end: int) -> dict[str, Any]:
-    """Normalize the all-interface FortiOS lease list; a line of another shape makes the state incomplete.
-
-    Only leases whose row starts inside [start, end) of the UTF-8 output (the ssh_read page) are returned; the
-    counts cover the whole output. An empty output is a legitimate empty lease table, not an error. The lease list
-    is the plugin's (its sections, header and row shapes); the role decodes one row (`_lease`).
-    """
-    from . import plugin_host
-    return plugin_host.plugin_call("clients.fortios_leases", "fortinet",
-                                   dict(text=text, start=start, end=end, decode_lease=_lease))
+    return _fortinet().fortios_leases(text, start, end, plugin_host=plugin_host, _lease=_lease)
 
 
 def _lease(interface, row, leading_width) -> dict[str, Any] | None:
-    ip, mac, rest = row.groups()
-    if not _ipv4(ip):
-        return None
-    # The header defines the cell widths. A full cell has no trailing padding.
-    cells, offset = [], 0
-    for width in (leading_width, leading_width, _LEASE_WIDTH, _LEASE_WIDTH, _LEASE_WIDTH):
-        cells.append(rest[offset:offset + width])
-        offset += width
-    # An overflowing cell shifts the weekday away from the fixed expiry offset.
-    expiry = rest[offset:].rstrip()
-    if not _LEASE_EXPIRY.fullmatch(expiry):
-        return None
-    values = {name: cell.strip() or None for name, cell in zip(_LEASE_COLUMNS, cells)}
-    if values["server_id"] is None or not values["server_id"].isdecimal():
-        return None
-    return {"interface": interface, "ip": ip, "mac": mac.lower(), "hostname": values["hostname"],
-            "vci": values["vci"], "ssid": values["ssid"], "ap": values["ap"],
-            "server_id": int(values["server_id"]), "expiry": expiry}
+    return _fortinet()._lease(interface, row, leading_width, _ipv4=_ipv4)

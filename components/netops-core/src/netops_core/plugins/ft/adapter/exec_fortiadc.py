@@ -12,7 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 
-from netops_core.api import AccessError, AuditSessionLost, Rejected, SnapshotRejected, SNAPSHOT_UNREADABLE
+from netops_core.api import (
+    ANSWER_UNREADABLE, AccessError, AuditSessionLost, OBJECT_IN_USE, OBJECT_PROTECTED, OUTSIDE_PROFILE,
+    Rejected, SNAPSHOT_UNREADABLE, SnapshotRejected,
+)
 from netops_core.host import AdminHost
 from netops_core.plan_state import (  # noqa: F401  (members of the execution adapter)
     install_safeguard, leftovers, ports, prechecks, remove_remaining, remove_safeguard, safeguard_absent,
@@ -339,7 +342,7 @@ def _dynamic_pool(attributes) -> bool:
 def _status(attributes):
     status = attributes.get("status", fortiadc.DEFAULT_STATUS)
     if status not in fortiadc.STATUSES:
-        raise Rejected(["a server or pool member reports an unknown status"])
+        raise Rejected(["a server or pool member reports an unknown status"], reason_codes=[ANSWER_UNREADABLE])
     return status
 
 
@@ -351,7 +354,8 @@ def _enabled_members(snapshot, pool, excluded=None) -> set:
         if number == excluded or _status(entry.attributes) != "enable":
             continue
         if real not in servers or fortiadc.MEMBER.fullmatch(number) is None:
-            raise Rejected(["pool %s lists an invalid member or a missing real server" % pool])
+            raise Rejected(["pool %s lists an invalid member or a missing real server" % pool],
+                           reason_codes=[ANSWER_UNREADABLE])
         if _status(servers[real]) == "enable":
             candidates.add(int(number))
     return candidates
@@ -360,7 +364,8 @@ def _enabled_members(snapshot, pool, excluded=None) -> set:
 def _require_health(access, vs, pool, candidates):
     health = fortiadc.read_health(access, vs, pool)
     if candidates - health.keys():
-        raise Rejected(["vs_stat did not report all enabled candidates for virtual server %s" % vs])
+        raise Rejected(["vs_stat did not report all enabled candidates for virtual server %s" % vs],
+                       reason_codes=[ANSWER_UNREADABLE])
     if not any(health[number] for number in candidates):
         raise _outage(vs)
 
@@ -380,7 +385,7 @@ def _refuse_protected(device, kind, key, names, *, reason_codes=None):
     hits = [name for name in names if name.casefold() in guarded]
     if hits:
         raise Rejected(["the change of %s %s affects protected object %s" % (kind, key, ", ".join(hits))],
-                       reason_codes=reason_codes)
+                       reason_codes=reason_codes or [OBJECT_PROTECTED])
 
 
 # adc pool members: a virtual server with content routing or schedule names its pools in these entries; vs_stat names the
@@ -474,19 +479,20 @@ def _stored_pools(access, vs) -> set | None:
 
 def _dynamic_pools(access, vs, attributes) -> set:
     """Every pool a content-routing or schedule virtual server may select; refused when one cannot be read."""
-    def refuse(why):
-        return Rejected(["the virtual server %s selects pools by content routing or schedule; %s" % (vs, why)])
+    def refuse(why, code):
+        return Rejected(["the virtual server %s selects pools by content routing or schedule; %s" % (vs, why)],
+                        reason_codes=[code])
     names = {field: attributes.get(field, "").split() for field, _section in DYNAMIC_ENTRIES}
     if attributes.get("content-routing", "disable") != "disable" and not names["content-routing-list"]:
-        raise refuse("it names no content-routing entry")
+        raise refuse("it names no content-routing entry", OUTSIDE_PROFILE)
     pools = _stored_pools(access, vs)
     if pools is None:
-        raise refuse("its stored pool cannot be read from vs_stat")
+        raise refuse("its stored pool cannot be read from vs_stat", ANSWER_UNREADABLE)
     for field, section in DYNAMIC_ENTRIES:
         for name in names[field]:
             selected = _entry_pools(access, section, name)
             if selected is None:
-                raise refuse("the pool of %s %s cannot be read" % (section, name))
+                raise refuse("the pool of %s %s cannot be read" % (section, name), ANSWER_UNREADABLE)
             pools.update(selected)
     return pools
 
@@ -496,7 +502,8 @@ def _virtual_server_precheck(access, device, snapshot, plan):
     attributes = snapshot.virtual_servers()[name]
     pool = attributes.get("load-balance-pool")
     if _dynamic_pool(attributes) or pool not in snapshot.pools or not snapshot.pool_members(pool):
-        raise Rejected(["virtual server %s has no statically verifiable pool with members" % name])
+        raise Rejected(["virtual server %s has no statically verifiable pool with members" % name],
+                       reason_codes=[OUTSIDE_PROFILE])
     _refuse_protected(device, "virtual server", name,
                       [pool] + sorted("%s:%s" % (pool, number) for number in snapshot.pool_members(pool)))
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
@@ -537,7 +544,7 @@ def _real_server_precheck(access, device, snapshot, plan, undo=False):
                 selected = _dynamic_pools(access, vs, attributes)
                 if selected & pools:
                     raise Rejected(["the virtual server %s selects pools by content routing or schedule; "
-                                    "the real server use cannot be evaluated" % vs])
+                                    "the real server use cannot be evaluated" % vs], reason_codes=[OUTSIDE_PROFILE])
                 plan["prechecks"].append("virtual server %s selects pools %s (content routing or schedule, vs_stat);"
                                          " real server %s is not in them" % (vs, ", ".join(sorted(selected)), name))
                 continue
@@ -578,7 +585,7 @@ def _e17_targets(access, device, snapshot, plan):
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
     existing = snapshot.virtual_servers().get(name)
     if existing is not None and _dynamic_pool(existing):
-        raise Rejected(["a dynamic virtual server cannot change its static pool"])
+        raise Rejected(["a dynamic virtual server cannot change its static pool"], reason_codes=[OUTSIDE_PROFILE])
     references = set()
     for state in (before, after):
         if state is None:
@@ -684,15 +691,17 @@ def _plan_prechecks(access, device, plan, snapshot_text, undo, *, host: snmp.Snm
             continue
         _refuse_protected(device, "pool member", plan["key"], [name])
         if last_member_undo:
-            raise Rejected(["the last member of a pool used by dynamic routing cannot be removed"])
+            raise Rejected(["the last member of a pool used by dynamic routing cannot be removed"],
+                           reason_codes=[OBJECT_IN_USE])
         if needs_health:
             raise Rejected(["the virtual server %s selects pools by content routing or schedule; "
-                            "the pool use cannot be evaluated" % name])
+                            "the pool use cannot be evaluated" % name], reason_codes=[OUTSIDE_PROFILE])
     plan["prechecks"].append("virtual servers using pool %s: %s" % (pool, ", ".join(users) or "none"))
     if not needs_health:
         return []
     if not users:
-        raise Rejected(["no virtual server uses the pool; the effect of the change cannot be evaluated"])
+        raise Rejected(["no virtual server uses the pool; the effect of the change cannot be evaluated"],
+                       reason_codes=[OUTSIDE_PROFILE])
     statuses = {number: entry.attributes.get("status", "enable")
                 for number, entry in snapshot.pool_members(pool).items()}
     statuses[member] = after
@@ -738,7 +747,7 @@ def observe(access, plan):
         text = fortiadc_plan.listing(access.check_query(command), command)
         entries = fortiadc_plan.parse_listing(text).entries(table)
         if entries is None:
-            raise Rejected(["the check account does not see %s" % table])
+            raise Rejected(["the check account does not see %s" % table], reason_codes=[ANSWER_UNREADABLE])
         entry = entries.get(key)
     else:
         pool, member = fortiadc_plan.split_key(key)
@@ -749,14 +758,14 @@ def observe(access, plan):
         return None
     if entry.unsupported:
         raise Rejected(["the check account sees configuration outside the profile: %s"
-                        % ", ".join(sorted(entry.unsupported))])
+                        % ", ".join(sorted(entry.unsupported))], reason_codes=[OUTSIDE_PROFILE])
     return dict(entry.attributes)
 
 
 def _members(text: str, pool: str) -> dict:
     parsed = fortiadc_plan.parse_listing(text)
     if pool not in parsed.pools:
-        raise Rejected(["the check account does not see pool %s" % pool])
+        raise Rejected(["the check account does not see pool %s" % pool], reason_codes=[ANSWER_UNREADABLE])
     return parsed.pool_members(pool)
 
 

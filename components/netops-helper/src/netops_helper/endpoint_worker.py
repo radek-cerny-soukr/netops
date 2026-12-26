@@ -13,7 +13,7 @@ import time
 from netops_core.firmware_warnings import firmware_result
 
 from .auth import TargetAuth
-from .locate import MAX_READS, MAX_SECONDS, MAX_TARGETS, ruckus_reader, selector
+from .locate import MAX_READS, MAX_SECONDS, MAX_TARGETS, endpoint_target, selector
 from .normalization import IDENTITY_PROFILES
 
 
@@ -33,7 +33,7 @@ def decode(targets, auth_context):
     if not isinstance(contexts, dict) or set(contexts) != set(targets):
         raise ValueError('authentication context does not match targets')
     auths = [TargetAuth.decode(t, contexts[t]) for t in targets]
-    if any(a.ssh_platform not in IDENTITY_PROFILES | {'fortinet'} and not ruckus_reader(a) for a in auths):
+    if any(a.ssh_platform not in IDENTITY_PROFILES and not endpoint_target(a) for a in auths):
         raise ValueError('locate_endpoint supports enrolled network OS targets only')
     return auths
 

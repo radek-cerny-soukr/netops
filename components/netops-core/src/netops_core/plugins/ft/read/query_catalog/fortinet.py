@@ -15,6 +15,8 @@ from netops_core.read.query import (
     Slot,
 )
 
+from .fortiadc import FORTIADC_INTERFACE  # noqa: F401  (the interface slots of both Fortinet catalogues in one place)
+
 
 FORTIOS_INTERFACE: Mapping[str, Slot] = MappingProxyType({
     "interface": Slot("interfaces", "fortios_interface"),

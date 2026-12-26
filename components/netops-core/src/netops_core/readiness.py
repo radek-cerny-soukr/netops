@@ -5,7 +5,7 @@ import hashlib
 import json
 
 from netops_core import profile_support, tested
-from netops_core.api import AccessError, Rejected
+from netops_core.api import ANSWER_UNREADABLE, AccessError, OPERATION_UNFINISHED, Rejected
 
 OK = "ok"
 MISSING = "missing"
@@ -111,12 +111,14 @@ def _listed_support(platform, firmware, versions):
 
 def _identity(observation, table, key):
     if observation is None:
-        raise Rejected(["the check account does not see the built-in %s %s" % (table, key)])
+        raise Rejected(["the check account does not see the built-in %s %s" % (table, key)],
+                       reason_codes=[ANSWER_UNREADABLE])
 
 
 def _no_leftovers(found):
     if found:
-        raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(found)])
+        raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(found)],
+                       reason_codes=[OPERATION_UNFINISHED])
 
 
 def profile_manifest(files):

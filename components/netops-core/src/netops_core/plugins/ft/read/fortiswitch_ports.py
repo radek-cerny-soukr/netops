@@ -28,6 +28,7 @@ def parse(table, text, *, tables, port_vlan):
         return port_config(text, port_vlan=port_vlan)
     rows, unknown, current = [], [], None
     seen = set()
+    note_allowed = False
     required = {'speed'} if table == 'interface' else {'input', 'output'}
 
     def close(number):
@@ -36,6 +37,14 @@ def parse(table, text, *, tables, port_vlan):
 
     for number, raw in enumerate(text.splitlines(), 1):
         value = raw.strip()
+        # The 324G prints `n/a collisions`; this note may follow directly below that line (and only there).
+        if note_allowed and value == '(collisions are not counted by this switch ASIC)':
+            note_allowed = False
+            continue
+        note_allowed = current is not None and bool(re.fullmatch(
+            r'\d+ fragments, \d+ undersizes, n/a collisions, \d+ jabbers', value))
+        if note_allowed:
+            continue
         if not value or re.fullmatch(r'Vdom:\s*\S+|S[A-Z0-9]{11,15}:', value):
             continue
         head = SWITCH_PORT_HEADER.fullmatch(value)

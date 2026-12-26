@@ -11,11 +11,9 @@ from datetime import datetime  # noqa: F401  (read by _local_time of the Core; t
 from functools import cache
 import re
 from types import SimpleNamespace
-from typing import Any, Callable
 
 from netops_core import c9800 as _c9800
 from netops_core.api import UndatedEvent as UndatedEvent
-from netops_core.read.wifi import summarize as _summarize
 from netops_core.read.wifi import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     MAX_UNPARSED_REPORTED, _MAC, _MAC_RE, _int, _lines, _local_time, _none_if, _result, _split, _yes_no,
     classify_logdesc,
@@ -32,223 +30,39 @@ def _wifi_rule(name):
     return plugin_host.capability("wifi." + name, "fortios", services=_NO_HOST)
 
 
+def _fortios():
+    """The wireless parsers of the Fortinet plugin, loaded on first use."""
+    from . import plugin_host
+    return plugin_host.family_layer("fortinet", "read.wifi_parsers")
+
+
 def __getattr__(name):
     if name in {"_WTP_HEADER", "_WTP_WITHOUT_ENDPOINT", "_AP_KEYS", "_LLDP_KEYS", "_RADIO_INTS", "_RADIO_KEYS",
                 "_RADIO_UNAVAILABLE_WITHOUT_ENDPOINT", "_VAP_KEYS", "_SCAN_ROW", "_PEAK", "_STATISTICS_KEYS",
                 "_RF_ROW", "_RF_CONTROLLER", "_RF_CONTROLLER_ROW", "_KV", "_EVENT_LINE", "_NA"}:
         return _wifi_rule(name[1:])
+    if name == "PARSERS":
+        # The parsers of the plugin; two of them take services of this module (parse_wtp_status, parse_events).
+        return {query: globals().get(rule.__name__, rule) for query, rule in _fortios().PARSERS.items()}
     raise AttributeError(name)
 
 
-def fortios_wtp_count(output: str, vdom: str | None = None) -> int | None:
-    return _wifi_rule("fortios_wtp_count")(output, vdom)
+def parse_wtp_status(text):
+    return _fortios().parse_wtp_status(text, _split=_split)
 
 
-def fortios_station_signal(lines, requested_mac, vdom_index, unparsed):
-    return _wifi_rule("fortios_station_signal")(lines, requested_mac, vdom_index, unparsed)
-
-
-def _new_radio(number: int, mode: str) -> dict[str, Any]:
-    return _wifi_rule("new_radio")(number, mode)
-
-
-def _radio_value(radio: dict[str, Any], key: str, value: str) -> None:
-    _wifi_rule("radio_value")(radio, key, value)
-
-
-def parse_wtp_status(text: str) -> dict[str, Any]:
-    records: list[dict[str, Any]] = []
-    unparsed: list[int] = []
-    ap: dict[str, Any] | None = None
-    section = "ap"
-    radio: dict[str, Any] | None = None
-    for number, line in enumerate(_lines(text), 1):
-        if not line.strip():
-            continue
-        head = _wifi_rule("WTP_HEADER").fullmatch(line)
-        if match := head or _wifi_rule("WTP_WITHOUT_ENDPOINT").fullmatch(line):
-            ap = {"serial": match[1], "wtp_id": None, "name": None, "ip": head[3] if head else None,
-                  "capwap_port": int(head[4]) if head else None,
-                  "state": None, "version": None, "board_mac": None, "join_time": None, "join_time_note": "SSH wall clock has no timezone; use wifi_aps_live for UTC join time", "uptime_s": None,
-                  "last_failure": None, "vdom": None, "lldp": None, "radios": []}
-            records.append(ap)
-            section, radio = "ap", None
-            continue
-        pair = _split(line)
-        if ap is None or pair is None:
-            unparsed.append(number)
-            continue
-        indent, key, value = pair
-        try:
-            if indent == 2:
-                if key == "LLDP":
-                    section = "lldp"
-                    ap["lldp"] = {"enabled": value.startswith("enabled")}
-                elif key == "SNMP":
-                    section = "snmp"
-                elif key == "Temperature in Celsius":
-                    section = "temperature"
-                elif key == "wtp-wanlan-mode":
-                    section = "ap"
-                elif re.fullmatch(r"Radio [1-9]", key):
-                    section = "radio"
-                    radio = _new_radio(int(key[-1]), value)
-                    ap["radios"].append(radio)
-                else:
-                    raise ValueError(key)
-            elif indent == 4 and section == "ap":
-                if key not in _wifi_rule("AP_KEYS"):
-                    raise ValueError(key)
-                if key == "wtp-id":
-                    ap["wtp_id"] = value
-                elif key == "name":
-                    ap["name"] = _none_if(value, "")
-                elif key == "local-ip-addr":
-                    ap["ip"] = _none_if(value, "", "WRONG IP46 TYPE: 0") if ap["capwap_port"] is None else value
-                elif key == "connection-state":
-                    ap["state"] = value
-                elif key == "software-version":
-                    ap["version"] = _none_if(value, "")
-                elif key == "board-mac":
-                    ap["board_mac"] = (_none_if(value.lower(), "", "00:00:00:00:00:00")
-                                       if ap["capwap_port"] is None else value.lower())
-                elif key == "join-time":
-                    if ap["capwap_port"] is not None or value != "N/A":
-                        _local_time(value)  # validate wall clock; do not invent its timezone
-                elif key == "last-failure":
-                    ap["last_failure"] = _none_if(value, "0 -- N/A")
-                elif key == "vdom":
-                    ap["vdom"] = value
-            elif indent == 4 and section == "lldp":
-                if key not in _wifi_rule("LLDP_KEYS"):
-                    raise ValueError(key)
-                names = {"local port": "local_port", "chassis id": "chassis_id", "sys name": "system_name",
-                         "port id": "port_id", "ip": "ip"}
-                if key in names:
-                    ap["lldp"][names[key]] = value
-            elif indent == 4 and section == "radio" and radio is not None and radio["exists"]:
-                if key not in _wifi_rule("RADIO_KEYS"):
-                    raise ValueError(key)
-                if not (ap["capwap_port"] is None and value == "N/A" and key in _wifi_rule("RADIO_UNAVAILABLE_WITHOUT_ENDPOINT")):
-                    _radio_value(radio, key, value)
-            else:
-                raise ValueError(key)
-        except ValueError:
-            unparsed.append(number)
-    for item in records:
-        if item["wtp_id"] is not None and item["wtp_id"] != item["serial"]:
-            unparsed.append(0)
-    return _result(records, unparsed)
-
-
-def parse_vap_status(text: str) -> dict[str, Any]:
-    return _wifi_rule("parse_vap_status")(text)
-
-
-def parse_scan(text: str) -> dict[str, Any]:
-    return _wifi_rule("parse_scan")(text)
-
-
-def _peaks(value: str) -> list[dict[str, int]]:
-    return _wifi_rule("peaks")(value)
-
-
-def parse_controller_status(text: str) -> dict[str, Any]:
-    return _wifi_rule("parse_controller_status")(text)
-
-
-def parse_controller_statistics(text: str) -> dict[str, Any]:
-    return _wifi_rule("parse_controller_statistics")(text)
-
-
-def parse_rf_analysis(text: str) -> dict[str, Any]:
-    return _wifi_rule("parse_rf_analysis")(text)
-
-
-def _event_time(fields: dict[str, str]) -> str:
-    return _wifi_rule("event_time")(fields)
-
-
-def _field_int(fields: dict[str, str], key: str) -> int | None:
-    return _wifi_rule("field_int")(fields, key)
-
-
-def _event_fields(body: str) -> dict[str, str]:
-    return _wifi_rule("event_fields")(body)
-
-
-def _mac(fields: dict[str, str], key: str) -> str | None:
-    return _wifi_rule("mac")(fields, key)
-
-
-def event_record(fields: dict, index: int) -> dict:
-    """Common dated wireless event shape for SSH and REST."""
-    if fields.get("subtype") != "wireless" or fields.get("type") != "event":
-        raise ValueError("not a wireless event")
-    fields = {k: str(v) for k, v in fields.items() if v is not None}
-    logdesc = fields.get("logdesc", "")
-    unavailable = _wifi_rule("NA")
-    reason = _none_if(fields.get("reason", ""), *unavailable)
-    classification = classify_logdesc(logdesc, reason or "", fields.get("status", fields.get("authstatus", "")), fields.get("action", ""))
-    auth_text = " ".join((logdesc, reason or "", fields.get("action", ""))).lower()
-    # Independent of disconnect classification: reason text/codes can describe
-    # an authentication failure even when logdesc only says deauthenticated.
-    # These reason interpretations are heuristics, not a measured bad-PSK fixture.
-    auth_context = any(word in re.sub(r"deauthenticat\w*|disassociat\w*", "", auth_text)
-                       for word in ("auth", "associat", "handshake", "sae", "eap"))
-    auth_error = any(word in auth_text for word in ("fail", "reject", "denied", "timeout", "invalid", "no longer valid", "unable", "error"))
-    authentication_failure = (
-        (auth_context and (auth_error or fields.get("status", fields.get("authstatus", "")).lower() in {"failed", "failure", "deny"}))
-        or (reason or "").strip() in {"2", "15", "16", "23"})
+def event_record(fields, index):
     from .wifi_common import phy_band
-    band = phy_band(fields.get("radioband", "").upper())
-    band_source = "radioband" if band else None
-    channel = _field_int(fields, "channel")
-    # Primary channel numbers shared by 2.4/5 and 6 GHz remain ambiguous.
-    # The measured client logs omit radioband, but channels 6, 116, 124 are unambiguous.
-    if band is None and channel in {3, 4, 6, 7, 8, 10, 11, 12, 14}:
-        band, band_source = "24ghz", "unambiguous_primary_channel"
-    elif band is None and channel in {*range(36, 65, 4), *range(100, 145, 4)}:
-        band, band_source = "5ghz", "unambiguous_primary_channel"
-    return {
-                "authentication_failure": authentication_failure, "band": band, "band_source": band_source,
-                "index": index, "time": _event_time(fields), "logid": fields.get("logid"),
-                "level": fields.get("level"), "logdesc": logdesc,
-                "timeline_type": classification.removeprefix("client_"),
-                "class": classification,
-                "status": fields.get("status", fields.get("authstatus")), "action": _none_if(fields.get("action", ""), *unavailable), "client_mac": (_mac(fields, "stamac") or _mac(fields, "mac")),
-                "client_ip": _none_if(fields.get("srcip", ""), *unavailable), "bssid": _mac(fields, "bssid"),
-                "ssid": _none_if(fields.get("ssid", ""), *unavailable), "vap": _none_if(fields.get("vap", ""), *unavailable),
-                "ap": _none_if(fields.get("ap", fields.get("sndetected", "")), *unavailable),
-                "radio": _field_int(fields, "radioid"), "channel": _field_int(fields, "channel"),
-                "signal_dbm": _field_int(fields, "signal"), "snr": _field_int(fields, "snr"),
-                "reason": reason, "message": fields.get("msg", "")[:200] or None,
-                "security": _none_if(fields.get("security", ""), *unavailable),
-            }
+    return _fortios().event_record(fields, index, phy_band=phy_band)
 
 
-def parse_events(text: str) -> dict[str, Any]:
+def parse_events(text):
     from . import plugin_host
-    return plugin_host.triage_call("wifi.parse_events", dict(text=text, event_record=event_record), services=_NO_HOST)
+    return _fortios().parse_events(text, plugin_host=plugin_host, event_record=event_record)
 
 
-def filter_events_by_mac(text: str, mac: str) -> tuple[str, dict[str, Any]]:
-    return _wifi_rule("filter_events_by_mac")(text, mac)
-
-
-PARSERS: dict[str, Callable[[str], dict[str, Any]]] = {
-    "wifi_ap_status": parse_wtp_status,
-    "wifi_vap_status": parse_vap_status,
-    "wifi_neighbors": parse_scan,
-    "wifi_controller_status": parse_controller_status,
-    "wifi_controller_statistics": parse_controller_statistics,
-    "wifi_rf_analysis": parse_rf_analysis,
-    "wifi_events": parse_events,
-}
-
-
-def summarize(query: str, text: str) -> dict[str, Any]:
-    return _summarize(query, text, PARSERS)
+def summarize(query, text):
+    return _fortios().summarize(query, text, parsers=__getattr__("PARSERS"))
 
 
 # Catalyst 9800 operational reads (wireless controller).

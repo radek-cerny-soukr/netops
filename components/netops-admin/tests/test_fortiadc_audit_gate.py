@@ -245,8 +245,8 @@ def test_clear_reads_no_export(tmp_path):
     result = execute.preview(make_runtime(tmp_path, wire), "adc",
                              request(table="slb-session", op="clear", key=SMTP, changes=SOURCE))
     assert result["result"] == "ready", result
-    assert result["audit_unevaluated"] == {"fortiadc.session-clear": execute.AUDIT_CLEAR[2]}
-    assert "local SHA-256 of the 4-section Admin snapshot" in execute.AUDIT_CLEAR[2]
+    assert result["audit_unevaluated"] == {"fortiadc.session-clear": plugin_host.family_layer("fortios", "adapter.dispatch_fortinet").AUDIT_CLEAR[2]}
+    assert "local SHA-256 of the 4-section Admin snapshot" in plugin_host.family_layer("fortios", "adapter.dispatch_fortinet").AUDIT_CLEAR[2]
 
 
 def test_enrollment_self_test_reads_before_and_after(tmp_path):

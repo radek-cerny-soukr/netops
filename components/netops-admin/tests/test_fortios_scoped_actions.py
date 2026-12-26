@@ -548,7 +548,7 @@ def test_runtime_actions_are_refused_in_schema_transactions(served, table):
     assert not device.applied_blocks
 
 
-@pytest.mark.parametrize("platform", sorted(execute.ADAPTERS))
+@pytest.mark.parametrize("platform", sorted(execute._adapters()))
 def test_schema_transaction_missing_path_is_rejected_by_wire_and_engine(served, platform):
     device, runtime = served
     runtime.config.devices["lab"] = replace(runtime.config.devices["lab"], platform=platform)
@@ -562,7 +562,7 @@ def test_schema_transaction_missing_path_is_rejected_by_wire_and_engine(served, 
     assert not device.applied_blocks
 
 
-@pytest.mark.parametrize("platform", sorted(set(execute.ADAPTERS) - {"fortios"}))
+@pytest.mark.parametrize("platform", sorted(set(execute._adapters()) - {"fortios"}))
 def test_schema_transaction_other_platforms_keep_the_standard_refusal(served, platform):
     device, runtime = served
     runtime.config.devices["lab"] = replace(runtime.config.devices["lab"], platform=platform, schema=None)

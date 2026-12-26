@@ -30,14 +30,14 @@ _OTHER_LOG_QUERIES = {
 }
 
 
-def ruckus_profile():
-    """The redaction profiles of the Ruckus reads (P/ru/read/ruckus_profile), taken on the first use."""
+def _ruckus_logs():
+    """The log and redaction rules of the Ruckus reads, asked of the plugin on use."""
     from . import plugin_host
-    return plugin_host.ru_layer("read.ruckus_profile")
+    return plugin_host.ru_layer("read.logs_ruckus")
 
 
 def uses_scoped_ssh_redaction(platform, query):
-    return ruckus_profile().uses_scoped_ssh_redaction(platform, query)
+    return _ruckus_logs().ruckus_profile().uses_scoped_ssh_redaction(platform, query)
 
 
 @cache
@@ -80,16 +80,13 @@ def strip_log_output(result, tool, secrets):
     if not isinstance(output, str):
         return result, None
     platform, query = structured.get("platform"), structured.get("query")
-    versioned = structured.get("redaction_version") == ruckus_profile().REDACTION_VERSION
-    successful = structured.get("ok") is True
     if tool in {"config_read", "config_diff", "config_drift"}:
-        if versioned and successful and platform == "ruckus_unleashed":
+        if _ruckus_logs().versioned_configuration(structured):
             text = redact_log_secrets(output, secrets)
             return strip_page_metadata(result, {"untrusted_device_output": text},
                                        match={"untrusted_device_output": output})
         return result, None
-    if (tool == "ssh_read" and versioned and (successful or platform == "ruckus_zoneflex")
-            and uses_scoped_ssh_redaction(platform, query)):
+    if tool == "ssh_read" and _ruckus_logs().versioned_read(structured):
         # The engine already classified these values before hashing; preserve labels and blank values.
         text = redact_log_secrets(output, secrets)
         return strip_page_metadata(result, {"untrusted_device_output": text},

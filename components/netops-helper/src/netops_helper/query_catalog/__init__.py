@@ -130,5 +130,5 @@ def compose(fragments: Mapping[str, Mapping[str, Query]]) -> Mapping[str, Mappin
         if any(not isinstance(query, Query) for query in additions.values()):
             raise ValueError(f"invalid query declaration for {platform}")
         merged = {**base, **additions}
-        catalog[platform] = _LinuxQueries(merged) if platform == "linux" else MappingProxyType(merged)
+        catalog[platform] = _LinuxQueries(merged) if isinstance(base, _LinuxQueries) else MappingProxyType(merged)
     return MappingProxyType(catalog)

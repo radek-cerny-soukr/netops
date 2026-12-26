@@ -22,8 +22,12 @@ from netops_core.plugins.xt.audit import bindings as audit_bindings
 from netops_core.plugins.xt.read import bindings as read_bindings
 
 SYSTEMS = ("exos", "fabric_engine")
-COUNTS = {(Role.HELPER, "exos"): 120, (Role.HELPER, "fabric_engine"): 98,
+COUNTS = {(Role.HELPER, "exos"): 120, (Role.HELPER, "fabric_engine"): 106,
           (Role.AUDITOR, "exos"): 28, (Role.AUDITOR, "fabric_engine"): 25}
+# Queries declared after the export of the legacy catalogue, in declaration order; none has a parameter.
+ADDED = {"exos": (), "fabric_engine": (
+         "khi_performance_cpu", "khi_performance_memory", "khi_resource_scaling", "sys_info_power", "sys_info_fan",
+         "port_errors_all", "poe_main", "poe_power_measurement")}
 COMPONENTS = Path(__file__).resolve().parents[2]
 # Real snapshots: the Switch Engine 33.7.1.6-patch1-32 configuration of the 5320 (its show answers are in
 # netops-helper/tests/fixtures/real/exos/switch-engine_33.7.1.6-patch1-32) and a Fabric Engine 9.3.1.0 running
@@ -80,7 +84,9 @@ def auditor_view():
 def test_helper_declaration_equals_legacy(legacy_catalogue, os):
     declared = list(read_bindings.helper(os))
     assert len(declared) == COUNTS[Role.HELPER, os]
-    expected, slots = zip(*legacy_catalogue[Role.HELPER, os])
+    kind, variant = legacy_catalogue[Role.HELPER, os][-1][0][3:]
+    added = [((Role.HELPER.value, os, name, kind, variant), ()) for name in ADDED[os]]
+    expected, slots = zip(*legacy_catalogue[Role.HELPER, os], *added)
     assert rows(declared, os) == list(expected)
     assert sorted(rows(declared, os)) == sorted(expected)
     assert [cap.slots for cap in declared] == list(slots)

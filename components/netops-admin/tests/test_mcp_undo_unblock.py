@@ -533,7 +533,7 @@ def test_an_old_unblock_hash_after_a_change_of_state_lifts_nothing(served):
 
 # --- Review finding 2: revert-failed and schema transactions stay the operator command ---------------------------
 
-def test_a_revert_failed_block_stays_the_operator_command(served, monkeypatch):
+def test_a_revert_failed_block_stays_the_operator_command(served, monkeypatch, timed_return):
     from test_execute_notify_and_budget import after_check, blind_safeguard
 
     device, rt = served

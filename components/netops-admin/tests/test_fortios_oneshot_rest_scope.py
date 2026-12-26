@@ -29,6 +29,8 @@ from fake_fortios import FakeFortiOS
 from test_fortios_switch_ports import ManagedSwitch
 from test_fortios_switch_vlans import ask
 
+REST_SCOPE = plugin_host.family_layer("fortios", "plan.state_fortinet").REST_SCOPE
+
 
 def lab(name):
     return (LAB / name).read_text()
@@ -189,7 +191,7 @@ def test_a_quarantine_entry_written_between_preview_and_apply_does_not_change_th
     result = bounce(runtime, switch, modes, preview)
     assert result["result"] == "confirmed", result
     assert result["plan"]["plan_sha256"] == preview["plan_sha256"]
-    assert result["plan"][engine.REST_SCOPE] == fortios.ONESHOT_REST_SCOPE
+    assert result["plan"][REST_SCOPE] == fortios.ONESHOT_REST_SCOPE
     assert len(switch.applied_blocks) == 2 and switch.admin == "up"
     assert "postcheck_passed" in [step["step"] for step in result["steps"]]
 
@@ -331,7 +333,7 @@ def test_a_port_table_change_with_an_unchanged_quarantine_is_confirmed_without_a
     preview = execute.preview(runtime, "lab", req)
     result = execute.apply(runtime, "lab", req, expected_plan_sha256=preview["plan_sha256"])
     assert result["result"] == "confirmed", result
-    assert engine.REST_SCOPE not in result["plan"]
+    assert REST_SCOPE not in result["plan"]
 
 
 def test_an_address_create_with_a_changing_quarantine_keeps_its_former_binding(tmp_path):
@@ -345,7 +347,7 @@ def test_an_address_create_with_a_changing_quarantine_keeps_its_former_binding(t
     device.quarantine = "target"
     record = execute.apply(runtime, "lab", approved, expected_plan_sha256=ahead["plan_sha256"])
     assert record["result"] == "confirmed", record
-    assert record["plan"]["plan_sha256"] == ahead["plan_sha256"] and engine.REST_SCOPE not in record["plan"]
+    assert record["plan"]["plan_sha256"] == ahead["plan_sha256"] and REST_SCOPE not in record["plan"]
 
 
 def test_a_managed_switch_port_update_keeps_the_whole_rest_digest():
@@ -367,7 +369,7 @@ def test_a_record_of_a_plan_without_rest_scope_is_compared_over_the_whole_config
     modes, preview = approve(runtime, switch)
     plan = bounce(runtime, switch, modes, preview)["plan"]
     snapshot = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request)
-    old = {name: value for name, value in plan.items() if name != engine.REST_SCOPE}
+    old = {name: value for name, value in plan.items() if name != REST_SCOPE}
     old["rest_sha256"] = snapshot.rest_digest(fortios.SWITCH_BOUNCE, switch.key)
     old["plan_sha256"] = engine.plan_digest(old)
     assert engine.verify(old, switch.snapshot().encode(), expect="before")["result"] == "match"
@@ -384,7 +386,7 @@ def test_a_preview_of_1_0_19_returns_plan_changed_at_the_apply(tmp_path):
     runtime = runtime_for(tmp_path, switch)
     modes, preview = approve(runtime, switch)
     plan = bounce(runtime, switch, modes, preview)["plan"]
-    old = {name: value for name, value in plan.items() if name != engine.REST_SCOPE}
+    old = {name: value for name, value in plan.items() if name != REST_SCOPE}
     old["rest_sha256"] = fortios.load(switch.snapshot(), None, requests=plugin_host.host().request).rest_digest(fortios.SWITCH_BOUNCE, switch.key)
     assert engine.plan_digest(old) != plan["plan_sha256"]
     again = exec_fortios.request("port-bounce", "lab", switch.key, "test", "bounce", "port-fsw-2", switch.key)
@@ -421,4 +423,4 @@ def test_a_poe_cycle_plan_is_scoped_too():
     switch.quarantine = "target"
     assert fortios.load(switch.snapshot(), None, requests=plugin_host.host().request).rest_digest(
         fortios.SWITCH_POE_CYCLE, switch.key, oneshot_scope=True) == scoped
-    assert engine.FORTIOS_ONESHOT_TABLES == (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)
+    assert engine._normalizer().FORTIOS_ONESHOT_TABLES == (fortios.SWITCH_BOUNCE, fortios.SWITCH_POE_CYCLE)

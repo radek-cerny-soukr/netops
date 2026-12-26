@@ -16,10 +16,13 @@ import unittest
 from unittest.mock import patch
 
 HERE = Path(__file__).resolve().parents[1]
+ROOT = HERE.parents[1]
 with patch.object(sys, "path", [str(HERE.parent), str(HERE), str(HERE.parent / "tests"), *sys.path]):
     from acceptance_fixture import NEXT_SOURCE, NEXT_VERSION, SCOPED_SOURCE, SCOPED_VERSION, transfer_tree, transfer_metrics, transfer, RUN
     import report_gate as gate
     import transfer_rehearsal as rehearsal
+    import api_changes
+    import enrollment_diff
 
 
 # A failed or interrupted Docker client can leave a container attached to the volume.
@@ -324,7 +327,7 @@ class ExtremeRehearsal(unittest.TestCase):
         self.assertEqual(gate.check_file(str(self.root / "output/xt-transfer-rehearsal.json"), gate.privacy_rules(),
                                          set()), {})
 
-    def measure_profiles(self, after, reported):
+    def measure_profiles(self, after, reported, source="1.0.24"):
         # The installed-image imports require role UIDs and the engine. Run the fixture function
         # itself with only its manifest inputs supplied by this temporary installation.
         path = HERE / "transfer_fixture.py"
@@ -335,12 +338,13 @@ class ExtremeRehearsal(unittest.TestCase):
         exec(compile(tree, str(path), "exec"), scope)
         before = dict.fromkeys(self.declared + ["fabric-engine-vlan.json"], "a" * 64)
         (self.root / "source-profiles.json").write_text(json.dumps(before))
+        (self.root / "source-version").write_text(source)
         admin = SimpleNamespace(enrollment=SimpleNamespace(profile_manifest=lambda: after))
         table = SimpleNamespace(PREDECESSOR_PROFILES={"1.0.24": dict.fromkeys(self.declared)})
         lines = ["Admin: 1 devices wait for enrollment; changes are refused until a device is enrolled:",
                  "  exos-pending (exos): netops admin enroll --device exos-pending --probe"]
         if reported:
-            lines.append(f"Admin: {len(reported)} profiles changed their fingerprint since NetOps 1.0.24.")
+            lines.append(f"Admin: {len(reported)} profiles changed their fingerprint since NetOps {source}.")
             lines.extend(f"  {name} (exos, Switch Engine): 1 device" for name in reported)
         lines.append("State key: example")
         with patch.dict(sys.modules, {"netops_admin": admin, "netops_admin.import_state": table}):
@@ -374,6 +378,34 @@ class ExtremeRehearsal(unittest.TestCase):
         values["xt-import"].update(self.measure_profiles(dict.fromkeys(self.declared, "b" * 64), []))
         self.assertEqual(rehearsal.xt_verdict(values, False, []),
                          ["changed fingerprints differ from the declaration"])
+
+    def test_a_source_release_whose_changes_the_import_does_not_list(self):
+        # The import lists changed profiles only for a source release in its table, which 1.0.27 is not. The measured
+        # change must still equal the declaration, which enrollment_diff compares with the released profiles.
+        source = "1.0.27"
+        (self.tree / "pyproject.toml").write_text(f'[project]\nname = "netops"\nversion = "{source}"\n')
+        self.declared = rehearsal.declared_profiles(source)
+        self.assertTrue(self.declared)
+        after = {**dict.fromkeys(self.declared, "b" * 64), "fabric-engine-vlan.json": "a" * 64}
+        self.assertEqual(sorted(enrollment_diff.declared(ROOT / api_changes.declaration_path(source, "1.0.28"))),
+                         self.declared)
+        missing = self.declared[0]
+        for name, manifest, reported, passed in (
+            ("declared", after, [], True),
+            ("undeclared", {**after, "fabric-engine-vlan.json": "b" * 64}, [], False),
+            ("unchanged", {**after, missing: "a" * 64}, [], False),
+            ("removed", {**after, "fabric-engine-vlan.json": None}, [], False),
+            ("listed", after, self.declared, False),
+            ("partly-listed", after, self.declared[:1], False),
+        ):
+            with self.subTest(name=name):
+                manifest = {profile: value for profile, value in manifest.items() if value is not None}
+                profiles = self.measure_profiles(manifest, reported, source)
+                result = self.launch("pass", output=name, profiles=profiles)
+                self.assertEqual(result.returncode, 0 if passed else 1, result.stdout + result.stderr)
+                report = json.loads((self.root / name / "xt-transfer-rehearsal.json").read_text())
+                self.assertEqual(report["findings"],
+                                 [] if passed else ["changed fingerprints differ from the declaration"])
 
     def test_a_fingerprint_change_outside_the_declaration_fails(self):
         result = self.launch("extra")

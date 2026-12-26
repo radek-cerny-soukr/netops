@@ -25,7 +25,7 @@ def test_phase1_surface_gate_passes_on_real_helper_source() -> None:
 
 
 SESSION_COMMAND = "show configuration session summary"
-SESSION_SOURCES = ("read_policy.py", "query_catalog/cisco.py")
+SESSION_SOURCES = ("family_cisco_policy.py", "query_catalog/cisco.py")
 
 
 def _session_source(tmp_path, relative):
@@ -122,7 +122,7 @@ def test_session_summary_gate_rejects_variants(tmp_path, relative, command):
 def test_session_summary_gate_exception_is_only_for_nxos(tmp_path, relative, platform):
     gate = _load_gate()
     target, original = _session_source(tmp_path, relative)
-    if relative == "read_policy.py":
+    if relative == "family_cisco_policy.py":
         original = original.replace(
             f'platform == "cisco_nxos" and inspected == "{SESSION_COMMAND}"',
             f'platform == "{platform}" and inspected == "{SESSION_COMMAND}"',

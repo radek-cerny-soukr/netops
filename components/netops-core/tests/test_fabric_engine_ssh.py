@@ -1,10 +1,12 @@
 from pathlib import Path
 import sys
 import tempfile
+import time
 
 import pytest
 
 from netops_core import hostkey
+from netops_core.plugins.xt.adapter.shell_fabric_engine import FabricEngineAdminShell
 from netops_core.plugins.xt.identity import fabric_engine as fe
 from netops_core.plugins.xt.identity import fabric_engine_ssh as transport
 from netops_core.plugins.xt.identity.fabric_engine_config import Context, parse_config
@@ -42,6 +44,8 @@ for command, actions in STEPS:
             assert sys.stdin.buffer.readline() == b"\n"
         elif action == "stall":
             time.sleep(10)
+        elif action == "pause":
+            time.sleep(0.2)
         else:
             os.write(1, action)
 if LOGOUT:
@@ -299,3 +303,102 @@ def test_pin_is_validated_before_spawning():
     with pytest.raises(hostkey.HostKeyError):
         transport.open_session(_device(platform="fabric_engine", host_key_fingerprint=None),
                                password_credential(), spawn=lambda *_: pytest.fail("SSH started"))
+
+
+@pytest.fixture
+def quiet_waits(monkeypatch):
+    """The waits for a quiet terminal, counted with the real _QUIET, after the login."""
+    seen = []
+    expect = transport._Terminal.expect
+
+    def counted(self, patterns, timeout_seconds, **options):
+        if options.get("quiet_seconds") is not None:
+            seen.append(options["quiet_seconds"])
+        return expect(self, patterns, timeout_seconds, **options)
+
+    monkeypatch.setattr(transport._Terminal, "expect", counted)
+    return seen
+
+
+def test_reads_do_not_wait_for_a_quiet_terminal(fake, quiet_waits):
+    commands = [(fe.SOFTWARE, "software"), (fe.SYS_INFO, "sys-info"), (fe.CLI_INFO, "cli-info")]
+    with fake([_step(command, capture(name), PRIV) for command, name in commands], start=PRIV) as shell:
+        assert quiet_waits == [transport._QUIET]  # the greeting printed after the login
+        for command, name in commands:
+            assert shell.run(command).stdout == capture(name)
+        assert quiet_waits == [transport._QUIET]
+
+
+def test_each_page_still_waits_for_a_quiet_terminal(fake, quiet_waits):
+    payload = capture("vlan-mac-all")
+    first, rest = payload.split(b"\n", 1)
+    # The last byte of the pager line arrives late: without the quiet period it would precede the erase sequence.
+    steps = [(b"show vlan mac-address-entry", [first + b"\r\n" + PAGER[:-1], PAGER[-1:], "space",
+                                              ERASE + rest.replace(b"\n", b"\r\n"), PRIV, "probe", b"\r\n" + PRIV])]
+    with fake(steps, start=PRIV) as shell:
+        result = shell.run("show vlan mac-address-entry")
+        assert result.stdout == payload and result.pages == 1 and result.complete
+        assert quiet_waits == [transport._QUIET] * 2
+
+
+def test_prompt_shaped_line_inside_a_reply_keeps_the_whole_reply(fake, quiet_waits):
+    head, tail = capture("software").split(b"\n", 1)
+    wire = tail.replace(b"\n", b"\r\n")
+    # The reply stops for longer than _QUIET right after a line equal to the prompt.
+    steps = [(b"show software", [head + b"\r\n" + PRIV, "probe", "pause", b"\r\n" + wire + PRIV, "pause",
+                                 b"\r\n" + PRIV]),
+             _step(fe.SYS_INFO, capture("sys-info"), PRIV)]
+    with fake(steps, start=PRIV) as shell:
+        assert shell.run("show software").stdout == head + b"\n" + PRIV + b"\n" + tail
+        assert shell.run(fe.SYS_INFO).stdout == capture("sys-info")
+        assert quiet_waits == [transport._QUIET]
+
+
+@pytest.mark.parametrize("split", [False, True], ids=["together", "apart"])
+def test_log_message_between_the_two_prompts_keeps_the_whole_reply(fake, quiet_waits, split):
+    payload, log = capture("software"), b"CP1  [12/26/26 01:00:00] LOG message"
+    after = [b"\r\n" + log + b"\r\n" + PRIV, *(["pause"] if split else []), b"\r\n" + PRIV]
+    steps = [(b"show software", [payload.replace(b"\n", b"\r\n") + PRIV, "probe", *after]),
+             _step(fe.SYS_INFO, capture("sys-info"), PRIV)]
+    with fake(steps, start=PRIV) as shell:
+        assert shell.run("show software").stdout == payload + PRIV + b"\n" + log + b"\n"
+        assert shell.run(fe.SYS_INFO).stdout == capture("sys-info")
+        assert quiet_waits == [transport._QUIET]
+
+
+def test_trailing_space_of_the_prompt_may_arrive_later(fake, quiet_waits):
+    marker = b"example:1(config-if)#"
+    steps = [(b"show software", [capture("software").replace(b"\n", b"\r\n") + marker, "probe", "pause",
+                                 b" \r\n" + marker, "pause", b" "]),
+             _step(fe.SYS_INFO, capture("sys-info"), marker)]
+    with fake(steps, start=marker) as shell:
+        assert shell.run("show software").stdout == capture("software")
+        assert shell.run(fe.SYS_INFO).stdout == capture("sys-info")
+        assert quiet_waits == [transport._QUIET]
+
+
+CONFIG = b"example:1(config)#"
+RESET_QUESTION = b"Are you sure you want to perform a scheduled reset? (y/n) ? "
+
+
+def test_a_write_waits_for_a_quiet_terminal_once(fake, quiet_waits):
+    steps = [(b"reset -in 5", [RESET_QUESTION]), (b"y", [PRIV]),
+             (b"configure terminal", [CONFIG]), (b"vlan create 3999 type port-mstprstp 0", [CONFIG]), (b"end", [PRIV])]
+    with fake(steps, start=PRIV) as session:
+        shell = FabricEngineAdminShell(session)
+        assert shell.arm_reset(5).rc == 0
+        assert quiet_waits == [transport._QUIET] * 2  # the login and the reset, none for its question
+        assert shell.configure(("vlan create 3999 type port-mstprstp 0",)).rc == 0
+        assert quiet_waits == [transport._QUIET] * 5
+
+
+def test_a_late_prompt_of_a_read_does_not_answer_for_a_write(fake):
+    refusal = b"                      ^\r\n% Invalid input detected at '^' marker.\r\n"
+    steps = [(b"show software", [capture("software").replace(b"\n", b"\r\n") + PRIV, "probe", b"\r\n" + PRIV,
+                                 "pause", b"\r\n" + PRIV, "pause", "pause", "pause"]),
+             (b"save config", [refusal + PRIV])]
+    with fake(steps, start=PRIV) as session:
+        shell = FabricEngineAdminShell(session)
+        shell.run("show software")
+        time.sleep(0.3)
+        assert shell.execute("save config").refusal == "device_cli_error"

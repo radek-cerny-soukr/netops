@@ -17,3 +17,29 @@ the guide, except the two answers the guide shows no example for (loading an exi
 `config-sys`), and that the operations Admin refuses have no syntax in it. The listings of the simulated device are the
 measured ones of `ruckus_wireless_wlans` and the Helper fixtures `ruckus_wireless_network_services/show_config.out` and
 `ruckus_wireless_inventory/show_ap_all.out`.
+
+## Measured answers of `bss-minrate`
+
+The parts of `cli_bss_minrate.out` and `show_wlan_bss_minrate.out` before the heading `===== WLAN tuning =====` were
+captured on 2026-12-25 on a Ruckus R610 with Unleashed
+200.15.6.212 build 27, on one new WLAN whose service stayed disabled and which was deleted afterwards. The first file is
+the transcript of six changes, each in its own session: `bss-minrate 5.5`, `12` and `2`, each followed by
+`no bss-minrate`. The second file holds the three lines of the listing `show wlan all` that these changes touched, read in a
+separate session after each change; every other line of that WLAN and of the other WLANs stayed the same.
+
+DERIVED: the name of the WLAN was replaced by `netops-minrate-test`, carriage returns were removed, and the headings
+(`===== after <line> =====`) of the second file were added. Other rates were not tried.
+
+## Measured answers of the WLAN tuning lines
+
+The parts of both files after the heading `===== WLAN tuning =====` were captured on 2026-12-25 on the same AP and firmware, on two new WLANs
+whose service stayed disabled and which were deleted afterwards. The first file is the transcript of 24 sessions with
+`band-balancing`, `load-balancing`, `ofdm-only`, `bss-minrate` and `directed-threshold`, with accepted and with refused lines;
+a refused session was left with `abort`. The second file holds the lines of `show wlan all` that each session changed
+(`-` before, `+` after), read in a separate session; a heading without lines means that nothing changed. The first twelve
+sessions ran on one WLAN, the other twelve on the second one. Both started with the values of a new WLAN.
+
+DERIVED: the names of the WLANs were replaced by `netops-tuning-test`, carriage returns were removed, and the headings
+(`===== <typed lines> =====`) were added. The creation and the deletion of the WLANs are not part of the files. Not
+measured: `ofdm-only` on a WLAN with `bss-minrate` 2 or 12 or with `ofdm-only` already enabled, and `bss-minrate 2` with
+`ofdm-only`.

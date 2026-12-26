@@ -8,13 +8,12 @@ from netops_core.completeness import auxiliary_visibility as _auxiliary_visibili
 from netops_core.config.audit_policy import FABRIC_ENGINE_ROLES
 from netops_core.domain_schema import VISIBLE, SectionVisibility
 from netops_core.platforms import device_identity
-from netops_core import firmware_warnings
 from netops_core import hostkey, ssh
 from netops_core.rules import SnapshotMetadata
 from netops_core.session import SessionError
 
 from . import l1_fabric_engine
-from ..identity import fabric_engine, fabric_engine_ssh
+from ..identity import fabric_engine, fabric_engine_ssh, firmware_extreme
 
 RUNNING = "show running-config | no-more"
 VERBOSE = "show running-config verbose | no-more"
@@ -126,7 +125,7 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
             software, _, _ = request(fabric_engine.SOFTWARE, "software")
             identity = fabric_engine.identity(description, software) or identity
             observed = device_identity(fabric_engine.PLATFORM, identity.version, identity.model, build=identity.build)
-            firmware_warnings.observe_fabric_engine(device, identity)
+            firmware_extreme.observe_fabric_engine(device, identity)
             auxiliary["identity"] = {
                 "model": identity.model, "version": identity.version,
                 "build": identity.build, "firmware_support": identity.firmware_support(),
@@ -177,11 +176,11 @@ def collect_fabric_engine(device, target, credential, timeout, budget, clock, au
                     sections["defaults"] = sections["security mode"]
                 verbose, _, why = verbose_read
                 if not why:
-                    verbose_tree = l1_fabric_engine.parse(verbose, origin="running-verbose")
-                    if verbose_tree.snapshot.complete:
-                        tree = l1_fabric_engine.with_defaults(tree, verbose_tree)
-                    else:
+                    completed = l1_fabric_engine.with_defaults(tree, verbose)
+                    if completed is None:
                         sections["defaults"] = _auxiliary_visibility("truncated")
+                    else:
+                        tree = completed
             for command, section in ((NTP, "ntp status"), (VIST, "vIST status"),
                                      (ACCESS_POLICY, "access policy")):
                 answer, _, why = request(command, section)

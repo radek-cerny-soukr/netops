@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 
 from netops_admin.config import DEVICE_NAME
-from netops_admin.errors import Rejected
+from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected, STATE_UNREADABLE
 from netops_admin.jsontext import parse
 from netops_admin.request import list_items
 from netops_core.inputs import InputError, read_regular
@@ -146,7 +146,8 @@ class AuditLog:
                     else:
                         active.discard(device)
         except (OSError, ValueError, TypeError):
-            raise Rejected(["the complete local Admin audit is required to restore lab measurement state"]) from None
+            raise Rejected(["the complete local Admin audit is required to restore lab measurement state"],
+                           reason_codes=[STATE_UNREADABLE]) from None
         return active
 
     def check_writable(self) -> None:
@@ -158,7 +159,8 @@ class AuditLog:
             finally:
                 os.close(descriptor)
         except OSError as exc:
-            raise Rejected(["the audit log cannot be written durably: %s" % (exc.strerror or exc)]) from None
+            raise Rejected(["the audit log cannot be written durably: %s" % (exc.strerror or exc)],
+                           reason_codes=[ADMIN_CONFIGURATION_INVALID]) from None
 
     def event(self, kind: str, *, once=False, **fields) -> dict:
         allowed = EVENT_FIELDS[kind]

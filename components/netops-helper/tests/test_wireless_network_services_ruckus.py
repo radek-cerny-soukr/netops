@@ -20,6 +20,7 @@ import netops_helper.engine as engine
 from netops_helper import configuration, proxy
 from netops_helper.config_buffers import ContentBuilder
 from netops_helper.query_catalog import READ_QUERIES
+from test_wireless_path_ruckus import with_echo
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ruckus_wireless_network_services"
 
@@ -78,7 +79,7 @@ def unleashed(monkeypatch, outputs, sent):
             elif self.answered == 3:
                 self.buffer.append(b"enable\r\nruckus#")
             else:
-                self.buffer.append(next(script).replace("\n", "\r\n").encode() + b"\r\nruckus#")
+                self.buffer.append(with_echo(text, next(script)).replace("\n", "\r\n").encode() + b"\r\nruckus#")
 
         def close(self):
             pass
@@ -454,7 +455,7 @@ def test_r3_public_rate_cost_follows_firmware_query_permission(
     result = call(tool, **options)
     assert result["ok"]
     if system_info:
-        assert sent[3::4] == [command, "show sysinfo"]
+        assert sent[3:] == [command, "show sysinfo"]
         assert result["firmware_support"]["status"] == "tested"
         assert "warnings" not in result
     else:
@@ -473,7 +474,7 @@ def test_review_1_public_snapshot_and_line_diff(monkeypatch, public_ruckus):
                                                  "  Encryption Key Type= AES")
     changed = original.replace("Address= tik.cesnet.cz", "Address= ntp.example.net")
     sent = []
-    unleashed(monkeypatch, [original, SYSINFO.read_text(), changed, SYSINFO.read_text(), changed, SYSINFO.read_text()], sent)
+    unleashed(monkeypatch, [original, SYSINFO.read_text(), changed, changed], sent)
     first = public_capture("config_read", **CAPTURE_OPTIONS, limit=300)
     page = public_capture("config_read", **CAPTURE_OPTIONS, snapshot_id=first["snapshot_id"],
                           offset=first["next_offset"], content_sha256=first["content_sha256"])
@@ -504,7 +505,11 @@ def test_review_1_public_snapshot_and_line_diff(monkeypatch, public_ruckus):
     assert lines[0].startswith("-") and "tik.cesnet.cz" in lines[0]
     assert lines[1].startswith("+") and "ntp.example.net" in lines[1]
     assert not diff["identical"] and not diff["hidden_lines_compared"] and not diff["secrets_changed"]
-    assert sent[3::4] == ["show config", "show sysinfo"] * 3
+    # The identity is read once; the later captures name the time of that read.
+    assert [line for line in sent if line.startswith("show ")] == ["show config", "show sysinfo"] + ["show config"] * 2
+    assert "read_at" not in first["firmware_support"]
+    assert second["firmware_support"]["read_at"] == settings["firmware_support"]["read_at"]
+    assert sent.count("enable") == 3  # one login for each capture
 
 
 @pytest.mark.parametrize("backup", ["", "192.0.2.2"])
@@ -654,7 +659,7 @@ def test_review_8_failed_firmware_probe_keeps_main_read(monkeypatch):
     result = read(target("dhcp_relays", "system_info"), "dhcp_relays")
     assert result["ok"] and result["wifi"]["count"] == 0
     assert result["firmware_support"]["status"] == "unknown" and 'firmware_untested' not in [w.get('code') for w in result.get('warnings', ()) if isinstance(w, dict)]
-    assert sent[3::4] == ["show dhcp all", "show sysinfo"]
+    assert sent[3:] == ["show dhcp all", "show sysinfo"]
     assert "could not be read" in result["firmware_support"]["message"]
 
 

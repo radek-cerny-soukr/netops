@@ -1,0 +1,13 @@
+Health Check(Internet_ping): 
+Seq(1 wan1): state(alive), packet-loss(0.000%), latency(6.173), jitter(0.899), mos(4.400), custom_profile(0.000), bandwidth-up(999984), bandwidth-dw(999977), bandwidth-bi(1999961), sla_map=0x1
+Seq(2 LTE-OP1/FEX-1-LTE): state(alive), packet-loss(0.000%), latency(19.953), jitter(6.167), mos(4.388), custom_profile(0.000), bandwidth-up(0), bandwidth-dw(0), bandwidth-bi(0), sla_map=0x1
+Seq(3 LTE-OP2/FEX-2-LTE): state(alive), packet-loss(0.000%), latency(28.248), jitter(8.976), mos(4.380), custom_profile(0.000), bandwidth-up(0), bandwidth-dw(0), bandwidth-bi(0), sla_map=0x1
+
+Health Check(HUB_O1): 
+Seq(11 HUB-O1): state(alive), packet-loss(0.000%), latency(7.146), jitter(1.259), mos(4.400), custom_profile(0.000), bandwidth-up(999984), bandwidth-dw(999977), bandwidth-bi(1999961), sla_map=0x1
+
+Health Check(HUB_O2): 
+Seq(12 HUB-O2): state(alive), packet-loss(0.000%), latency(26.490), jitter(5.894), mos(4.385), custom_profile(0.000), bandwidth-up(0), bandwidth-dw(0), bandwidth-bi(0), sla_map=0x1
+
+Health Check(HUB_O3): 
+Seq(13 HUB-O3): state(alive), packet-loss(0.000%), latency(57.966), jitter(9.495), mos(4.363), custom_profile(0.000), bandwidth-up(0), bandwidth-dw(0), bandwidth-bi(0), sla_map=0x1

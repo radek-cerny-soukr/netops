@@ -4,8 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import wifi_parse as wp
+from netops_helper import plugin_host, wifi_parse as wp
 
+RULES = plugin_host.family_layer("fortinet", "read.wifi_parsers")
 FIXTURES = Path(__file__).parent / "fixtures"
 
 
@@ -71,16 +72,16 @@ def test_access_points_and_radios_are_normalised():
 
 
 def test_vap_controller_and_scan_records():
-    vap = wp.parse_vap_status(fixture("vap_status"))["records"][0]
+    vap = RULES.parse_vap_status(fixture("vap_status"))["records"][0]
     assert (vap["name"], vap["ssid"], vap["state"], vap["clients_online"], vap["clients_offline"]) == (
         "ssid-17", "ssid-17", "up", 2, 0)
     assert vap["local_switching"] is True and vap["local_bridging"] is False
-    status = wp.parse_controller_status(fixture("status"))["records"][0]
+    status = RULES.parse_controller_status(fixture("status"))["records"][0]
     assert (status["wtp_active"], status["wtp_down"], status["clients_online"]) == (2, 0, 2)
     assert len(status["client_peak_hour"]) == 24 and status["client_peak_quarter"][0] == {"2.4G": 1, "5G": 1, "6G": 0, "all": 2}
-    statistics = wp.parse_controller_statistics(fixture("statistics"))["records"][0]
+    statistics = RULES.parse_controller_statistics(fixture("statistics"))["records"][0]
     assert (statistics["wtp_sessions"], statistics["rogue_aps"], statistics["rogue_clients"]) == (2, 53, 0)
-    scan = wp.parse_scan(fixture("scan"))["records"]
+    scan = RULES.parse_scan(fixture("scan"))["records"]
     assert scan[0] == {
         "ssid": "ssid-01", "bssid": "00:00:5e:00:53:0e", "channel": 48, "rate_mbps": 866, "signal_dbm": -71,
         "noise_dbm": -95, "beacon_interval": 100, "capabilities": "EPs", "active": True, "live_s": 8565,
@@ -91,7 +92,7 @@ def test_vap_controller_and_scan_records():
 
 
 def test_rf_analysis_rows():
-    table = wp.parse_rf_analysis(fixture("rf_analysis_one"))["records"][0]
+    table = RULES.parse_rf_analysis(fixture("rf_analysis_one"))["records"][0]
     assert table["wtp"] == "FAPEXAMPLE0000001" and len(table["channels"]) == 24
     row = next(item for item in table["channels"] if item["channel"] == 104)
     assert row == {"channel": 104, "rssi_total": 1, "rf_score": 10, "overlap_ap": 1, "interfere_ap": 1,
@@ -101,7 +102,7 @@ def test_rf_analysis_rows():
 def test_rf_analysis_controller_block_is_read_as_controller_rows():
     # measured on FortiGate-80F 8.0.2 build0251 with two access points: the last block is `Controller: <id>` with the
     # two columns `channel rssi_total`
-    result = wp.parse_rf_analysis(fixture("rf_analysis_controller"))
+    result = RULES.parse_rf_analysis(fixture("rf_analysis_controller"))
     assert [(item["scope"], item["wtp"]) for item in result["records"]] == [
         ("wtp", "FAPEXAMPLE0000001"), ("wtp", "FAPEXAMPLE0000002"), ("controller", None)]
     controller = result["records"][2]
@@ -115,7 +116,7 @@ def test_rf_analysis_controller_block_is_read_as_controller_rows():
 @pytest.mark.parametrize("extra", ["     1 x\n", "     channel    rssi-total   rf-score\n     1   2\n", "     1  2  3\n"])
 def test_rf_analysis_controller_block_with_another_shape_is_reported(extra):
     text = "Controller: FGTEXAMPLE0000001-0\n     channel    rssi_total  \n          1      77\n" + extra
-    result = wp.parse_rf_analysis(text)
+    result = RULES.parse_rf_analysis(text)
     assert result["records"][0]["controller_rows"][0] == {"channel": 1, "rssi_total": 77}
     assert result["unparsed_count"] >= 1
 
@@ -157,12 +158,12 @@ def test_unrecognised_lines_are_reported_not_guessed():
     assert result["unparsed"] == [next(n for n, line in enumerate(text.split("\n"), 1) if "lots" in line)]
     text = fixture("wtp_status") + "    surprise         : 1\n"
     assert wp.parse_wtp_status(text)["unparsed_count"] == 1
-    assert wp.parse_scan(fixture("scan") + "garbage line\n")["unparsed_count"] == 1
-    assert wp.parse_scan("")["unparsed_count"] == 1  # no table header at all
+    assert RULES.parse_scan(fixture("scan") + "garbage line\n")["unparsed_count"] == 1
+    assert RULES.parse_scan("")["unparsed_count"] == 1  # no table header at all
     assert wp.parse_events(fixture("log_display_wireless") + "\nsomething else\n")["unparsed_count"] == 1
     broken = fixture("log_display_wireless").replace('type="event"', 'type=event extra "', 1)
     assert wp.parse_events(broken)["unparsed_count"] == 1
-    assert wp.parse_vap_status("WLAN: a\n    ssid : x\n    downup_oper : up\n    bogus : 1\n")["unparsed"] == [4]
+    assert RULES.parse_vap_status("WLAN: a\n    ssid : x\n    downup_oper : up\n    bogus : 1\n")["unparsed"] == [4]
 
 
 def test_event_text_cannot_inject_fields():
@@ -174,32 +175,32 @@ def test_event_text_cannot_inject_fields():
 
 def test_mac_filter_keeps_only_matching_records_and_unrecognised_text():
     text = fixture("log_display_wireless")
-    kept, info = wp.filter_events_by_mac(text, "00:00:5e:00:53:37")
+    kept, info = RULES.filter_events_by_mac(text, "00:00:5e:00:53:37")
     assert info == {"mac_literal": "00:00:5e:00:53:37", "scanned_lines": 20, "matched": 4}
     result = wp.parse_events(kept)
     assert [item["index"] for item in result["records"]] == [12, 13, 14, 19]
     assert (result["found"], result["returned"]) == (211, 20)
     assert result["unparsed_count"] == 0
-    by_bssid, info = wp.filter_events_by_mac(text, "00:00:5e:00:53:28")
+    by_bssid, info = RULES.filter_events_by_mac(text, "00:00:5e:00:53:28")
     assert info["matched"] == 2 and [r["index"] for r in wp.parse_events(by_bssid)["records"]] == [8, 16]
-    none, info = wp.filter_events_by_mac(text, "00:00:5e:00:53:aa")
+    none, info = RULES.filter_events_by_mac(text, "00:00:5e:00:53:aa")
     assert info["matched"] == 0 and wp.parse_events(none)["records"] == []
-    odd, _ = wp.filter_events_by_mac(text + "\nunexpected\n", "00:00:5e:00:53:aa")
+    odd, _ = RULES.filter_events_by_mac(text + "\nunexpected\n", "00:00:5e:00:53:aa")
     assert wp.parse_events(odd)["unparsed_count"] == 1
 
 
 def test_mac_filter_ignores_a_mac_that_only_appears_in_free_text():
     line = ('1: date=2026-11-08 time=20:28:53 tz="+0100" type="event" subtype="wireless" logdesc="x client" '
             'stamac="00:00:5e:00:53:01" msg="peer 00:00:5e:00:53:37 mentioned"')
-    assert wp.filter_events_by_mac(line, "00:00:5e:00:53:37")[1]["matched"] == 0
+    assert RULES.filter_events_by_mac(line, "00:00:5e:00:53:37")[1]["matched"] == 0
 
 
 def test_event_without_timezone_uses_epoch_or_is_unparsed():
     from datetime import datetime
-    assert datetime.fromisoformat(wp._event_time({"date": "2026-11-08", "time": "19:00:45",
+    assert datetime.fromisoformat(RULES._event_time({"date": "2026-11-08", "time": "19:00:45",
                                                 "eventtime": "1794160845000000000"})).utcoffset() is not None
     with pytest.raises(ValueError, match="offset"):
-        wp._event_time({"date": "2026-11-08", "time": "19:00:45"})
+        RULES._event_time({"date": "2026-11-08", "time": "19:00:45"})
 
 
 def test_undated_event_is_left_out_and_counted_without_failing_the_others():

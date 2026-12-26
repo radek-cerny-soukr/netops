@@ -9,6 +9,7 @@ import pytest
 
 from netops_admin import execute, gate
 from netops_admin.errors import Rejected
+from netops_admin.profiles import load_profiles
 from netops_core.plugins.ru.adapter import zoneflex_compensation as compensation
 from netops_core.plugins.ru.plan import zoneflex_admin as profile
 from test_admin_gate import accept
@@ -79,6 +80,8 @@ def test_each_family_applies_approved_steps_and_undoes_in_reverse(lab, captures,
     preview = execute.preview(runtime, "ap", submission)
     assert preview["commands"] == forward
     assert preview["inverse"] == inverse
+    text = load_profiles()[("ruckus_zoneflex", table)].rollback_evidence
+    assert preview["rollback_evidence"] == text != profile.RETURN_MECHANISM == preview["return_mechanism"]
     with pytest.raises(Rejected, match="plan_sha256"):
         execute.apply(runtime, "ap", submission)
     assert ap.writes() == []
@@ -86,6 +89,7 @@ def test_each_family_applies_approved_steps_and_undoes_in_reverse(lab, captures,
     assert record["result"] == "confirmed"
     undo_preview = execute.preview_undo(runtime, record["change_id"], "restore", issue=True, endpoint_impact=impact)
     assert undo_preview["commands"] == inverse
+    assert undo_preview["rollback_evidence"] == text
     undo = execute.undo(runtime, record["change_id"], "restore", expected_plan_sha256=undo_preview["plan_sha256"],
                         endpoint_impact=impact)
     assert undo["result"] == "confirmed"
@@ -602,3 +606,31 @@ def test_a_write_or_inverse_over_the_command_limit_is_refused_in_the_preview(lab
         execute.preview(runtime, "ap", submission)
     assert caught.value.reason_codes == [profile.REASON_COMMAND_LENGTH] == ["zoneflex_command_too_long"]
     assert ap.writes() == []
+
+
+RETURN_SESSIONS = "Admin verifies the return in the session of the return and in a new SSH session."
+
+
+@pytest.mark.parametrize(("table", "key", "changes", "forward", "inverse"), CASES, ids=[case[0] for case in CASES])
+def test_the_profile_names_the_sessions_in_which_the_return_is_verified(lab, captures, monkeypatch, table, key, changes,
+                                                                       forward, inverse):
+    runtime, ap = lab
+    executor = compensation.Executor
+    monkeypatch.setattr(compensation, "Executor", lambda *args, **kwargs: executor(*args, **kwargs, wait=lambda _: None))
+    impact = key if table in profile.IMPACT_TABLES else None
+    submission = request(table=table, key=key, changes=changes, endpoint_impact=impact)
+    preview = execute.preview(runtime, "ap", submission)
+    start = len(ap.state["log"])
+    # the AP applies the last change, but its answer lacks OK
+    ap.fault(forward[-1], 1, "unconfirmed")
+    result = execute.apply(runtime, "ap", submission, expected_plan_sha256=preview["plan_sha256"])
+    assert result["result"] == "reverted" and ap.state["replies"] == captures["before"]
+    log = ap.state["log"][start:]
+    (change,), (back,) = ({session for session, sent in log if sent in commands} for commands in (forward, inverse))
+    last = max(number for number, (_session, sent) in enumerate(log) if sent == inverse[-1])
+    reads = {step["read"] for step in result["zoneflex_transaction"]["steps"]}
+    # the return is written in a second session and read back there and in a third one, never in the first
+    assert change < back
+    assert {session for session, sent in log[last:] if sent in reads} == {back, back + 1}
+    text = load_profiles()[("ruckus_zoneflex", table)].rollback_evidence
+    assert RETURN_SESSIONS in text and "original and" not in text

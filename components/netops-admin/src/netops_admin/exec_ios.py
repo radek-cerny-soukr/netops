@@ -35,12 +35,16 @@ import datetime
 import hashlib
 import ipaddress
 import re
+from time import monotonic
 
 from netops_admin import cisco_routing, cisco_tracking_profiles
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, ios, ios_acl, ios_port_guard, ios_save, oneshot, port_guard
 from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
-from netops_admin.errors import Rejected
+from netops_admin.errors import (
+    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, OBJECT_MISSING, OPERATION_UNFINISHED,
+    PRECONDITION_FAILED, Rejected, VALUE_INVALID, without_own_code,
+)
 from netops_admin.fortinet_execution import PromptSpec
 
 # the safeguard is watched on the monotonic clock of Admin, not on the device clock (execute.py: TIMER_WATCH)
@@ -54,6 +58,15 @@ FIRE_AT_TEXT = "device revert timer"
 # confirm_margin_seconds (15-45 s) to confirm. One minute (58.8 s with the drift allowance) leaves too little even
 # with the smallest margin (13 + 20 + 20 + 15 = 68 s); two minutes leave 117.6 s.
 MIN_MINUTES = 2
+# The enrollment self-test first takes the shortest timer of the device, one minute. Nobody confirms its probe, so it
+# needs no confirmation margin: at most 7 s for the installation and its reads in the kept session,
+# WRITE_BUDGET_SECONDS and READBACK_BUDGET_SECONDS are 47 s of the 58.8 s that count. On a device too slow for it,
+# install_safeguard ends that unused timer and starts the one of safeguard_seconds, once.
+ENROLLMENT_TIMER_SECONDS = 60
+# between the installation and before_write Admin only writes its journal
+ENROLLMENT_JOURNAL_SECONDS = 1
+NO_TIME_TO_WRITE = "no time left to write"
+NO_PENDING_TIMER = "no revert timer is pending after configure terminal revert timer"
 # the measured IOSv clock drifted by 35 s in 34 minutes (1.7 %); the timer runs on the device clock, so Admin
 # counts it 2 % shorter
 DRIFT_FRACTION = 0.02
@@ -100,7 +113,7 @@ def parse_clock(text: str) -> tuple:
     hours off and drifted; the safeguard is watched on the monotonic clock of Admin and by reading the timer)."""
     match = ios.CLOCK.search(text)
     if match is None or match.group(5) not in ios.MONTHS:
-        raise Rejected(["the device clock is not readable"])
+        raise Rejected(["the device clock is not readable"], reason_codes=[ANSWER_UNREADABLE])
     hour, minute, second, zone, month, day, year = match.groups()
     return datetime.datetime(int(year), ios.MONTHS.index(month) + 1, int(day), int(hour), int(minute),
                              int(second)), zone
@@ -113,10 +126,11 @@ def parse_timer(text: str):
         return None
     found = {name: pattern.search(text) for name, pattern in ios.TIMER.items()}
     if any(match is None for match in found.values()):
-        raise Rejected(["the revert timer answer (show archive config rollback timer) is not recognised"])
+        raise Rejected(["the revert timer answer (show archive config rollback timer) is not recognised"],
+                       reason_codes=[ANSWER_UNREADABLE])
     clock_text, zone, _weekday, month, day, year = found["configured"].group(1).split()
     if month not in ios.MONTHS:
-        raise Rejected(["the revert timer answer names no known month"])
+        raise Rejected(["the revert timer answer names no known month"], reason_codes=[ANSWER_UNREADABLE])
     hour, minute, second = (int(part) for part in clock_text.split(":"))
     return {"configured": datetime.datetime(int(year), ios.MONTHS.index(month) + 1, int(day), hour, minute, second),
             "zone": zone, "type": found["type"].group(1), "minutes": int(found["minutes"].group(1)),
@@ -138,21 +152,21 @@ def safeguard_label(change_id: str) -> str:
 def hostname(access, snapshot_text: str) -> str:
     found = HOSTNAME.findall(snapshot_text.replace("\r", ""))
     if len(found) != 1:
-        raise Rejected(["the running configuration does not name one hostname"])
+        raise Rejected(["the running configuration does not name one hostname"], reason_codes=[ANSWER_UNREADABLE])
     return found[0]
 
 
 def _query(access, command: str, what: str) -> str:
     text = access.query(command)
     if ios.refused(text):
-        raise Rejected(["the device refused %s (%s)" % (command, what)])
+        raise Rejected(["the device refused %s (%s)" % (command, what)], reason_codes=[ANSWER_UNREADABLE])
     return text
 
 
 def _login(access):
     login = getattr(getattr(access, "credential", None), "login", None)
     if not login:
-        raise Rejected(["the login of the write account is not known"])
+        raise Rejected(["the login of the write account is not known"], reason_codes=[ADMIN_CONFIGURATION_INVALID])
     return login
 
 
@@ -163,13 +177,21 @@ def accounts_check(access, device, snapshot_text) -> str:
                       if line.startswith("username ") and len(line.split()) >= 2})
     if present != sorted(device.accounts):
         raise Rejected(["the device accounts differ from the expected list (%d present, %d expected)"
-                        % (len(present), len(device.accounts))])
+                        % (len(present), len(device.accounts))], reason_codes=[DEVICE_STATE_CHANGED])
     lines = sorted(line for line in snapshot.lines if line.startswith(ACCOUNT_LINES))
     return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
 
 
 def pending(access):
     return parse_timer(_query(access, QUERY_TIMER, "revert timer"))
+
+
+def _pending_before_plan(access, reuse):
+    """The pending timer for the prechecks. A change under the own timer takes the reading of the check of leftovers
+    right before them (reuse): the device refuses a second timer, so one started in between is still found. The VLAN
+    database has no timer; its save reads the timer again (persist)."""
+    seen, access.ios_timer_read = getattr(access, "ios_timer_read", None), None
+    return seen[0] if reuse and seen is not None else pending(access)
 
 
 def _identity_prechecks(access, device, *, controller=False) -> tuple[list, dict]:
@@ -182,7 +204,8 @@ def _identity_prechecks(access, device, *, controller=False) -> tuple[list, dict
     if controller and not ios.C9800_VERSION_LINE.search(version_output):
         raise Rejected(["the write account did not identify a Catalyst 9800 controller"],
                        reason_codes=["clear_scope_unverified"])
-    running = ios.version(version_output)
+    # the later prechecks of the operation read the kind of the image here; every operation starts with this read
+    running = access.ios_version = ios.version(version_output)
     if running["version"] != device.firmware:
         reasons.append("the device runs %s, not the configured %s; update firmware in the Admin configuration"
                        % (running["version"], device.firmware))
@@ -211,15 +234,17 @@ def check_account_privilege(access) -> int:
     return level
 
 
-def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsaved=False, port_action=False) -> list:
+def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsaved=False, port_action=False,
+              untimed=False) -> list:
+    """untimed: a change without the revert timer that Admin saves, so only the archive of the timer is not needed."""
     try:
         reasons, _ = _identity_prechecks(access, device)
         check_account_privilege(access)
-        found = pending(access)
-        if found is None and not (saving or port_action):
+        found = _pending_before_plan(access, not (saving or allow_unsaved or port_action or untimed))
+        if found is None and not (saving or port_action or untimed):
             ios.archive(_query(access, QUERY_ARCHIVE, "archive"))
     except Rejected as exc:
-        if (saving or allow_unsaved) and exc.reason_codes == ["unspecified_refusal"]:
+        if (saving or allow_unsaved) and without_own_code(exc):
             code = ios_save.UNREADABLE if saving else "ios_service_read_unreadable"
             raise Rejected(exc.reasons, reason_codes=[code]) from None
         raise
@@ -234,9 +259,10 @@ def prechecks(access, device, snapshot_text, spec, *, saving=False, allow_unsave
         return reasons
     differing = ios.unsaved(_query(access, QUERY_UNSAVED, "startup and running configuration"))
     if differing:
-        reasons.append("the device has unsaved configuration changes of someone else (%d lines differ between "
-                       "startup-config and running-config); Admin saves the configuration after its change"
-                       % len(differing))
+        raise Rejected([*reasons, "the device has unsaved configuration changes of someone else (%d lines differ "
+                        "between startup-config and running-config); Admin saves the configuration after its change"
+                        % len(differing)],
+                       reason_codes=["unsaved_configuration", *([PRECONDITION_FAILED] if reasons else [])])
     return reasons
 
 
@@ -827,7 +853,7 @@ def _member_prechecks(access, device, plan, snapshot_text) -> list:
         command = "show etherchannel %s summary" % group
         answer = access.query(command)
         if ios.refused(answer):
-            raise Rejected(["the device does not accept channel-group %s" % group])
+            raise Rejected(["the device does not accept channel-group %s" % group], reason_codes=[VALUE_INVALID])
         if (not re.search(r"^Number of channel-groups in use:\s*[0-9]+\s*$", answer, re.MULTILINE)
                 or not re.search(r"^Group\s+Port-channel\s+Protocol\s+Ports\s*$", answer, re.MULTILINE)):
             raise ios.unreadable(command)
@@ -940,7 +966,7 @@ def _port_action_prechecks(access, device, plan, snapshot_text) -> list:
     snapshot = ios.load(snapshot_text, device.firmware)
     snapshot.platform = device.platform
     if key not in snapshot.interfaces:
-        raise Rejected(ios.absent(snapshot, table, key))
+        raise Rejected(ios.absent(snapshot, table, key), reason_codes=[OBJECT_MISSING])
     xe = device.platform == "iosxe"
     oneshot_action = bool(plan.get("oneshot"))
     sessions = {}
@@ -1085,7 +1111,7 @@ def _dhcp_prechecks(access, device, plan, snapshot_text, pending_interfaces=()):
     try:
         management, _ = _management(access, snapshot, require_all=True)
     except Rejected as exc:
-        if exc.reason_codes != ["unspecified_refusal"]:
+        if not without_own_code(exc):
             raise
         raise ios.dhcp_unreadable() from None
     except (AccessError, TimeoutError) as exc:
@@ -1286,7 +1312,7 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, *, pendin
                         else "ios_service_read_unreadable")
                 raise Rejected(["the IOS service source could not be checked"], reason_codes=[code]) from None
             except Rejected as exc:
-                if exc.reason_codes == ["unspecified_refusal"]:
+                if without_own_code(exc):
                     raise ios.unreadable("service source management paths") from None
                 raise
             if any(source in management or source.split(".", 1)[0] in management for source in sources):
@@ -1302,7 +1328,7 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, *, pendin
     snapshot = ios.load(snapshot_text, device.firmware)
     snapshot.platform = device.platform
     if key not in snapshot.interfaces:
-        raise Rejected(ios.absent(snapshot, table, key))
+        raise Rejected(ios.absent(snapshot, table, key), reason_codes=[OBJECT_MISSING])
     management, management_vlans = _management(access, snapshot)
     xe_batch = batch_step and device.platform == "iosxe"
     if xe_batch:
@@ -1310,7 +1336,7 @@ def plan_prechecks(access, device, plan, snapshot_text="", undo=False, *, pendin
     if key in management:
         raise Rejected(["interface %s carries the management address; Admin never changes it" % key],
                        reason_codes=["port_management_interface"])
-    switch = ios.version(_query(access, QUERY_VERSION, "version"))["switch"]
+    switch = running_version(access)["switch"]
     before, after = plan["predicted"]["before"], plan["predicted"]["after"]
     shown = None
     if switch:
@@ -1463,7 +1489,7 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False)
                                      pending_vlans=pending_vlans, removed_vlans=removed_vlans,
                                      pending_interfaces=pending_interfaces, batch_step=True)
         if reasons:
-            raise Rejected(reasons)
+            raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
         if interface in pending_interfaces:
             return
         seen = engine.observed_state(plan, observe(access, plan))
@@ -1472,7 +1498,7 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False)
     except (AccessError, TimeoutError) as exc:
         raise batch_read_error(exc) from None
     except Rejected as exc:
-        if exc.reason_codes == ["unspecified_refusal"]:
+        if without_own_code(exc):
             raise batch_read_error(None) from None
         raise
 
@@ -1483,6 +1509,7 @@ def ports(access, table: str):
 
 def leftovers(access) -> list:
     found = pending(access)
+    access.ios_timer_read = (found,)
     if found is None or found["user"] != _login(access):
         return []
     return ["revert timer of %s configured %s %s" % (found["user"], found["configured"].strftime("%Y-%m-%d %H:%M:%S"),
@@ -1504,18 +1531,52 @@ def _answers(access) -> list:
 
 
 def install_safeguard(access, record, plan, device, spec) -> list:
-    """Start the own revert timer and prove that it is the own one.
+    """Start the own revert timer and prove that it is the own one (_start_timer).
+
+    The enrollment self-test starts with the one-minute timer. When its installation leaves too little of it to write
+    the probe, that timer is ended by its confirmation (nothing was written under it) and, only once the device shows
+    no pending timer, the timer of safeguard_seconds is started instead. The same holds when the installation took the
+    whole minute and the timer ended before Admin could verify it. item["first_timer"] keeps what happened, and the
+    time left is counted from the second request (execute_wait._timer_end)."""
+    item = record["safeguard"]
+    minutes = _minutes(device.safeguard_seconds)
+    item["seconds"] = device.safeguard_seconds
+    if record.get("kind") != "enrollment":
+        return _start_timer(access, item, minutes, spec)
+    requested = monotonic()
+    item["seconds"] = ENROLLMENT_TIMER_SECONDS
+    # shorter than timer_seconds(device): every count of the time left takes this value (execute_wait._timer_end)
+    item["lead_seconds"] = ENROLLMENT_TIMER_SECONDS * (1 - DRIFT_FRACTION)
+    problems = _start_timer(access, item, ENROLLMENT_TIMER_SECONDS // 60, spec)
+    needed = WRITE_BUDGET_SECONDS + READBACK_BUDGET_SECONDS + ENROLLMENT_JOURNAL_SECONDS
+    left = item["lead_seconds"] - (monotonic() - requested)
+    expired = problems == [NO_PENDING_TIMER] and left <= 0
+    if left >= needed or problems and not expired:
+        return problems
+    if not remove_safeguard(access, record, spec):
+        # not proven gone: a verified first timer is settled as usual (before_write refuses the write)
+        return problems
+    unused = item["archive"]
+    for name in ("lead_seconds", "archive", "configured", "zone", "verified"):
+        item.pop(name, None)
+    item["seconds"] = device.safeguard_seconds
+    item["first_timer"] = {"minutes": item["minutes"], "ended": NO_TIME_TO_WRITE,
+                           "seconds": round(monotonic() - requested, 1)}
+    return _start_timer(access, item, minutes, spec, before=unused)
+
+
+def _start_timer(access, item, minutes, spec, before=None) -> list:
+    """Start a revert timer and prove that it is the own one.
 
     The proof is the answer of the own session: "Backing up current running config to <archive>" without "already
     activated" (the device refuses a second timer), the new most recent archive of show archive with that name, and
     the pending timer of the write account with the requested minutes. Only then item["verified"] is set, and only
     such a timer is ever confirmed or returned by Admin. A refused installation is marked item["install"] =
-    "refused" (nothing was changed); any other problem leaves the timer alone (execute.py records unknown)."""
-    minutes = _minutes(device.safeguard_seconds)
-    item = record["safeguard"]
-    item["seconds"] = device.safeguard_seconds
+    "refused" (nothing was changed); any other problem leaves the timer alone (execute.py records unknown).
+    before: the most recent archive, when it is already known."""
     item["minutes"] = minutes
-    before = ios.archive(_query(access, QUERY_ARCHIVE, "archive"))["recent"]
+    if before is None:
+        before = ios.archive(_query(access, QUERY_ARCHIVE, "archive"))["recent"]
     try:
         access.apply(["configure terminal revert timer %d" % minutes, "end"], spec)
         failure = None
@@ -1536,7 +1597,7 @@ def install_safeguard(access, record, plan, device, spec) -> list:
     found = pending(access)
     recent = ios.archive(_query(access, QUERY_ARCHIVE, "archive"))["recent"]
     if found is None:
-        return ["no revert timer is pending after configure terminal revert timer"]
+        return [NO_PENDING_TIMER]
     if found["user"] != _login(access) or found["type"] != ABSOLUTE or found["minutes"] != minutes:
         return ["the pending revert timer is not the absolute %d-minute timer of the write account" % minutes]
     if recent != item["archive"] or recent == before:
@@ -1563,17 +1624,26 @@ def enrollment_pending_timer(access, record) -> str | None:
     if found is None:
         return None
     if not _owned(access, record, found):
-        raise Rejected(["the enrollment revert timer state cannot be verified: a different timer is pending"])
+        raise Rejected(["the enrollment revert timer state cannot be verified: a different timer is pending"],
+                       reason_codes=[OPERATION_UNFINISHED])
     return "%s %s, %s, %d min, user %s" % (found["configured"].strftime("%Y-%m-%d %H:%M:%S"), found["zone"],
                                           found["type"], found["minutes"], found["user"])
 
 
+def running_version(access) -> dict:
+    """The version that the prechecks of the operation read, else a reading of its own."""
+    return getattr(access, "ios_version", None) or ios.version(_query(access, QUERY_VERSION, "version"))
+
+
 def before_write(access, record, left, device):
     """None when the change may be written: the own timer is still pending (read now) and, on the monotonic clock
-    of Admin, enough of it is left for the write, the readback and the confirmation margin; else the reason."""
-    needed = WRITE_BUDGET_SECONDS + READBACK_BUDGET_SECONDS + device.confirm_margin_seconds
+    of Admin, enough of it is left for the write, the readback and the confirmation margin; else the reason. The
+    enrollment self-test is never confirmed and needs no margin for it."""
+    enrolling = record.get("kind") == "enrollment"
+    needed = WRITE_BUDGET_SECONDS + READBACK_BUDGET_SECONDS + (0 if enrolling else device.confirm_margin_seconds)
     if left < needed:
-        return "%d s of the safeguard left, %d s needed to write, read back and confirm" % (max(left, 0), needed)
+        return "%d s of the safeguard left, %d s needed to write%s" % (
+            max(left, 0), needed, " and read back" if enrolling else ", read back and confirm")
     try:
         found = pending(access)
     except Exception as exc:
@@ -1721,7 +1791,7 @@ def safeguard_fired(access, record) -> bool:
 def persist(access, spec) -> bool:
     if pending(access) is not None:
         raise Rejected(["write memory is refused while a revert timer is pending: it would save the unconfirmed "
-                        "configuration"])
+                        "configuration"], reason_codes=[OPERATION_UNFINISHED])
     access.apply(["write memory"], spec)
     return True
 
@@ -1742,7 +1812,8 @@ def _observe_state(access, plan):
     four = ios.ip_interface_state(access.check_query("show ip interface " + key), key)
     six = ios.ipv6_interface_state(access.check_query("show ipv6 interface " + key), key)
     if "vrf" in four and "vrf" in six and four["vrf"] != six["vrf"]:
-        raise Rejected(["show ip interface and show ipv6 interface %s name another VRF" % key])
+        raise Rejected(["show ip interface and show ipv6 interface %s name another VRF" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     state.update(four)
     state.update(six)
     if ios.SUBINTERFACE.match(key):

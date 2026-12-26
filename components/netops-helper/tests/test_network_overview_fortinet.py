@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from support.wifi_plugin import plugin as wifi_rest
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_helper import engine
 from netops_helper.overview import model
 from conftest import HOST_KEY_BLOB, HOST_KEY_PIN
@@ -103,7 +104,10 @@ class Device:
 
             def run(self, command, **options):
                 assert 0 < options["timeout_seconds"] <= model.READ_SECONDS
-                return engine.core_session.FortinetResult(0, self.answer(command).encode(), "", "", "")
+                answer = self.answer(command)
+                if isinstance(answer, fortinet_dialog.FortinetResult):
+                    return answer
+                return fortinet_dialog.FortinetResult(0, answer.encode(), "", "", "")
 
             def send(self, command):
                 self.pending = command
@@ -263,6 +267,20 @@ def test_rest_permission_denied_keeps_ssh_facts_and_enrolled_switches(setup, mon
     assert [child["id"] for child in row["managed"]] == list(SWITCHES)
     assert all(child["interfaces"]["admin_up_down"] is not None for child in row["managed"])
     assert row["status"] == "partial"
+
+
+@pytest.mark.parametrize("version, build, status", [
+    ("8.0.3", "0253", "tested"), ("8.0.3", "0254", "untested"), ("7.6.9", "3752", "untested")])
+def test_only_a_build_measured_with_this_adapter_is_tested(setup, monkeypatch, version, build, status):
+    # DERIVED: the identity line of the 8.0.2 capture with another version and build.
+    answers = commands()
+    found = answers["get system status"].replace("v8.0.2,build0251,", f"v{version},build{build},")
+    assert found != answers["get system status"]
+    rows, _, _ = overview(setup, monkeypatch, answers={**answers, "get system status": found})
+    row = rows["controller"]
+    assert row["version"] == f"{version} build{build}"
+    assert row["firmware_support"]["status"] == status
+    assert row["firmware_support"]["tested_versions"] == ["FortiGate-80F 8.0.2 build0251", "FortiGate-80F 8.0.3 build0253"]
 
 
 def test_lost_terminal_ends_the_plan_without_reconnect(setup, monkeypatch):
@@ -518,17 +536,46 @@ def test_switch_mclag_state_from_the_enrolled_icl_trunk(setup, monkeypatch):
     degraded = [item for item in row["findings"] if item["code"] == "redundancy_degraded"]
     assert degraded == [{"code": "redundancy_degraded", "severity": "critical", "field": "managed[0].redundancy",
                          "read_ids": [f"switch_mclag_icl:{serial}", trunk_read], "subject": "mlag"}]
-    # The refused stacking read is reported with its own read and reason, not as an unread source_limit.
+    # A switch that is not a stacking switch has no stack: its refusal is a valid answer, not an unparsed read.
     stacking = f"managed_switch_stacking:{serial}"
-    assert read(row, stacking)["status"] == "incomplete"
+    assert read(row, stacking)["status"] == "empty"
     assert {(entry["reason"], entry.get("read_id")) for entry in row["missing"]
-            if entry["field"] == "managed[0].redundancy"} == {("unparsed", stacking)}
+            if entry["field"] == "managed[0].redundancy"} == {("not_applicable", stacking)}
 
     answers = mclag_answers("up", [("port24", "up"), ("port23", "up")])
     rows, _, _ = overview(setup, monkeypatch, entry=entry, answers=answers)
     row = rows["controller"]
     assert row["managed"][0]["redundancy"][0]["state"] == "ok"
     assert not [item for item in row["findings"] if item["code"] == "redundancy_degraded"]
+
+
+STACKING_324G = (FIXTURES / "real/fortinet/fortigate80f_8.0.3_build0253_s324g/switch__stacking_status_serial5.txt"
+                 ).read_text()
+SWITCH_324G = "S000SSSS00000005"
+
+
+@pytest.mark.parametrize("text, status, reason", [
+    (STACKING_324G, "empty", "not_applicable"),
+    # derived(): the refusal names another switch, gives another cause, or the answer is readable but not measured.
+    (STACKING_324G.replace(SWITCH_324G, "S000SSSS00000006"), "incomplete", "unparsed"),
+    (STACKING_324G.replace("is not a stacking switch", "is not connected"), "incomplete", "unparsed"),
+    ("Stack: unexpected\n", "incomplete", "unparsed"),
+], ids=["not-stacking", "other-switch", "other-refusal", "readable"])
+def test_only_the_measured_stacking_refusal_is_not_applicable(setup, monkeypatch, text, status, reason):
+    answers = commands()
+    answers[f"diagnose switch-controller switch-info stacking status {SWITCH_324G}"] = text
+    # derived(): the port listing of the 224E-POE capture; only the stacking answer is under test.
+    answers[f"diagnose switch-controller switch-info port-stats {SWITCH_324G}"] = derived(
+        capture("managed_switch_port_stats", "switch1_full"))
+    entry = controller(rest=False, enabled=(*QUERIES, "managed_switch_stacking"),
+                       read_inventory={"managed_switches": [SWITCH_324G], "interfaces": ["wan1"]})
+    rows, _, _ = overview(setup, monkeypatch, entry=entry, rest=False, answers=answers)
+    row = rows["controller"]
+    stacking = f"managed_switch_stacking:{SWITCH_324G}"
+    assert read(row, stacking)["status"] == status
+    assert row["managed"][0]["redundancy"] is None
+    assert {(item["reason"], item.get("read_id")) for item in row["missing"]
+            if item["field"] == "managed[0].redundancy"} == {(reason, stacking)}
 
 
 NINE_INTERFACES = ("wan1", "wan2", "internal1", "internal2", "internal3", "internal4", "internal5", "a", "b")
@@ -774,6 +821,24 @@ def test_switch_without_pse_and_controller_without_aps_are_valid_answers(setup, 
     assert {entry["reason"] for entry in row["missing"] if entry["field"] == "managed"} <= {
         "rest_unavailable", "not_applicable"}
     assert not [entry for entry in row["missing"] if entry["reason"] == "unparsed"]
+
+
+# DERIVED: the dialog drops the text of a `Return code -61` refusal and reports status 1 without output.
+REFUSED = fortinet_dialog.FortinetResult(1, b"", "", "", "", refusal="device_cli_error")
+
+
+@pytest.mark.parametrize("rest", [False, True], ids=["ssh-only", "refused-monitor"])
+@pytest.mark.parametrize("answer, status", [(REFUSED, "incomplete"), ("", "empty")], ids=["refused", "no-access-points"])
+def test_refused_access_point_read_is_not_an_empty_list(setup, monkeypatch, rest, answer, status):
+    answers = cli_children(commands())
+    answers["get wireless-controller wtp-status"] = answer
+    error = wifi_rest.RestError("authorization_failed", "HTTP 403", http_status=403)
+    rows, fake, _ = overview(setup, monkeypatch, entry=controller(rest=rest, enabled=(*QUERIES, *CLI_CHILD_QUERIES)),
+                             rest=rest, answers=answers, rest_error={"managed_ap": error} if rest else None)
+    row = rows["controller"]
+    assert "get wireless-controller wtp-status" in fake.commands
+    assert read(row, "wifi_ap_status")["status"] == status
+    assert not [child for child in row["managed"] if child["kind"] == "fortiap"]
 
 
 def test_other_poe_refusal_and_unknown_address_line_stay_unparsed(setup, monkeypatch):

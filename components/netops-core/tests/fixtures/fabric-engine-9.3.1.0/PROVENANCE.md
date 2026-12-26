@@ -114,3 +114,23 @@ e6d6139f10e5933c5b1c844cd56d9c9ab4f09d7d7cca1dc60b09ca8f53485b5c  snapshot-03-ru
 added on Fabric Engine 9.3.1.0 in the virtual lab. Indentation and context
 exits are reconstructed from the running-config transcript. The addresses
 and names are example values.
+
+## Commands after the closing `end`
+
+`running-ip-redistribute.txt` and `running-isis-source-address.txt` are the replies to `show running-config module ip`
+and `show running-config module isis` of a virtual 5520-24T on Fabric Engine 9.3.1.0, read on 2026-12-25 UTC in
+Privileged EXEC through pinned interactive SSH. The switch redistributed its connected routes into IS-IS. It prints the
+sections `... APPLY CONFIGURATIONS`, with `isis apply redistribute direct`, after the closing `end`. The fixtures start
+at `config terminal`. The IP address was replaced, and surrounding whitespace, the remains of the pager and repeated
+empty lines were removed.
+
+The other redistribution commands of the tests are those of the vendor user guide:
+[IS-IS IP Redistribution Policies](https://documentation.extremenetworks.com/Fabric%20Engine%20v9.1%20User%20Guide/GUID-2BA6D676-C5E9-4AF4-823E-8CAA0FB91517.shtml)
+(the section `IP REDISTRIBUTE APPLY CONFIGURATIONS`),
+[Configure SPBM IPv4 Layer 3 VSN](https://documentation.extremenetworks.com/Fabric%20Engine%20v9.1%20User%20Guide/GUID-D3F3D568-AFF2-4C10-B208-6E6B261B470B.shtml)
+and [Configuring interVRF route redistribution for OSPF](https://documentation.extremenetworks.com/VOSS/SW/88/VOSSUserGuide/GUID-44F26CCF-E5C6-4DE6-94B6-983DA15291DB.shtml).
+
+```text
+c19ce3fc97b8b7356c33097a3e59ac3b7b437d4f9032e196554f1d41c8465fd5  running-isis-source-address.txt  258 bytes
+43ebc242c9141b98da82780d372dd58f6018bb11418dfbb8d4182a4b2e1cce48  running-ip-redistribute.txt  2653 bytes
+```

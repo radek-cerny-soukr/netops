@@ -1,0 +1,224 @@
+{
+ "rest_health-status_1": {
+  "account": "read-only API account",
+  "command": "GET /api/v2/monitor/switch-controller/managed-switch/health-status",
+  "lines": 335,
+  "rc": 0
+ },
+ "rest_status_0": {
+  "account": "read-only API account",
+  "command": "GET /api/v2/monitor/switch-controller/managed-switch/status",
+  "lines": 1929,
+  "rc": 0
+ },
+ "switch__bpdu_guard_status_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info bpdu-guard-status S000SSSS00000005",
+  "lines": 32,
+  "rc": 0
+ },
+ "switch__bpdu_guard_status_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info bpdu-guard-status S000SSSS00000006",
+  "lines": 32,
+  "rc": 0
+ },
+ "switch__dhcp_snooping_database_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info dhcp-snooping database S000SSSS00000005",
+  "lines": 25,
+  "rc": 0
+ },
+ "switch__dhcp_snooping_database_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info dhcp-snooping database S000SSSS00000006",
+  "lines": 25,
+  "rc": 0
+ },
+ "switch__dhcp_snooping_status_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info dhcp-snooping status S000SSSS00000005",
+  "lines": 13,
+  "rc": 0
+ },
+ "switch__dhcp_snooping_status_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info dhcp-snooping status S000SSSS00000006",
+  "lines": 13,
+  "rc": 0
+ },
+ "switch__fan_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info fan S000SSSS00000005",
+  "lines": 7,
+  "rc": 0
+ },
+ "switch__fan_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info fan S000SSSS00000006",
+  "lines": 7,
+  "rc": 0
+ },
+ "switch__flapguard_status_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info flapguard status S000SSSS00000005",
+  "lines": 36,
+  "rc": 0
+ },
+ "switch__flapguard_status_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info flapguard status S000SSSS00000006",
+  "lines": 36,
+  "rc": 0
+ },
+ "switch__ip_source_guard_violations_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info ip-source-guard violations S000SSSS00000005",
+  "lines": 6,
+  "rc": 1
+ },
+ "switch__ip_source_guard_violations_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info ip-source-guard violations S000SSSS00000006",
+  "lines": 6,
+  "rc": 1
+ },
+ "switch__lldp_neighbors_summary_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info lldp neighbors-summary S000SSSS00000005",
+  "lines": 40,
+  "rc": 0
+ },
+ "switch__lldp_neighbors_summary_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info lldp neighbors-summary S000SSSS00000006",
+  "lines": 40,
+  "rc": 0
+ },
+ "switch__loop_guard_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info loop-guard S000SSSS00000005",
+  "lines": 32,
+  "rc": 0
+ },
+ "switch__loop_guard_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info loop-guard S000SSSS00000006",
+  "lines": 32,
+  "rc": 0
+ },
+ "switch__mac_table_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info mac-table S000SSSS00000005",
+  "lines": 83,
+  "rc": 0
+ },
+ "switch__mac_table_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info mac-table S000SSSS00000006",
+  "lines": 83,
+  "rc": 0
+ },
+ "switch__mclag_icl_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info mclag icl S000SSSS00000005",
+  "lines": 22,
+  "rc": 0
+ },
+ "switch__mclag_icl_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info mclag icl S000SSSS00000006",
+  "lines": 21,
+  "rc": 0
+ },
+ "switch__poe_summary_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info poe summary S000SSSS00000005",
+  "lines": 3,
+  "rc": 1
+ },
+ "switch__poe_summary_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info poe summary S000SSSS00000006",
+  "lines": 3,
+  "rc": 1
+ },
+ "switch__port_stats_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info port-stats S000SSSS00000005",
+  "lines": 378,
+  "rc": 0
+ },
+ "switch__port_stats_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info port-stats S000SSSS00000006",
+  "lines": 378,
+  "rc": 0
+ },
+ "switch__stacking_status_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info stacking status S000SSSS00000005",
+  "lines": 2,
+  "rc": 1
+ },
+ "switch__stacking_status_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info stacking status S000SSSS00000006",
+  "lines": 2,
+  "rc": 1
+ },
+ "switch__status_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info status S000SSSS00000005",
+  "lines": 16,
+  "rc": 0
+ },
+ "switch__status_serial6": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info status S000SSSS00000006",
+  "lines": 16,
+  "rc": 0
+ },
+ "system_status": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "get system status",
+  "lines": 47,
+  "rc": 0
+ },
+ "table_port_vlan__switch_controller_managed_switch_serial5": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "show switch-controller managed-switch S000SSSS00000005",
+  "lines": 224,
+  "rc": 0
+ },
+ "table_port_vlan__system_interface": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "show system interface",
+  "lines": 398,
+  "rc": 0
+ },
+ "trunk__mclag_peer_consistency_check_serial5_flink1_icl0": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info mclag peer-consistency-check S000SSSS00000005 _FlInK1_ICL0_",
+  "lines": 23,
+  "rc": 0
+ },
+ "trunk__mclag_peer_consistency_check_serial6_flink1_icl0": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info mclag peer-consistency-check S000SSSS00000006 _FlInK1_ICL0_",
+  "lines": 23,
+  "rc": 0
+ },
+ "trunk__trunk_status_serial5_flink1_icl0": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info trunk status S000SSSS00000005 _FlInK1_ICL0_",
+  "lines": 65,
+  "rc": 0
+ },
+ "trunk__trunk_status_serial6_flink1_icl0": {
+  "account": "custom read-only profile with CLI diagnose",
+  "command": "diagnose switch-controller switch-info trunk status S000SSSS00000006 _FlInK1_ICL0_",
+  "lines": 65,
+  "rc": 0
+ }
+}

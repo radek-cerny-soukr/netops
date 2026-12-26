@@ -10,7 +10,9 @@ import signal
 import subprocess
 import sys
 import tempfile
+import termios
 import time
+from functools import partial
 
 from . import hostkey, legacy_ssh as legacy_module, ssh as ssh_module
 
@@ -90,7 +92,7 @@ def _launch_error(report) -> OSError:
     return OSError(number, os.strerror(number))
 
 
-def _spawn(call, env) -> tuple:
+def _spawn(call, env, window=None) -> tuple:
     """Start call on a new pty as the leader of a new session, without forking in Python.
 
     subprocess starts a fixed launcher with setsid() and the pty terminal as stdin, stdout and
@@ -99,7 +101,8 @@ def _spawn(call, env) -> tuple:
     terminal and executes call with exactly env; the program is searched only on the PATH of env.
     LAUNCHER_VARIABLE carries the descriptor on which the launcher reports a failed exec, raised
     here as the same OSError, and the LC_CTYPE of env, which the launcher's interpreter may
-    coerce. Both pty ends are close-on-exec in this process.
+    coerce. Both pty ends are close-on-exec in this process. window is the (rows, columns) of the
+    terminal, which the SSH client reports to the device; without it the terminal has no size.
     """
     if not call:
         raise ValueError("the client needs a program to start")
@@ -109,6 +112,8 @@ def _spawn(call, env) -> tuple:
     pid = None
     client = None
     try:
+        if window is not None:
+            termios.tcsetwinsize(terminal, window)
         report, written = os.pipe()
         try:
             try:
@@ -203,6 +208,7 @@ def _checked_patterns(patterns) -> tuple:
 
 class Session:
     _shell_login = False
+    _window = None
 
     def _terminal_options(self, workspace):
         return ()
@@ -233,7 +239,12 @@ class Session:
         seconds = ssh_module._checked_timeout(timeout_seconds)
         budget = ssh_module._checked_capture(capture_max_bytes)
         clock = ssh_module._clock(now)
-        start = _spawn if spawn is None else spawn
+        if spawn is not None:
+            start = spawn
+        elif self._window is None:
+            start = _spawn
+        else:
+            start = partial(_spawn, window=self._window)
         if not callable(start):
             raise SessionError("spawn must be callable, got %s" % type(start).__name__)
         ssh_module._abandoned_removed()

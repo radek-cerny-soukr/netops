@@ -195,7 +195,8 @@ class ReleasedApi(unittest.TestCase):
         tree = Tree(ROOT)
         expected = {}
         for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"),
-                         ("1.0.19", "1.0.20"), ("1.0.20", "1.0.21"), ("1.0.21", "1.0.22")):
+                         ("1.0.19", "1.0.20"), ("1.0.20", "1.0.21"), ("1.0.21", "1.0.22"),
+                         ("1.0.27", "1.0.28")):
             path = ROOT / "release" / "acceptance" / f"api-changes-{old}-{new}.json"
             self.assertTrue(path.is_file(), path)
             entries, problems, _ = load_api_changes(path, {"FROM_VERSION": old, "TO_VERSION": new})

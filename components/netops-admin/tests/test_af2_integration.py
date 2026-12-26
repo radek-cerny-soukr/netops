@@ -9,16 +9,17 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import request_bytes
-from fortinet_ssh_fixture import BLOB, PUBLIC_KEY, TEST_QUIET_SECONDS
+from fortinet_ssh_fixture import BLOB, PUBLIC_KEY
 from netops_admin import plugin_host
 from netops_admin import engine
+from netops_core.plugins.ft.identity import dialog
 from netops_core.plugins.ft.plan import fortios, schema_policy, schema_runtime
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.access import DeviceAccess, SchemaAccess
 from netops_admin.errors import SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
 from netops_admin.request import parse_request
-from netops_core import hostkey, schema, session
+from netops_core import hostkey, schema
 from test_af2_fortios_redaction import HEADER, KEY
 from test_af2_r2_review import _device_access, _secret_library
 from test_af2_r4 import ADDRESS, SERVER_TEXT
@@ -75,7 +76,6 @@ for line in sys.stdin.buffer:
     client.chmod(0o700)
     monkeypatch.setenv("PATH", str(tmp_path))
     (tmp_path / "hostname").write_text(getattr(request, "param", "fixture"))
-    monkeypatch.setattr(session, "FORTINET_QUIET_SECONDS", TEST_QUIET_SECONDS)
     original, grants = _secret_library()
     library_file = tmp_path / "library.json"
     library_file.write_text(json.dumps(original._document))
@@ -308,8 +308,10 @@ def test_plan_creates_a_reservation_for_an_unused_interface_and_mac():
     assert plan["predicted"]["after"]["mac"] == "00:00:5e:00:53:01"
 
 
-@pytest.mark.parametrize("key", ["l3-host", "L3-HOST"])
-def test_create_collision_prefers_secret_target_refusal(key):
+@pytest.mark.parametrize("key,code", [
+    pytest.param("l3-host", "object_exists", id="l3-host"), pytest.param("L3-HOST", "object_exists", id="L3-HOST"),
+])
+def test_create_collision_prefers_secret_target_refusal(key, code):
     create = parse_request(request_bytes(table="firewall address", op="create", key=key,
                                          changes={"subnet": "192.0.2.51/32"}))
     with pytest.raises(Rejected) as caught:
@@ -320,7 +322,7 @@ def test_create_collision_prefers_secret_target_refusal(key):
     with pytest.raises(Rejected) as caught:
         engine.build_plan("fortios", (HEADER + ADDRESS.replace("        set psksecret CANARY_42\n", "")).encode(),
                           create)
-    assert caught.value.reason_codes == ["unspecified_refusal"]
+    assert caught.value.reason_codes == [code]
 
 
 def test_own_query_preserves_unknown_action_messages():

@@ -1,0 +1,65 @@
+Vdom: root
+
+S000SSSS00000005:
+
+Switch Trunk Information, primary-Channel
+
+
+  Trunk Name:  _FlInK1_ICL0_
+  Mode:  lacp-active (auto-isl,mclag-icl)
+  Port Selection Algorithm: src-dst-ip
+  Trunk MAC: 00:00:5E:00:53:28 
+  Trunk ID:  3
+
+  Active Port  Up  Time
+  ___________  _________________________
+
+  port27       0 days,13 hours,38 mins,40 secs
+  port26       0 days,13 hours,38 mins,40 secs
+
+  Non-Active Port  Status
+  _______________  ____________________
+
+  port28           BLOCK       
+
+LACP flags: (A|P)(S|F)(A|I)(I|O)(E|D)(E|D)
+(A|P) - LACP mode is Active or Passive
+(S|F) - LACP speed is Slow or Fast
+(A|I) - Aggregatable or Individual
+(I|O) - Port In sync or Out of sync
+(E|D) - Frame collection is Enabled or Disabled
+(E|D) - Frame distribution is Enabled or Disabled
+
+status: up
+ports: 3
+LACP mode: active
+LACP speed: slow
+aggregator ID: 1
+actor key: 17
+actor MAC address: 00:00:5e:00:53:29
+partner key: 17
+partner MAC address: 00:00:5e:00:53:46
+
+slave: port27
+  status: up
+  link failure count: 2
+  permanent MAC addr: 00:00:5e:00:53:29
+  actor state: ASAIEE
+  partner state: ASAIEE
+  aggregator ID: 1
+
+slave: port28
+  status: down
+  link failure count: 4
+  permanent MAC addr: 00:00:5e:00:53:2a
+  actor state: ASAODD
+  partner state: PSIODD
+  aggregator ID: 2
+
+slave: port26
+  status: up
+  link failure count: 0
+  permanent MAC addr: 00:00:5e:00:53:28
+  actor state: ASAIEE
+  partner state: ASAIEE
+  aggregator ID: 1

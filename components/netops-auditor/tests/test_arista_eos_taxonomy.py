@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from fastmcp import Client
 
-from netops_auditor import cli, collect, engine, l1_cli, mcp_server, platforms
+from netops_auditor import cli, engine, l1_cli, mcp_server, platforms
 from netops_auditor.management import validate_intent
 from test_channel_events_on_failure import DEVICE, LOGIN, TENANT
 from test_multiplatform_collect import EOS_SESSION_COMMAND, FIXTURES as ADMIN, Transport, invoke, payload, session
@@ -53,7 +53,7 @@ def _proof(answers=None):
 
 def _evaluate(suffix, payload, *, intent=None, proof=False, auxiliary=b""):
     answers = {"show snmp user": auxiliary}
-    transport = Transport(collect.RUNNING, payload, _proof(answers) if proof else answers)
+    transport = Transport(l1_cli.RUNNING, payload, _proof(answers) if proof else answers)
     snapshot, _ = transport.collect(ALIAS)
     metadata = snapshot.metadata
     assert metadata.complete
@@ -149,7 +149,7 @@ def test_effective_snmp_user_from_auxiliary():
     data = (b"User name: example-user\nSecurity model: v3\nAuthentication protocol: SHA\n"
             b"Privacy protocol: AES-128\nGroup name: example\n")
     findings, status, commands = _evaluate("snmp.v3-auth-priv", body, auxiliary=data, proof=True)
-    assert commands == [collect.RUNNING, "show snmp user", EOS_SESSION_COMMAND]
+    assert commands == [l1_cli.RUNNING, "show snmp user", EOS_SESSION_COMMAND]
     assert not findings
     assert status == (engine.EVALUATED, "")
     findings, status, _ = _evaluate("snmp.v3-auth-priv", body, auxiliary=b"% Authorization failed\n", proof=True)
@@ -158,13 +158,13 @@ def test_effective_snmp_user_from_auxiliary():
 
 
 def test_baseline_and_trunk_capture_and_fingerprint_parity():
-    snapshot, _ = Transport(collect.RUNNING, payload(ALIAS)).collect(ALIAS)
+    snapshot, _ = Transport(l1_cli.RUNNING, payload(ALIAS)).collect(ALIAS)
     assert snapshot.metadata.complete
     assert snapshot.metadata.visibility("aaa").reason == "content"
     baseline_findings, _ = engine.evaluate(snapshot.metadata.tree, TENANT, DEVICE, RULES.values())
     assert RULES["aaa.local-password-storage"].id not in {item.rule_id for item in baseline_findings}
     config = _frame(TRUNK.read_bytes())
-    snapshot, _ = Transport(collect.RUNNING, config).collect(ALIAS)
+    snapshot, _ = Transport(l1_cli.RUNNING, config).collect(ALIAS)
     intent = validate_intent(INTENTS["l2.trunk-native"], PLATFORM)
     findings = []
     for tree, context in (
@@ -201,7 +201,7 @@ def test_cli_parser_audit_store_and_filtered_mcp(tmp_path, monkeypatch, capsys):
         b"management ssh", b"   idle-timeout 0",
         b"interface Ethernet12", b"   shutdown",
     ))
-    transport = Transport(collect.RUNNING, _frame(body))
+    transport = Transport(l1_cli.RUNNING, _frame(body))
     transport.install(monkeypatch)
     assert invoke(tmp_path, transport, ALIAS) == cli.EXIT_INCOMPLETE
     output = capsys.readouterr()
@@ -229,7 +229,7 @@ def test_cli_parser_audit_store_and_filtered_mcp(tmp_path, monkeypatch, capsys):
     assert canary not in snapshot_store.read_bytes()
 
     # A real RO refusal never creates a new run for that device.
-    transport.answers[collect.RUNNING] = DENIED.read_bytes()
+    transport.answers[l1_cli.RUNNING] = DENIED.read_bytes()
     assert invoke(tmp_path, transport, ALIAS) != 0
     denied = capsys.readouterr()
     assert "command-unavailable" in denied.err + denied.out
@@ -256,7 +256,7 @@ def test_real_capture_applies_eos_defaults_only_with_the_proven_account():
     }
     for proof in (True, False):
         data = payload(ALIAS)
-        snapshot, _ = Transport(collect.RUNNING, data, _proof() if proof else None).collect(ALIAS)
+        snapshot, _ = Transport(l1_cli.RUNNING, data, _proof() if proof else None).collect(ALIAS)
         assert snapshot.metadata.complete
         context = platforms.AuditContext(validate_intent(intent, PLATFORM), snapshot.metadata, live=True)
         findings, statuses = engine.evaluate(snapshot.metadata.tree, TENANT, DEVICE, RULES.values(),

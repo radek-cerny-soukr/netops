@@ -1,0 +1,182 @@
+{
+ "arp_vrf": {
+  "command": "show ip arp vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:45Z"
+ },
+ "bgp_summary_vrf": {
+  "command": "show ip bgp summary vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:49Z"
+ },
+ "io_resources": {
+  "command": "show io resources l3-entry-count",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:31Z"
+ },
+ "ip_interfaces_vrf": {
+  "command": "show ip interface vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:46Z"
+ },
+ "ntp": {
+  "command": "show ntp",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:29Z"
+ },
+ "ntp_servers": {
+  "command": "show ntp server",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:30Z"
+ },
+ "ntp_statistics": {
+  "command": "show ntp statistics",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:30Z"
+ },
+ "ospf_interfaces_vrf": {
+  "command": "show ip ospf interface vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:47Z"
+ },
+ "ospf_neighbors_vrf": {
+  "command": "show ip ospf neighbor vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:47Z"
+ },
+ "route_table_vrf": {
+  "command": "show ip route vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:44Z"
+ },
+ "sys_power": {
+  "command": "show sys power",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:30Z"
+ },
+ "sys_power_supply": {
+  "command": "show sys power power-supply",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:31Z"
+ },
+ "sys_stats": {
+  "command": "show sys stats",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:31Z"
+ },
+ "system_software": {
+  "command": "show sys software",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:29Z"
+ },
+ "user_exec_ntp": {
+  "command": "show ntp",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:28Z"
+ },
+ "user_exec_port_state": {
+  "command": "show interfaces gigabitethernet state",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:27Z"
+ },
+ "user_exec_sys_power": {
+  "command": "show sys power",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:28Z"
+ },
+ "user_exec_vist": {
+  "command": "show virtual-ist",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:28Z"
+ },
+ "vist": {
+  "command": "show virtual-ist",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:31Z"
+ },
+ "vist_statistics": {
+  "command": "show virtual-ist stat",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 4220-12P-4X, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:32Z"
+ }
+}

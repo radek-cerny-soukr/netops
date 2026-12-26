@@ -258,7 +258,7 @@ def test_19a_doctor_lists_the_leftover_safeguard(tmp_path):
     assert leftover["status"] != readiness.OK and "netops-sg-" in leftover["detail"]
 
 
-def test_19b_failed_postcheck_read_is_reverted_by_the_safeguard(tmp_path):
+def test_19b_failed_read_after_the_change_is_reverted_by_the_safeguard(tmp_path, timed_return):
     device = FakeFortiOS()
     rt = runtime(tmp_path, device)
 
@@ -270,7 +270,8 @@ def test_19b_failed_postcheck_read_is_reverted_by_the_safeguard(tmp_path):
     record = apply_approved(rt, "lab", policy())
     names = steps(record)
     assert record["result"] == "reverted"
-    assert "postcheck_failed" in names and "revert_unverified" not in names
+    # the check account reads first after the change
+    assert "check_identity_failed" in names and "revert_unverified" not in names
     assert "9001" not in device.policies and not device.stitches
     device.on_apply = None
     assert apply_approved(rt, "lab", policy(request_id="req-next-2"))["result"] == "confirmed"

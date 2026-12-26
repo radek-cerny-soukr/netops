@@ -1,16 +1,15 @@
 """Cisco NX-OS execution adapter (measured on Nexus 9000v N9K-C9300v, NX-OS 9.3(12), private measurement record).
 
 NX-OS 9.3(12) has no commit timer and no EEM timer event; the only session-independent timed return is a one-time
-job of `feature scheduler` that rolls the running configuration back to a checkpoint ("variant 3" of the
-measurement). The safeguard is installed before the change, in one interactive session, in this order:
+job of `feature scheduler` that rolls the running configuration back to a checkpoint file. The safeguard is installed
+before the change, in one interactive session, in this order:
 
-1. `checkpoint L` (a placeholder: the scheduler parser accepts the job only when the checkpoint exists);
-2. `scheduler job name L` with `rollback running-config checkpoint L atomic`, `scheduler schedule name L` with
-   `job name L` and `time start +M`;
-3. `no checkpoint L` and `checkpoint L` again: the checkpoint now holds the job and the schedule, so the rollback
-   patch never has to delete the running job (a job created after its checkpoint blocks the scheduler until
-   `no feature scheduler`, measured as variant 1);
-4. `copy running-config bootflash:L-pred.cfg`, the file of the immediate return (`configure replace` of it).
+1. `scheduler job name L` with `rollback running-config file bootflash:L.chk atomic`, `scheduler schedule name L` with
+   `job name L` and `time start +M` (the scheduler parser accepts a file that does not exist yet; it refuses a named
+   checkpoint that does not exist);
+2. `checkpoint file bootflash:L.chk`: the checkpoint holds the job and the schedule, so the rollback patch never has to
+   delete the running job (a job created after its checkpoint blocks the scheduler until `no feature scheduler`).
+   The immediate return rolls back to the same file.
 
 Ownership: the name L must be free of every object right before the installation, and an
 object is the own one only when the line that creates it was answered without an error in the own session. Admin
@@ -18,24 +17,23 @@ notes that line by line in record["safeguard"]["own"] and the journal saves each
 every removal touches only own objects, so a foreign object of the same name is never deleted.
 
 Interrupted or unverified installation: as long as the change was not sent, the safeguard is discarded
-at once (discard_installation, also by recover): a pending own schedule is removed first, then the own job, so a job
-that its checkpoint does not hold yet (the phase between `time start` and the second `checkpoint L`) does not run when
-the removal succeeds before the minute of the job; after an interruption of the Admin process that holds only when
-recover runs in time. When the job of such a phase has already run and stays "schedule in progress", the removal
-fails or an object is not proven own, the operation ends unknown with the manual procedure (manual_cleanup); Admin
-never sends `no feature scheduler`.
+at once (discard_installation, also by recover): a pending own schedule is removed first, then the own job and the file.
+A job that runs before its checkpoint file exists fails, changes nothing and is removed like any other (measured). When
+the removal fails or an object is not proven own, the operation ends unknown with the manual procedure
+(manual_cleanup); Admin never sends `no feature scheduler`.
 
 Protection during the whole change: Admin never reads the device clock. The job runs at the next whole
 minute plus M-1 minutes after the device took `time start +M`, so at least M-1 minutes after the installation
 started; Admin counts that on its monotonic clock from the moment before the installation (TIMER_WATCH in
 execute.py), 2 % shorter for the drift of the device clock, and never longer than the lead the device itself shows
-(the schedule time less the creation time of the checkpoint, both on the device clock). Before the change is written
+(the schedule time less the time of the answer to the name check, both on the device clock). Before the change is written
 the own schedule must still be pending with enough time left for the write, the readback and the confirmation
 margin; every line is sent only while LINE_MARGIN_SECONDS are left. A failed write or readback is returned at once by
-`configure replace bootflash:L-pred.cfg` (measured Success, also for the access VLAN) while REVERT_NOW_SECONDS of
+the command of the job, `rollback running-config file bootflash:L.chk atomic` (measured 14 s; it returns the
+description, the admin state and the access VLAN and keeps the pending job and schedule), while REVERT_NOW_SECONDS of
 the timer are left; otherwise, and for the enrollment self-test and recover, the job is awaited by reading the
 scheduler, and when the object is still not in its state before after the job ran (a late line, or a change of
-someone else after the return), the same replace is tried before giving up. `configure replace... commit-timeout`
+someone else after the return), the same rollback is tried before giving up. `configure replace... commit-timeout`
 is never used, because its automatic return leaves a changed access VLAN in place (measured).
 
 Recover decides by the state of the scheduler (`show scheduler schedule name L`, `show scheduler
@@ -43,7 +41,7 @@ logfile`, `show rollback log`), never by the device clock, limited on the monoto
 
 The schedule has a granularity of one minute; Admin takes M = ceil(safeguard_seconds / 60) + 1. The rollback returns
 the WHOLE running configuration to the checkpoint, so a change of someone else made in the window is returned too.
-Confirmation removes the schedule, then the job, then the checkpoint and the file; `copy running-config
+Confirmation removes the schedule, then the job, then the file; `copy running-config
 startup-config` runs only after it. The same removal (after the run: job first, repeated while the switch answers
 "schedule in progress") cleans up after the job ran.
 
@@ -63,8 +61,11 @@ from netops_admin import cisco_routing
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot, port_guard
 from netops_admin.access import AccessError
 from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, eos_save
-from netops_admin.errors import Rejected, SnapshotRejected
+from netops_admin.errors import (
+    ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, PRECONDITION_FAILED, Rejected, SnapshotRejected,
+)
 from netops_admin.fortinet_execution import PromptSpec
+from netops_core import firmware_warnings
 from netops_core.disclosure import secret_syntax_cisco as cisco
 
 FIRING_OBSERVED = True
@@ -74,12 +75,12 @@ TIMER_WATCH = True
 FIRE_AT_TEXT = "device scheduler job"
 # install_safeguard notes the own objects line by line and execute.py saves each note at once
 INSTALL_JOURNAL = True
-# configure replace leaves the job, the schedule and the checkpoint; execute.py removes them after the proven return
+# the immediate rollback leaves the job, the schedule and the file; execute.py removes them after the proven return
 REVERT_NOW_KEEPS_SAFEGUARD = True
-# after the job ran, an object that is not in its state before is returned by the same configure replace
+# after the job ran, an object that is not in its state before is returned by the same rollback
 REVERT_AFTER_EXPIRY = True
-# configure replace took 13-15 s measured (19 s in the E2E of verification), with login, the snapshot and the readback
-# of the result about 30 s; with less than this of the own timer left the job is awaited instead
+# the immediate rollback took 14 s measured (20 s together with the job), with login, the snapshot and the readback of
+# the result about 30 s; with less than this of the own timer left the job is awaited instead
 REVERT_NOW_SECONDS = 60
 # the device clock drift was not measured on NX-OS; the allowance of the IOS adapter (1.7 % measured on IOSv) is used
 DRIFT_FRACTION = 0.02
@@ -90,6 +91,9 @@ WRITE_BUDGET_SECONDS = 20
 READBACK_BUDGET_SECONDS = 40
 # a configuration line is sent only while this much of the own timer is left
 LINE_MARGIN_SECONDS = 15
+# the enrollment self-test proves the timed return: `time start +2` is the shortest countdown that protects the change
+# for a whole minute
+ENROLLMENT_SECONDS = 60
 QUERY_RUNNING = "show running-config"
 QUERY_VERSION = "show version"
 QUERY_FEATURE = "show feature"
@@ -98,8 +102,10 @@ QUERY_SESSIONS = "show configuration session summary"
 QUERY_ROLLBACK_VERIFY = "show rollback log verify"
 QUERY_ROLLBACK_EXEC = "show rollback log exec"
 QUERY_CHECKPOINTS = "show checkpoint summary user"
+QUERY_SCHEDULER = "show running-config scheduler"
 QUERY_SCHEDULER_LOG = "show scheduler logfile"
 QUERY_FILES = "dir bootflash:"
+FILES_END = "Usage for bootflash:"
 QUERY_TRUNKS = "show interface trunk"
 QUERY_LLDP = "show lldp neighbors"
 QUERY_USERS = "show users"
@@ -132,6 +138,8 @@ RUN_ONCE = re.compile(r"^Schedule Type\s*:\s*Run once on [A-Z][a-z]{2} ([A-Z][a-
 SCHEDULE_NAME = re.compile(r"^Schedule Name\s*:\s*(\S+)\s*$", re.MULTILINE)
 LAST_EXECUTION = re.compile(r"^Last Execution Time\s*:\s*(.+?)\s*$", re.MULTILINE)
 EXECUTION_COUNT = re.compile(r"^Execution count\s*:\s*([0-9]+)\s*$", re.MULTILINE)
+ROLLBACK_START = re.compile(r"^Start Time\s*:\s*[A-Z][a-z]{2}, ([0-9]{2}):([0-9]{2}):([0-9]{2}) +([0-9]{1,2}) "
+                            r"([A-Z][a-z]{2}) ([0-9]{4})\s*$", re.MULTILINE)
 CHECKPOINT_ROW = re.compile(r"^[0-9]+\) (\S+):\s*$", re.MULTILINE)
 FILE_ROW = re.compile(r"^\s*[0-9]+\s+[A-Z][a-z]{2}\s+[0-9]{1,2}\s+[0-9:]{8}\s+[0-9]{4}\s+(\S+)\s*$", re.MULTILINE)
 NO_SESSIONS = "There are no active configuration sessions"
@@ -147,19 +155,29 @@ def _read(access, command: str) -> str:
     return text
 
 
+def _line_seconds(text: str) -> float:
+    # Reserve 15 seconds of the return budget for the checks around the rollback.
+    return REVERT_NOW_SECONDS - 15 if text.startswith("rollback running-config file ") else 30
+
+
 def prompt_spec(hostname: str) -> PromptSpec:
     # NX-OS 9.3(12) on Nexus 9300v writes a carriage return before the hostname in
     # each interactive prompt. Configuration modes append a suffix before "# ".
     return PromptSpec(anchor=("\r%s" % hostname).encode("ascii"), ends=(b"# ",), continuation=None,
-                      error=nxos.cli_error)
+                      error=nxos.cli_error, seconds=_line_seconds)
 
 
 def safeguard_label(change_id: str) -> str:
     return nxos.safeguard_label(change_id)
 
 
-def pred_file(label: str) -> str:
-    return "bootflash:%s-pred.cfg" % label
+def checkpoint_file(label: str) -> str:
+    return "bootflash:%s.chk" % label
+
+
+def rollback_line(label: str) -> str:
+    """The return to the checkpoint file, sent by the job and by the immediate return."""
+    return "rollback running-config file %s atomic" % checkpoint_file(label)
 
 
 def hostname(access, snapshot_text: str) -> str:
@@ -175,7 +193,7 @@ def accounts_check(access, device, snapshot_text) -> str:
                       if line.startswith("username ") and len(line.split()) >= 2})
     if present != sorted(device.accounts):
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
-                        % (len(present), len(device.accounts))])
+                        % (len(present), len(device.accounts))], reason_codes=[DEVICE_STATE_CHANGED])
     lines = [line for line in snapshot.lines if line.startswith(ACCOUNT_LINES)]
     for block in snapshot.blocks:
         if block.header.startswith("role name "):
@@ -188,7 +206,7 @@ def sessions(text: str) -> list:
     if NO_SESSIONS in text:
         return []
     if "Session Manager Database" not in text:
-        raise Rejected(["the configuration session list is not readable"])
+        raise Rejected(["the configuration session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
     rows, started = [], False
     for line in text.replace("\r", "").split("\n"):
         if set(line.strip()) == {"-"}:
@@ -207,22 +225,29 @@ def rollback_running(text: str) -> bool:
     return "Start Time UTC" in text and "End Time UTC" not in text
 
 
-def prechecks(access, device, snapshot_text, spec, *, saving=False) -> list:
+def prechecks(access, device, snapshot_text, spec, *, saving=False, untimed=False) -> list:
+    """untimed: a change without the timed return that Admin saves, so only the scheduler is not needed."""
     reasons = []
-    running = nxos.nxos_version(access.query(QUERY_VERSION))
-    expected = device.firmware or nxos.firmware_of(snapshot_text)
-    if running != expected:
-        reasons.append("the switch runs NX-OS %s, not the configured %s" % (running, expected))
-    if not saving and nxos.feature_state(access.query(QUERY_FEATURE), "scheduler") != "enabled":
+    # The version line of the running configuration names the release that runs (the same as show version, which takes
+    # 4-5 s on a Nexus 9000v); the warning about an untested release needs nothing else.
+    running = nxos.firmware_of(snapshot_text)
+    firmware_warnings.observe(device.name, "nxos", running)
+    if device.firmware and running != device.firmware:
+        reasons.append("the switch runs NX-OS %s, not the configured %s" % (running, device.firmware))
+    # the running configuration names every enabled feature that is off by default
+    if not (saving or untimed) and "feature scheduler" not in (line.rstrip() for line in snapshot_text.splitlines()):
         raise Rejected(["feature scheduler is not enabled on the switch; the timed return of Admin needs it. Its "
                         "administrator enables it once (configure terminal, feature scheduler, end, copy "
                         "running-config startup-config) and leaves it enabled: Admin never enables or disables it, "
                         "because every 'no feature scheduler' creates a system checkpoint and evicts the oldest"],
                        reason_codes=["scheduler_feature_disabled"])
-    if not saving and access.query(QUERY_DIFF).strip():
-        reasons.append("the switch has unsaved configuration changes (show running-config diff is not empty); the "
-                       "timed return would roll them back too")
+    unsaved = not saving and access.query(QUERY_DIFF).strip()
     save_prechecks(access)
+    if unsaved:
+        raise Rejected([*reasons, "the switch has unsaved configuration changes (show running-config diff is not "
+                        "empty); " + ("Admin saves the configuration after its change" if untimed
+                                      else "the timed return would roll them back too")],
+                       reason_codes=["unsaved_configuration", *([PRECONDITION_FAILED] if reasons else [])])
     return reasons
 
 
@@ -1015,7 +1040,7 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False)
         reasons = plan_prechecks(access, device, plan, snapshot_text, undo=undo,
                                  pending_vlans=pending_vlans, pending_ports=pending_ports, earlier=earlier)
         if reasons:
-            raise Rejected(reasons)
+            raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
         if table == nxos.ACL_BINDING_TABLE:
             observed = observe_acl(access, plan, pending_acls=pending_acls)
         elif table == nxos.VLAN_TABLE:
@@ -1031,9 +1056,10 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False)
 
 # ---- the safeguard objects on the switch ----
 
-KINDS = ("checkpoint", "job", "schedule", "file")
-CREATED_AT = re.compile(r"^Created at [A-Z][a-z]{2}, ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{1,2}) ([A-Z][a-z]{2}) "
-                        r"([0-9]{4})\s*$")
+KINDS = ("checkpoint", "job", "schedule")
+ROLLED_BACK = "Rollback completed successfully."
+DEVICE_TIME = re.compile(r"^!Time: [A-Z][a-z]{2} ([A-Z][a-z]{2}) +([0-9]{1,2}) ([0-9]{2}):([0-9]{2}):([0-9]{2}) ([0-9]{4})$",
+                         re.MULTILINE)
 
 
 def schedule(text: str, label: str):
@@ -1045,7 +1071,8 @@ def schedule(text: str, label: str):
     when = RUN_ONCE.search(text)
     last = LAST_EXECUTION.search(text)
     if names != [label] or when is None or last is None or when.group(1) not in MONTHS:
-        raise Rejected(["the answer about scheduler schedule %s is not recognised" % label])
+        raise Rejected(["the answer about scheduler schedule %s is not recognised" % label],
+                       reason_codes=[ANSWER_UNREADABLE])
     month, day, hour, minute, second, year = when.groups()
     status = None
     for line in text.replace("\r", "").split("\n"):
@@ -1067,46 +1094,62 @@ def checkpoints(text: str) -> list:
     return CHECKPOINT_ROW.findall(text.replace("\r", ""))
 
 
-def checkpoint_created(text: str, label: str):
-    """The device time at which checkpoint L was created (show checkpoint summary user: "Created at Mon, 01:10:16
-    16 Nov 2026"), or None when L is not listed or the time is not recognised."""
-    current = None
-    for line in text.replace("\r", "").split("\n"):
-        row = CHECKPOINT_ROW.match(line)
-        if row is not None:
-            current = row.group(1)
-            continue
-        found = CREATED_AT.match(line.strip())
-        if current == label and found is not None and found.group(5) in MONTHS:
-            hour, minute, second, day, month, year = found.groups()
-            return datetime.datetime(int(year), MONTHS.index(month) + 1, int(day), int(hour), int(minute),
-                                     int(second))
-    return None
+def device_time(text: str):
+    """The device time at which the switch answered a show running-config ("!Time: Mon Nov 16 01:10:16 2026"), or None
+    when it is not recognised."""
+    found = DEVICE_TIME.findall(text)
+    if len(found) != 1 or found[0][0] not in MONTHS:
+        return None
+    month, day, hour, minute, second, year = found[0]
+    return datetime.datetime(int(year), MONTHS.index(month) + 1, int(day), int(hour), int(minute), int(second))
 
 
 def files(text: str) -> list:
     return FILE_ROW.findall(text.replace("\r", ""))
 
 
-def objects(access, label) -> dict:
-    """Which objects named L exist: scheduler job and schedule (running configuration), checkpoint and the bootflash
-    file of the immediate return. The name alone never proves that an object is the own one (see _own)."""
-    snapshot = nxos.load(access.query(QUERY_RUNNING), None)
-    blocks = [block.header for block in snapshot.scheduler.get(label, [])]
+def _files(access) -> list:
+    """The bootflash files. Only a listing with its closing summary counts; the kept session has no exit status."""
+    text = access.query(QUERY_FILES)
+    if FILES_END not in text:
+        raise nxos.unreadable("complete list of bootflash files")
+    return files(text)
+
+
+def scheduled(access) -> tuple:
+    """(lines that open a scheduler job or schedule, device time of the answer). The scheduler section is read in a
+    fraction of the time of the whole running configuration; an answer that is not that section (the switch does not
+    know the command without `feature scheduler`) is replaced by the whole configuration."""
+    text = _read(access, QUERY_SCHEDULER).replace("\r", "")
+    lines = [line.rstrip() for line in text.split("\n") if line.strip()]
+    if (lines[:1] != ["!Command: " + QUERY_SCHEDULER] or "feature scheduler" not in lines
+            or nxos.firmware_of(text) is None):
+        text = access.query(QUERY_RUNNING).replace("\r", "")
+        lines = [block.header for block in nxos.load(text, None).blocks]
+    return [line for line in lines if nxos.SCHEDULER_BLOCK.match(line)], device_time(text)
+
+
+def _named(label, blocks, names) -> dict:
     return {
+        "checkpoint": "%s.chk" % label in names,
         "job": "scheduler job name %s" % label in blocks,
         "schedule": "scheduler schedule name %s" % label in blocks,
-        "checkpoint": label in checkpoints(access.query(QUERY_CHECKPOINTS)),
-        "file": "%s-pred.cfg" % label in files(access.query(QUERY_FILES)),
     }
 
 
+def objects(access, record) -> dict:
+    """Which objects named L exist: scheduler job and schedule and checkpoint file.
+    The name alone never proves that an object is the own one (see _own)."""
+    return _named(safeguard_label(record["change_id"]), scheduled(access)[0], _files(access))
+
+
 def leftovers(access) -> list:
-    snapshot = nxos.load(access.query(QUERY_RUNNING), None)
-    found = {"scheduler %s" % name for name in snapshot.safeguard_names()}
+    """Safeguards of earlier operations; until 1.0.27 the checkpoint of a safeguard was a named one."""
+    names = {nxos.SCHEDULER_BLOCK.match(line).group(1) for line in scheduled(access)[0]}
+    found = {"scheduler %s" % name for name in names if name.startswith(nxos.SAFEGUARD_PREFIX)}
     found |= {"checkpoint %s" % name for name in checkpoints(access.query(QUERY_CHECKPOINTS))
               if name.startswith(nxos.SAFEGUARD_PREFIX)}
-    found |= {"bootflash:%s" % name for name in files(access.query(QUERY_FILES))
+    found |= {"bootflash:%s" % name for name in _files(access)
               if name.startswith(nxos.SAFEGUARD_PREFIX)}
     return sorted(found)
 
@@ -1126,32 +1169,26 @@ def timer_seconds(device) -> float:
 
 def install_lines(label: str, seconds: int) -> list:
     return [
-        "checkpoint %s" % label,
         "configure terminal",
         "scheduler job name %s" % label,
-        "rollback running-config checkpoint %s atomic" % label,
+        rollback_line(label),
         "exit",
         "scheduler schedule name %s" % label,
         "job name %s" % label,
         "time start +%d" % minutes(seconds),
         "end",
-        "no checkpoint %s" % label,
-        "checkpoint %s" % label,
-        "copy running-config %s" % pred_file(label),
+        "checkpoint file %s" % checkpoint_file(label),
     ]
 
 
-# what an accepted line of install_lines (1-based) proves the own session did: (object, now own, phase). An object
+# what an accepted line of install_lines (1-based) proves the own session did: (object now own, phase). An object
 # is the own one only when the line that creates it was answered without an error in the own session, right after
 # the name was read free of every object; the name derived from the change ID alone is never enough.
 INSTALL_EFFECTS = {
-    1: ("checkpoint", True, "placeholder checkpoint"),
-    3: ("job", True, "job created"),
-    6: ("schedule", True, "schedule created"),
-    8: (None, None, "armed before the checkpoint holds the job"),
-    10: ("checkpoint", False, "placeholder checkpoint removed"),
-    11: ("checkpoint", True, "checkpoint holds the job and the schedule"),
-    12: ("file", True, "installed"),
+    2: ("job", "job created"),
+    5: ("schedule", "schedule created"),
+    7: (None, "armed before its checkpoint exists"),
+    9: ("checkpoint", "installed"),
 }
 
 
@@ -1161,21 +1198,22 @@ def _own(record) -> dict:
 
 
 def install_safeguard(access, record, plan, device, spec, journal=None) -> list:
-    """Install the safeguard (variant 3) and note, line by line, which objects the own session created.
+    """Install the safeguard and note, line by line, which objects the own session created.
 
     The name must be free of every object right before (a foreign object of the same name is left alone and the
     installation is not started). Each accepted creating line marks its object as own in record["safeguard"]["own"]
     and the journal saves it at once, so an interrupted installation is recognised by recover (its phase) and only
-    own objects are ever removed. Verified afterwards: all four objects, an empty rollback patch (the checkpoint holds
-    the job and the schedule), a pending schedule and its lead: the schedule time less the creation time of the
-    checkpoint, both on the device clock (the device clock itself is never compared with Admin's)."""
+    own objects are ever removed. Verified afterwards: all three objects, an empty rollback patch (the checkpoint holds
+    the job and the schedule), a pending schedule and its lead: the schedule time less the time at which the switch
+    answered the name check, both on the device clock (the device clock itself is never compared with Admin's)."""
     label = safeguard_label(record["change_id"])
     item = record["safeguard"]
     item["minutes"] = minutes(device.safeguard_seconds)
     item["own"] = {kind: False for kind in KINDS}
     item["phase"] = "name check"
     note = journal if journal is not None else (lambda: None)
-    found = objects(access, label)
+    blocks, asked = scheduled(access)
+    found = _named(label, blocks, _files(access))
     if any(found.values()):
         return ["objects named %s exist before the installation (%s); they are not the own ones and are left alone"
                 % (label, ", ".join(kind for kind in KINDS if found[kind]))]
@@ -1186,9 +1224,9 @@ def install_safeguard(access, record, plan, device, spec, journal=None) -> list:
         effect = INSTALL_EFFECTS.get(number)
         if effect is None:
             return
-        kind, own, phase = effect
+        kind, phase = effect
         if kind is not None:
-            item["own"][kind] = own
+            item["own"][kind] = True
         item["phase"] = phase
         note()
 
@@ -1198,29 +1236,30 @@ def install_safeguard(access, record, plan, device, spec, journal=None) -> list:
     finally:
         access.line_answered = None
     problems = []
-    found = objects(access, label)
+    blocks, installed = scheduled(access)
+    found = _named(label, blocks, _files(access))
     missing = sorted(name for name, present in found.items() if not present)
     if missing:
         problems.append("safeguard objects are missing: %s" % ", ".join(missing))
-    if "Rollback Patch is Empty" not in access.query("show diff rollback-patch running-config checkpoint %s"
-                                                     % label):
+    if "Rollback Patch is Empty" not in access.query("show diff rollback-patch running-config file %s"
+                                                     % checkpoint_file(label)):
         problems.append("the safeguard checkpoint does not hold the scheduler job and schedule")
     pending = _schedule(access, label)
     if pending is None or pending["executed"]:
         problems.append("the safeguard schedule is missing or has already run")
         return problems
-    created = checkpoint_created(access.query(QUERY_CHECKPOINTS), label)
-    if created is None:
-        problems.append("the creation time of the safeguard checkpoint is not readable")
+    if asked is None or installed is None:
+        problems.append("the device time of the scheduler configuration is not readable")
         return problems
-    lead = (pending["time"] - created).total_seconds()
-    # time start +M was taken before the checkpoint was made again, so the schedule runs at most M minutes and,
+    lead = (pending["time"] - installed).total_seconds()
+    # time start +M was taken before the switch answered this read, so the schedule runs at most M minutes and,
     # as measured, more than M-1 minutes less the few seconds of the installation after it
     if not (item["minutes"] - 2) * 60 < lead <= item["minutes"] * 60:
-        problems.append("the safeguard schedule runs %d s after its checkpoint, not as time start +%d gives"
+        problems.append("the safeguard schedule runs %d s after its installation, not as time start +%d gives"
                         % (lead, item["minutes"]))
     item["device_time"] = pending["time"].strftime("%Y-%m-%d %H:%M:%S")
-    item["lead_seconds"] = max(0.0, (lead - 1) * (1 - DRIFT_FRACTION))
+    # Admin counts the timer from before the name check, so the lead counts from the answer to it
+    item["lead_seconds"] = max(0.0, ((pending["time"] - asked).total_seconds() - 1) * (1 - DRIFT_FRACTION))
     return problems
 
 
@@ -1228,65 +1267,67 @@ def _refused_in_progress(exc) -> bool:
     return IN_PROGRESS in str(exc)
 
 
-def _cleanup(access, record, spec) -> None:
-    """Remove the own objects only: the schedule and the job (a pending schedule first, so the job can no longer
-    start; after the run the job first, as measured, again while the switch answers "schedule in progress"), then
-    the checkpoint and the file; the checkpoint stays while a job or a schedule of the name exists."""
+def _cleanup(access, record, spec) -> list:
+    """Remove the own objects only: the schedule and the job in one session (a pending schedule first, so the job can no
+    longer start; after the run the job first, again while the switch answers "schedule in progress"), then, when the
+    switch shows neither a job nor a schedule of the name, the file. Returns the scheduler lines read last."""
     label = safeguard_label(record["change_id"])
     own = _own(record)
     waited = 0
     while True:
-        found = objects(access, label)
+        blocks, _when = scheduled(access)
+        found = _named(label, blocks, _files(access))
         item = _schedule(access, label) if found["schedule"] else None
         order = ("job", "schedule") if item is not None and item["executed"] else ("schedule", "job")
+        lines = ["no scheduler %s name %s" % (kind, label) for kind in order if found[kind] and own[kind]]
+        if not lines:
+            break
         try:
-            for kind in order:
-                if found[kind] and own[kind]:
-                    access.apply(["configure terminal", "no scheduler %s name %s" % (kind, label), "end"], spec)
+            access.apply(["configure terminal", *lines, "end"], spec)
         except Exception as exc:
             if not _refused_in_progress(exc) or waited >= CLEANUP_LIMIT_SECONDS:
                 raise
             PAUSE(CLEANUP_PAUSE_SECONDS)
             waited += CLEANUP_PAUSE_SECONDS
             continue
+        blocks, _when = scheduled(access)
+        found.update((kind, "scheduler %s name %s" % (kind, label) in blocks) for kind in order)
         break
-    found = objects(access, label)
     if found["job"] or found["schedule"]:
-        return
+        return blocks
     if found["checkpoint"] and own["checkpoint"]:
-        access.apply(["no checkpoint %s" % label], spec)
-    if found["file"] and own["file"]:
-        access.apply(["delete %s no-prompt" % pred_file(label)], spec)
+        access.apply(["delete %s no-prompt" % checkpoint_file(label)], spec)
+    return blocks
 
 
 def remove_safeguard(access, record, spec) -> bool:
     try:
-        _cleanup(access, record, spec)
+        blocks = _cleanup(access, record, spec)
+        found = _named(safeguard_label(record["change_id"]), blocks, _files(access))
     except Exception:
-        pass
-    return safeguard_absent(access, record)
+        return safeguard_absent(access, record)
+    own = _own(record)
+    return not any(found[kind] and own[kind] for kind in KINDS)
 
 
 def _remaining(access, record) -> list:
-    found = objects(access, safeguard_label(record["change_id"]))
+    found = objects(access, record)
     return [kind for kind in KINDS if found[kind]]
 
 
 def manual_cleanup(label: str, remaining) -> str:
     return ("left on the switch: %s named %s. Check by hand that they are not someone else's, then: configure "
-            "terminal / no scheduler schedule name %s / no scheduler job name %s / end / no checkpoint %s / delete "
-            "%s no-prompt / copy running-config startup-config. A job that still answers 'schedule in progress' "
+            "terminal / no scheduler schedule name %s / no scheduler job name %s / end / delete %s no-prompt / copy "
+            "running-config startup-config. A job that still answers 'schedule in progress' "
             "after its run is removed only by 'no feature scheduler', which creates a system checkpoint and evicts "
             "the oldest one (decision of the switch administrator); enable the feature again afterwards"
-            % (", ".join(remaining), label, label, label, label, pred_file(label)))
+            % (", ".join(remaining), label, label, label, checkpoint_file(label)))
 
 
 def discard_installation(access, record, spec) -> tuple:
     """Remove the safeguard of a change that was never sent: an unverified or interrupted installation, in any
-    phase. Only the objects the own session proved it created are removed; a pending schedule first, so a job that
-    its checkpoint does not hold yet (the phase between time start and the second checkpoint, which blocks the
-    scheduler when it runs, measured as variant 1) does not start when this removal succeeds before the minute of
-    the job (after an interruption, only when recover runs in time); a job that already ran or a failed removal is
+    phase. Only the objects the own session proved it created are removed, a pending schedule first. A job that ran
+    before its checkpoint file existed failed without a change (measured) and is removed too; a failed removal is
     left to the manual procedure. (True, short detail) when none of the name is left;
     else (False, short detail) and the manual procedure in record["safeguard"]["manual_cleanup"] (the journal; the
     audit log takes only short details)."""
@@ -1317,7 +1358,7 @@ def safeguard_absent(access, record) -> bool:
     """No own object of the safeguard is left (an object of the name that the own session did not create is not the
     safeguard of this operation)."""
     try:
-        found = objects(access, safeguard_label(record["change_id"]))
+        found = objects(access, record)
     except Exception:
         return False
     own = _own(record)
@@ -1325,20 +1366,26 @@ def safeguard_absent(access, record) -> bool:
 
 
 def safeguard_disarmed(access, record) -> bool:
-    """The job can no longer run: its schedule is gone (job, checkpoint or file may remain)."""
+    """The job can no longer run: its schedule is gone (job or checkpoint may remain)."""
     try:
         return _schedule(access, safeguard_label(record["change_id"])) is None
     except Exception:
         return False
 
 
-def job_ran(access, label) -> bool:
-    """The scheduler logfile holds the output of job L, or the rollback log names checkpoint L with an end time."""
+def job_ran(access, label, when) -> bool:
+    """The scheduler logfile holds the output of job L, or the rollback log names the checkpoint file of L with an end
+    time (while the rollback runs, it names the file without one) and a start not before the time of the job: the
+    immediate return rolls back to the same file."""
     if re.search(r"^Job Name\s*:\s*%s\s" % re.escape(label), access.query(QUERY_SCHEDULER_LOG), re.MULTILINE):
         return True
     log = _read(access, QUERY_ROLLBACK_EXEC)
-    return (re.search(r"^Checkpoint name\s*:\s*%s\s*$" % re.escape(label), log, re.MULTILINE) is not None
-            and "End Time UTC" in log)
+    started = ROLLBACK_START.search(log)
+    if (re.search(r"^Checkpoint file name\s*:\s*/?%s\.chk\s*$" % re.escape(label), log, re.MULTILINE) is None
+            or "End Time UTC" not in log or started is None or started[5] not in MONTHS):
+        return False
+    hour, minute, second, day, month, year = started.groups()
+    return datetime.datetime(int(year), MONTHS.index(month) + 1, int(day), int(hour), int(minute), int(second)) >= when
 
 
 def safeguard_fired(access, record) -> bool:
@@ -1354,33 +1401,36 @@ def safeguard_fired(access, record) -> bool:
             return True
         if not item["executed"] or rollback_running(_read(access, QUERY_ROLLBACK_VERIFY)):
             return False
-        return job_ran(access, label)
+        return job_ran(access, label, item["time"])
     except Exception:
         return False
 
 
 def revert_now(access, record, spec) -> bool:
-    """Return the change at once: configure replace with the own file saved right after the installation (it holds
-    the job and the schedule, so the replace never deletes them). Sent while the job is pending (execute.py sends it
-    only with REVERT_NOW_SECONDS of the own timer left) and after the job ran to its end (a line written late or a
-    change of someone else after the timed return); never while a rollback is running. True when it was sent."""
+    """Return the change at once: the rollback of the job to the own checkpoint file (it holds the job and the
+    schedule, so the rollback never deletes them). Sent while the job is pending (execute.py sends it only with
+    REVERT_NOW_SECONDS of the own timer left) and after the job ran to its end (a line written late or a change of
+    someone else after the timed return); never while a rollback is running. True when the switch reported success."""
     label = safeguard_label(record["change_id"])
-    if not _own(record)["file"] or not objects(access, label)["file"]:
+    if not _own(record)["checkpoint"]:
         return False
     item = _schedule(access, label)
+    if "%s.chk" % label not in _files(access):
+        return False
     if rollback_running(_read(access, QUERY_ROLLBACK_VERIFY)):
         return False
-    if item is not None and item["executed"] and not job_ran(access, label):
+    if item is not None and item["executed"] and not job_ran(access, label, item["time"]):
         return False
-    access.apply(["configure replace %s" % pred_file(label)], spec)
-    return True
+    access.apply([rollback_line(label)], spec)
+    return any(ROLLED_BACK in answer for answer in access.last_answers)
 
 
 def before_write(access, record, left, device):
     """None when the change may be written: the own schedule is still pending (read now) and, on the monotonic
     clock of Admin, enough of the timer is left for the write, the readback and the confirmation margin; else the
-    reason (nothing is written then)."""
-    needed = WRITE_BUDGET_SECONDS + READBACK_BUDGET_SECONDS + device.confirm_margin_seconds
+    reason (nothing is written then). The enrollment self-test is never confirmed: it needs the time of the write."""
+    needed = WRITE_BUDGET_SECONDS + (LINE_MARGIN_SECONDS if record.get("kind") == "enrollment"
+                                     else READBACK_BUDGET_SECONDS + device.confirm_margin_seconds)
     if left < needed:
         return "%d s of the safeguard left, %d s needed to write, read back and confirm" % (max(left, 0), needed)
     if not all(_own(record).values()):
@@ -1401,7 +1451,8 @@ def line_allowed(left) -> bool:
 def persist(access, spec) -> bool:
     access.apply(["copy running-config startup-config"], spec)
     if access.query(QUERY_DIFF).strip():
-        raise Rejected(["the running configuration still differs from the startup configuration after the save"])
+        raise Rejected(["the running configuration still differs from the startup configuration after the save"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
     return True
 
 

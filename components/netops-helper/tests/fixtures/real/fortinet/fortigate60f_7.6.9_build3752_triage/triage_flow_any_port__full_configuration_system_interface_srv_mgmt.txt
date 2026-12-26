@@ -1,0 +1,136 @@
+config system interface
+    edit "SRV-MGMT"
+        set vdom "root"
+        set vrf 0
+        set mode static
+        set dhcp-relay-vrf-select -1
+        set dhcp-relay-service disable
+        set ip 203.0.113.239 255.255.255.0
+        set allowaccess ping https ssh
+        set fail-detect disable
+        set pptp-client disable
+        set arpforward enable
+        set broadcast-forward disable
+        set bfd global
+        set l2forward disable
+        set icmp-send-redirect enable
+        set icmp-accept-redirect enable
+        set reachable-time 30000
+        set vlanforward disable
+        set stpforward disable
+        set ips-sniffer-mode disable
+        set ident-accept disable
+        set ipmac disable
+        set subst disable
+        set substitute-dst-mac 00:00:00:00:00:00
+        set status up
+        set netbios-forward disable
+        set wins-ip 0.0.0.0
+        set type vlan
+        set netflow-sampler disable
+        set sflow-sampler disable
+        set src-check enable
+        set sample-rate 2000
+        set polling-interval 20
+        set sample-direction both
+        set tcp-mss 0
+        set inbandwidth 0
+        set outbandwidth 0
+        set egress-shaping-profile ''
+        set ingress-shaping-profile ''
+        set spillover-threshold 0
+        set ingress-spillover-threshold 0
+        set weight 0
+        set external disable
+        set vlan-protocol 8021q
+        set trunk disable
+        set description "desc-redacted"
+        set alias ''
+        set l2tp-client disable
+        set security-mode none
+        set ike-saml-server ''
+        set device-identification enable
+        unset exclude-signatures
+        set device-user-identification enable
+        set estimated-upstream-bandwidth 0
+        set estimated-downstream-bandwidth 0
+        set measured-upstream-bandwidth 0
+        set measured-downstream-bandwidth 0
+        set bandwidth-measure-time 0
+        set monitor-bandwidth disable
+        set vrrp-virtual-mac disable
+        set role lan
+        set snmp-index 25
+        set secondary-IP disable
+        set preserve-session-route disable
+        set auto-auth-extension-device disable
+        set ap-discover enable
+        set ip-managed-by-fortiipam inherit-global
+        set switch-controller-access-vlan disable
+        set switch-controller-traffic-policy ''
+        set switch-controller-igmp-snooping disable
+        set switch-controller-dhcp-snooping disable
+        set switch-controller-learning-limit 0
+        set switch-controller-feature none
+        set switch-controller-offload disable
+        set switch-controller-offload-gw disable
+        set color 0
+        set eap-supplicant disable
+        set default-purdue-level 3
+        config ipv6
+            set ip6-mode static
+            set nd-mode basic
+            set ip6-address 2001:db8:3::1/64
+            set ip6-allowaccess ping
+            set icmp6-send-redirect enable
+            set ra-send-mtu enable
+            set ip6-reachable-time 0
+            set ip6-retrans-time 0
+            set ip6-hop-limit 0
+            set dhcp6-prefix-delegation disable
+            set dhcp6-information-request disable
+            set vrrp-virtual-mac6 disable
+            set vrip6_link_local ::
+            set ip6-send-adv enable
+            set ip6-manage-flag disable
+            set ip6-other-flag disable
+            set ip6-max-interval 600
+            set ip6-min-interval 198
+            set ip6-link-mtu 0
+            set ip6-default-life 1800
+            set ip6-adv-rio disable
+            config ip6-prefix-list
+                edit 2001:db8:3::0/64
+                    set autonomous-flag enable
+                    set onlink-flag enable
+                    set valid-life-time 2592000
+                    set preferred-life-time 604800
+                next
+            end
+            config ip6-rdnss-list
+                edit 2001:db8:4::2
+                    set rdnss-life-time 1800
+                next
+                edit 2001:db8:4::3
+                    set rdnss-life-time 1800
+                next
+            end
+            set dhcp6-relay-service disable
+        end
+        set priority 1
+        set dhcp-relay-source-ip 0.0.0.0
+        set dhcp-relay-circuit-id ''
+        set dhcp-client-identifier ''
+        set dhcp-renew-time 0
+        set idle-timeout 0
+        set disc-retry-timeout 1
+        set padt-retry-timeout 1
+        set dns-server-override enable
+        set dns-server-protocol cleartext
+        set wccp disable
+        set drop-fragment disable
+        set interface "fortilink"
+        set mtu-override disable
+        set vlanid 100
+    next
+end

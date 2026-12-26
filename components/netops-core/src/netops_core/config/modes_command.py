@@ -176,7 +176,8 @@ def set_request(args):
 
 def accept_request(args):
     """(update, command) of `mode accept-firmware`; the role passes both to security_modes.change."""
-    modes.check_platform(args.platform, "--platform")
+    if args.revoke:  # security_modes.change refuses the name of a new acceptance with the list of valid ones
+        modes.check_platform(args.platform, "--platform")
     modes.check_firmware(args.firmware, "--firmware")
     for name in args.device:
         modes.check_name(name, "--device")

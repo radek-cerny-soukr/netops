@@ -1,0 +1,2 @@
+'tunnel-a01' 203.0.113.249:0  selectors(total,up): 1/0  rx(pkt,err): 0/0  tx(pkt,err): 0/2
+'tunnel-a01-dn' 203.0.113.248:0  selectors(total,up): 1/0  rx(pkt,err): 0/0  tx(pkt,err): 0/2

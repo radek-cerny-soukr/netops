@@ -5,7 +5,7 @@ import ipaddress
 import re
 
 from . import fortios, fortios_tables
-from netops_core.api import Rejected
+from netops_core.api import Rejected, VALUE_INVALID
 from ..identity import fortios as l1_fortios
 
 TABLE = "system ntp"
@@ -83,13 +83,13 @@ def singleton_prechecks(snapshot, profile, op, key, before, after, protected, im
 
 def server_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo):
     if not _valid_server_id(fortios.split_nested(SERVER, key)[1]):
-        raise Rejected(["the NTP server ID must be between 1 and 4294967295"])
+        raise Rejected(["the NTP server ID must be between 1 and 4294967295"], reason_codes=[VALUE_INVALID])
     host = (after or {}).get("server", "")
     if ":" in host:
         try:
             ipaddress.IPv6Address(host)
         except ValueError:
-            raise Rejected(["the NTP server has an invalid IPv6 address"]) from None
+            raise Rejected(["the NTP server has an invalid IPv6 address"], reason_codes=[VALUE_INVALID]) from None
     node, entries = parent(snapshot.root)
     if node.value("type", "fortiguard") == "custom":
         if op == "delete" and len(entries) <= 1:

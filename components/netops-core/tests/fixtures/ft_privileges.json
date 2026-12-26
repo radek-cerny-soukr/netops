@@ -137,7 +137,7 @@
                     "the administrator entry of example shows no local access profile (a wildcard, RADIUS, TACACS+ or VDOM administrator cannot be verified)"
                 ],
                 "codes": [
-                    "unspecified_refusal"
+                    "device_answer_unreadable"
                 ]
             }
         ],
@@ -216,7 +216,7 @@
                     "the check account example does not see its own access profile monitor"
                 ],
                 "codes": [
-                    "unspecified_refusal"
+                    "device_answer_unreadable"
                 ]
             }
         ],
@@ -334,7 +334,7 @@
                     "the administrator entry of example shows no local access profile"
                 ],
                 "codes": [
-                    "unspecified_refusal"
+                    "device_answer_unreadable"
                 ]
             }
         ],
@@ -409,7 +409,7 @@
                     "the check account example does not see its own access profile monitor"
                 ],
                 "codes": [
-                    "unspecified_refusal"
+                    "device_answer_unreadable"
                 ]
             }
         ],
@@ -427,7 +427,7 @@
                     "the administrator entry of example shows no local access profile"
                 ],
                 "codes": [
-                    "unspecified_refusal"
+                    "device_answer_unreadable"
                 ]
             }
         ]

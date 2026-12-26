@@ -1,0 +1,2 @@
+Error: Switch S000SSSS00000006 is not a stacking switch
+Command fail. Return code -7622

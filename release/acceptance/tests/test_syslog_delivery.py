@@ -26,7 +26,7 @@ class Delivery(unittest.TestCase):
             queue.mkdir()
             pending = queue / "1.queue"
             pending.write_bytes(b"pending")
-            messages, records, rebuilt = [], {}, []
+            messages, records, rebuilt, inspected = [], {}, [], []
             measurements = []
 
             def post(url, body, **kwargs):
@@ -61,6 +61,16 @@ class Delivery(unittest.TestCase):
                             pending.touch()
                     args = [s.replace("/var/lib/netops/gateway/audit", str(queue)) for s in cmd[cmd.index("netops") + 1:]]
                     return subprocess.run(args, text=True, capture_output=True)
+                if cmd[:2] == ["docker", "run"] and fault == ("refused", cmd[cmd.index("--name") + 1]):
+                    return subprocess.CompletedProcess(cmd, 125, "", "synthetic daemon refusal")
+                if cmd[:2] == ["docker", "inspect"]:
+                    inspected.append(cmd[-1])
+                    # "exited" stops before the first check, "stopped" between the start and the later check.
+                    down = fault == ("exited", cmd[-1]) or (
+                        fault == ("stopped", cmd[-1]) and inspected.count(cmd[-1]) > 1)
+                    return response("exited 1\n" if down else "running 0\n")
+                if cmd[:2] == ["docker", "logs"]:
+                    return subprocess.CompletedProcess(cmd, 0, "", "synthetic receiver traceback")
                 if "reassemble" in cmd:
                     rebuilt.append(cmd[-1])
                     return response(records[cmd[-1]])
@@ -75,9 +85,11 @@ class Delivery(unittest.TestCase):
                   patch.object(delivery.blackbox, "tls_context"), patch.object(delivery.blackbox, "mcp_session"),
                   patch.object(delivery.blackbox, "post", post),
                   patch.object(delivery, "events", side_effect=[[{"event": "tls_failed"}], messages]),
-                  contextlib.redirect_stdout(io.StringIO())):
+                  contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as errors):
                 rc = delivery.main()
             checks = json.loads(output.read_text())["checks"]
+            if isinstance(fault, tuple):
+                return rc, checks, errors.getvalue()
             if fault != "initially absent":
                 self.assertEqual(len(rebuilt), 3)
                 self.assertEqual(measurements, [0, 0, 3])
@@ -94,6 +106,18 @@ class Delivery(unittest.TestCase):
             with self.subTest(fault=fault):
                 self.assertEqual(self.exercise(fault), (0, {"syslog-untrusted-receiver": "PASS", "syslog-delivery": "PASS"}))
         self.assertEqual(self.exercise("initially absent")[0], 1)
+
+    def test_a_receiver_that_does_not_run_is_named_with_its_log(self):
+        for name in ("netopssyslogcheck-syslog-bad", "netopssyslogcheck-syslog-rx"):
+            for kind, reason in (("refused", "docker run rc 125"), ("exited", "state exited 1"),
+                                 ("stopped", "state exited 1")):
+                with self.subTest(receiver=name, kind=kind):
+                    rc, checks, errors = self.exercise((kind, name))
+                    self.assertEqual((rc, checks[-1]["check"], checks[-1]["status"]), (1, "syslog-delivery", "FAIL"))
+                    self.assertIn("syslog receiver %s is not running (%s)" % (name, reason), checks[-1]["detail"])
+                    self.assertIn("synthetic receiver traceback", errors)
+                    if kind == "refused":
+                        self.assertIn("synthetic daemon refusal", errors)
 
 
 if __name__ == "__main__":

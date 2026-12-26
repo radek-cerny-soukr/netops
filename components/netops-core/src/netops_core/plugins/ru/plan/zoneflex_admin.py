@@ -488,6 +488,11 @@ def digest(document) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
+def rollback_evidence(profile_text) -> str:
+    """The way back named in the preview: the text of the profile, without a profile the general mechanism."""
+    return RETURN_MECHANISM if profile_text is None else json.loads(profile_text)["rollback_evidence"]
+
+
 def plan(device, request, identity, support, steps, *, admin_version, undo_of=None, profile_text=None) -> dict:
     """The approved document: identity of the AP, the objects, values before and after, the exact commands and
     their inverses; plan_sha256 binds all of it."""
@@ -516,7 +521,7 @@ def plan(device, request, identity, support, steps, *, admin_version, undo_of=No
         "prechecks": ["identity %s %s serial %s" % (identity.model, identity.version, identity.serial),
                       "host key " + device.host_key_fingerprint, "account " + WRITE_ACCOUNT,
                       *("%s == %s" % (step.read, step.before) for step in steps)],
-        "rollback_evidence": RETURN_MECHANISM,
+        "rollback_evidence": rollback_evidence(profile_text),
         "return_mechanism": RETURN_MECHANISM,
         "confirm_seconds": device.safeguard_seconds,
         **({"endpoint_impact": request.endpoint_impact} if request.endpoint_impact is not None else {}),

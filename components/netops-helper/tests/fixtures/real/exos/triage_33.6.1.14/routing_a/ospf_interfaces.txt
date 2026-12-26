@@ -1,0 +1,15 @@
+ VLAN      IP Address         AREA ID         Flags      Cost State   Neighbors
+V-ISC-1    192.0.2.65     /30 0.0.0.0         -r----       5/A DOWN      0       
+V-KEEP     192.0.2.33     /30 0.0.0.0         -r----       5/A DOWN      0       
+V10        198.51.100.4   /24 0.0.0.0         -r----       5/A DOWN      0       
+V20        203.0.113.4    /24 0.0.0.0         -r----       5/A DOWN      0       
+V-CLIENTS  192.0.2.1      /24 0.0.0.0         pri---       5/A DOWN      0       
+V-ROUTED   192.0.2.97     /30 0.0.0.0         -rif--       5/A P2P       1       
+
+Flags:  b - BFD protection configured, f - Interface Forwarding Enabled,
+        i - Interface OSPF Enabled, n - Multinetted VLAN,
+        p - Passive Interface, r - Router OSPF Enable.
+Cost:   A - Automatic Cost, C - Configured Cost.
+
+Total number of interfaces: 6
+

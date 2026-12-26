@@ -68,6 +68,7 @@ TABLES = {
         'ip source-address',
         'ip vpn',
         'ip vrf',
+        'ip-source-address',
         'ipv6 address',
         'ipv6 nd',
         'ipv6 ospf',

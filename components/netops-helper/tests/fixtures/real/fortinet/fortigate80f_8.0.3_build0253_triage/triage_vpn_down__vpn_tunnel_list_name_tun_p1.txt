@@ -1,0 +1,13 @@
+list ipsec tunnel by names in vd 0
+------------------------------------------------------
+name=tun-p1 ver=2 serial=4 203.0.113.253:0->203.0.113.228:0 nexthop= tun_id=203.0.113.228 tun_id6=::203.0.113.228 status=down dst_mtu=0 weight=1
+bound_if=5 real_if=0 lgwy=static/1 tun=intf mode=auto/1 encap=none options[0x228]=npu frag-rfc  run_state=0 role=sync-primary accept_traffic=1 overlay_id=0
+
+proxyid_num=1 child_num=0 refcnt=4 ilast=43007761 olast=43007761 ad=/0
+stat: rxp=0 txp=0 rxb=0 txb=0
+dpd: mode=on-demand status=fail idle=20000ms retry=3 count=0 seqno=0
+natt: mode=none draft=0 interval=0 remote_port=0
+fec: egress=0 ingress=0 
+proxyid=tun-p2 proto=0 sa=0 ref=1 serial=1
+  src: 0:203.0.113.193-203.0.113.192:0
+  dst: 0:203.0.113.191-203.0.113.190:0

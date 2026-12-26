@@ -4,7 +4,7 @@ import re
 
 from netops_admin import cisco_port_settings as ports, cisco_routing as routing, ios, nxos
 from netops_admin.access import AccessError
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, without_own_code
 from netops_core.port_protection import port_protected
 
 
@@ -382,7 +382,7 @@ def prechecks(access, device, snapshot, plan):
         module.live(access, platform, snapshot, plan, state)
         routing.operational(access, platform, snapshot, table, key, plan["predicted"]["before"])
     except Rejected as exc:
-        if exc.reason_codes != ["unspecified_refusal"]:
+        if not without_own_code(exc):
             raise
         raise ports.reject("a Cisco forwarding preflight answer could not be verified") from None
     plan["prechecks"].append("Verified the management egress and Cisco forwarding scope")

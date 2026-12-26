@@ -1,7 +1,7 @@
 """Fortinet batch rules and action plans. Admin binds the final plan digest."""
 
 from netops_core import tested
-from netops_core.api import Rejected
+from netops_core.api import OUTSIDE_PROFILE, Rejected
 from netops_core.host import AdminRequests
 from netops_core.profile_request import inverse_profile_changes
 
@@ -33,7 +33,7 @@ def undo_refusal(exc: Rejected) -> Rejected:
 
 def validate_fortios_undo(plan, inverse):
     if inverse["predicted"]["after"] != plan["predicted"]["before"]:
-        raise Rejected(["undo would not restore the original object state"])
+        raise Rejected(["undo would not restore the original object state"], reason_codes=[OUTSIDE_PROFILE])
 
 
 def batch_firmware(text, firmware, *, requests: AdminRequests):

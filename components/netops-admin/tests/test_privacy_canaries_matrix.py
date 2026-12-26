@@ -313,7 +313,7 @@ def test_exos_radius_plan_input_keeps_the_server_and_omits_the_secret_from_state
 
     def collect_ssh(layers, name, platform, address, port, credential, fingerprint, **options):
         assert platform == "exos" and platform in layers and credential is handle.credential
-        return SimpleNamespace(text=running), ()
+        return SimpleNamespace(text=running, metadata=SimpleNamespace(complete=True)), ()
 
     monkeypatch.setattr(access.ssh_collection, "collect_ssh", collect_ssh)
     entry = exos.load(handle.snapshot(), "33.7.1.6").entries(exos_aaa.RADIUS)["mgmt-access-primary"]

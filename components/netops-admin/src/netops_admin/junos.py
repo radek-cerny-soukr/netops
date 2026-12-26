@@ -36,8 +36,11 @@ ADMIN_PROFILES = {**admin_management.OBJECTS, **admin_access.OBJECTS, **admin_pl
 ADMIN_MODULES = {table: module for module in (admin_management, admin_access, admin_platform)
                  for table in module.OBJECTS}
 
-from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
-                                 SnapshotRejected)
+from netops_admin.errors import (
+    ACTION_UNSUPPORTED, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, OPERATION_UNFINISHED, OUTSIDE_PROFILE,
+    PRECONDITION_FAILED, Rejected, SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE,
+    SnapshotRejected, VALUE_INVALID,
+)
 
 PLATFORM = "junos"
 VERSION = re.compile(r"^set version (\S+)$")
@@ -82,6 +85,9 @@ DESCRIPTION_LINE = re.compile(r"^((?:set|deactivate|protect) (?:vlans \S+|(?:" +
 CONFIRM_MINUTES = 10
 CHANGE_COMMENT = "netops-change"
 CHANGE_COMMIT = 'commit confirmed %d comment "%s"' % (CONFIRM_MINUTES, CHANGE_COMMENT)
+# the commit of the enrollment probe: its timer has to end unconfirmed, so only the readback has to fit in it
+ENROLLMENT_MINUTES = 2
+ENROLLMENT_COMMIT = 'commit confirmed %d comment "%s"' % (ENROLLMENT_MINUTES, CHANGE_COMMENT)
 # first line of every interactive session: without a terminal width (the pty of Admin has none, so Junos takes 80
 # columns) Junos scrolls a longer input line and redraws the prompt with the host name in the middle of the echo,
 # which ends the line early for a prompt reader (measured in verification: the echo of a 96-character line holds three
@@ -401,11 +407,13 @@ class Snapshot:
         data = self.ranges[name]
         patterns = [_RANGE_MEMBER.fullmatch(unquoted(member) or "") for member in data["members"]]
         if data["unsupported"] or any(pattern is None for pattern in patterns):
-            raise Rejected(["the ports of a VLAN member interface-range cannot be determined"])
+            raise Rejected(["the ports of a VLAN member interface-range cannot be determined"],
+                           reason_codes=[OUTSIDE_PROFILE])
         for first, last in data["member_ranges"]:
             start, end = _port_number(first), _port_number(last)
             if start is None or end is None or start[0] != end[0] or start[1] > end[1]:
-                raise Rejected(["the ports of a VLAN member interface-range cannot be determined"])
+                raise Rejected(["the ports of a VLAN member interface-range cannot be determined"],
+                               reason_codes=[OUTSIDE_PROFILE])
         ports = set(self.range_members(name)) & protected_ports
         for port in protected_ports - ports:
             family, coordinates = port.split("-", 1)
@@ -446,7 +454,8 @@ class Snapshot:
                 if port == "interface-range" and len(path) >= 3 and path[2] in self.ranges:
                     ports.update(self._rename_range_ports(path[2], matching - ports))
                     continue
-            raise Rejected(["the configuration group application scope cannot be determined"])
+            raise Rejected(["the configuration group application scope cannot be determined"],
+                           reason_codes=[OUTSIDE_PROFILE])
         return ports
 
     def sources(self, port) -> tuple:
@@ -705,7 +714,8 @@ class Snapshot:
             path = VLAN_MEMBER.fullmatch(line)["path"].split()
             if path[:2] == ["interfaces", "interface-range"]:
                 if path[2] not in self.ranges:
-                    raise Rejected(["the ports of a VLAN member interface-range cannot be determined"])
+                    raise Rejected(["the ports of a VLAN member interface-range cannot be determined"],
+                                   reason_codes=[OUTSIDE_PROFILE])
                 ports.update(self._rename_range_ports(path[2], protected_ports - ports))
             elif path[0] == "groups":
                 ports.update(self._rename_group_scope(path[1], path[3], protected_ports - ports))
@@ -823,14 +833,14 @@ def render_create(profile, key: str, attributes: dict) -> list:
         return []
     if profile.table == "vlan":
         return _session(_vlan_lines(None, key, None, attributes))
-    raise Rejected(["Junos %s objects are only updated" % profile.table])
+    raise Rejected(["Junos %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def render_delete(profile, key: str) -> list:
     if profile.table in ("vlan",) + G145_TABLES + G139_TABLES + routing.TABLES + fltr.TABLES + srx.TABLES + dhcp.TABLES + tuple(ADMIN_PROFILES):
         # the name is in the plan state; build_plan renders the delete from the state (render_state)
         return []
-    raise Rejected(["Junos %s objects are only updated" % profile.table])
+    raise Rejected(["Junos %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def text_value(value: str) -> str:
@@ -840,7 +850,7 @@ def text_value(value: str) -> str:
     leading or trailing blanks."""
     if (not value or value != value.strip() or '"' in value or "\\" in value or "?" in value
             or not value.isprintable()):
-        raise Rejected(["the value cannot be written safely"])
+        raise Rejected(["the value cannot be written safely"], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -852,20 +862,20 @@ def _lines(key: str, name: str, value, table: str = "interface") -> list:
     base = "interfaces %s" % key
     if table in POE_TABLES:
         if name != "admin-state" or value not in (None, "enabled", "disabled"):
-            raise Rejected(["poe knows only admin-state enabled or disabled"])
+            raise Rejected(["poe knows only admin-state enabled or disabled"], reason_codes=[VALUE_INVALID])
         return ["set poe interface %s disable" % key] if value == "disabled" else [
             "delete poe interface %s disable" % key]
     if name == "speed":
         if value is None:
             return ["delete %s speed" % base]
         if value not in SPEEDS:
-            raise Rejected(["speed must be one of %s" % ", ".join(SPEEDS)])
+            raise Rejected(["speed must be one of %s" % ", ".join(SPEEDS)], reason_codes=[VALUE_INVALID])
         return ["set %s speed %s" % (base, value)]
     if name == "mtu":
         if value is None:
             return ["delete %s mtu" % base]
         if not re.fullmatch(r"[0-9]{3,4}", str(value)) or not MTU_RANGE[0] <= int(value) <= MTU_RANGE[1]:
-            raise Rejected(["mtu must be a number %d..%d" % MTU_RANGE])
+            raise Rejected(["mtu must be a number %d..%d" % MTU_RANGE], reason_codes=[VALUE_INVALID])
         return ["set %s mtu %d" % (base, int(value))]
     if name == "auto-negotiation":
         if value is None:
@@ -873,16 +883,16 @@ def _lines(key: str, name: str, value, table: str = "interface") -> list:
             return ["delete %s ether-options auto-negotiation" % base,
                     "delete %s ether-options no-auto-negotiation" % base]
         if value not in ("enabled", "disabled"):
-            raise Rejected(["auto-negotiation must be enabled or disabled"])
+            raise Rejected(["auto-negotiation must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return ["set %s ether-options %sauto-negotiation" % (base, "" if value == "enabled" else "no-")]
     if name == "description":
         return ["delete %s description" % base] if value is None else [
             'set %s description "%s"' % (base, _text(value))]
     if name == "admin-state":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["admin-state must be enabled or disabled"])
+            raise Rejected(["admin-state must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return ["set %s disable" % base] if value == "disabled" else ["delete %s disable" % base]
-    raise Rejected(["attribute %s is not known on Junos" % name])
+    raise Rejected(["attribute %s is not known on Junos" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
 
 
 def _typed(line: str) -> str:
@@ -894,6 +904,11 @@ def _typed(line: str) -> str:
 def _session(lines, *, compare=COMPARE) -> list:
     return [SCREEN, ENTER, COMPARE_EMPTY] + [_typed(line) for line in lines] + [compare, CHANGE_COMMIT, LEAVE] \
         if lines else []
+
+
+def enrollment_commands(lines) -> list:
+    """The lines of the enrollment probe: those of a change, only the timer of its commit is shorter."""
+    return [ENROLLMENT_COMMIT if line == CHANGE_COMMIT else line for line in lines]
 
 
 def batch_edits(lines):
@@ -1142,14 +1157,16 @@ def _check_membership(snapshot, key, after):
     after = after or {}
     if after.get("mode", "access") == "trunk":
         if not after.get("trunk-vlans"):
-            raise Rejected(["a trunk needs trunk-vlans (the tagged VLANs)"])
+            raise Rejected(["a trunk needs trunk-vlans (the tagged VLANs)"], reason_codes=[VALUE_INVALID])
         wrong = [name for name in ACCESS_ATTRIBUTES if name in after]
         if wrong:
-            raise Rejected(["a trunk has no %s: remove it in the same request (null)" % ", ".join(wrong)])
+            raise Rejected(["a trunk has no %s: remove it in the same request (null)" % ", ".join(wrong)],
+                           reason_codes=[VALUE_INVALID])
     else:
         wrong = [name for name in TRUNK_ATTRIBUTES if name in after]
         if wrong:
-            raise Rejected(["an access port has no %s: remove it in the same request (null)" % ", ".join(wrong)])
+            raise Rejected(["an access port has no %s: remove it in the same request (null)" % ", ".join(wrong)],
+                           reason_codes=[VALUE_INVALID])
     names = _members(after) + ([after["voice-vlan"]] if after.get("voice-vlan") else [])
     missing = sorted({name for name in names if name not in snapshot.vlans})
     if missing:
@@ -1163,13 +1180,15 @@ def _check_membership(snapshot, key, after):
                            reason_codes=["vlan_missing"])
         if name not in _members(after):
             # measured: a native-vlan-id whose VLAN is not a member is committed but the port does not carry it
-            raise Rejected(["the native VLAN %s (%s) must be one of the trunk-vlans" % (number, name)])
+            raise Rejected(["the native VLAN %s (%s) must be one of the trunk-vlans" % (number, name)],
+                           reason_codes=[VALUE_INVALID])
     if after.get("voice-vlan"):
         if after["voice-vlan"] == after.get("access-vlan", DEFAULT_VLAN):
-            raise Rejected(["the voice VLAN must differ from the access VLAN"])
+            raise Rejected(["the voice VLAN must differ from the access VLAN"], reason_codes=[VALUE_INVALID])
         if not snapshot.lldp_med_enabled(key):
             raise Rejected(["LLDP-MED is not enabled on %s (set protocols lldp-med interface %s or all); a phone "
-                            "would not learn its voice VLAN, so the change is refused" % (key, key)])
+                            "would not learn its voice VLAN, so the change is refused" % (key, key)],
+                           reason_codes=[PRECONDITION_FAILED])
 
 
 def prechecks(snapshot, profile, op: str, key: str, after) -> list:
@@ -1189,11 +1208,13 @@ def prechecks(snapshot, profile, op: str, key: str, after) -> list:
                         % key], reason_codes=["port_unsupported_interface"])
     shared = snapshot.shared_configuration(key)
     if shared:
-        raise Rejected(["object %r holds configuration outside the profile: %s" % (key, ", ".join(shared))])
+        raise Rejected(["object %r holds configuration outside the profile: %s" % (key, ", ".join(shared))],
+                       reason_codes=[OUTSIDE_PROFILE])
     lines = snapshot.interface_lines(key)
     entry = snapshot._entry(profile.table, key)
     if entry.unsupported:
-        raise Rejected(["object %r holds configuration outside the profile: %s" % (key, ", ".join(entry.unsupported))])
+        raise Rejected(["object %r holds configuration outside the profile: %s" % (key, ", ".join(entry.unsupported))],
+                       reason_codes=[OUTSIDE_PROFILE])
     before = entry.attributes
     if profile.table == "vlan-membership" or disruptive(profile.table, before, after):
         if any(LAG.match(line) for line in lines):
@@ -1671,9 +1692,9 @@ def canonical_address(value: str) -> str:
             raise ValueError(value)
         address = ipaddress.ip_address(value)
     except ValueError:
-        raise Rejected(["the value is not an IPv4 or IPv6 address"]) from None
+        raise Rejected(["the value is not an IPv4 or IPv6 address"], reason_codes=[VALUE_INVALID]) from None
     if address.is_multicast or address.is_unspecified or address.is_loopback or address.is_link_local:
-        raise Rejected(["%s is not a usable unicast address" % address])
+        raise Rejected(["%s is not a usable unicast address" % address], reason_codes=[VALUE_INVALID])
     return str(address)
 
 
@@ -1681,10 +1702,10 @@ def canonical_addresses(value) -> str:
     """The ordered name-server list of a request (a list or a space separated text) as a space separated text."""
     items = value.split() if isinstance(value, str) else value
     if not isinstance(items, list) or not items or len(items) > 8:
-        raise Rejected(["name-servers must be a list of 1 to 8 addresses"])
+        raise Rejected(["name-servers must be a list of 1 to 8 addresses"], reason_codes=[VALUE_INVALID])
     found = [canonical_address(item) for item in items]
     if len(set(found)) != len(found):
-        raise Rejected(["name-servers lists an address twice"])
+        raise Rejected(["name-servers lists an address twice"], reason_codes=[VALUE_INVALID])
     return " ".join(found)
 
 
@@ -1832,18 +1853,20 @@ def g145_lines(table, key, before, after) -> list:
 def g145_prechecks(snapshot, table, op, key, after) -> list:
     if table == SYSTEM_TABLE:
         if key != SYSTEM_KEY:
-            raise Rejected(["the system table has the one key %r" % SYSTEM_KEY])
+            raise Rejected(["the system table has the one key %r" % SYSTEM_KEY], reason_codes=[VALUE_INVALID])
         source = (after or {}).get("ntp-source-address")
         if source and source != canonical_address(source):
-            raise Rejected(["ntp-source-address must be written as %s" % canonical_address(source)])
+            raise Rejected(["ntp-source-address must be written as %s" % canonical_address(source)],
+                           reason_codes=[VALUE_INVALID])
         return []
     if canonical_address(key) != key:
-        raise Rejected(["the key must be written as %s, the form Junos shows" % canonical_address(key)])
+        raise Rejected(["the key must be written as %s, the form Junos shows" % canonical_address(key)],
+                       reason_codes=[VALUE_INVALID])
     if table == SYSLOG_TABLE and after is not None and not any(
             after.get(name) for name in SYSLOG_OWN.values() if name.startswith("severity")):
         # a remote host selects its messages by "any <severity>" or "<facility> <severity>"
         raise Rejected(["a syslog host %s needs severity or a severity-<facility> (one message selector at least)"
-                        % ("create" if op == "create" else "update")])
+                        % ("create" if op == "create" else "update")], reason_codes=[VALUE_INVALID])
     return []
 
 
@@ -1962,7 +1985,7 @@ def unreadable(what: str):
 def running_version(text: str) -> str:
     found = RUNNING.findall(text.replace("\r", ""))
     if len(found) != 1:
-        raise Rejected(["the device does not report its Junos release"])
+        raise Rejected(["the device does not report its Junos release"], reason_codes=[ANSWER_UNREADABLE])
     return found[0]
 
 
@@ -1970,7 +1993,7 @@ def authorization(text: str) -> tuple:
     """Login, class and permission words of show cli authorization."""
     match = CLI_USER.search(text.replace("\r", ""))
     if match is None:
-        raise Rejected(["the authorization of the write account is not readable"])
+        raise Rejected(["the authorization of the write account is not readable"], reason_codes=[ANSWER_UNREADABLE])
     words = set()
     for row in text.replace("\r", "").split("\n"):
         found = re.match(r"^\s{2,}([a-z][a-z-]*)\s*--", row)
@@ -1998,22 +2021,23 @@ def commits(text: str) -> list:
         if match is not None:
             index = int(match.group(1))
             if index != len(found):
-                raise Rejected(["the commit history is not numbered from 0"])
+                raise Rejected(["the commit history is not numbered from 0"], reason_codes=[ANSWER_UNREADABLE])
             found.append(Commit(index, match.group(2), match.group(3), match.group(4), bool(match.group(5)),
                                 int(match.group(6)) if match.group(6) else None))
             continue
         if not row.startswith("    ") or not found:
-            raise Rejected(["a commit history row is not recognised"])
+            raise Rejected(["a commit history row is not recognised"], reason_codes=[ANSWER_UNREADABLE])
         if row.strip() == "rollback pending":
             found[-1].pending = True
         elif found[-1].comment is None and not found[-1].pending:
             found[-1].comment = row.strip()
         else:
-            raise Rejected(["the commit history holds an unexpected row"])
+            raise Rejected(["the commit history holds an unexpected row"], reason_codes=[ANSWER_UNREADABLE])
     if not found:
-        raise Rejected(["the commit history is empty or not readable"])
+        raise Rejected(["the commit history is empty or not readable"], reason_codes=[ANSWER_UNREADABLE])
     if any(commit.pending for commit in found[1:]):
-        raise Rejected(["the commit history shows a pending rollback below the newest commit"])
+        raise Rejected(["the commit history shows a pending rollback below the newest commit"],
+                       reason_codes=[OPERATION_UNFINISHED])
     return found
 
 
@@ -2037,7 +2061,7 @@ def description_of(text: str, key: str):
         return ""
     header = rows[0]
     if header.split()[:4] != ["Interface", "Admin", "Link", "Description"]:
-        raise Rejected(["the description list is not recognised"])
+        raise Rejected(["the description list is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     start = header.index("Description")
     for row in rows[1:]:
         if row.split()[:1] == [key]:
@@ -2051,7 +2075,8 @@ def switching(text: str, key: str):
     if not rows:
         return None
     if not any(row.startswith("Routing") for row in rows):
-        raise Rejected(["the ethernet-switching answer about %s is not recognised" % key])
+        raise Rejected(["the ethernet-switching answer about %s is not recognised" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     logical, vlans = False, []
     for row in rows:
         words = row.split()
@@ -2061,12 +2086,14 @@ def switching(text: str, key: str):
             logical = True
             continue
         if words[1].startswith(key + "."):
-            raise Rejected(["the ethernet-switching answer names another unit of %s" % key])
+            raise Rejected(["the ethernet-switching answer names another unit of %s" % key],
+                           reason_codes=[ANSWER_UNREADABLE])
         if words[-1] not in ("untagged", "tagged") or len(words) < 3 or not words[2].isdigit():
-            raise Rejected(["the ethernet-switching answer about %s is not recognised" % key])
+            raise Rejected(["the ethernet-switching answer about %s is not recognised" % key],
+                           reason_codes=[ANSWER_UNREADABLE])
         vlans.append((words[1], words[-1]))
     if not logical:
-        raise Rejected(["the ethernet-switching answer names another interface"])
+        raise Rejected(["the ethernet-switching answer names another interface"], reason_codes=[ANSWER_UNREADABLE])
     return vlans
 
 
@@ -2076,7 +2103,7 @@ def vlan_exists(text: str, name: str) -> bool:
     if not rows:
         return False
     if refused_answer(text) is not None:
-        raise Rejected(["the answer about VLAN %s is a refusal" % name])
+        raise Rejected(["the answer about VLAN %s is a refusal" % name], reason_codes=[ANSWER_UNREADABLE])
     return any(row.split()[1:2] == [name] and row.split()[:1] == ["default-switch"] for row in rows)
 
 
@@ -2084,13 +2111,13 @@ def vlan_tags(text: str) -> dict:
     """VLAN ID -> name of show vlans (measured rows "default-switch <name> <tag>" with the member ports below)."""
     rows = answer_rows(text)
     if refused_answer(text) is not None or not rows or rows[0].split()[:3] != ["Routing", "instance", "VLAN"]:
-        raise Rejected(["the VLAN list is not recognised"])
+        raise Rejected(["the VLAN list is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     found = {}
     for row in rows[1:]:
         words = row.split()
         if words[:1] == ["default-switch"]:
             if len(words) < 3 or not words[2].isdigit():
-                raise Rejected(["the VLAN list is not recognised"])
+                raise Rejected(["the VLAN list is not recognised"], reason_codes=[ANSWER_UNREADABLE])
             found[words[2]] = words[1]
     if not found:
         raise Rejected(["the VLAN list contains no VLAN rows"], reason_codes=[SNAPSHOT_INCOMPLETE])
@@ -2104,7 +2131,7 @@ def _extensive(text: str, name: str) -> list:
     rows = answer_rows(text)
     if refused_answer(text) is not None or not any(row.split()[:4] == ["VLAN", "Name:", name, "State:"]
                                                    for row in rows):
-        raise Rejected(["the answer about VLAN %s is not recognised" % name])
+        raise Rejected(["the answer about VLAN %s is not recognised" % name], reason_codes=[ANSWER_UNREADABLE])
     return rows
 
 
@@ -2117,7 +2144,7 @@ def vlan_port_mode(text: str, key: str):
         if match is not None and match.group(1) == key + ".0":
             return match.group(3)
     if not any(row.startswith("VLAN Name: ") for row in rows):
-        raise Rejected(["the VLAN answer is not recognised"])
+        raise Rejected(["the VLAN answer is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     return None
 
 
@@ -2127,7 +2154,7 @@ def vlan_detail(text: str, name: str) -> dict:
     ports = [VLAN_PORT.match(row).group(1) for row in rows if VLAN_PORT.match(row)]
     count = [row.split(":", 1)[1].strip() for row in rows if row.startswith("Total MAC count:")]
     if len(count) != 1 or not count[0].isdigit():
-        raise Rejected(["the answer about VLAN %s has no MAC count" % name])
+        raise Rejected(["the answer about VLAN %s has no MAC count" % name], reason_codes=[ANSWER_UNREADABLE])
     return {"interfaces": ports, "macs": int(count[0])}
 
 
@@ -2162,7 +2189,7 @@ def users(text: str) -> int:
                 r"\s*\d{1,2}:\d{2}(?:AM|PM)?\s+up\s+[^\r\n]+,\s+0 users,\s+load averages:"
                 r"\s+\d+\.\d+,\s+\d+\.\d+,\s+\d+\.\d+", rows[0], re.I):
             return 0
-        raise Rejected(["the session list is not readable"])
+        raise Rejected(["the session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
     return len(rows) - header - 1
 
 

@@ -65,6 +65,9 @@ def test_overview(monkeypatch, https, refused):
     actual = fortinet.assemble(scope, reads)
     assert isinstance(actual, model.DeviceFacts)
     assert bool(dates) is not refused
+    if not refused:
+        # Measured live after the release that wrote the pins.
+        actual.fields["firmware_support"]["tested_versions"].remove("FortiGate-80F 8.0.3 build0253")
     check_pin(f"fortinet-facts-{https}-{refused}", actual)
 
 

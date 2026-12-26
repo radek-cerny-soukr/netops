@@ -2,7 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from netops_core import firmware_warnings as warnings, tested
+from netops_core import firmware_warnings as warnings, registry, tested
+from netops_core.plugins.ft.identity import firmware_fortinet
+from netops_core.plugins.xt.identity import firmware_extreme
 
 
 FIXTURES = Path(__file__).resolve().parents[2] / "netops-admin/tests/fixtures"
@@ -20,10 +22,15 @@ IDENTITIES = {
 }
 
 
-@pytest.mark.parametrize("platform", warnings._IDENTITY_COMMANDS)
+def identity_commands(platform):
+    records = registry.firmware_records(platform)
+    return warnings._IDENTITY_COMMANDS[platform] if records is None else records.commands
+
+
+@pytest.mark.parametrize("platform", IDENTITIES)
 def test_every_identity_command_can_be_observed(platform):
     output = (FIXTURES / IDENTITIES[platform]).read_bytes()
-    for command in sorted(warnings._IDENTITY_COMMANDS[platform]):
+    for command in sorted(identity_commands(platform)):
         with warnings.firmware_result() as finish:
             warnings.observe_cli("device", platform, command, 0, output)
             assert "warnings" not in finish({}), command
@@ -188,8 +195,9 @@ def test_fortios_equivalent_records_keep_build_and_display_model():
     with warnings.firmware_result() as finish:
         warnings.observe_cli("cli", "fortinet", "get system status", 0, capture)
         # Derived configuration header and REST projection of the same version.
-        warnings.observe_fortios_config("file", "#config-version=FGT80F-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
-        warnings.observe_fortios_api("api", {"version": "v8.0.3", "build": 253})
+        firmware_fortinet.observe_fortios_config(
+            "file", "#config-version=FGT80F-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
+        firmware_fortinet.observe_fortios_api("api", {"version": "v8.0.3", "build": 253})
         cli, file, api = (warnings.observed_identity(name) for name in ("cli", "file", "api"))
         assert (cli.vendor, cli.os, cli.version, cli.build) == ("fortinet", "fortios", "8.0.3", "0253")
         assert cli.key == file.key
@@ -225,8 +233,8 @@ def test_fabric_engine_release_survives_unknown_image_without_changing_warning()
 
     info = "SysDescr : 5520-24T-FabricEngine (9.3.1.0)"
     with warnings.firmware_result() as finish:
-        warnings.observe_fabric_engine("a", fabric_engine.identity(info))
-        warnings.observe_fabric_engine("b", fabric_engine.identity(info, "Active Image: FEGNS3.9.3.1.0.GA"))
+        firmware_extreme.observe_fabric_engine("a", fabric_engine.identity(info))
+        firmware_extreme.observe_fabric_engine("b", fabric_engine.identity(info, "Active Image: FEGNS3.9.3.1.0.GA"))
         a, b = warnings.observed_identity("a"), warnings.observed_identity("b")
         assert a.version == b.version == "9.3.1.0"
         assert a.build is None and b.build == "FEGNS3.9.3.1.0.GA"
@@ -291,7 +299,7 @@ def test_fabric_image_warning_matches_original_observe_call(software):
                          identity.model if identity else None)
         expected = finish({}), warnings.observed_model("target"), warnings.observed_version("target")
     with warnings.firmware_result() as finish:
-        warnings.observe_fabric_engine("target", identity)
+        firmware_extreme.observe_fabric_engine("target", identity)
         assert (finish({}), warnings.observed_model("target"), warnings.observed_version("target")) == expected
 
 
@@ -300,10 +308,12 @@ def test_poe_header_and_status_name_only_one_model():
     with warnings.firmware_result():
         warnings.observe_cli("cli", "fortios", "get system status", 0,
                              "Version: FortiGate-80F-POE v8.0.3,build0253,release")
-        warnings.observe_fortios_config("file", "#config-version=FGT80FPOE-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
+        firmware_fortinet.observe_fortios_config(
+            "file", "#config-version=FGT80FPOE-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
         cli, file = (warnings.observed_identity(name) for name in ("cli", "file"))
         assert cli.model == "FortiGate-80F-POE" and file.model == "FGT80FPOE"
         assert cli.key == file.key
         assert cli.key[-1] != "FGT80F"
-        warnings.observe_fortios_config("hyphen", "#config-version=FGT80F-POE-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
+        firmware_fortinet.observe_fortios_config(
+            "hyphen", "#config-version=FGT80F-POE-8.0.3-FW-build0253-261125:opmode=0:vdom=0")
         assert cli.key == warnings.observed_identity("hyphen").key

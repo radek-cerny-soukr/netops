@@ -76,11 +76,22 @@ class VerifiedFirmwareTest(unittest.TestCase):
                           and any(getattr(target, "id", None) == "TESTED_SWITCH_FIRMWARE" for target in node.targets))
         registered = set(ast.literal_eval(assignment.value))
         evidence = json.loads((ROOT / "release/support-evidence.json").read_text(encoding="utf-8"))
-        models = {"fortiswitch-108e": "FortiSwitch-108E", "fortiswitch-224e-poe": "FortiSwitch-224E-POE"}
+        models = {"fortiswitch-108e": "FortiSwitch-108E", "fortiswitch-224e-poe": "FortiSwitch-224E-POE",
+                  "fortiswitch-324g": "FortiSwitch-324G"}
         expected = {(models[platform], build)
                     for row in evidence["evidence"] if row["function"].get("profile") == "fortiswitch"
                     and {"live", "replay"} & set(row["kind"])
                     for platform, builds in row["build"].items() for build in builds if build is not None}
+        # A build without a historical role record rests on its scoped Auditor measurement (a live read or a replayed capture).
+        records = json.loads((ROOT / "release/support-records.json").read_text(encoding="utf-8"))
+        for row in records["measurements"]:
+            device = row["device"]
+            if ((row["role"], device["os"]) == ("Auditor", "fortiswitch") and row["kind"] in ("read", "archive")
+                    and row["result"] in ("success", "limited")):
+                build = f"{device['version']} build{device['build']}"
+                self.assertTrue(any(model == device["model"] and build in evidence["platforms"][platform]["builds"]
+                                    for platform, model in models.items()), row["id"])
+                expected.add((device["model"], build))
         self.assertTrue(expected)
         self.assertEqual(registered, expected)
 

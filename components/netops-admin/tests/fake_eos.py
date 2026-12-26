@@ -411,6 +411,13 @@ class FakeEos:
                 self.lines = list(self.timer["checkpoint"])
                 self.timer = None
                 self.sessions.pop(name, None)
+                # measured on cEOS 4.36.1F: the lines of an expiry without the timeout
+                self._logged("%%SYS-4-CONFIG_SESSION_COMMIT_REVERTED: The commit of configuration session %s was "
+                             "reverted (cancel commit timer)" % name)
+                self._logged("%%SYS-5-CONFIG_SESSION_COMMIT_TIMER_CANCELED: The commit timer on session %s has been "
+                             "canceled" % name)
+                self._logged("%%SYS-5-CONFIG_SESSION_ABORTED: User netops-admin aborted configuration session %s on "
+                             "vty4 (192.0.2.36)" % name)
                 return fixture("configure-session-abort__timer-armed.txt")
             self.sessions.pop(name, None)
             return ""
@@ -468,6 +475,14 @@ class FakeEos:
         if command == "show users detail | json":
             text = eos_port_maintenance("show-users-detail__ssh.json")
             return text.replace("192.0.2.36", self.ssh_source)
+        if command == "show users detail | json | no-more":
+            data = json.loads(eos_port_maintenance("show-users-detail__ssh.json"))
+            own, = data["vtys"].values()
+            own["terminal"] = "vty4"  # the row of a connection keeps the terminal of its first kept session
+            for number, user in enumerate(self.foreign_users, 5):
+                data["vtys"][str(8581 + number)] = dict(own, username=user, terminal="vty%d" % number,
+                                                       remoteAddress="192.0.2.40")
+            return json.dumps(data, indent=4) + "\n"
         if command == "show management ssh":
             return self.ssh_status
         if command == "show lldp neighbors":

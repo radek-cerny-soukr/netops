@@ -1,0 +1,26 @@
+HA primary: yes, HA primary ip: 192.0.2.1, management_vfid: 0 ha_direct=0, ha_mgmt_vfid=-1
+synchronized: yes, ntpsync: enabled, server-mode: enabled
+
+ipv4 server(ntp1.fg.example.com) 198.51.100.61 -- reachable(0xff) S:1 T:156 
+	server-version=4, stratum=4
+	reference time is eed77524.44abe3da -- UTC Thu Dec 24 10:40:36 2026
+	clock offset is 0.015501 sec, root delay is 0.008820 sec
+	root dispersion is 0.000381 sec, peer dispersion is 870 msec
+
+ipv4 server(ntp2.fg.example.com) 198.51.100.62 -- reachable(0xff) S:1 T:156 
+	server-version=4, stratum=4
+	reference time is eed77524.3973d3c8 -- UTC Thu Dec 24 10:40:36 2026
+	clock offset is 0.008086 sec, root delay is 0.008362 sec
+	root dispersion is 0.000214 sec, peer dispersion is 618 msec
+
+ipv4 server(ntp2.fg.example.com) 198.51.100.60 -- reachable(0xff) S:1 T:156 selected 
+	server-version=4, stratum=2
+	reference time is eed7753b.e3d7816c -- UTC Thu Dec 24 10:40:59 2026
+	clock offset is 0.002367 sec, root delay is 0.090363 sec
+	root dispersion is 0.000916 sec, peer dispersion is 466 msec
+
+ipv4 server(ntp1.fg.example.com) 198.51.100.63 -- reachable(0xff) S:1 T:156 
+	server-version=4, stratum=2
+	reference time is eed77549.b35e9d9e -- UTC Thu Dec 24 10:41:13 2026
+	clock offset is 0.007447 sec, root delay is 0.090439 sec
+	root dispersion is 0.000931 sec, peer dispersion is 699 msec

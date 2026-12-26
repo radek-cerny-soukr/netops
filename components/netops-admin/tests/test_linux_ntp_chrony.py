@@ -166,6 +166,14 @@ def own(*servers):
     return HEADER + b"".join(b"server %s iburst\n" % server.encode() for server in servers)
 
 
+@pytest.mark.parametrize("key", [UBUNTU_26, FEDORA], ids=name)
+def test_the_preview_names_the_way_back_of_chrony(enrolled, key):
+    runtime, _fake = enrolled(key)
+    preview = execute.preview(runtime, DEVICE, create())
+    assert preview["plan"]["family"] == "chrony"
+    assert "90-netops.conf of chrony" in preview["rollback_evidence"]
+
+
 # --- the own file -----------------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize(("servers", "data"), [

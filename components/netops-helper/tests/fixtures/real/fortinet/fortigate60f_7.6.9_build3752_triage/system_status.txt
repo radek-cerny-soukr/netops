@@ -1,0 +1,38 @@
+Version: FortiGate-60F v7.6.9,build3752,261124 (GA.M)
+First GA patch build date: 240724
+Current Security Level: High
+Firmware Signature: certified
+Virus-DB: 93.08518(2026-12-23 23:35)
+Extended DB: 93.08518(2026-12-23 23:35)
+AV AI/ML Model: 4.05520(2026-12-23 23:20)
+IPS-DB: 6.00741(2015-12-01 02:30)
+IPS-ETDB: 38.00380(2026-12-23 18:41)
+IPS-MLDB: 2611.00200(2026-11-28 02:01)
+APP-DB: 38.00378(2026-12-22 16:39)
+AIAP-DB: 38.00379(2026-12-23 16:51)
+FMWP-DB: 0.00000(2001-01-01 00:00)
+IPS Malicious URL Database: 5.00879(2026-12-23 02:56)
+IoT-Detect: 38.00350(2026-11-27 14:33)
+OT-Detect-DB: 38.00350(2026-11-27 08:08)
+OT-Patch-DB: 38.00350(2026-11-27 14:32)
+OT-Threat-DB: 38.00374(2026-12-17 16:19)
+IPS-Engine: 7.01207(2026-11-04 20:57)
+Timezone DB Version: 1.016
+Timezone DB IANA Version: 2026f
+Serial-Number: SSS00SSS00000001
+BIOS version: 05000100
+System Part-Number: P24286-07
+Log hard disk: Not available
+Hostname: host35
+Private Encryption: Disable
+Operation Mode: NAT
+Current virtual domain: root
+Max number of virtual domains: 10
+Virtual domains status: 1 in NAT mode, 0 in TP mode
+Virtual domain configuration: disable
+FIPS-CC mode: disable
+Current HA mode: standalone
+Branch point: 3752
+Release Version Information: GA
+System time: Thu Dec 24 11:50:48 2026
+Last reboot reason: warm reboot

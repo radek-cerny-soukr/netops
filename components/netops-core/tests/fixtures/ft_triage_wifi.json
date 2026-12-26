@@ -3826,7 +3826,7 @@
           {
             "step": "rf_data",
             "reason": "dependency_missing",
-            "detail": "RF data incomplete; check deciding operating-radio values in observation"
+            "detail": "RF data incomplete; check deciding operating-radio values in observation; missing from radio:FAPEXAMPLE0000002/2: band, channel_width_mhz, noise_dbm, radio_measured_at; missing from client: rssi_dbm, snr_db"
           }
         ],
         "checked": [
@@ -6497,7 +6497,7 @@
           {
             "step": "rf_data",
             "reason": "dependency_missing",
-            "detail": "RF data incomplete; check deciding operating-radio values in observation"
+            "detail": "RF data incomplete; check deciding operating-radio values in observation; missing from radio:unknown/unknown: ap, radio, band, channel, channel_width_mhz, channel_utilization_percent, tx_retries_percent, noise_dbm, interfering_aps, radio_measured_at; missing from client: rssi_dbm, snr_db"
           }
         ],
         "checked": [
@@ -6901,7 +6901,7 @@
           {
             "step": "rf_data",
             "reason": "dependency_missing",
-            "detail": "RF data incomplete; check deciding operating-radio values in observation"
+            "detail": "RF data incomplete; check deciding operating-radio values in observation; missing from radio:unknown/unknown: ap, radio, band, channel, channel_width_mhz, channel_utilization_percent, tx_retries_percent, noise_dbm, interfering_aps, radio_measured_at; missing from client: rssi_dbm, snr_db"
           }
         ],
         "checked": [
@@ -18883,7 +18883,7 @@
           {
             "step": "rf_data",
             "reason": "dependency_missing",
-            "detail": "RF data incomplete; check deciding operating-radio values in observation"
+            "detail": "RF data incomplete; check deciding operating-radio values in observation; missing from client: rssi_dbm, snr_db"
           }
         ],
         "checked": [
@@ -22162,7 +22162,7 @@
           {
             "step": "rf_data",
             "reason": "dependency_missing",
-            "detail": "RF data incomplete; check deciding operating-radio values in observation"
+            "detail": "RF data incomplete; check deciding operating-radio values in observation; missing from client: rssi_dbm, snr_db"
           }
         ],
         "checked": [

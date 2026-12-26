@@ -43,20 +43,25 @@ def junos_record(name):
     return record(name) | dict.fromkeys(JUNOS_STATUS_FIELDS)
 
 
+def _extreme(profile):
+    """The Switch Engine rules of the Extreme plugin, or None for another platform."""
+    rules = plugin_host.xt_layer('read.port_errors_exos')
+    return rules if profile in rules.PROFILES else None
+
+
 def request(profile, interface):
     """Return the first binding and a local port filter; slots retain enrolment checks."""
     if profile not in PROFILES:
         if interface is not None:
             normalize_port(interface)
         return None, {}, {}
+    extreme = _extreme(profile)
     query = ('interface_details' if profile.startswith('juniper_') else
-             'ports_rx_errors' if profile == 'exos' else 'interfaces_counters_errors')
+             extreme.QUERY if extreme else 'interfaces_counters_errors')
     filters, parameters = {}, {}
     if interface is not None:
-        if profile == 'exos':
-            if not isinstance(interface, str) or not re.fullmatch(r'[1-9]\d*(?::[1-9]\d*){0,2}', interface):
-                raise ValueError('invalid Switch Engine port')
-            value = interface
+        if extreme:
+            value = extreme.port(interface)
         elif profile == 'arista_eos':
             # This is a local filter over whole-port reads, not a CLI slot.
             value = normalize_port(interface)['name']
@@ -118,38 +123,6 @@ def _tabular(profile, text):
                 continue
         unknown.append({'line': number, 'text': raw})
     return join, unknown
-
-
-def exos(text):
-    rows, unknown, direction = [], [], None
-    for number, raw in enumerate(text.splitlines(), 1):
-        value = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw).strip()
-        if value == 'Port Rx Error Monitor':
-            direction = 'rx'
-            continue
-        if value == 'Port Tx Error Monitor':
-            direction = 'tx'
-            continue
-        if (not value or re.fullmatch(r'[= -]+', value) or _metadata(value) or
-                re.fullmatch(r'Port\s+Link\s+(?:Rx\s+){6}Rx|Port\s+Link\s+(?:Tx\s+){5}Tx', value) or
-                re.fullmatch(r'State\s+Crc\s+Over\s+Under\s+Frag\s+Jabber\s+Align\s+Lost', value) or
-                re.fullmatch(r'State\s+Coll\s+Late coll\s+Deferred\s+Errors\s+Lost\s+Parity', value) or
-                value.startswith(('Link State: ', '> indicates Port Display Name ')) or
-                value == 'Press <SPACE> to continue or <Q> to quit:'):
-            continue
-        m = re.fullmatch(r'(\d+(?::\d+){0,2})\s+(?:\S+\s+)?(?:A|R|NP|L)\s+((?:\d+\s+){5,6}\d+)', value)
-        if m and direction:
-            counts = [int(c) for c in m[2].split()]
-            if len(counts) == (7 if direction == 'rx' else 6):
-                row = record(m[1])
-                if direction == 'rx':
-                    row['crc'] = counts[0]
-                else:
-                    row['tx_errors'] = counts[3]
-                rows.append(row)
-                continue
-        unknown.append({'line': number, 'text': raw})
-    return rows, unknown
 
 
 def junos(text, interface=None):
@@ -398,8 +371,8 @@ def parse(profile, text, command=None):
         return ios_details(text, xe=profile == 'cisco_xe' and command != 'show interfaces')
     if profile == 'cisco_nxos' and command and re.fullmatch(r'show interface Ethernet[0-9/]+', command):
         return nxos_details(text)
-    if profile == 'exos':
-        return exos(text)
+    if extreme := _extreme(profile):
+        return extreme.exos(text, record=record, _metadata=_metadata)
     if profile.startswith('juniper_'):
         match = re.match(r'show interfaces (\S+) extensive', command or '')
         return junos(text, match[1] if match else None)
@@ -505,8 +478,8 @@ def read(auth, interface, query_read):
             result = fallback
         else:
             result = counter_join.merge([result, fallback], COUNTERS + TRAFFIC_FIELDS)
-    elif profile == 'exos':
-        result = plugin_host.xt_layer('read.exos_ports').read_errors(result, fetch, COUNTERS + TRAFFIC_FIELDS)
+    elif extreme := _extreme(profile):
+        result = extreme.read_errors(result, fetch, COUNTERS + TRAFFIC_FIELDS)
     elif profile == 'arista_eos' and result['status'] in ('ok', 'empty', 'unparsed'):
         if 'interfaces_counters_discards' in auth.enabled_queries:
             result = counter_join.merge([result, fetch('interfaces_counters_discards')], COUNTERS + TRAFFIC_FIELDS)
@@ -550,7 +523,7 @@ def bounded_queries(profile, interface, enabled_queries, inventory):
 
 
 def read_cost(profile, interface, enabled_queries):
-    return 1 + (profile == 'exos' or
+    return 1 + (_extreme(profile) is not None or
                 profile == 'arista_eos' and 'interfaces_counters_discards' in enabled_queries or
                 profile in ('cisco_ios', 'cisco_xe'))
 

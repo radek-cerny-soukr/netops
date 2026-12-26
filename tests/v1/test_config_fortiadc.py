@@ -5,7 +5,7 @@ from dataclasses import replace
 from unittest import TestCase, mock
 from netops_helper import configuration as c, engine
 from test_config_block import enrolled
-from netops_core.plugins.ft.disclosure import config_fortiadc as f
+from netops_core.plugins.ft.disclosure import config_fortiadc as f, stream_redactor
 
 
 # The ENC prefix of FortiADC ciphertext stays visible in front of the masked value.
@@ -532,7 +532,7 @@ class FortiADCNetworkAndProfiles(TestCase):
                          '      edit 1\n        set string "%s"\n      next\n    end\n  next\nend\n' % value)
                 output = text(capture(live(config() + extra))[0])
                 # Not one RFC header, and no credential in it: published as printed.
-                self.assertIn('    set string ' + c._quoted_value(value) + '\n', output)
+                self.assertIn('    set string ' + stream_redactor._quoted_value(value) + '\n', output)
                 self.assertNotIn('UNVERIFIED', output)
 
     def test_fields_outside_their_mapped_context_are_unclassified(self):
@@ -560,7 +560,7 @@ class FortiADCNetworkAndProfiles(TestCase):
         for number, value in enumerate(shown):
             with self.subTest(value=value):
                 self.assertIn('edit S%d\n    set type hash-http-header\n    set keyword %s\n'
-                              % (number, c._quoted_value(value)), output)
+                              % (number, stream_redactor._quoted_value(value)), output)
         for name in ('H0', 'H1'):
             with self.subTest(name=name):
                 self.assertRegex(output, 'edit %s\n    set type hash-http-header\n    set keyword %s\n' % (name, CREDENTIAL))

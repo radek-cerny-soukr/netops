@@ -377,3 +377,56 @@ def test_hardware_4220_running_lines_are_typed():
     port = snapshot.section((Context("gigabitethernet", "1/12"),))
     assert [entry.verb for entry in port.entries if entry.kind == "command"] == [
         "encapsulation", "untagged-frames-discard", "default-vlan-id", "no shutdown"]
+
+
+REDISTRIBUTED = capture("running-ip-redistribute").decode()
+APPLY = "isis apply redistribute direct"
+
+
+def test_apply_commands_after_the_end_belong_to_the_configuration():
+    assert REDISTRIBUTED.index("\nend\n") < REDISTRIBUTED.index(APPLY)
+    snapshot = parse_config(REDISTRIBUTED, origin="running")
+    assert snapshot.complete and snapshot.issues == snapshot.unparsed == ()
+    apply = snapshot.entries[-1]
+    assert (apply.path, apply.verb, apply.arguments) == ((), "isis", ("apply", "redistribute", "direct"))
+    key = snapshot.comparison_key()
+    without = parse_config(REDISTRIBUTED.replace(APPLY, ""), origin="startup")
+    assert without.complete and without.comparison_key() == key[:-1]
+    assert parse_config(REDISTRIBUTED + "example:1#", origin="startup").comparison_key() == key
+
+
+@pytest.mark.parametrize("line", [
+    # Forms of the vendor user guide.
+    "ip rip apply redistribute isis", "ip ospf apply redistribute isis", "isis apply redistribute ospf vrf vrfred",
+    "ip bgp apply redistribute isis vrf vrfred", "ip ospf apply redistribute direct vrf 30 vrf-src 10",
+])
+def test_documented_apply_commands_after_the_end(line):
+    snapshot = parse_config(REDISTRIBUTED.replace(APPLY, line), origin="running")
+    assert snapshot.complete and snapshot.unparsed == () and snapshot.entries[-1].text == line
+
+
+@pytest.mark.parametrize("line", [
+    "isis apply redistribute", "isis apply redistribute dir", "isis apply redistribute direct vrf",
+    "isis apply redistribute direct extra", "isis apply unknown", "isis enable", "no shutdown", "router isis",
+    "config terminal", "end", "exit", "vlan create 101 type port-mstprstp 0", "--More-- (q = quit) ",
+])
+def test_other_or_cut_content_after_the_end_stays_a_framing_error(line):
+    snapshot = parse_config(REDISTRIBUTED.replace(APPLY, line), origin="running")
+    assert not snapshot.complete and snapshot.comparison_key() is None
+    assert [issue.partition(":")[0] for issue in snapshot.issues] == ["invalid_framing"]
+
+
+def test_apply_commands_do_not_replace_the_end():
+    cut = parse_config(REDISTRIBUTED.replace("\nend\n", "\n"), origin="running")
+    assert cut.issues == ("missing_config_end",) and cut.comparison_key() is None
+    assert not parse_config(REDISTRIBUTED, origin="running", transport_complete=False).complete
+
+
+def test_the_isis_source_address_is_a_known_command():
+    snapshot = parse_config(capture("running-isis-source-address"), origin="running")
+    assert snapshot.complete and snapshot.unparsed == () and snapshot.comparison_key() is not None
+    router = snapshot.section((Context("router", "isis"),))
+    assert [(row.verb, row.arguments) for row in router.entries[1:3]] == [
+        ("ip-source-address", ("203.0.113.2",)), ("is-type", ("l1",))]
+    outside = parse_config("config terminal\nip-source-address 203.0.113.2\nend\n", origin="running")
+    assert [row.text for row in outside.unparsed] == ["ip-source-address 203.0.113.2"]

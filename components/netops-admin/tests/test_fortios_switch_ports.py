@@ -12,7 +12,7 @@ from netops_admin import plugin_host
 from netops_admin import engine, execute
 from netops_core.plugins.ft.plan import fortios
 from netops_admin.fortinet_execution import exec_fortios
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, StateUnreadable
 from netops_core.plugins.ft.identity.fortios import tokenize
 
 
@@ -23,6 +23,11 @@ POWER_OFF = POWERED.replace("Delivering Power", "Searching").replace("6.40W", "0
 # FortiSwitchOS 8.0.2 build0107 port-stats header with the hardware port, renamed to the fake switch port.
 FSW_802_PORT5 = (FIXTURES.parent / "fortiswitch_8_0_2_port_stats" / "port3.txt").read_text().replace(
     "Port(port3, hwport 3)", "Port(port5, hwport 5)")
+# The 324G block of port2 (link up) cut from the recorded answer for all ports, renamed to the fake switch port.
+FSW_324G = (Path(__file__).resolve().parents[2] / "netops-helper/tests/fixtures/real/fortinet"
+            / "fortigate80f_8.0.3_build0253_s324g/switch__port_stats_serial5.txt").read_text()
+FSW_324G_PORT5 = f"Vdom: root\n\n{SERIAL}:\n" + re.search(
+    r"(?ms)^Port\(port2, .*?(?=^Port\(port3, )", FSW_324G)[0].replace("Port(port2, hwport 2)", "Port(port5, hwport 5)")
 PORT5 = re.compile(r'(?ms)(^            edit "port5"\n)(.*?)(^            next$)')
 
 
@@ -294,9 +299,10 @@ def test_poe_cycle_uses_lldp_capabilities(tmp_path, monkeypatch, capabilities, m
     (fortios.SWITCH_BOUNCE, {"status": "down"}),
     (fortios.SWITCH_POE_CYCLE, {"poe-status": "disable"}),
 ])
-def test_fortiswitchos_8_0_hardware_port_header_previews_ready(tmp_path, monkeypatch, table, changes):
+@pytest.mark.parametrize("stats", (FSW_802_PORT5, FSW_324G_PORT5), ids=("224e-poe", "324g"))
+def test_fortiswitchos_8_0_hardware_port_header_previews_ready(tmp_path, monkeypatch, stats, table, changes):
     lab = ManagedSwitch([POWERED])
-    lab.stats_override = FSW_802_PORT5
+    lab.stats_override = stats
     lldp = lab.check_query(f"{exec_fortios.SWITCH_INFO} lldp neighbors-summary {SERIAL}")
     lab.lldp_override = re.sub(r"(?m)^  port5 +Down.*$", "  port5       Up     neighbor     120     BT     Endpoint     eth0", lldp)
     runtime = make_runtime(tmp_path, lab)
@@ -306,3 +312,16 @@ def test_fortiswitchos_8_0_hardware_port_header_previews_ready(tmp_path, monkeyp
     assert result["result"] == "ready", result
     assert exec_fortios.switch_port_status(lab, KEY) == {"admin": "up", "link": "up"}
     assert not lab.applied_blocks and lab.resets == 0
+
+
+@pytest.mark.parametrize("old,new", (
+    ("n/a collisions", "0 collisions"),
+    ("(collisions are not counted by this switch ASIC)", "(collisions are not counted)"),
+    ("n/a collisions, 0 jabbers", "n/a collisions, n/a jabbers"),
+))
+def test_other_port_stats_endings_stay_unreadable(old, new):
+    lab = ManagedSwitch()
+    assert old in FSW_324G_PORT5
+    lab.stats_override = FSW_324G_PORT5.replace(old, new)
+    with pytest.raises(StateUnreadable):
+        exec_fortios.switch_port_status(lab, KEY)

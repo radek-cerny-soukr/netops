@@ -106,6 +106,20 @@ def ru_layer(name: str) -> ModuleType:
     return layer(api.Family.RUCKUS, name)
 
 
+def family_layer(platform: str, name: str) -> ModuleType | None:
+    """A layer module of the plugin that serves a platform (a Helper profile such as "fortinet", or an OS), as xt_layer for the Extreme plugin.
+
+    The family comes from the platform table, so the caller names no vendor. None for a family without a plugin: its
+    code is in the role. An unknown platform is refused, an unknown layer is a KeyError of the registry."""
+    from netops_core.registry import layer, role_family
+
+    try:
+        family = role_family(platform, Role.HELPER)
+    except KeyError:
+        raise _refused(platform) from None
+    return None if family is None else layer(family, name)
+
+
 def _refused(platform: object) -> ValueError:
     shown = str(platform)
     if len(shown) > MAX_SHOWN_PLATFORM:

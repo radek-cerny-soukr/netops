@@ -213,6 +213,7 @@ def test_interface_and_mac_key_refusals_write_nothing(tmp_path, key, op, changes
     runtime = make_runtime(tmp_path, device)
     preview = execute.preview(runtime, "lab", ask(DHCP, key, op, changes))
     assert preview["result"] == "rejected" and fragment in " ".join(preview["reasons"])
+    assert preview["reason_codes"] == ["value_invalid" if "differs" in fragment else "object_missing"]
     assert not device.applied_blocks
 
 

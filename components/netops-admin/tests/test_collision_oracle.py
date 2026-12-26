@@ -168,6 +168,7 @@ def test_exos_reference_after_a_secret_still_counts(exos_snapshot):
     with pytest.raises(Rejected) as caught:
         exos_plan(exos_snapshot + filled(line, "spare").encode("utf-8"), op="delete", key="spare", changes={})
     assert caught.value.reasons == ["object 'spare' is referenced in the configuration"]
+    assert caught.value.reason_codes == ["object_in_use"]
     exos_plan(exos_snapshot + filled(line, "other").encode("utf-8"), key="guessed")
 
 

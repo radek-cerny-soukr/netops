@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 import re
 
 # Measured live with this adapter (FortiOS identity of the controller; firmware_support only warns elsewhere).
-TESTED = (("FortiGate-80F", "8.0.2", "0251"),)
+TESTED = (("FortiGate-80F", "8.0.2", "0251"), ("FortiGate-80F", "8.0.3", "0253"))
 FUNCTION = "network_overview"
 # Fields whose dated entries the common overview frame turns into expiry findings (field -> code prefix).
 EXPIRY_FINDINGS = {"fortiguard": "fortiguard"}
@@ -788,7 +788,9 @@ def _ap_power(child, mode):
 
 
 def _aps_cli(facts):
-    if facts.model.refused_lines(facts.reads.get("wifi_ap_status")) == []:
+    read = facts.reads.get("wifi_ap_status")
+    # The dialog drops the text of a CLI refusal: only the exit status tells it from an empty answer.
+    if facts.model.refused_lines(read) == [] and read.rc in (0, None):
         # A controller without managed access points prints nothing (FortiOS 7.6.8 on a FortiGate-60F,
         # FortiOS 8.0.2 on a FortiGate-80F): a valid empty list.
         facts.answered["wifi_ap_status"] = "empty"
@@ -817,11 +819,16 @@ def _stack_and_mclag(facts, child):
     serial, entries = child["id"], []
     stack_id = f"managed_switch_stacking:{serial}"
     if stack_id in facts.reads:
-        # The stack status shape of a stacking switch is not measured; the measured refusal of a
-        # non-stacking switch reaches the adapter only as a refused read (no device text).
-        if facts.usable(stack_id):
-            facts.unparsed(stack_id)
-        child["_missing"].append(("redundancy", _reason(facts, stack_id), stack_id))
+        lines = facts.model.refused_lines(facts.reads[stack_id])
+        if lines == [f"Error: Switch {serial} is not a stacking switch", "Command fail. Return code -7622"]:
+            # Measured on FortiOS 8.0.2 (FortiSwitch-224E-POE) and 8.0.3 (FortiSwitch-324G).
+            facts.answered[stack_id] = "not_applicable"
+            child["_missing"].append(("redundancy", "not_applicable", stack_id))
+        else:
+            # The stack status shape of a stacking switch is not measured: a readable answer stays unparsed.
+            if facts.usable(stack_id):
+                facts.unparsed(stack_id)
+            child["_missing"].append(("redundancy", _reason(facts, stack_id), stack_id))
     icl_id = f"switch_mclag_icl:{serial}"
     if icl_id in facts.reads:
         if not facts.usable(icl_id):

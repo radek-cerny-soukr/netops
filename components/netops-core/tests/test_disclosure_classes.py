@@ -150,5 +150,5 @@ def test_common_failed_login_part_holds_no_platform_syntax():
     source = (PACKAGE / "failed_logins.py").read_text(encoding="utf-8").lower()
     for platform in failed_login.CATALOG:
         assert platform not in source, platform
-    for word in ("sshd", "sec_login", "logdesc", "authfail"):
+    for word in ("fortios", "exos", "sshd", "sec_login", "logdesc", "authfail"):
         assert word not in source, word

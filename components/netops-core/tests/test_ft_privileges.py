@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 import pytest
 
 import ft_redact_service
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected
 from netops_core.plugins.ft.adapter import secret_object as objects
 from netops_core.plugins.ft.disclosure.fortios_redact import Public, public_text
 from netops_core.plugins.ft.plan import fortios_secrets, privileges as checks
@@ -96,6 +96,17 @@ def test_observation_and_removal():
                                    in_use_code="fortios_derived_object_in_use", secret_identity=identity,
                                    marks=marks, rest_secrets=observed.rest_secrets({}))
     assert document == PINS["removal"]
+
+
+def test_a_snapshot_without_the_section_is_refused_as_incomplete():
+    # FortiOS always shows this section. The missing section of a table that may be empty reads as no object instead.
+    plan = dict(PINS["plan"], table="system interface")
+    host = NS(request=None, profiles=NS(find_profile=lambda *args: NS()))
+    text = PINS["snapshot"].split("\n", 1)[0] + "\nconfig system global\nend\n"
+    with pytest.raises(SnapshotRejected, match="snapshot holds no system interface section") as caught:
+        objects.Observation(Public(text), plan, host=host)
+    assert caught.value.category == SNAPSHOT_INCOMPLETE
+    assert caught.value.reason_codes == [ANSWER_UNREADABLE]
 
 
 def test_admin_mismatch():

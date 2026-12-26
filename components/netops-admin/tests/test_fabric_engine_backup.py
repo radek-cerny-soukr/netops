@@ -14,7 +14,8 @@ import pytest
 
 from netops_admin import plugin_host
 from netops_admin.errors import Rejected
-from netops_core import hostkey, sftp, vault
+from netops_core import hostkey, ssh, vault
+from netops_core.plugins.xt.adapter import sftp_exos
 from netops_core.plugins.xt.identity import fabric_engine as fe
 
 backup = plugin_host.xt_layer("adapter.backup_fabric_engine")
@@ -63,7 +64,7 @@ def wire(tmp_path, monkeypatch):
     device = SimpleNamespace(platform=fe.PLATFORM, address="192.0.2.10", port=2222,
                              host_key_fingerprint=PIN, host_key=PUBLIC_KEY, legacy_ssh=None)
     credential = vault.Credential("backup", "password", "example-not-a-device-password", login="backupuser")
-    state = {"list_rc": 0, "get_rc": 0, "payload": STARTUP}
+    state = {"get_rc": 0, "payload": STARTUP}
     calls = []
     pinned = f"[{device.address}]:{device.port} {PUBLIC_KEY}"
 
@@ -84,23 +85,19 @@ def wire(tmp_path, monkeypatch):
         assert argv.index("BatchMode=no") < argv.index("-b")
         key_file = next(arg.split("=", 1)[1] for arg in argv if arg.startswith("UserKnownHostsFile="))
         assert Path(key_file).read_text().strip() == pinned
-        if input.startswith(b"ls -ln "):
-            assert input == f"ls -ln {PATH}\n".encode()
-            calls.append("list")
-            size = state.get("size", len(state["payload"]))
-            listing = LISTING.replace(b"9844", str(size).encode())
-            return CompletedProcess(argv, state["list_rc"], state.get("listing", listing), b"")
-        assert input == f"get {PATH} /proc/self/fd/{pass_fds[0]}\nls -ln {PATH}\n".encode()
+        listed = f"ls -ln {PATH}\n"
+        assert input == (listed + f"get {PATH} /proc/self/fd/{pass_fds[0]}\n" + listed).encode()
         calls.append("get")
         os.pwrite(pass_fds[0], state["payload"], 0)
         listing = LISTING.replace(b"9844", str(state.get("size", len(state["payload"]))).encode())
-        return CompletedProcess(argv, state["get_rc"], state.get("second_listing", listing), b"")
+        listing = state.get("listing", listing)
+        return CompletedProcess(argv, state["get_rc"], listing + state.get("second_listing", listing), b"")
 
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("NETOPS_BACKUP_KEY", "db" * 32)
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
-    monkeypatch.setattr(sftp.subprocess, "run", transfer)
-    monkeypatch.setattr(sftp.os, "memfd_create", lambda *_: os.open(tmp_path, os.O_TMPFILE | os.O_RDWR, 0o600))
+    monkeypatch.setattr(sftp_exos.subprocess, "run", transfer)
+    monkeypatch.setattr(sftp_exos.os, "memfd_create", lambda *_: os.open(tmp_path, os.O_TMPFILE | os.O_RDWR, 0o600))
     install()
     directory = tmp_path / "private"
     directory.mkdir(mode=0o700)
@@ -115,7 +112,7 @@ def test_seals_and_authenticates_native_bytes_and_masks_preview(wire):
     wire.state["payload"] = native
     wire.install(running=RUNNING.replace(b"ssh\n", b"ssh\nusername user password " + secret + b"\n"))
     result = backup.run(wire.device, wire.credential, wire.directory, 1)
-    assert wire.calls == ["list", "get"]
+    assert wire.calls == ["get"]
     assert result["result"] == "confirmed" and result["configurations_complete"]
     assert result["device_result"] == "partial" and result["uncaptured"] == ("auxiliary_files",)
     assert result["build"] == "FEGNS3.9.3.1.0.GA" and result["captured_at"].endswith("+00:00")
@@ -151,17 +148,17 @@ def test_seals_and_authenticates_native_bytes_and_masks_preview(wire):
 
 
 @pytest.mark.parametrize("reason,state,running,recheck,expected_calls", [
-    ("backup_startup_transfer_failed", {"size": 1}, RUNNING, False, ["list", "get"]),
-    ("backup_startup_transfer_failed", {"get_rc": 1}, RUNNING, False, ["list", "get"]),
+    ("backup_startup_transfer_failed", {"size": 1}, RUNNING, False, ["get"]),
+    ("backup_startup_transfer_failed", {"get_rc": 1}, RUNNING, False, ["get"]),
     ("backup_startup_transfer_failed", {"second_listing": LISTING.replace(b"-rw-------", b"lrw-------")},
-     RUNNING, False, ["list", "get"]),
+     RUNNING, False, ["get"]),
     ("backup_startup_transfer_failed", {"listing": LISTING.replace(b"-rw-------", b"lrw-------")},
-     RUNNING, False, ["list"]),
-    ("backup_startup_transfer_failed", {"size": sftp.ssh_module.CAPTURE_MAX_BYTES + 1},
-     RUNNING, False, ["list"]),
-    ("backup_incomplete", {"payload": STARTUP.removesuffix(b"end\n")}, RUNNING, False, ["list", "get"]),
-    ("running_incomplete", {}, RUNNING.removesuffix(b"end\n"), True, ["list", "get"]),
-    ("running_refused", {}, b"% Access denied\n", True, ["list", "get"]),
+     RUNNING, False, ["get"]),
+    ("backup_startup_transfer_failed", {"size": ssh.CAPTURE_MAX_BYTES + 1},
+     RUNNING, False, ["get"]),
+    ("backup_incomplete", {"payload": STARTUP.removesuffix(b"end\n")}, RUNNING, False, ["get"]),
+    ("running_incomplete", {}, RUNNING.removesuffix(b"end\n"), True, ["get"]),
+    ("running_refused", {}, b"% Access denied\n", True, ["get"]),
 ])
 def test_incomplete_capture_preserves_complete_archive(wire, reason, state, running, recheck, expected_calls):
     full = backup.run(wire.device, wire.credential, wire.directory, 1)
@@ -400,3 +397,25 @@ def test_restore_is_gated_only_for_a_backup_of_another_build(wire):
     with gate.use(warn), pytest.raises(Rejected) as mismatch:
         run(saved.identity, other)
     assert mismatch.value.reason_codes == ["fabric_engine_restore_identity_mismatch"]
+
+
+REDISTRIBUTED = (Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.1.0"
+                 / "running-ip-redistribute.txt").read_bytes()
+APPLY = b"isis apply redistribute direct\n"
+
+
+def test_backup_and_restore_compare_the_apply_commands_after_the_end(wire):
+    applied = STARTUP.replace(b"end\n", REDISTRIBUTED[REDISTRIBUTED.index(b"end\n"):])
+    assert applied.index(b"end\n") < applied.index(APPLY)
+    wire.state["payload"] = applied
+    wire.install(running=applied)
+    result = backup.run(wire.device, wire.credential, wire.directory, 1)
+    assert result["result"] == "confirmed" and result["configurations_complete"]
+    source = wire.directory / result["artifact"]
+    startup = backup.load(source).startup
+    assert startup.data == applied
+    assert restore._diff(backup.accept_configuration(applied, "running"), startup)["identical"]
+    dropped = restore._diff(backup.accept_configuration(applied.replace(APPLY, b""), "running"), startup)
+    assert not dropped["identical"] and "+" + APPLY.decode().strip() in dropped["lines"]
+    preview = restore.run(wire.device, wire.credential, source, CANDIDATE, read_candidate=lambda *_: startup)
+    assert preview["result"] == "ready" and preview["difference"]["identical"]

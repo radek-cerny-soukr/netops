@@ -10,7 +10,6 @@ it).
 import hashlib
 import re
 
-from netops_core import firmware_warnings
 from netops_core.api import CollectError, Family
 from netops_core.completeness import auxiliary_visibility as _auxiliary_visibility
 from netops_core.domain_schema import VISIBLE, SectionVisibility, SSHStep
@@ -20,7 +19,7 @@ from netops_core.port_protection import EXOS_PORT
 from netops_core.rules import SnapshotMetadata
 
 from . import exos_readback as _exos_readback, l1_exos as _l1_exos
-from ..identity import exos_config as _exos_config
+from ..identity import exos_config as _exos_config, firmware_extreme
 
 # The layer modules the steps read, under the names the collector bound them by.
 exos_config, exos_readback, l1_exos = _exos_config, _exos_readback, _l1_exos
@@ -85,6 +84,14 @@ _EXOS_TERMINAL_MODULES = {
 }
 
 
+def model_without_known_end(answers):
+    """The System Type of show switch when _EXOS_TERMINAL_MODULES does not know the last module of its dump; None for a
+    known model and for an answer that names no single model."""
+    names = set(_SYSTEM_TYPE.findall(answers.get("model", "")))
+    model = names.pop() if len(names) == 1 else None
+    return None if model is None or model.upper() in _EXOS_TERMINAL_MODULES else model
+
+
 def _exos_metadata(text, answers, collect, platform):
     """A terminal module header proves that the preceding modules were printed to their ends."""
     PAGER, DENIED, PLATFORM_EXOS = collect.PAGER, collect.DENIED, platform
@@ -116,13 +123,15 @@ def _exos_metadata(text, answers, collect, platform):
         return incomplete
     finished = (module for module in tree.modules if module != last_module)
     sections = dict.fromkeys(finished, SectionVisibility(VISIBLE, "verified-profile"))
-    identity = device_identity(PLATFORM_EXOS, firmware_warnings.exos_version(version), names[0])
+    identity = device_identity(PLATFORM_EXOS, firmware_extreme.exos_version(version), names[0])
     return SnapshotMetadata(PLATFORM_EXOS, sections, complete=True, tree=tree, identity=identity)
 
 
 EXOS_ERROR = re.compile(r"^(?:Error:|%|\^)")
 EXOS_MODEL = re.compile(r"^(?:System Type|Model|Switch)[ \t]*:[ \t]*(EXOS-VM|X[0-9][A-Z0-9]*-[A-Z0-9-]+|[0-9]{4}[A-Z]{0,2}-[A-Z0-9-]+-SwitchEngine)(?=[ \t]|$)",
                         re.M | re.I)
+# Any model of a complete System Type line, also one outside EXOS_MODEL; a stack adds (Stack).
+_SYSTEM_TYPE = re.compile(r"^System Type:[ \t]*(\S+)(?:[ \t]+\(Stack\))?[ \t]*\r?\n", re.M | re.I)
 # The section header of the completeness check (collect.SECTION_HEADERS).
 SECTION_HEADER = ("# Module ", " configuration.")
 

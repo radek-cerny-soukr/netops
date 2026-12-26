@@ -1,0 +1,2 @@
+                 ^
+% Ambiguous command.  See '^' marker.

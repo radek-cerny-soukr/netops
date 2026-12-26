@@ -5,7 +5,9 @@ change; its checkpoint holds the configuration before the change. The change its
 configure terminal in an interactive session (an ssh exec batch continues after an error and would run the rest).
 Confirmation commits the session (configure session NAME commit, also from another connection) and deletes its
 record; an expired timer returns the whole running configuration to that checkpoint, which only the log proves
-(CONFIG_SESSION_COMMIT_TIMER_TIMEDOUT, CONFIG_SESSION_COMMIT_REVERTED), because the session disappears. While the
+(CONFIG_SESSION_COMMIT_TIMER_TIMEDOUT, CONFIG_SESSION_COMMIT_REVERTED), because the session disappears. Aborting the
+session while its timer is pending (configure session NAME abort) returns the same checkpoint in 3 s and logs only
+CONFIG_SESSION_COMMIT_REVERTED (revert_now). While the
 timer is pending EOS refuses another commit timer and the commit of any other session, and write memory would save
 the unconfirmed state, so persist runs only after the confirmation.
 
@@ -23,7 +25,8 @@ import json
 import re
 
 from netops_admin import endpoint_neighbors, eos, eos_acl, eos_bgp, eos_clear, eos_dhcp, eos_identity, eos_l2, eos_l3, eos_routing, eos_services, oneshot, port_guard
-from netops_admin.errors import Rejected
+from netops_admin.errors import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, PRECONDITION_FAILED, Rejected, is_shared_code
+from netops_admin.family_eos_device_access import QUERY_USERS
 from netops_admin.fortinet_execution import PromptSpec
 
 TIMER_TOLERANCE_SECONDS = 10
@@ -34,7 +37,6 @@ QUERY_VERSION = "show version"
 QUERY_PRIVILEGE = "show privilege"
 QUERY_DIFFS = "show running-config diffs"
 QUERY_LLDP = "show lldp neighbors"
-QUERY_USERS = "show users"
 QUERY_SSH_SESSIONS = "show users detail | json"
 QUERY_SSH_STATUS = "show management ssh"
 ADDRESSING = re.compile(r"^(?:(?:ip|ipv6) (?:address|virtual-router address) (?:virtual )?([^ ]+)"
@@ -53,6 +55,11 @@ TARGETED_SSH_STATUS = re.compile(
 FIRED = ("CONFIG_SESSION_COMMIT_TIMER_TIMEDOUT", "CONFIG_SESSION_COMMIT_REVERTED")
 CONFIRMED = "CONFIG_SESSION_COMMIT_TIMER_COMPLETED"
 FIRING_OBSERVED = True
+# commit timer takes seconds; the self-test needs only a timer that ends unconfirmed (a 60 s timer returned the
+# configuration 4 s after its end on cEOS 4.36.1F)
+ENROLLMENT_SECONDS = 60
+# abort of the pending session answered in 3 s; the rest is a new login and the reads that prove the return
+REVERT_NOW_SECONDS = 30
 
 
 def prompt_spec(hostname: str) -> PromptSpec:
@@ -73,7 +80,7 @@ def clock(access) -> datetime.datetime:
     data = _json(access.query(QUERY_CLOCK), "clock")
     value = data.get("utcTime")
     if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise Rejected(["the device does not report its UTC time"])
+        raise Rejected(["the device does not report its UTC time"], reason_codes=[ANSWER_UNREADABLE])
     return _utc(value)
 
 
@@ -85,9 +92,9 @@ def _json(text: str, what: str) -> dict:
     try:
         data = json.loads(text)
     except ValueError:
-        raise Rejected(["the %s answer is not JSON" % what]) from None
+        raise Rejected(["the %s answer is not JSON" % what], reason_codes=[ANSWER_UNREADABLE]) from None
     if not isinstance(data, dict):
-        raise Rejected(["the %s answer is not a JSON object" % what])
+        raise Rejected(["the %s answer is not a JSON object" % what], reason_codes=[ANSWER_UNREADABLE])
     return data
 
 
@@ -100,7 +107,7 @@ def accounts_check(access, device, snapshot_text) -> str:
                       if line.startswith("username ") and len(line.split()) >= 2})
     if present != sorted(device.accounts):
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
-                        % (len(present), len(device.accounts))])
+                        % (len(present), len(device.accounts))], reason_codes=[DEVICE_STATE_CHANGED])
     lines = sorted(line for line in snapshot.lines if line.startswith(ACCOUNT_LINES))
     roles = sorted((block.header, *block.children) for block in snapshot.blocks if block.header.startswith("role "))
     value = json.dumps([lines, roles], separators=(",", ":")) if roles else "\n".join(lines)
@@ -140,9 +147,9 @@ def prechecks(access, device, snapshot_text, spec, *, saving=False) -> list:
     expected = device.firmware or eos.firmware_of(snapshot_text)
     if running != expected:
         reasons.append("the switch runs %s, not the configured %s" % (running, expected))
-    if not saving and access.query(QUERY_DIFFS).strip():
-        reasons.append("the switch has unsaved configuration changes of someone else (show running-config diffs)")
-    data = sessions(access)
+    unsaved = not saving and access.query(QUERY_DIFFS).strip()
+    # The check for leftovers right before this one read the same list (execute.py).
+    data = vars(access).pop("eos_session_list", None) or sessions(access)
     timer = data.get("commitTimerSessionName")
     foreign = sorted(name for name, item in data["sessions"].items()
                      if not name.startswith(eos.SESSION_PREFIX) and (item or {}).get("state") == "pending")
@@ -152,6 +159,10 @@ def prechecks(access, device, snapshot_text, spec, *, saving=False) -> list:
     if foreign:
         raise Rejected(["%d configuration sessions of someone else are open (pending)" % len(foreign)],
                        reason_codes=["foreign_config_session"])
+    if unsaved:
+        raise Rejected([*reasons, "the switch has unsaved configuration changes of someone else (show running-config "
+                        "diffs)"],
+                       reason_codes=["unsaved_configuration", *([PRECONDITION_FAILED] if reasons else [])])
     return reasons
 
 
@@ -167,7 +178,8 @@ def _vlan_plan_prechecks(access, plan) -> list:
     exists = eos.vlan_exists(vlan_answer(access, key), key)
     if exists != (op != "create"):
         raise Rejected(["VLAN %s %s on the switch, unlike in the snapshot" % (key, "exists" if exists else
-                                                                                 "does not exist")])
+                                                                                 "does not exist")],
+                       reason_codes=[DEVICE_STATE_CHANGED])
     if op == "delete":
         if eos.learned_macs(access.query("show mac address-table vlan %s" % key)):
             raise Rejected(["VLAN %s has learned MAC addresses; a VLAN in use is not deleted" % key],
@@ -390,7 +402,7 @@ def _cycle_prechecks(access, device, plan, snapshot_text, status):
     try:
         trunk, neighbors, identities = _cycle_management_precheck(access, device, plan, snapshot_text, action=action)
     except Rejected as exc:
-        if "unspecified_refusal" not in exc.reason_codes:
+        if not any(map(is_shared_code, exc.reason_codes)):
             raise
         raise eos.unreadable("switchport state") from None
     if action and not trunk and any(eos.TRUNK.match(line) for line in lines):
@@ -810,7 +822,7 @@ def ports(access, table: str):
 
 
 def leftovers(access) -> list:
-    data = sessions(access)
+    data = access.eos_session_list = sessions(access)
     return sorted(name for name in data["sessions"] if name.startswith(eos.SESSION_PREFIX))
 
 
@@ -933,14 +945,36 @@ def safeguard_confirmed(access, record) -> bool:
 
 
 def safeguard_fired(access, record) -> bool:
-    """The timer expired and EOS reverted: the session is gone and the log names the timeout and the revert."""
+    """The timer expired and EOS reverted: the session is gone and the log names the timeout and the revert. After an
+    immediate return was started (revert_now) the revert alone is the proof, because an abort logs no timeout."""
+    aborted = any(step["step"] == "revert_now_start" for step in record.get("steps", ()))
+    return _reverted(access, record, FIRED[1:] if aborted else FIRED)
+
+
+def _reverted(access, record, markers) -> bool:
     if not safeguard_absent(access, record):
         return False
     try:
         lines = log_lines(access, safeguard_label(record["change_id"]))
     except Exception:
         return False
-    return all(any(marker in line for line in lines) for marker in FIRED)
+    return all(any(marker in line for line in lines) for marker in markers)
+
+
+def revert_now(access, record, spec) -> bool:
+    """Return a failed change at once: abort the own session while its commit timer is still pending. EOS returns the
+    running configuration to the checkpoint of the session, exactly what the expiry does, and removes the session.
+    The abort is sent once; its answer does not decide, the missing session and the logged revert do. False without
+    that proof: then the timer returns the change (execute.py)."""
+    from netops_admin.access import fresh_ssh_readback
+
+    if not cycle_timer_pending(access, record):
+        return False
+    try:
+        access.apply(["configure session %s abort" % safeguard_label(record["change_id"])], spec)
+    except Exception:
+        fresh_ssh_readback(access)
+    return _reverted(access, record, FIRED[1:])
 
 
 def persist(access, spec) -> bool:
@@ -995,12 +1029,13 @@ def observe(access, plan, *, before=False):
         if plan.get("oneshot") and link_state(access, key) not in ("connected", "notconnect"):
             return None
         return {"admin-state": "disabled"} if poe_answer(access, key)["configured"] == "disabled" else {}
+    # One command: its Status column says "admin down" exactly for a port that show interfaces N status calls disabled
+    # (measured on cEOS 4.36.1F), and a second command would need a terminal of its own (0.7 s).
     row = eos.description_row(access.check_query("show interfaces %s description" % key), key)
-    status = eos.status_row(access.check_query("show interfaces %s status" % key), key)
-    if row is None or status is None:
+    if row is None or not row["status"]:
         return None
     state = {"description": row["description"]} if row["description"] else {}
-    if status == "disabled":
+    if row["status"] == "admin down":
         state["admin-state"] = "disabled"
     return state
 
@@ -1065,7 +1100,7 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False)
                            reason_codes=["endpoint_impact_required"])
         reasons = plan_prechecks(access, device, plan, snapshot_text, undo=undo, pending_vlans=pending_vlans)
         if reasons:
-            raise Rejected(reasons)
+            raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
         observed = (observe(access, plan, before=True) if "acl_attachment_links" in plan else observe(access, plan))
         seen = engine.observed_state(plan, observed)
     except AccessError as exc:
@@ -1075,7 +1110,21 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False)
 
 
 def foreign_sessions(access, device) -> int:
-    return eos.users(access.query(QUERY_USERS))[1]
+    """The sessions of others. The list has one row per SSH connection, and the answer comes over the one connection that
+    the operation still has (family_eos_device_access.SESSION_LISTINGS), so exactly one row of the write account is its
+    own; the row cannot be told from another one of that account, whose terminal it may name (measured on cEOS 4.36.1F).
+    A list without it is not complete. Connections of the check account without a terminal are not counted, because
+    that account only reads; show users never listed a connection without a terminal."""
+    data = _json(access.query(QUERY_USERS), "session list")
+    parts = [data.get("serials"), data.get("vtys"), data.get("nonInteractives", {})]
+    if any(not isinstance(part, dict) or any(not isinstance(row, dict) for row in part.values()) for part in parts):
+        raise Rejected(["the session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
+    if not any(row.get("service") == "sshd" and row.get("username") == access.credential.login for row in parts[1].values()):
+        raise Rejected(["the session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
+    checker = getattr(getattr(access, "check_credential", None), "login", None)
+    reading = sum(row.get("service") == "sshd" and row.get("terminal") == "ssh" and row.get("username") == checker
+                  for row in parts[1].values())
+    return sum(map(len, parts)) - reading - 1
 
 
 # eos static routing. These profiles use the existing EOS session safeguard and a scoped second readback.
@@ -1679,7 +1728,7 @@ def _acl_plan_prechecks(access, device, plan, snapshot_text):
                 links[interface] = _acl_interface_precheck(access, device, plan, interface, management, snapshot)
                 plan["prechecks"].append("ACL impact on %s checked against management, uplink and endpoint state" % interface)
         except Rejected as exc:
-            if not {"unspecified_refusal", "eos_l3_readback_unreadable"} & set(exc.reason_codes):
+            if "eos_l3_readback_unreadable" not in exc.reason_codes and not any(map(is_shared_code, exc.reason_codes)):
                 raise
             raise _acl_unreadable() from None
     plan["acl_attachment_links"] = {f"{interface}:{direction}": links[interface]

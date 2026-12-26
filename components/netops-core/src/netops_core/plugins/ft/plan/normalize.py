@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 
 from netops_core import profile_request
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Rejected, VALUE_INVALID
 from netops_core.host import AdminProfiles, AdminRequests, HelperConfiguration
 from netops_core.profiles import LIST_TYPES
 
@@ -101,7 +101,7 @@ def default_restorations(profile, changes, *, op, undo):
 
 def _quoted_text(name, value):
     if not re.fullmatch(r"[ -~]*", value):
-        raise Rejected(["attribute %s may hold printable ASCII only" % name])
+        raise Rejected(["attribute %s may hold printable ASCII only" % name], reason_codes=[VALUE_INVALID])
 
 
 def _canonical_value(profile, attribute, value, requests):
@@ -123,11 +123,12 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, requests: Admin
         if placed:
             raise Rejected(["attribute %s holds a vault placeholder; only a secret-ref attribute names a vault entry"
                             % name for name in placed], reason_codes=[fortios_secrets.REF_UNUSABLE])
-    canonical, reasons, reason_codes = {}, [], []
+    canonical, reasons, reason_codes, unsupported = {}, [], [], 0
     for name, value in sorted(changes.items()):
         attribute = profile.attributes.get(name)
         if attribute is None:
             reasons.append("attribute %s is not in the profile" % name)
+            unsupported += 1
             continue
         if value is None:
             if attribute.unset or name in defaults:
@@ -135,6 +136,7 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, requests: Admin
             else:
                 reasons.append("attribute %s cannot be removed" % name if attribute.default is None else
                                "attribute %s cannot be removed; set its default %s explicitly" % (name, attribute.default))
+                unsupported += 1
             continue
         if attribute.type == "secret-ref":
             # the request names a vault entry, never the secret (fortios_secrets)
@@ -152,7 +154,8 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, requests: Admin
         if canonical[name] in profile.reserved_values.get(name, ()):
             reasons.append("attribute %s: value %s is reserved on this platform" % (name, canonical[name]))
     if reasons:
-        raise Rejected(reasons, reason_codes=reason_codes or None)
+        shared = [ATTRIBUTE_UNSUPPORTED] * bool(unsupported) + [VALUE_INVALID] * (len(reasons) > unsupported)
+        raise Rejected(reasons, reason_codes=reason_codes or shared)
     return canonical
 
 
@@ -186,7 +189,7 @@ def _protected_references(snapshot, profile, protected, key, before, after, *, r
             names |= fortios.member_closure(snapshot.entries("firewall addrgrp"), names)
     except Rejected as exc:
         raise Rejected(["the references of the object to protected names cannot be evaluated: %s"
-                        % "; ".join(exc.reasons)]) from None
+                        % "; ".join(exc.reasons)], reason_codes=[ANSWER_UNREADABLE]) from None
     return sorted(name for name in names if name.casefold() in guarded)
 
 

@@ -30,13 +30,20 @@ def test_terminal_text_and_the_planned_cost_error_are_the_cores():
 def test_engine_operations_select_a_unique_helper_binding():
     """Check static calls and the engine dispatchers against the production registry."""
     import ast
-    import inspect
+    from pathlib import Path
 
     from netops_core.domain import Operation, Role
     from netops_helper import plugin_host
 
     registry = plugin_host.registry()
-    tree = ast.parse(inspect.getsource(engine))
+    source = Path(engine.__file__).parent
+    parts = [source / "engine.py", *sorted(source.glob("engine_*.py")), *sorted(source.glob("family_*_engine.py")),
+             *sorted(source.glob("family_*_page.py")),
+             # The Fortinet steps of ssh_read, triage_slb and the Wi-Fi tools call the engine from the plugin.
+             *(Path(plugin_host.family_layer("fortinet", "read." + name).__file__)
+               for name in ("page_fortinet", "triage_slb_run", "wifi_live"))]
+    assert len(parts) > 1
+    tree = ast.Module([node for path in parts for node in ast.parse(path.read_text(encoding="utf-8")).body], [])
     prefixes = {"_triage_plan": "triage_plan.", "_vdom_tables": "vdom_tables.", "_planned_ft": "planned.",
                 "_fortinet_configuration": "config_read."}
     checked = set()
@@ -51,7 +58,7 @@ def test_engine_operations_select_a_unique_helper_binding():
               for node in ast.walk(function) if isinstance(node, ast.Call)}
     for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
         owner = owners.get(call)
-        callee = ast.unparse(call.func)
+        callee = ast.unparse(call.func).removeprefix("_engine.").removeprefix("engine.")
         if callee in prefixes:
             name = prefixes[callee] + literal_name(call)
             platforms = ("fortinet",)

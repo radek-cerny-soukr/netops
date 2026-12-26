@@ -53,6 +53,12 @@ def _clean_state(monkeypatch):
     engine._SSH_PAGE_CACHE.clear()
 
 
+def with_echo(command, answer):
+    """The device begins every answer with the echo of its command; some captures were stored without that line."""
+    first = next((line.strip() for line in answer.split("\n") if line.strip()), None)
+    return answer if first == command else f"{command}\n{answer}"
+
+
 def unleashed(monkeypatch, answers, sent):
     """Scripted Unleashed PTY: login prompts, `enable`, then the capture of the command sent (KeyError if unknown)."""
 
@@ -81,7 +87,7 @@ def unleashed(monkeypatch, answers, sent):
                 answer = answers[command]
                 if isinstance(answer, Exception):
                     raise answer
-                self.buffer.append(answer.replace("\n", "\r\n").encode() + b"\r\nruckus#")
+                self.buffer.append(with_echo(command, answer).replace("\n", "\r\n").encode() + b"\r\nruckus#")
 
         def close(self):
             pass

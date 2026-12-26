@@ -134,7 +134,9 @@ def plans():
 def test_fabric_engine_plans_and_location():
     from netops_admin import profiles
 
-    assert plans() == "73e21dc72f9aadbcf3e63ac508e781a100faa22afb4c512001c01ab2f773b506"
+    # The plans bind the enrollment and so the bytes of the profiles: 1.0.28 changes the text rollback_evidence of smlt
+    # and virtual-ist. With the earlier two files the value is still 73e21dc72f9aadbcf3e63ac508e781a100faa22afb4c512001c01ab2f773b506.
+    assert plans() == "a1befb096b21ec6bd3f7fc825927a72bad0201e63a3dc5396ef62eaeb1ea4ef5"
     assert not list(Path(profiles.__file__).with_name("profiles").glob("fabric-engine-*.json"))
     targets = Path(__file__).resolve().parents[2] / "src/netops_core/plugins/xt/plan/profiles"
     sources = {path for name, _, _, path in profiles.profile_sources() if name.startswith("fabric-engine-")}

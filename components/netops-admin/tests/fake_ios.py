@@ -123,7 +123,9 @@ class FakeIos:
         self.log.append("%s: %%ARCHIVE_DIFF-5-ROLLBK_CNFMD_CHG_%s: %s" % (self._stamp(), event, text))
 
     def _fire(self):
-        if self.timer is not None and self.rolling is None and self.now >= self.timer["fire"]:
+        # without "fire" the timer is requested, but its configuration mode has not ended yet
+        if (self.timer is not None and self.rolling is None and self.timer["fire"] is not None
+                and self.now >= self.timer["fire"]):
             self._logged("ROLLBACK_START", "Start rolling to: %s" % self.timer["archive"])
             self.rolling = self.timer["fire"] + datetime.timedelta(seconds=self.rollback_seconds)
         if self.rolling is not None and self.now >= self.rolling:
@@ -335,7 +337,10 @@ class FakeIos:
         if self.lines == self.saved:
             return text
         diff = [line for line in self.lines if line not in self.saved]
-        header, rest = text.split("\n", 1)
+        # IOSv prints two empty lines before the header
+        title = "!Contextual Config Diffs:"
+        header, rest = text.split(title + "\n", 1)
+        header += title
         rest = rest.replace("!No changes were found\n", "").replace("!No changes were found", "")
         return header + "\n" + "".join("+%s\n" % line for line in diff) + rest
 

@@ -4,7 +4,7 @@ import pytest
 
 from netops_helper import plugin_host, read_policy
 from netops_helper.query_catalog import READ_QUERIES
-from netops_helper.query_catalog.model import FORTIOS_WTP, LITERAL, NO_SLOTS, Query, SequenceQuery, Slot
+from netops_helper.query_catalog.model import LITERAL, NO_SLOTS, Query, SequenceQuery, Slot
 from netops_helper.read_policy import (
     is_read_sequence, render_read_query, render_read_sequence,
 )
@@ -201,7 +201,7 @@ def test_sequences_require_a_reviewed_exec_shape():
 
 
 def test_optional_slots_must_be_the_trailing_template_field():
-    slots = FORTIOS_WTP
+    slots = READ_QUERIES["fortinet"]["wifi_ap_status"].slots
     good = Query("get wireless-controller wtp-status {wtp_id}", slots, "Read x.", optional_slots=frozenset({"wtp_id"}))
     read_policy._validate_query_catalogs({"fortinet": {"x_query": good}})
     for command in ("get wireless-controller wtp-status {wtp_id} extra", "get wireless-controller {wtp_id} wtp-status"):

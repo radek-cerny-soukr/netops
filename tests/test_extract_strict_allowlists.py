@@ -18,7 +18,7 @@ ROOT = _SCRIPT.parents[1]
 
 
 # Produced by extract_strict_allowlists.py --fingerprint from the released source and Forti policies.
-FROZEN_FINGERPRINT = "a6c2427879bb548a9569617a6611ab8b1cfaebaf3c8d74ec04b502713571953d"
+FROZEN_FINGERPRINT = "1b3aa73b79c671ceadfdea753d7f96b7f8d4739a85dcb292979306578c5c11e2"
 
 
 def read_table(name):
@@ -95,7 +95,7 @@ class StrictAllowlistTablesTest(unittest.TestCase):
         ruckus = read_table("ruckus")
         self.assertEqual(len(ruckus["sections"]), 17)
         self.assertEqual(ruckus["protocol_setting"], "Protocol Mode")
-        self.assertEqual(len(read_table("fabric_engine")["public_verbs"]), 109)
+        self.assertEqual(len(read_table("fabric_engine")["public_verbs"]), 110)
         self.assertEqual(len(read_table("indented")["eos_local_statements"]), 7)
         self.assertEqual(read_table("junos")["statement_verbs"], ("deactivate", "set"))
 

@@ -22,6 +22,10 @@ SINGLE_SAMPLE_INTERVAL = 900
 HISTORICAL_SECONDS = 3600
 
 
+def _fortinet():
+    return plugin_host.family_layer("fortinet", "read.topology_fortinet")
+
+
 def plan(scope, arguments):
     """Use the overview read plan for all sources this report may admit, without reserving device reads."""
     return kinds.plan(scope, {"kinds": sorted(SOURCE_KINDS)})
@@ -306,7 +310,7 @@ def _label(target, kind, serial=None):
 
 def _units(auth, scope, wanted, stored):
     for name, serial, reason in kinds.units(scope, {"kinds": sorted(wanted)}):
-        if name == "mac" and serial is None and scope.platform != "fortinet":
+        if name == "mac" and serial is None and scope.platform not in _fortinet().PLATFORMS:
             if reason == "unsupported_platform" and "switch" not in scope.device_types and (name, None) not in stored:
                 continue
         if name == "wifi_clients" and reason == "unsupported_platform":
@@ -343,8 +347,7 @@ def _collect(row, sources, clients, budget, as_of, since, cancelled, deadline, s
         source = Source(label, reason)
         sources.append(source)
         if step in steps:
-            if scope.platform == "fortinet":
-                source.scope_gap = plugin_host.plugin_call("clients.scope_gap", "fortinet", dict(label=label))
+            source.scope_gap = _fortinet().scope_gap(scope.platform, label, call=plugin_host.plugin_call)
             _load(source, reader, as_of, since, cancelled, deadline, clients)
         elif reason is None:
             source.reason = "policy_scope"

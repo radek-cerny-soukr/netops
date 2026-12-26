@@ -66,7 +66,7 @@ def test_the_fortios_adapters_claim_no_firing_they_cannot_observe(adapter):
 def test_the_wait_ends_after_the_planned_fire_time_reading_only_the_clock():
     device = Device()
     wait(device)
-    assert FIRE_IN + execute.EXPIRY_GRACE_SECONDS <= device.now <= FIRE_IN + 2 * execute.EXPIRY_GRACE_SECONDS
+    assert FIRE_IN + execute.UNOBSERVED_GRACE_SECONDS <= device.now <= FIRE_IN + 2 * execute.UNOBSERVED_GRACE_SECONDS
     assert set(device.queries) == {fortios.QUERY_CLOCK}
     assert fortios.QUERY_STITCHES not in device.queries
 

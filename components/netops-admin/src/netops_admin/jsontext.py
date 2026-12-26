@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, VALUE_INVALID
 
 DUPLICATE_KEY = "repeats a key within one JSON object"
 NOT_JSON = "is not UTF-8 JSON"
@@ -40,8 +40,8 @@ def parse(raw: bytes):
     return document
 
 
-def loads(raw: bytes, label: str):
+def loads(raw: bytes, label: str, *, code=VALUE_INVALID):
     try:
         return parse(raw)
     except JsonRefused as refused:
-        raise Rejected(["%s %s" % (label, refused.why)]) from None
+        raise Rejected(["%s %s" % (label, refused.why)], reason_codes=[code]) from None

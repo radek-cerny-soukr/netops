@@ -269,8 +269,9 @@ def test_module_is_standalone_and_shares_existing_building_blocks():
         "config_cisco_ios_adapter.py",
         "config_cisco_xe_adapter.py",
         "configuration.py",
-        "engine.py",
-        "proxy.py",
+        "family_cisco_config_rules.py",
+        "family_cisco_engine.py",
+        "family_cisco_proxy.py",
     }
     with pytest.raises(ValueError):
         module.StreamRedactor((), "system")

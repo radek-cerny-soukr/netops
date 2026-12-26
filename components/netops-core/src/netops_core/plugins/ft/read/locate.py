@@ -1,8 +1,11 @@
 """FortiLink and FortiAP endpoint evidence within the caller's enrolled scope."""
 from __future__ import annotations
 
-from netops_core.read.locate import AP_NAME, peer_kind, resolve_name, verify_lease  # noqa: F401
-from netops_core.read.policy import normalize_platform
+import ipaddress
+import re
+from types import SimpleNamespace
+
+from netops_core.read.locate import AP_NAME, peer_kind, profile_of, resolve_name, verify_lease  # noqa: F401
 
 from . import fortilink_tables as fl, fortiswitch_ports
 from .fortigate_tables import user_devices
@@ -11,14 +14,18 @@ from .switch_managed import TABLES
 MANAGED_OWN_PORT = 'internal'
 
 
-def profile_of(target):
-    platform = target.ssh_platform
-    return None if platform is None else normalize_platform(platform)
-
-
 def managed_switch_reader(target):
     return ('firewall' in target.device_types and profile_of(target) == 'fortinet'
             and TABLES['mac_entry'] in target.enabled_queries)
+
+
+def _enrollment(target):
+    """Only policy fields needed by FortiLink serve the managed switches."""
+    keys = ('managed_switches', 'managed_switch_ports', 'managed_switch_trunks',
+            'managed_switch_trunk_bindings')
+    return SimpleNamespace(alias=target.alias, ssh_platform=profile_of(target), device_types=target.device_types,
+                           enabled_queries=target.enabled_queries,
+                           read_inventory={k: target.read_inventory.get(k, ()) for k in keys})
 
 
 def controllers(auths):
@@ -45,8 +52,35 @@ def name_reads(auth):
             yield 'device_name', 'user_devices', None
 
 
-def parse_name_read(text):
-    """Project the user_devices branch to the same (records, unknown) pair as lease rows."""
+_LEASE_HEADER = re.compile(r'IP\s+MAC-Address\s+Hostname\s+VCI\s+SSID\s+AP\s+SERVER-ID\s+Expiry')
+_LEASE_EXPIRY = re.compile(
+    r'(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun) (?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)'
+    r' +\d{1,2} \d{2}:\d{2}:\d{2} \d{4}')
+
+
+def _lease_rows(text, interface, normalize_mac):
+    # The FortiOS 8.0.2 table uses tabs before the fixed-width hostname and VCI columns.
+    lines = [line for line in text.splitlines() if line.strip()]
+    if len(lines) < 2 or lines[0].strip() != interface or not _LEASE_HEADER.fullmatch(lines[1].strip()):
+        return [], 1
+    rows, unknown = [], 0
+    for line in lines[2:]:
+        fields = line.strip().split('\t', 2)
+        try:
+            address, mac, columns = fields
+            if not columns[100:120].strip().isdigit() or not _LEASE_EXPIRY.fullmatch(columns[120:].strip()):
+                raise ValueError('unrecognized lease columns')
+            rows.append({'ip': str(ipaddress.IPv4Address(address.strip())), 'mac': normalize_mac(mac.strip()),
+                         'hostname': columns[:30].strip() or None})
+        except ValueError:
+            unknown += 1
+    return rows, unknown
+
+
+def parse_name_read(text, table='device_name', parameters=None, normalize_mac=None):
+    """The (records, unknown) pair of a lease table or of the user_devices listing."""
+    if table == 'dhcp_lease':
+        return _lease_rows(text, parameters['interface'], normalize_mac)
     found = user_devices(text, 0, len(text.encode()))
     records = [{k: row[k] for k in ('hostname', 'ip', 'ipv6', 'mac', 'interface')}
                for row in found['devices']]
@@ -55,6 +89,7 @@ def parse_name_read(text):
 
 def managed_scopes(auth, remaining):
     """Return the permitted subset and whether the target budget cut it short."""
+    auth = _enrollment(auth)
     scopes = []
     if managed_switch_reader(auth):
         for serial in auth.read_inventory.get('managed_switches', ()):
@@ -132,6 +167,7 @@ def backhaul(location):
 def follow_managed_trunks(captures, macs, capture, detail_capture, miss):
     """Resolve a trunk using scoped operational membership and a neighbour's explicit serial."""
 
+    captures = [(_enrollment(auth), *data) for auth, *data in captures]
     required = {fl.TRUNK_STATUS, fl.LLDP_DETAIL, TABLES['lldp_neighbor']}
     fdb = {(auth.alias, serial): (rows, complete) for auth, serial, _, rows, complete, _ in captures if serial}
     paths, answers, details = [], {}, {}

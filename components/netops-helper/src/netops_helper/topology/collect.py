@@ -59,6 +59,14 @@ class Node:
         self.missing.append({"kind": kind, "reason": reason, **details})
 
 
+def _fortinet():
+    return plugin_host.family_layer(FORTINET, "read.topology_fortinet")
+
+
+def _extreme():
+    return plugin_host.family_layer("exos", "read.topology_exos")
+
+
 def expected_disk_scope(auth, item, spec):
     """Bind stored output to the current enrollment and the semantics of that exact query (the plugin's rule)."""
     return plugin_host.plugin_call("history.expected_disk_scope", FORTINET, dict(auth=auth, item=item, spec=spec))
@@ -67,7 +75,7 @@ def expected_disk_scope(auth, item, spec):
 def _scope(auth, source_scope):
     """All applicable FortiOS selectors carry consistent, proven output scope; the plugin's refusal is a
     `PolicyScopeError` of the role."""
-    if auth.ssh_platform != FORTINET:
+    if auth.ssh_platform not in _fortinet().PLATFORMS:
         return ()
     return plugin_host.plugin_call("history.output_scope", FORTINET, dict(auth=auth, source_scope=source_scope))
 
@@ -84,8 +92,9 @@ def _complete_table(kind, result):
     if coverage["complete"]:
         return True
     missing = set(coverage.get("missing_fields", ()))
-    # EXOS VLAN summaries enumerate names and tags, and a separate port_vlan read supplies membership.
-    optional = {"ports"} if kind == "vlan" and result["profile"] == "exos" else TOPOLOGY_OPTIONAL.get(kind, set())
+    summary_platforms = _extreme().VLAN_SUMMARY_PLATFORMS
+    optional = ({"ports"} if kind == "vlan" and result["profile"] in summary_platforms
+                else TOPOLOGY_OPTIONAL.get(kind, set()))
     return (bool(missing) and missing <= optional
             and not result["unparsed"] and not coverage.get("warnings"))
 
@@ -122,7 +131,7 @@ def _live_read(node, auth, spec, kind, cancelled, deadline, budget, redundancy):
 
         if not kind.startswith("red_") and reason is None:
             scope = _scope(auth, proof)
-            if scope and scope[0] == "multiple" and any(row.get("vdom") != scope[1] for row in rows):
+            if _fortinet().outside_scope(scope, rows):
                 raise PolicyScopeError("record VDOM does not match its source scope")
             if len(rows) > store.MAX_ROWS:
                 reason = "truncated"
@@ -195,8 +204,7 @@ def _snapshot_read(node, auth, spec, kind, budget, now, max_age):
         rows = record["rows"]
         if (record["status"] == "empty") != (not rows):
             return node.miss(kind, "store_unreadable")
-        if scope and scope[0] == "multiple" and not kind.startswith("red_") and any(
-                row.get("vdom") != scope[1] for row in rows):
+        if not kind.startswith("red_") and _fortinet().outside_scope(scope, rows):
             raise PolicyScopeError("stored row VDOM does not match its source scope")
         node.evidence[kind] = Evidence(kind, latest.captured_at, rows, proof, scope, latest.snapshot_id)
     except store.StoreError as error:
@@ -212,7 +220,7 @@ def _target(row, auth, source, cancelled, deadline, budget, now, max_age):
         return [parent]
 
     scope = sources.scope_for(auth)
-    serials = scope.read_inventory.get("managed_switches", ()) if scope.platform == "fortinet" else ()
+    serials = scope.read_inventory.get("managed_switches", ()) if scope.platform in _fortinet().PLATFORMS else ()
     nodes = {None: parent, **{serial: Node(parent.target, parent.platform, serial) for serial in sorted(serials)}}
     steps = row["steps"]
     for kind, serial in unavailable(scope, [step["spec"] for step in steps]):

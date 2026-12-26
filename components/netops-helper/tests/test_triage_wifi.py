@@ -8,16 +8,18 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import triage_health, wifi_parse
+from netops_helper import plugin_host, triage_health
 from netops_helper import triage_wifi as t
 
+RULES = plugin_host.family_layer("fortinet", "read.wifi_events")
+PARSERS = plugin_host.family_layer("fortinet", "read.wifi_parsers")
 FIXTURES = Path(__file__).parent / "fixtures"
 NOW = datetime(2026, 11, 8, 20, 40, 0, tzinfo=timezone.utc)
 STATUS = "Version: FortiGate-80F v8.0.2,build0251,260928 (GA.F)\nVirtual domain configuration: disable\n"
 CLIENT = "00:00:5e:00:53:37"
 AP2 = "FAPEXAMPLE0000002"
 ALIAS = "fg"
-RSSI = {"step": "client_rssi", "reason": "rest_token_not_enrolled", "detail": t.RSSI_DETAIL}
+RSSI = {"step": "client_rssi", "reason": "rest_token_not_enrolled", "detail": RULES.RSSI_DETAIL}
 
 
 def fixture(name):
@@ -50,7 +52,7 @@ def run(values, mac=CLIENT, ip=None, refused=None):
             return {"ok": False, "reason": refused[query]}
         text = values[query]
         if query == "wifi_events":  # the Helper filters by MAC after redaction
-            text = wifi_parse.filter_events_by_mac(text, parameters["mac_literal"])[0]
+            text = PARSERS.filter_events_by_mac(text, parameters["mac_literal"])[0]
         return {"ok": True, "text": text, "content_sha256": hashlib.sha256(text.encode()).hexdigest()}
 
     ticks = iter(NOW + timedelta(seconds=n) for n in range(100))

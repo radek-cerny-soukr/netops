@@ -1,0 +1,47 @@
+Codes: K - kernel, C - connected, S - static, R - RIP, B - BGP
+       O - OSPF, IA - OSPF inter area
+       N1 - OSPF NSSA external type 1, N2 - OSPF NSSA external type 2
+       E1 - OSPF external type 1, E2 - OSPF external type 2
+       i - IS-IS, L1 - IS-IS level-1, L2 - IS-IS level-2, ia - IS-IS inter area
+       V - BGP VPNv4, E - BGP EVPN, L - Leaked, D - Directly leaked
+       * - candidate default
+
+Routing table for VRF=default(0)
+S*      0.0.0.0/0 [1/0] via 203.0.113.251, wan1, 13:58:48, [1/0]
+                  [1/0] via 203.0.113.250, LTE-OP1, 13:58:48, [10/0]
+                  [1/0] via 203.0.113.249, LTE-OP2, 13:58:48, [20/0]
+C       203.0.113.226/30 is directly connected, LTE-OP1, 00:13:11
+C       203.0.113.225/29 is directly connected, wan2, 16:11:04
+C       203.0.113.224/29 is directly connected, internal4, 16:11:04
+C       203.0.113.223/29 is directly connected, LTE-OP2, 00:04:28
+B       203.0.113.222/24 [200/0] via 203.0.113.221 (recursive via HUB-O1 tunnel 203.0.113.230), 16:10:32, [1/0]
+S       203.0.113.220/16 [254/0] is a summary, Null, 16:10:43, [1/0]
+S       203.0.113.219/24 [5/0] via HUB-O1 tunnel 203.0.113.230, 16:10:43, [1/0]
+C       203.0.113.218/32 is directly connected, HUB-O1, 16:11:04
+S       203.0.113.221/32 [15/0] via HUB-O1 tunnel 203.0.113.230, 16:10:34, [1/0]
+S       203.0.113.217/24 [5/0] via HUB-O2 tunnel 203.0.113.216, 16:10:43, [1/0]
+C       203.0.113.215/32 is directly connected, HUB-O2, 16:11:04
+S       203.0.113.214/32 [15/0] via HUB-O2 tunnel 203.0.113.216, 14:39:12, [1/0]
+S       203.0.113.213/24 [5/0] via HUB-O3 tunnel 203.0.113.229, 16:10:43, [1/0]
+C       203.0.113.212/32 is directly connected, HUB-O3, 16:11:04
+S       203.0.113.211/32 [15/0] via HUB-O3 tunnel 203.0.113.229, 13:58:42, [1/0]
+C       203.0.113.210/24 is directly connected, fortilink, 15:16:52
+C       203.0.113.209/24 is directly connected, quarantine, 15:16:52
+C       203.0.113.208/24 is directly connected, rspan, 15:16:52
+C       203.0.113.207/24 is directly connected, nac_segment, 15:16:52
+C       203.0.113.206/24 is directly connected, ap-mgmt, 15:16:52
+C       203.0.113.232/24 is directly connected, site-w1, 16:11:02
+C       203.0.113.205/24 is directly connected, site-w1-6Ghz, 16:11:02
+C       203.0.113.204/24 is directly connected, site0-mgmt, 15:16:52
+C       203.0.113.203/24 is directly connected, site-servers, 15:16:52
+C       203.0.113.202/32 is directly connected, root, 16:11:04
+C       203.0.113.201/24 is directly connected, site0-lab, 15:16:52
+C       203.0.113.200/24 is directly connected, site0-iot, 15:16:52
+C       203.0.113.199/24 is directly connected, site-666, 16:11:04
+C       203.0.113.198/24 is directly connected, site0-ot, 15:16:52
+C       203.0.113.197/24 is directly connected, site0-ot-l2, 15:16:51
+C       203.0.113.196/24 is directly connected, site-office000, 15:16:51
+C       203.0.113.248/24 is directly connected, wan1, 16:11:04
+S       203.0.113.195/32 [1/0] via HUB-O1 tunnel 203.0.113.230, 16:10:43, [1/0]
+                         [1/0] via HUB-O2 tunnel 203.0.113.216, 16:10:43, [5/0]
+                         [1/0] via HUB-O3 tunnel 203.0.113.229, 16:10:43, [10/0]

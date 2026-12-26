@@ -1,0 +1,45 @@
+Ori  Destination        Gateway         Mtr  Flags         VLAN       Duration
+#be  198.51.100.0/24    192.0.2.33      1    UG-D---um--f- V-KEEP     0d:0h:1m:2s
+#be  203.0.113.0/24     192.0.2.33      1    UG-D---um--f- V-KEEP     0d:0h:1m:2s
+#d   192.0.2.64/30      192.0.2.66      1    U------um--f- V-ISC-1    0d:0h:4m:6s
+ be  192.0.2.64/30      192.0.2.33      1    UG-D---um---- V-KEEP     0d:0h:1m:2s
+#d   192.0.2.32/30      192.0.2.34      1    U------um--f- V-KEEP     0d:0h:4m:6s
+ be  192.0.2.32/30      192.0.2.33      1    UG-D---um---- V-KEEP     0d:0h:1m:2s
+#d   192.0.2.96/30      192.0.2.98      1    U------um--f- V-ROUTED   0d:0h:1m:7s
+ be  192.0.2.96/30      192.0.2.33      1    UG-D---um---- V-KEEP     0d:0h:1m:2s
+#d   192.0.2.128/30     192.0.2.129     1    U------um--f- V-LOOPBK   0d:0h:0m:12s
+#be  192.0.2.0/24       192.0.2.33      1    UG-D---um--f- V-KEEP     0d:0h:1m:2s
+
+Origin(Ori): (ap) Auto-peering, (b) BlackHole, (be) EBGP, (bg) BGP, (bi) IBGP,
+             (bo) BOOTP, (ct) CBT, (d) Direct, (div) DirectInterVr,
+             (df) DownIF, (dv) DVMRP, (e1) ISISL1Ext, (e2) ISISL2Ext,
+             (evn) EVPN, (h) Hardcoded, (hm) Host-mobility, (i) ICMP,
+             (i1) ISISL1, (i2) ISISL2, (is) ISIS, (mb) MBGP, (mbe) MBGPExt,
+             (mbi) MBGPInter, (mp) MPLS Lsp,
+             (mo) MOSPF, (o) OSPF, (o1) OSPFExt1, (o2) OSPFExt2, (oa) OSPFIntra,
+             (oe) OSPFAsExt, (oiv) OSPFInterVr, (or) OSPFInter, (pd) PIM-DM,
+             (ps) PIM-SM, (r) RIP, (ra) RtAdvrt, (s) Static, (sv) SLB_VIP,
+             (un) Unknown,
+             (*) Preferred unicast route, (@) Preferred multicast route,
+             (#) Preferred unicast and multicast route.
+
+Flags: (b) BFD protection requested, (B) BlackHole, (c) Compressed, (D) Dynamic,
+       (f) Provided to FIB, (G) Gateway, (H) Host Route,
+       (I) ICMP ping protection requested, (l) Calculated LDP LSP,
+       (L) Matching LDP LSP, (m) Multicast, (p) BFD protection active,
+       (P) LPM-routing, (R) Modified, (s) Static LSP, (S) Static,
+       (t) Calculated RSVP-TE LSP, (T) Matching RSVP-TE LSP, (u) Unicast,
+       (U) Up, (3) L3VPN Route.
+
+MPLS Label: (S) Bottom of Label Stack 
+Mask distribution:
+     3 routes at length 24           7 routes at length 30
+
+
+Route Origin distribution:
+     4 routes from Direct               6 routes from EBGP      
+
+
+Total number of routes = 10
+Total number of compressed routes = 0
+

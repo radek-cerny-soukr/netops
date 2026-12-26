@@ -191,11 +191,16 @@ def from_helper_metadata(helper, text_sha256):
 
 def load_context(path, text_sha256):
     try:
-        data = read_regular(path, MAX_CONTEXT_BYTES)
-        meta = jsontext.loads(data.decode("utf-8"))
-    except (InputError, jsontext.JsonError, UnicodeError) as error:
+        meta = jsontext.parse(read_regular(path, MAX_CONTEXT_BYTES))
+    except OSError as error:
+        raise ContextError("snapshot metadata cannot be read: %s" % (error.strerror or type(error).__name__)) from None
+    except InputError as error:
         raise ContextError("snapshot metadata cannot be read: %s" % error) from None
-    if isinstance(meta, dict) and "firmware" in meta:
+    except jsontext.JsonRefused as error:
+        raise ContextError("snapshot metadata cannot be read: the file %s" % error.why) from None
+    if not isinstance(meta, dict):
+        raise ContextError("snapshot metadata must be a JSON object")
+    if "firmware" in meta:
         meta = from_helper_metadata(meta, text_sha256)
     return build_context(meta, text_sha256)
 

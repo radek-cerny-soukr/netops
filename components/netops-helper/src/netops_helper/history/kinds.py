@@ -45,10 +45,22 @@ def _plugin(name: str, platform: str, request: dict[str, Any]) -> Any:
     return plugin_host.plugin_call("history." + name, platform, request)
 
 
+def _fortinet() -> Any:
+    from .. import plugin_host
+    return plugin_host.family_layer(FORTINET, "read.topology_fortinet")
+
+
+def extreme() -> Any:
+    """The Extreme part of the snapshot history, of topology and of the Admin ledger."""
+    from .. import plugin_host
+    return plugin_host.family_layer("exos", "read.topology_exos")
+
+
 def availability(kind: Kind, scope: Any, managed_switch: str | None = None) -> str | None:
     """None when one whole-table read serves the kind on this profile, else the reason code of the unit."""
-    if scope.platform == FORTINET:
-        return _plugin("availability", FORTINET, dict(kind=kind, scope=scope, managed_switch=managed_switch))
+    fortinet = _fortinet()
+    if scope.platform in fortinet.PLATFORMS:
+        return fortinet.history_availability(kind, scope, managed_switch, call=_plugin)
     from .. import tables
     if kind.name in OVERVIEW_FACTS:
         return "source_limit"
@@ -59,8 +71,8 @@ def availability(kind: Kind, scope: Any, managed_switch: str | None = None) -> s
         return None if profile == "ruckus_unleashed" else "unsupported_platform"
     if kind.name == "user_devices":
         return "unsupported_platform"
-    if kind.name == "dhcp_binding" and profile == "exos":
-        return "unsupported_platform"  # Compatibility kind for existing Cisco snapshots.
+    if (reason := extreme().kind_unavailable(kind, profile)) is not None:
+        return reason
     if kind.name == "dhcp":
         from ..clients.capture import LEASE_SCOPES
         if profile not in LEASE_SCOPES:
@@ -86,14 +98,15 @@ def availability(kind: Kind, scope: Any, managed_switch: str | None = None) -> s
 
 
 def step(kind: Kind, managed_switch: str | None = None, *, profile: str | None = None) -> dict[str, Any]:
-    if profile == FORTINET:
-        return _plugin("step", FORTINET, dict(kind=kind, managed_switch=managed_switch))
+    from .. import plugin_host
+    fortinet = _fortinet()
+    if profile in fortinet.PLATFORMS:
+        return fortinet.history_step(kind, managed_switch, call=_plugin)
     if kind.name == "user_devices":
         return {"id": kind.name, "tool": "ssh_read", "arguments": {"platform": profile, "query": "user_devices"}}
     if kind.name == "wifi_clients":
-        if profile == "ruckus_unleashed":
-            return {"id": kind.name, "tool": "ssh_read", "arguments": {"platform": profile, "query": "clients"}}
-        return {"id": kind.name, "tool": "wifi_clients", "arguments": {}}
+        planned = plugin_host.ru_layer("read.history_ruckus").wifi_clients_step(kind, profile)
+        return planned or {"id": kind.name, "tool": "wifi_clients", "arguments": {}}
     arguments: dict[str, Any] = {"table": kind.table, **kind.arguments}
     if managed_switch is not None:
         arguments["managed_switch"] = managed_switch
@@ -106,8 +119,9 @@ def units(scope: Any, arguments: dict[str, Any], *, every: bool = False) -> list
     FortiLink units follow the local unit of the same kind, serial by serial. managed_switches narrows the
     enrolled serials (it never adds one); a serial that is not enrolled is reported as policy_scope.
     """
-    if scope.platform == FORTINET:
-        return _plugin("units", FORTINET, dict(scope=scope, arguments=arguments, every=every))
+    fortinet = _fortinet()
+    if scope.platform in fortinet.PLATFORMS:
+        return fortinet.history_units(scope, arguments, every, call=_plugin)
     # Omitted = the local unit and every enrolled serial; [] = the local units only; [serials] = exactly
     # those serials (no local unit). Only a FortiGate has managed switches.
     chosen = arguments.get("managed_switches")
@@ -123,10 +137,10 @@ def plan(scope: Any, arguments: dict[str, Any]) -> list[dict[str, Any]]:
     without kinds) lists the reads that the current policy would authorize; a stored snapshot outside them is
     withheld.
     """
-    if scope.platform == FORTINET:
+    fortinet = _fortinet()
+    if scope.platform in fortinet.PLATFORMS:
         from . import store
-        return _plugin("plan", FORTINET, dict(scope=scope, arguments=arguments, parse_utc=store.parse_utc,
-                                              utc_text=store.utc_text))
+        return fortinet.history_plan(scope, arguments, store=store, call=_plugin)
     every = "since" in arguments or "new_since" in arguments or "mac" in arguments
     if "since" in arguments:
         window(arguments, time.time())

@@ -30,6 +30,7 @@ _VRF_INSTANCE_QUERIES = {
     "ospf_interfaces_vrf": "ospf",
     "ospfv3_neighbors_vrf": "ospfv3",
 }
+_POE_QUERIES = frozenset({"poe_port", "poe_main", "poe_power_measurement"})
 # Reads whose text passes through the VOSS secret-class rules (redaction version 2): the whole reply is returned and
 # only secret values are masked. They replace the closed projections of redaction version 1 (field allowlists,
 # account name and role only, SNMP and SSH headings only, log time stamps only, withheld NTP and syslog lines).
@@ -59,10 +60,12 @@ def read_state(answer, query, output, parameters):
     # The compound Ethernet inventory contains a port-scoped FDB selection.
     # Its parser reconciles the displayed count with the rows in that section.
     selected_fdb = vlan_fdb or query == "ports"
+    # The same holds for the ARP table of one router beside the total of all routers.
+    part_of_total = (fabric_engine_tables.MAC_DISPLAY_COUNT if selected_fdb else
+                     fabric_engine_tables.ARP_DISPLAY_COUNT if query in {"arp", "arp_vrf"} else None)
     if answer.rc == 2 or _PAGER.search(output) or any(
         int(count[1]) != int(count[2])
-        and not (selected_fdb and int(count[1]) < int(count[2])
-                 and fabric_engine_tables.MAC_DISPLAY_COUNT.fullmatch(count[0].strip()))
+        and not (part_of_total and int(count[1]) < int(count[2]) and part_of_total.fullmatch(count[0].strip()))
         for count in _PAGER_COUNT.finditer(output)
     ):
         return "incomplete"
@@ -75,9 +78,9 @@ def read_state(answer, query, output, parameters):
         if (missing := _ABSENT.get(query)) is not None and (selected := parameters.get(missing[0])) is not None:
             if any(re.fullmatch(missing[1] % re.escape(selected), line, re.I) for line in lines):
                 return "empty"
-        if query == "poe_port" and answer.rc == 0 and "info: device is not a poe device" in {
-            line.casefold() for line in lines
-        }:
+        content = [line.casefold() for line in lines if line and not _RULE.fullmatch(line)
+                   and not fabric_engine_tables.EXECUTION_TIMESTAMP.fullmatch(line)]
+        if query in _POE_QUERIES and answer.rc == 0 and content == ["info: device is not a poe device"]:
             return "not_applicable"
         if (instance := _VRF_INSTANCE_QUERIES.get(query)) and (vrf := parameters.get("vrf")):
             for line in lines:
@@ -99,9 +102,9 @@ def read_state(answer, query, output, parameters):
         return "incomplete"
     if _MALFORMED.search(output):
         return "unparsed"
-    # The measured detail reply contained only the command execution timestamp.
+    # Without a module the detail reply has only the execution timestamp, on 9.3.3.0 framed by rulers.
     if query == "optics_detail" and all(
-        not line.strip() or fabric_engine_tables.EXECUTION_TIMESTAMP.fullmatch(line.strip())
+        not line.strip() or _RULE.fullmatch(line) or fabric_engine_tables.EXECUTION_TIMESTAMP.fullmatch(line.strip())
         for line in output.splitlines()
     ):
         return "empty"

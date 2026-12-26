@@ -8,6 +8,7 @@ from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
+import re
 import struct
 from types import SimpleNamespace
 
@@ -30,6 +31,10 @@ VM = json.loads((FIXTURES / "vm-9.3.1.json").read_text())
 DERIVED = json.loads((FIXTURES / "derived.json").read_text())
 FABRIC3 = json.loads((FIXTURES / "fabric3-9.3.1.json").read_text())
 FABRIC3_SERVICES = json.loads((FIXTURES / "fabric3-services-9.3.1.json").read_text())
+TRIAGE = {name: {query: entry for query, entry in json.loads((FIXTURES / name / "index.json").read_text()).items()
+                 if "command" in entry} for name in (
+    "triage_9.3.1/node_a", "triage_9.3.1/node_b", "triage_9.3.3.0/hw_5320", "triage_9.3.3.0/hw_4220")}
+ROUTED = json.loads((FIXTURES / "triage_9.3.1/routing_a/index.json").read_text())
 PLATFORM = "fabric_engine"
 ADDRESS = "192.0.2.10"
 WIRE_FORMAT = b"ssh-ed25519"
@@ -92,7 +97,7 @@ def public(tmp_path, monkeypatch):
     inventory, vault, _, _ = _paths(tmp_path, monkeypatch)
     monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
 
-    def enroll(tool, *, queries, admin=False, raw=False, tcp_ports=None, **arguments):
+    def enroll(tool, *, queries, admin=False, raw=False, tcp_ports=None, interfaces=("1/1", "1/24"), **arguments):
         listing = json.loads(inventory.read_text())
         device = listing["devices"][0]
         device.update(platform=PLATFORM, host_key_fingerprint=PIN, host_key=HOST_KEY)
@@ -103,7 +108,7 @@ def public(tmp_path, monkeypatch):
             section.pop(field, None)
         section.update(account_role="admin-bounded" if admin else "read-only", ssh_platform=PLATFORM,
                        enabled_queries=queries, read_inventory=({"config_access": ["read"]} if admin else
-                                                                {"interfaces": ["1/1", "1/24"], "vrfs": ["MgmtRouter"]}),
+                                                                {"interfaces": list(interfaces), "vrfs": ["MgmtRouter"]}),
                        sftp_roots=[], rate_limit={"requests": 60, "window_seconds": 60})
         if admin:
             section["role_boundary"] = "catalogue"
@@ -153,6 +158,7 @@ def test_ssh_read_warns_using_the_fabric_engine_software_capture(public, monkeyp
 def test_catalogue_templates_have_measured_evidence():
     captured = {entry["command"] for entry in VM.values()}
     captured.update(entry["command"] for node in FABRIC3.values() for entry in node.values())
+    captured.update(entry["command"] for node in TRIAGE.values() for entry in node.values())
     for name, query in QUERIES.items():
         values = {"interface": "1/1", "vlan_id": "1", "vrf": "MgmtRouter", "mlt_id": "1",
                   "account": "ro", "host_id": "1"}
@@ -218,6 +224,7 @@ def test_ssh_read_ports_rejects_an_incomplete_fdb_selection(public, monkeypatch)
 
 @pytest.mark.parametrize(("query", "capture", "expected"), (
     ("optics_detail", "timestamp", "empty"),
+    ("optics_detail", "framed", "empty"),
     *(case for query in ("optics_basic", "optics_temperature", "optics_voltage") for case in (
         (query, "blank", "incomplete"),
         (query, "timestamp", "unparsed"),
@@ -229,7 +236,8 @@ def test_optics_without_rows(public, monkeypatch, query, capture, expected):
     auth = public("ssh_read", queries=[query], platform=PLATFORM, query=query, parameters=parameters)
     command = VM[query]["command"]
     # Replay the measured headings and use the measured timestamp alone to simulate missing headings.
-    output = {"blank": "", "timestamp": VM["optics_detail"]["text"], "headings": VM[query]["text"]}[capture]
+    output = {"blank": "", "timestamp": VM["optics_detail"]["text"], "headings": VM[query]["text"],
+              "framed": TRIAGE["triage_9.3.3.0/hw_4220"]["optics_detail"]["text"]}[capture]
     wire = Wire(output={command: output})
     monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
 
@@ -239,6 +247,15 @@ def test_optics_without_rows(public, monkeypatch, query, capture, expected):
     assert answer["ok"] is (expected == "empty")
     assert answer["complete"] is (expected == "empty")
     assert answer["normalized"]["coverage"]["parsed_records"] == 0
+
+
+def test_a_framed_optics_detail_with_a_further_line_is_not_empty(public, monkeypatch):
+    parameters = {"interface": "1/1"}
+    auth = public("ssh_read", queries=["optics_detail"], platform=PLATFORM, query="optics_detail", parameters=parameters)
+    text = TRIAGE["triage_9.3.3.0/hw_4220"]["optics_detail"]["text"] + "Rx power : -40.0 dBm\n"
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={VM["optics_detail"]["command"]: text}))
+    answer = engine.ssh_read(auth, PLATFORM, "optics_detail", parameters, 0, 1000)
+    assert answer["status"] == "ok" and "-40.0 dBm" in answer["untrusted_device_output"]
 
 
 @pytest.mark.parametrize(("capture", "interface", "status", "count"), (
@@ -1449,3 +1466,195 @@ def test_absent_vrf_name_is_not_applicable(public, monkeypatch):
                                      complete=False, refusal="device_cli_error")
     monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: answer}))
     assert engine.switch_read(auth, "neighbor_l3", vrf="MgmtRouter")["status"] == "not_applicable"
+
+
+def _unfinished(text):
+    return fabric_engine_ssh.Result(2, text.encode(), "", "t0", "t1", complete=False)
+
+
+@pytest.fixture
+def routed(public, monkeypatch):
+    """switch_read of one recorded 9.3.1 table of a routing switch; `change` edits the reply (derived)."""
+    def read(table, change=lambda text: text, **arguments):
+        query = {"neighbor_l3": "arp", "ip_interface": "ip_interfaces"}[table]
+        auth = public("switch_read", queries=[query], table=table, **arguments)
+        entry = ROUTED[query]
+        monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={entry["command"]: change(entry["text"])}))
+        return engine.switch_read(auth, table, **arguments)
+
+    return read
+
+
+def test_arp_rows_without_a_tunnel_and_the_count_of_one_router(routed):
+    result = routed("neighbor_l3")
+    assert result["status"] == "ok" and result["coverage"]["complete"] and result["unparsed"] == [], result["coverage"]
+    assert [row["ip"] for row in result["records"]] == [
+        "192.0.2.1", "192.0.2.2", "192.0.2.3", "198.51.100.5", "198.51.100.7", "203.0.113.1"]
+    assert result["records"][1] == {"ip": "192.0.2.2", "mac": "00:00:5e:00:53:0a", "interface": "1/2", "vlan_id": 3928,
+                                    "vrf": "GlobalRouter", "type": "DYNAMIC", "ttl_10s": 2159, "tunnel": None}
+    assert result["records"][5]["vlan_id"] is None and result["records"][5]["interface"] is None
+    assert [row["ip"] for row in routed("neighbor_l3", vlan_id="3929")["records"]] == ["198.51.100.5", "198.51.100.7"]
+
+
+@pytest.mark.parametrize("change", [
+    _unfinished, lambda text: text.replace("6 out of 9", "7 out of 9"), lambda text: text.replace("6 out of 9", "6 out of 5"),
+    lambda text: text.replace("6 out of 9 ARP entries displayed", ""), lambda text: text + "--More-- (q = quit) ",
+    lambda text: text.replace("1/2                  DYNAMIC", "                     DYNAMIC"),
+    lambda text: text.replace("DYNAMIC 2159", "DYNAMIC     "),
+])
+def test_a_derived_arp_reply_that_is_not_whole_stays_incomplete(routed, change):
+    result = routed("neighbor_l3", change)
+    assert result["status"] == "incomplete" and not result["coverage"]["complete"]
+
+
+def test_the_arp_count_of_a_vrf_beside_the_total_of_all_routers():
+    reads = plugin_host.xt_layer("read.fabric_engine_reads")
+    text, parameters = ROUTED["arp_vrf"]["text"], {"vrf": "red"}
+    for complete, expected in ((True, "ok"), (False, "incomplete")):
+        answer = fabric_engine_ssh.Result(0, text.encode(), "", "t0", "t1", complete=complete)
+        state = reads.read_state(answer, "arp_vrf", text, parameters)
+        rows, _, coverage, status = reads.analyze("arp_vrf", text, state, parameters, {}, normalize_mac=str)
+        assert (state, status, coverage["complete"]) == (expected, expected, complete)
+        assert [row["ip"] for row in rows] == ["192.0.2.33", "192.0.2.34", "192.0.2.35"] and rows[0]["vrf"] == "red"
+
+
+def test_a_loopback_is_an_ip_interface_without_a_vlan(routed):
+    result = routed("ip_interface")
+    assert result["status"] == "ok" and result["coverage"]["complete"] and result["unparsed"] == [], result["coverage"]
+    assert result["records"][0] == {"interface": "Clip1", "ip": "203.0.113.1", "prefix_length": 32, "admin_status": "enable",
+                                    "oper_status": "up", "vlan_id": None, "vrf": "GlobalRouter"}
+    assert [row["vlan_id"] for row in result["records"]] == [None, 3928, 3929]
+    changed = routed("ip_interface", lambda text: text.replace("--    false", "?     false"))
+    assert changed["status"] == "incomplete" and len(changed["unparsed"]) == 1
+
+
+def test_snapshot_keeps_the_apply_commands_after_the_end(public, monkeypatch):
+    auth = public("ssh_read", queries=["snapshot"], admin=True, platform=PLATFORM, query="snapshot")
+    text = (Path(__file__).resolve().parents[2] / "netops-core/tests/fixtures/fabric-engine-9.3.1.0"
+            / "running-ip-redistribute.txt").read_text()
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={VM["snapshot"]["command"]: text}, admin=True))
+    result = engine.ssh_read(auth, PLATFORM, "snapshot", None, 0, 48000)
+    assert result["status"] == "ok" and result["normalized"]["coverage"]["framing_issues"] == []
+    records = [json.loads(line) for line in result["untrusted_device_output"].splitlines()]
+    assert [(row["command"], row["arguments"]) for row in records if row["kind"] == "command"][-1] == (
+        "isis", ["apply", "redistribute", "direct"])
+
+
+HW94 = json.loads((FIXTURES / "hw-9.4.1.0.json").read_text())
+PORTS_7720 = ["1/%d" % port for port in range(1, 31)] + ["1/s1", "1/s2"]
+
+
+@pytest.fixture
+def hw94(public, monkeypatch):
+    """One recorded reply of the 7720-32C through switch_read, or ssh_read for a query without a table."""
+    calls = {"ip_interfaces": ("ip_interface", {}), "ip_interfaces_vrf": ("ip_interface", {"vrf": "MgmtRouter"}),
+             "vlan_summary": ("vlan", {"vlan_id": "1"}), "vrfs": ("vrf", {}), "port_state": ("interface", {}),
+             "lacp_actor": ("lacp_member", {})}
+
+    def read(query, change=lambda text: text):
+        entry = HW94[query]
+        text = change(entry["text"])
+        wire = Wire(output={entry["command"]: text})
+        if query in calls:
+            table, arguments = calls[query]
+            auth = public("switch_read", queries=[query], table=table, **arguments)
+            monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
+            result = engine.switch_read(auth, table, **arguments)
+            records, coverage = result["records"], result["coverage"]
+        else:
+            parameters = {"vlan_id": "1"} if query == "vlan_advanced" else None
+            auth = public("ssh_read", queries=[query], platform=PLATFORM, query=query,
+                          **({"parameters": parameters} if parameters else {}))
+            monkeypatch.setattr(fabric_engine_ssh, "open_session", wire)
+            result = engine.ssh_read(auth, PLATFORM, query, parameters, 0, 48000)
+            coverage = result["normalized"]["coverage"]
+            # ssh_read returns the text and the coverage; the rows behind the coverage come from the same parser.
+            records, _, _ = plugin_host.xt_layer("read.fabric_engine_tables").parse(
+                query, text, parameters or {}, normalize_mac=tables.normalize_mac)
+        assert entry["command"] in wire.commands
+        return result["status"], records, coverage
+
+    return read
+
+
+@pytest.mark.parametrize(("query", "expected"), [
+    ("ip_interfaces_vrf", [{"interface": "mgmt-oob", "ip": "192.0.2.60", "prefix_length": 24, "admin_status": "enable",
+                            "oper_status": "up", "vlan_id": 4092, "vrf": "MgmtRouter"}]),
+    ("vlan_summary", [{"vlan_id": 1, "name": "Default", "type": "byPort", "backbone": False, "mstp_instance": 0,
+                       "protocol": "none", "vrf_id": 0, "origin": "CONFIG"}]),
+    ("vlan_advanced", [{"vlan_id": 1, "name": "Default", "ifindex": 2049, "aging_seconds": 0,
+                        "mac": "00:00:00:00:00:00", "pid": "0x0000", "encapsulation": []}]),
+    ("vrfs", [{"name": "GlobalRouter", "vrf_id": 0, "vlan_count": 4, "arp_count": 0},
+              {"name": "MgmtRouter", "vrf_id": 512, "vlan_count": 1, "arp_count": 0}]),
+])
+def test_hardware_9410_tables_with_the_added_columns(hw94, query, expected):
+    status, records, coverage = hw94(query)
+    assert status == "ok" and coverage["complete"], coverage
+    assert [{key: row[key] for key in wanted} for row, wanted in zip(records, expected, strict=True)] == expected
+
+
+def test_hardware_9410_without_ip_interfaces_is_empty(hw94):
+    status, records, coverage = hw94("ip_interfaces")
+    assert (status, records, coverage["complete"]) == ("empty", [], True)
+
+
+@pytest.mark.parametrize(("query", "field"), [("port_state", "name"), ("lacp_actor", "port"), ("lacp_partner", "port")])
+def test_hardware_9410_port_tables_include_the_insight_ports(hw94, query, field):
+    status, records, coverage = hw94(query)
+    assert status == "ok" and coverage["complete"], coverage
+    assert [row[field] for row in records] == PORTS_7720
+
+
+@pytest.mark.parametrize(("query", "before", "after"), [
+    # A row that ends before the added column.
+    ("ip_interfaces_vrf", "4092  false      disable", "4092  false"),
+    ("vlan_summary", "CONFIG   GlobalRouter", "CONFIG"),
+    ("vlan_advanced", "0x0000    GlobalRouter", "0x0000"),
+    ("vrfs", "DYNAMIC   FALSE    \nMgmt", "DYNAMIC\nMgmt"),
+    ("vrfs", "1        1        1        2        \n", "1        1        1\n"),
+    # A further column or cell.
+    ("ip_interfaces_vrf", "IPSEC   ACCESS", "IPSEC   ACCESS  OTHER"),
+    ("vlan_summary", "VRFID ORIGIN   ACCESS            \n", "VRFID ORIGIN   ACCESS            \nOTHER\n"),
+    ("vlan_summary", "CONFIG   GlobalRouter", "CONFIG   GlobalRouter other"),
+    ("vlan_advanced", "ACCESS             ENCAP", "ACCESS   OTHER    ENCAP"),
+    ("vlan_advanced", "GlobalRouter", "GlobalRouter other"),
+    ("vlan_advanced", "0x0000    GlobalRouter", "0x0000 GlobalRouter"),
+    ("vrfs", "ALLOCATED", "ALLOCATED OTHER"),
+    ("vrfs", "DYNAMIC   FALSE    \nMgmt", "DYNAMIC   FALSE  other\nMgmt"),
+    ("port_state", "1/s1 ", "1/x1 "),
+    ("lacp_actor", "1/s1 ", "1/s  "),
+    ("lacp_partner", "1/s2     0     00:00:00:00:00:00 0     0x0     0", "1/s2     0     00:00:00:00:00:00"),
+])
+def test_a_derived_9410_reply_with_a_cut_row_or_an_unknown_column_is_incomplete(hw94, query, before, after):
+    def change(text):
+        assert text.count(before) == 1
+        return text.replace(before, after)
+
+    status, _, coverage = hw94(query, change)
+    assert status in {"incomplete", "unparsed"} and not coverage["complete"]
+
+
+def test_a_derived_9410_encapsulation_stays_apart_from_the_access_column(hw94):
+    header = next(line for line in HW94["vlan_advanced"]["text"].splitlines() if "ENCAP" in line)
+    row = next(line for line in HW94["vlan_advanced"]["text"].splitlines() if "Default" in line)
+    _, records, coverage = hw94("vlan_advanced", lambda text: text.replace(
+        row, row.rstrip().ljust(header.index("ENCAP")) + "snap"))
+    assert coverage["complete"] and records[0]["encapsulation"] == ["snap"]
+
+
+def test_the_port_error_table_reads_the_insight_ports_but_no_other_name():
+    # Derived: the error table of the 7720-32C was not captured, the reply is the one of the 4220-12P-4X.
+    health = plugin_host.xt_layer("read.fabric_engine_health_tables")
+    recorded = TRIAGE["triage_9.3.3.0/hw_4220"]["port_errors"]["text"]
+    for name, complete in (("1/s1", True), ("1/x1", False), ("1/s0", False)):
+        reply = recorded.replace("1/11 ", name + " ")
+        assert reply != recorded
+        records, _, coverage = health.port_errors(reply)
+        assert coverage["complete"] is complete and [row["port"] for row in records] == [name] * complete
+
+
+def test_the_insight_ports_are_no_selector_and_no_admin_port():
+    from netops_core.port_protection import FABRIC_ENGINE_PORT
+    with pytest.raises(ValueError):
+        render_read_query(PLATFORM, "port_errors", {"interface": "1/s1"}, {"interfaces": ("1/s1",)})
+    assert re.fullmatch(FABRIC_ENGINE_PORT, "1/s1") is None

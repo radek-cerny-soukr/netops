@@ -26,7 +26,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "NX-OS scheduler, configure replace and scoped inverse.",
+  "rollback_evidence": "NX-OS scheduler, rollback and scoped inverse.",
   "measured": true,
   "measured_evidence": [
     {"platform": "Nexus 9000v", "version": "9.3(12)", "date": "2026-11-19", "operations": ["apply", "undo"]}

@@ -439,7 +439,7 @@ def test_ios_unnamed_vlan_create_is_refused_by_the_profile(topology):
     request = model.step_input(doc, 2, doc["steps"][1])
     answer = execute.preview(runtime, IOS, request)
     assert answer["result"] == "rejected" and answer["reasons"] == ["create needs name"], answer
-    assert answer["reason_codes"] == ["unspecified_refusal"], answer
+    assert answer["reason_codes"] == ["value_invalid"], answer
     assert not runtime.store.records()
     nothing_written(fakes)
 

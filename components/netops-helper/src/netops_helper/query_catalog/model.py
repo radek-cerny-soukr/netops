@@ -12,15 +12,6 @@ from netops_core.read.query import (  # noqa: F401
     VISIBILITY_CLASSES, Query, SequenceQuery, Slot, slot_contract,
 )
 
-FORTIOS_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "fortios_interface"),
-})
-FORTIOS_PHYSICAL_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "fortios_physical_interface"),
-})
-FORTIADC_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "fortiadc_interface"),
-})
 CISCO_IOS_INTERFACE: Mapping[str, Slot] = MappingProxyType({
     "interface": Slot("interfaces", "cisco_ios_interface"),
 })
@@ -65,7 +56,4 @@ IPV4_LOOKUP: Mapping[str, Slot] = MappingProxyType({
 })
 SWITCH: Mapping[str, Slot] = MappingProxyType({
     "switch": Slot("switches", "switch"),
-})
-FORTIOS_WTP: Mapping[str, Slot] = MappingProxyType({
-    "wtp_id": Slot("wtp_ids", "fortios_wtp_id"),
 })

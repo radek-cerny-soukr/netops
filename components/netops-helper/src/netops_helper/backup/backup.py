@@ -48,7 +48,8 @@ def capture(auth, arguments):
             return failed("history_not_retained")
         with _capture_slot(directory), configuration.backup_started():
             retained = engine._config_read(auth, platform, "all", True, limit=1, redaction="full",
-                                           include_defaults=platform == "fortiadc", persist=True)
+                                           include_defaults=platform in configuration.family_rule(
+                                               platform, "DEFAULTS_IN_BACKUP", ()), persist=True)
     except (CaptureBusy, configuration.ConfigurationCaptureBusy):
         return failed("capture_busy", retry_after_seconds=30)
     except store.StoreError as exc:

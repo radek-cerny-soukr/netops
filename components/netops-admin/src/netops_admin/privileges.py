@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 
 from netops_admin import plugin_host
-from netops_admin.errors import Rejected
+from netops_admin.errors import OBJECT_MISSING, Rejected
 
 _ft = plugin_host.exports("privileges")
 
@@ -39,7 +39,10 @@ def _refusal(command, text, entry):
     if found:
         joined = " | ".join(found)
         hint = (REMOTE if entry and NOT_FOUND.search(joined) else "") + (CLI_SHOW if NO_SHOW.search(joined) else "")
-        raise Rejected(["the device refused %s: %s%s" % (command, joined, hint)])
+        reason = "the device refused %s: %s%s" % (command, joined, hint)
+        if NOT_FOUND.search(joined):  # no local entry, which is no refused read
+            raise Rejected([reason], reason_codes=[OBJECT_MISSING])
+        raise Rejected([reason], reason_codes=["account_rights_unreadable"])
 
 
 def _fields(text, allowed, areas=False):

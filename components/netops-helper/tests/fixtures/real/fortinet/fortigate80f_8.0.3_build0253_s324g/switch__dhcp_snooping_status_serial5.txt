@@ -1,0 +1,13 @@
+Vdom: root
+
+S000SSSS00000005:
+
+Client db: 
+
+Server db: 
+
+Client6 db: 
+
+Server6 db: 
+
+Flags: S (Static), A (ARP Monitor), D (DHCP Monitor)

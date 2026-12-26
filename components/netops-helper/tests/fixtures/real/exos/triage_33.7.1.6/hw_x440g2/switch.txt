@@ -1,0 +1,35 @@
+
+SysName:          host05
+SysLocation:      host06
+SysContact:       https://www.extremenetworks.com/support/
+System MAC:       00:00:5E:00:53:16
+System MAC Used:  Factory MAC
+System Type:      X440G2-12p-10G4
+
+SysHealth check:  Enabled (Normal)
+Recovery Mode:    All
+System Watchdog:  Enabled
+
+Current Time:     Thu Dec 24 10:54:57 2026
+Timezone:         [Auto DST Disabled] GMT Offset: 0 minutes, name is UTC.
+Boot Time:        Tue Dec 22 14:49:54 2026
+Boot Count:       61
+Next Reboot:      None scheduled
+System UpTime:    1 day 20 hours 5 minutes 2 seconds
+
+Current State:    OPERATIONAL             
+Image Selected:   primary                 
+Image Booted:     primary                 
+Primary ver:      33.7.1.6                
+                  patch1-11
+Secondary ver:    32.6.2.68   
+
+Config Selected:  switch-config-2026.cfg                               
+Config Booted:    switch-config-2026.cfg                               
+Config Automatic: NONE (Disabled)
+
+switch-config-2026.cfg Created by ExtremeXOS version 33.7.1.6
+                  299790 bytes saved on Mon Dec 21 22:04:41 2026
+
+
+LAA MAC:          Locally Administered MAC Address Disabled

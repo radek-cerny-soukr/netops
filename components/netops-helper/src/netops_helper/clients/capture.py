@@ -5,13 +5,14 @@ from functools import cache
 from .. import normalization, plugin_host
 
 
-_EXOS_SCOPE = ("vlans", "vlan")
+def _extreme():
+    return plugin_host.family_layer("exos", "read.topology_exos")
 
 
 @cache
 def lease_scopes():
-    """The inventory category and the slot of the lease reads of each profile: the FortiOS one is the plugin's."""
-    return {"fortinet": plugin_host.capability("clients.LEASE_SCOPE", "fortinet"), "exos": _EXOS_SCOPE}
+    """The inventory category and the slot of the lease reads of each profile: each is of the plugin of its family."""
+    return {"fortinet": plugin_host.capability("clients.LEASE_SCOPE", "fortinet"), "exos": _extreme()._EXOS_SCOPE}
 
 
 def __getattr__(name):
@@ -23,15 +24,9 @@ def __getattr__(name):
 
 def lease_selectors(profile, inventory, interface=None):
     """A selector narrows the enrolled list. Every concrete read is authorized by the plan."""
-    category, slot = _EXOS_SCOPE if profile == "exos" else lease_scopes()[profile]
+    extreme = _extreme()
+    category, slot = extreme._EXOS_SCOPE if profile in extreme.PLATFORMS else lease_scopes()[profile]
     return tuple({slot: name} for name in inventory.get(category, ()) if interface is None or name == interface)
-
-
-def parse_leases(text, command):
-    """The rows and the unparsed lines of a FortiOS lease list (the plugin's rules, with the lease decoder of the role)."""
-    from ..switch_dhcp import _lease
-    return plugin_host.plugin_call("clients.parse_leases", "fortinet",
-                                   dict(text=text, command=command, decode_lease=_lease))
 
 
 def read_leases(auth, interface, read):

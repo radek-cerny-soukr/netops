@@ -122,6 +122,11 @@ def test_all_operations_and_exact_undo(runtime, fake):
     clean(fake)
 
 
+def test_the_preview_names_the_way_back_of_networkmanager(runtime):
+    preview = execute.preview(runtime, DEVICE, request("vlan", "create", VLAN))
+    assert "owned NetworkManager VLAN profile" in preview["rollback_evidence"]
+
+
 def test_undo_of_delete_restores_original_address_order(runtime, fake):
     create(runtime, "vlan", VLAN)
     create(runtime, "ip-address", ADDRESS)

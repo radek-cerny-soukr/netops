@@ -170,6 +170,22 @@ def test_ipv6_vendor_populated_and_vr_selection():
     ]
 
 
+@pytest.mark.parametrize('node', ['routing_a', 'routing_b', 'routing_empty_a'])
+def test_recorded_ipv6_routes_with_a_padded_prefix_length_through_engine(monkeypatch, node):
+    # EXOS-VM 33.6.1.14 prints `2 routes at length  64`, with the prefix length padded to three characters.
+    text = (EVIDENCE.parent / 'exos/triage_33.6.1.14' / node / 'ipv6_route_table.txt').read_text()
+    assert '     2 routes at length  64\n' in text
+    transport(monkeypatch, 'vm', 'ipv6_route_table', text, 0)
+    result = engine.switch_read(auth('ipv6_route_table'), 'route', ip='2001:db8:1::5')
+    assert result['ok'] and result['coverage']['complete'], result
+    assert [(row['prefix'], row['interface'], row['protocol']) for row in result['records']] == [
+        ('2001:db8:1::/64', 'V-KEEP', 'connected')]
+    # DERIVED: the same reply with that line cut before its number.
+    transport(monkeypatch, 'vm', 'ipv6_route_table', text.replace('at length  64', 'at length'), 0)
+    result = engine.switch_read(auth('ipv6_route_table'), 'route', ip='2001:db8:1::5')
+    assert not result['coverage']['complete'] and result['status'] == 'unparsed', result
+
+
 @pytest.mark.parametrize('mutation', ['missing_hop', 'missing_footer', 'wrong_count', 'pager', 'bad_address'])
 def test_ipv6_partial_capture_never_complete(mutation):
     text = (EVIDENCE / 'vendor-ipv6.out').read_text()

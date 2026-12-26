@@ -1,7 +1,7 @@
 """Profile plan comparisons and checks shared by platform adapters."""
 from __future__ import annotations
 
-from .api import SNAPSHOT_UNREADABLE, Rejected, SnapshotRejected
+from .api import ACTION_UNSUPPORTED, OBJECT_EXISTS, Rejected, SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID
 from .config.policy import policy_digest as _digest
 from .disclosure.public import public_value
 from .host import AdminEngine
@@ -16,7 +16,7 @@ SAFEGUARD_PREFIX = "netops-sg-"
 def adapter_for(platform: str, *, adapters):
     adapter = adapters.get(platform)
     if adapter is None:
-        raise Rejected(["unknown platform %r" % platform])
+        raise Rejected(["unknown platform %r" % platform], reason_codes=[ACTION_UNSUPPORTED])
     return adapter
 
 
@@ -82,7 +82,8 @@ def _find_entry(entries: dict, key: str):
     if key in entries:
         return entries[key]
     if any(name.casefold() == key.casefold() for name in entries):
-        raise Rejected(["key %r differs only in letter case from an existing object" % key])
+        raise Rejected(["key %r differs only in letter case from an existing object" % key],
+                       reason_codes=[OBJECT_EXISTS])
     return None
 
 
@@ -90,17 +91,19 @@ def _check_value_requirements(profile, changes):
     for name, values in sorted((profile.value_requires or {}).items()):
         needed = values.get(changes.get(name)) if isinstance(changes.get(name), str) else None
         if needed and any(other not in changes for other in needed):
-            raise Rejected(["%s %s needs %s in the same request" % (name, changes[name], ", ".join(needed))])
+            raise Rejected(["%s %s needs %s in the same request" % (name, changes[name], ", ".join(needed))],
+                           reason_codes=[VALUE_INVALID])
 
 
 def _check_create_values(profile, changes):
     missing = [name for name, attribute in sorted(profile.attributes.items())
                if attribute.required_on_create and changes.get(name) is None]
     if missing:
-        raise Rejected(["create needs %s" % ", ".join(missing)])
+        raise Rejected(["create needs %s" % ", ".join(missing)], reason_codes=[VALUE_INVALID])
     wrong = sorted(name for name, wanted in (profile.create_values or {}).items() if changes.get(name) != wanted)
     if wrong:
-        raise Rejected(["create needs %s" % ", ".join("%s %s" % (name, profile.create_values[name]) for name in wrong)])
+        raise Rejected(["create needs %s" % ", ".join("%s %s" % (name, profile.create_values[name]) for name in wrong)],
+                       reason_codes=[VALUE_INVALID])
 
 
 def _without_defaults(profile, values: dict) -> dict:

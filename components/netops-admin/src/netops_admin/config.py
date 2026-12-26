@@ -2,23 +2,21 @@ from __future__ import annotations
 
 import os
 import re
-import ipaddress
 from dataclasses import dataclass, field
 from functools import cache
 from pathlib import Path
 
-from netops_admin.errors import Rejected, shown
+from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected, shown
 from netops_admin.jsontext import loads
-from netops_admin import junos_maintenance, plugin_host
+from netops_admin import family_cisco_profile_rules, junos_maintenance, plugin_host
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORM_NAMES as PROFILE_NAMES, PLATFORMS as ADMIN_PLATFORMS
+from netops_admin.profiles import family_has, family_rule
 from netops_core.audit_management import fortios_checks
 from netops_core.config import audit_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
 from netops_core.inputs import InputError, read_regular
 from netops_core.platforms import AUDITOR_CATALOGS
 from netops_core.validation import unprintable_character
-
-fortios_write_scope = plugin_host.exports("fortios_write_scope")
 
 CONFIG_VERSION = 1
 CONFIG_MAX_BYTES = 1024 * 1024
@@ -168,7 +166,8 @@ def summary(config) -> dict:
 
 
 def lab_device_enabled(lab_measurement, device) -> bool:
-    if device.platform != "fortios" or device.protected_device or device.name not in lab_measurement:
+    if (not family_has(device.platform, "LAB_MEASUREMENT") or device.protected_device
+            or device.name not in lab_measurement):
         return False
     pin = lab_measurement[device.name]
     return isinstance(pin, str) and PIN.fullmatch(pin) is not None and pin == device.host_key_fingerprint
@@ -176,7 +175,7 @@ def lab_device_enabled(lab_measurement, device) -> bool:
 
 def _require(condition, message, *, field="config", code="invalid"):
     if not condition:
-        error = Rejected(["configuration: %s" % message])
+        error = Rejected(["configuration: %s" % message], reason_codes=[ADMIN_CONFIGURATION_INVALID])
         error.diagnostic = (field, code)
         raise error
 
@@ -201,76 +200,6 @@ def _integer(value, label, low, high, *, field=None):
     return value
 
 
-def _trusthost_fields(data, accounts, check_address, opt_in):
-    ACCOUNT = plugin_host.exports("fortios_tab_admin").ACCOUNT
-    TABLE = plugin_host.exports("fortios_tab_admin").TABLE
-    canonical_network = plugin_host.exports("fortios_tab_admin").canonical_network
-
-    sources = data.get("management_sources")
-    rescue = data.get("rescue_admin")
-    if sources is None and rescue is None and TABLE not in opt_in and not (
-        {"management_sources", "rescue_admin"} & data.keys()
-    ):
-        return None, None
-    _require(data["platform"] == "fortios" and isinstance(sources, dict)
-             and sources.keys() == {"ipv4", "ipv6"}, "management_sources requires FortiOS and ipv4 and ipv6 lists",
-             field="config.devices[].management_sources")
-    try:
-        parsed = {}
-        for label, family in (("ipv4", 4), ("ipv6", 6)):
-            values = sources[label]
-            if not isinstance(values, list):
-                raise ValueError
-            parsed[label] = tuple(str(canonical_network(value, family, default=True)) for value in values)
-            if len(set(parsed[label])) != len(values):
-                raise ValueError
-        if not any(parsed.values()):
-            raise ValueError
-    except ValueError:
-        _require(False, "management_sources requires distinct canonical CIDRs and at least one source",
-                 field="config.devices[].management_sources")
-    _require(isinstance(rescue, dict) and rescue.keys() == {"name", "address", "credential"}
-             and all(isinstance(value, str) and value for value in rescue.values())
-             and ACCOUNT.fullmatch(rescue["name"])
-             and rescue["name"].casefold() not in {account.casefold() for account in accounts}
-             and rescue["credential"] not in (data["credential"], data["check_credential"]),
-             "rescue_admin requires an independent name, address and vault credential",
-             field="config.devices[].rescue_admin")
-    try:
-        address = ipaddress.ip_address(rescue["address"])
-        if address.is_unspecified or address.is_loopback or address.is_multicast or "%" in str(address):
-            raise ValueError
-    except ValueError:
-        _require(False, "rescue_admin address must be a usable management IP literal",
-                 field="config.devices[].rescue_admin.address")
-    _require(str(address) not in (data["address"], check_address),
-             "rescue_admin must name an independent management address",
-             field="config.devices[].rescue_admin.address")
-    return parsed, {**rescue, "address": str(address)}
-
-
-def _fortios_maintenance(name, data):
-    field = "config.devices[].fortios_maintenance"
-    if "fortios_maintenance" not in data:
-        return None
-    settings = data["fortios_maintenance"]
-    switches = ("allow_failover", "allow_restart", "allow_firmware", "allow_restore")
-    _require(data["platform"] == "fortios" and isinstance(settings, dict)
-             and settings.keys() <= {"backup", "console_evidence", "ha_peer", *switches}
-             and all(type(settings.get(key, False)) is bool for key in switches),
-             "fortios_maintenance requires FortiOS and known maintenance fields", field=field)
-    parsed = {key: settings.get(key, False) for key in switches}
-    for key in ("backup", "console_evidence"):
-        if key in settings:
-            parsed[key] = _absolute(settings[key], key, field=field + "." + key)
-    if "ha_peer" in settings:
-        peer = settings["ha_peer"]
-        _require(isinstance(peer, str) and DEVICE_NAME.fullmatch(peer) and peer != name,
-                 "ha_peer must name the other inventory member", field=field + ".ha_peer")
-        parsed["ha_peer"] = peer
-    return parsed
-
-
 def _device(name, data) -> Device:
     _require(DEVICE_NAME.fullmatch(name) is not None, "device name is not an inventory alias", field='config.devices[].name', code='component')
     _require(isinstance(data, dict) and not set(data) - DEVICE_FIELDS,
@@ -283,10 +212,9 @@ def _device(name, data) -> Device:
     _require(isinstance(data["host_key_fingerprint"], str) and PIN.fullmatch(data["host_key_fingerprint"]) is not None,
              "device %s host_key_fingerprint must be an OpenSSH SHA256 pin" % name, field='config.devices[].host_key_fingerprint', code='ssh-pin')
     public_key = data.get("host_key")
-    is_fabric_engine = data["platform"] == "fabric_engine"
-    _require(data["platform"] not in ("fabric_engine", "ruckus_zoneflex") or public_key is not None,
-             "device %s: %s requires the enrolled SSH host public key"
-             % (name, "Fabric Engine" if is_fabric_engine else "ZoneFlex"),
+    pinned_name = family_rule(data["platform"], "HOST_KEY_REQUIRED", {}).get(data["platform"])
+    _require(pinned_name is None or public_key is not None,
+             "device %s: %s requires the enrolled SSH host public key" % (name, pinned_name),
              field="config.devices[].host_key", code="required")
     if "host_key" in data:
         try:
@@ -302,7 +230,7 @@ def _device(name, data) -> Device:
         for table, names in protected.items()
     ), "device %s protected must map a table to names" % name, field='config.devices[].protected', code='protected')
     isolated = data.get("fabric_engine_isolated", {})
-    _require(("fabric_engine_isolated" not in data or is_fabric_engine)
+    _require(("fabric_engine_isolated" not in data or family_has(data["platform"], "ISOLATED_KEYS"))
              and isinstance(isolated, dict) and all(
                  isinstance(table, str) and table and isinstance(names, list)
                  and all(isinstance(item, str) and item and item.isprintable() for item in names)
@@ -323,13 +251,11 @@ def _device(name, data) -> Device:
                      "device %s: %s is a Cisco table" % (name, table),
                      field='config.devices[].opt_in', code='opt-in')
             continue
-        if table == "ipsec-tunnel":
-            platforms, platform_label = ("fortios", "ios", "iosxe"), "FortiOS or Cisco IOS or Cisco IOS XE"
-        elif table == FORTIADC_SNMP_LIFECYCLE:
-            platforms, platform_label = ("fortiadc",), "FortiADC"
-        else:
-            platforms = ("fortios", "fortiadc") if table in FORTIADC_OPT_IN else ("fortios",)
-            platform_label = "FortiOS or FortiADC" if table in FORTIADC_OPT_IN else "FortiOS"
+        platforms, platform_label = family_rule("fortios", "opt_in_platforms")(
+            table, FORTIADC_SNMP_LIFECYCLE, FORTIADC_OPT_IN)
+        if table in family_cisco_profile_rules.OPT_IN_PLATFORMS:
+            cisco_platforms, cisco_label = family_cisco_profile_rules.OPT_IN_PLATFORMS[table]
+            platforms, platform_label = platforms + cisco_platforms, platform_label + " or " + cisco_label
         _require(data["platform"] in platforms, "device %s: %s is a %s table" % (name, table, platform_label),
                  field='config.devices[].opt_in', code='opt-in')
     for table in PATH_TABLES:
@@ -361,7 +287,7 @@ def _device(name, data) -> Device:
              "admin and user"
              % name,
              field='config.devices[].managed_accounts', code='distinct-names')
-    _require(data["platform"] == "exos" or not managed, "device %s: managed_accounts is an Extreme Switch Engine (EXOS) field" % name,
+    _require(family_has(data["platform"], "MANAGED_ACCOUNTS") or not managed, "device %s: managed_accounts is an Extreme Switch Engine (EXOS) field" % name,
              field='config.devices[].managed_accounts', code='managed-accounts')
     check_address = data.get("check_address")
     if check_address is not None:
@@ -374,14 +300,14 @@ def _device(name, data) -> Device:
     _require(isinstance(wlans, list) and all(isinstance(item, str) and WLAN_NAME.fullmatch(item) for item in wlans)
              and len({item.casefold() for item in wlans}) == len(wlans),
              "device %s wlans must list distinct WLAN names" % name, field='config.devices[].wlans', code='distinct-wlans')
-    _require(data["platform"] == "ruckus" or not wlans, "device %s: wlans is a Ruckus Unleashed field" % name,
+    _require(family_has(data["platform"], "WLANS") or not wlans, "device %s: wlans is a Ruckus Unleashed field" % name,
              field='config.devices[].wlans', code='wlans')
-    _require(data["platform"] != "ruckus" or wlans, "device %s: Ruckus Unleashed needs the WLANs Admin may write (wlans)" % name,
+    _require(not family_has(data["platform"], "WLANS") or wlans, "device %s: Ruckus Unleashed needs the WLANs Admin may write (wlans)" % name,
              field='config.devices[].wlans', code='required')
     _require(data["platform"] in SINGLE_ACCOUNT_PLATFORMS or data["check_credential"] != data["credential"],
              "device %s: the check credential must be another account than the write credential" % name, field='config.devices[].check_credential', code='different-credential')
     safeguard = _integer(data.get("safeguard_seconds", 180), "safeguard_seconds", 60, SAFEGUARD_MAX_SECONDS, field="config.devices[].safeguard_seconds")
-    _require(not is_fabric_engine or safeguard % 60 == 0,
+    _require(not family_has(data["platform"], "MINUTE_SAFEGUARD") or safeguard % 60 == 0,
              "device %s: Fabric Engine safeguard_seconds must be a whole number of minutes" % name,
              field="config.devices[].safeguard_seconds", code="integer")
     margin = _integer(data.get("confirm_margin_seconds", 45), "confirm_margin_seconds", 15, safeguard - 15, field="config.devices[].confirm_margin_seconds")
@@ -397,17 +323,15 @@ def _device(name, data) -> Device:
             policy = load_policy(_absolute(data["audit_policy"], "audit_policy", field="config.devices[].audit_policy"),
                                  data["platform"])
         except (OSError, ValueError, UnicodeError):
-            error = Rejected(["configuration: audit policy cannot be loaded or is invalid"])
+            error = Rejected(["configuration: audit policy cannot be loaded or is invalid"],
+                             reason_codes=[ADMIN_CONFIGURATION_INVALID])
             error.diagnostic = ("config.devices[].audit_policy", "policy")
             raise error from None
     schema_binding = data.get("schema")
-    vdom = data.get("vdom")
-    if "vdom" in data:
-        _require(data["platform"] == "fortios" and schema_binding is None and fortios_write_scope.valid_name(vdom),
-                 "vdom must name one FortiOS profile VDOM", field="config.devices[].vdom", code="vdom")
+    vdom = family_rule("fortios", "profile_vdom")(data, schema_binding, require=_require)
     if schema_binding is not None:
         fields = {"library","schema_sha256","calibration","calibration_sha256","vdoms"}
-        _require(data["platform"] == "fortios" and isinstance(schema_binding,dict)
+        _require(family_has(data["platform"], "SCHEMA_BINDING") and isinstance(schema_binding,dict)
                  and set(schema_binding) == fields, "schema binding fields are invalid", field='config.devices[].schema', code='schema')
         for field in ("library","calibration"):
             _absolute(schema_binding[field], "schema "+field, field="config.devices[].schema." + field)
@@ -420,21 +344,13 @@ def _device(name, data) -> Device:
                  and len(set(domains)) == len(domains), "schema VDOM inventory is invalid", field='config.devices[].schema.vdoms', code='vdoms')
     adc_pin = data.get("fortiadc_https_sha256")
     _require(("fortiadc_https_port" not in data and "fortiadc_https_sha256" not in data) or
-             (data["platform"] == "fortiadc" and isinstance(adc_pin, str)
+             (family_has(data["platform"], "HTTPS_PIN") and isinstance(adc_pin, str)
               and re.fullmatch(r"[a-f0-9]{64}", adc_pin) is not None),
              "FortiADC certificate management requires a lowercase SHA-256 HTTPS certificate pin",
              field="config.devices[].fortiadc_https_sha256", code="digest")
-    maintenance = data.get("fortiadc_maintenance")
-    if "fortiadc_maintenance" in data:
-        field = "config.devices[].fortiadc_maintenance"
-        required = {"backup_file", "console_check_file"}
-        _require(data["platform"] == "fortiadc" and isinstance(maintenance, dict)
-                 and required <= maintenance.keys() <= required | {"firmware_planning"}
-                 and type(maintenance.get("firmware_planning", False)) is bool,
-                 "FortiADC maintenance requires backup and console evidence paths", field=field)
-        for path in required:
-            _absolute(maintenance[path], path, field=f"{field}.{path}")
-    management_sources, rescue_admin = _trusthost_fields(data, accounts, check_address, opt_in)
+    maintenance = family_rule("fortios", "fortiadc_maintenance")(data, require=_require, absolute=_absolute)
+    management_sources, rescue_admin = family_rule("fortios", "_trusthost_fields")(
+        data, accounts, check_address, opt_in, require=_require)
     _require("reauth_readback_seconds" not in data or data["platform"] in ("ios", "iosxe"),
              "reauth_readback_seconds is an IOS and IOS XE field",
              field="config.devices[].reauth_readback_seconds", code="platform")
@@ -486,7 +402,8 @@ def _device(name, data) -> Device:
         junos_reboot_return_seconds=_integer(
             data.get(junos_maintenance.WINDOW, junos_maintenance.RETURN_SECONDS), junos_maintenance.WINDOW,
             junos_maintenance.MIN_RETURN_SECONDS, junos_maintenance.MAX_RETURN_SECONDS, field=reboot_window_field),
-        fortios_maintenance=_fortios_maintenance(name, data),
+        fortios_maintenance=family_rule("fortios", "_fortios_maintenance")(
+            name, data, require=_require, absolute=_absolute, device_name=DEVICE_NAME),
         fabric_engine_isolated=tuple(sorted((table, key) for table, keys in isolated.items() for key in keys)),
         vdom=vdom,
         eos_boot_wait_seconds=_integer(data.get("eos_boot_wait_seconds", EOS_BOOT_WAIT_SECONDS),
@@ -501,11 +418,12 @@ def load_config(path) -> Config:
     try:
         raw = read_regular(path, CONFIG_MAX_BYTES)
     except (OSError, InputError) as cause:
-        error = Rejected(["configuration %s cannot be read: %s" % (name, getattr(cause, "strerror", None) or cause)])
+        error = Rejected(["configuration %s cannot be read: %s" % (name, getattr(cause, "strerror", None) or cause)],
+                         reason_codes=[ADMIN_CONFIGURATION_INVALID])
         error.diagnostic = ("config", "read")
         raise error from None
     try:
-        data = loads(raw, "configuration %s" % name)
+        data = loads(raw, "configuration %s" % name, code=ADMIN_CONFIGURATION_INVALID)
     except Rejected as error:
         error.diagnostic = ("config", "json")
         raise

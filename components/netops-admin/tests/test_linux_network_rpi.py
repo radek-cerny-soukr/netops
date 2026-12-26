@@ -385,3 +385,87 @@ def test_a_return_that_leaves_the_vlan_is_not_reverted(enrolled):
     record = approved(runtime, request("vlan", "create", VLAN))
     assert record["result"] not in ("reverted", "confirmed"), record
     assert VLAN in fake.kernel_links() and "delete " + VLAN not in waits(fake)
+
+
+# --- a VLAN whose journal stayed with an earlier instance ------------------------------------------------------------
+
+EARLIER = "eth2.100"
+EARLIER_PATH = nm.PREFIX + EARLIER + nm.SUFFIX
+EARLIER_ROUTE = "198.51.100.128/25"
+MEASURED = {"netplan": "rpios13", "fedora": "fedora-45"}
+
+
+def earlier(fake, profile, name="vlan-modify", alter=lambda data: data, mode=0o600):
+    """Put a measured keyfile on the host, which activates it; the Admin journal does not know it. Only the parent of
+    the measured VLAN lab0.100 is replaced by an interface of the simulated host, and the UUID that follows from it."""
+    data = hosts.measured(MEASURED[profile], name + ".nmconnection")
+    data = data.replace(nm._uuid("lab0.100"), nm._uuid(EARLIER)).replace("lab0", "eth2")
+    data = alter(data).encode()
+    path = fake.path(EARLIER_PATH)
+    path.write_bytes(data)
+    path.chmod(mode)
+    fake.reboot()
+    return data
+
+
+@pytest.mark.parametrize(("profile", "keyfile", "table", "op", "key", "changes"), [
+    ("fedora", "vlan-add", "vlan", "delete", EARLIER, {}),
+    ("fedora", "vlan-add", "ip-address", "create", EARLIER + ":192.0.2.3/24", {}),
+    ("fedora", "vlan-modify", "ip-address", "create", EARLIER + ":192.0.2.4/24", {}),
+    ("fedora", "vlan-modify", "static-route", "create", "203.0.113.192/27",
+     {"via": "192.0.2.1", "interface": EARLIER}),
+    ("fedora", "vlan-modify", "static-route", "delete", EARLIER_ROUTE, {}),
+    ("netplan", "vlan-add", "vlan", "delete", EARLIER, {}),
+    ("netplan", "vlan-modify", "static-route", "delete", EARLIER_ROUTE, {}),
+])
+def test_a_vlan_of_an_earlier_instance_is_taken_over(enrolled, profile, keyfile, table, op, key, changes):
+    runtime, fake = enrolled(profile)
+    original = earlier(fake, profile, keyfile)
+    kernel = network(fake)
+    item = request(table, op, key, changes, endpoint_impact=key if op == "delete" else None)
+    record = approved(runtime, item)
+    assert record["result"] == "confirmed", record.get("reason_codes")
+    assert fake.read(EARLIER_PATH) != original and network(fake) != kernel
+    undone = undo_change(runtime, record, key)
+    assert undone["result"] == "confirmed", undone.get("reason_codes")
+    assert (fake.read(EARLIER_PATH), network(fake)) == (original, kernel)
+    # from now on the journal knows the file and has precedence
+    fake.path(EARLIER_PATH).write_bytes(original + b"\n")
+    assert refused(execute.preview, runtime, DEVICE, item) == ["linux_dropin_changed"]
+    clean(fake)
+
+
+FOREIGN_KEYFILES = {
+    "another UUID": (lambda data: data.replace(nm._uuid(EARLIER), UUID), 0o600),
+    "another key": (lambda data: data.replace("[ipv6]", "dns-search=canary.example\n\n[ipv6]"), 0o600),
+    "another section": (lambda data: data + "\n[802-1x]\npassword=canary\n", 0o600),
+    "not a keyfile": (lambda data: data + "canary\n", 0o600),
+    "another mode": (lambda data: data, 0o644),
+}
+
+
+@pytest.mark.parametrize("case", FOREIGN_KEYFILES)
+def test_a_keyfile_that_admin_does_not_write_stays_foreign(enrolled, case):
+    profile = "fedora"
+    runtime, fake = enrolled(profile)
+    alter, mode = FOREIGN_KEYFILES[case]
+    for table, key in (("vlan", VLAN), ("ip-address", VLAN + ":198.51.100.67/27")):
+        assert approved(runtime, request(table, "create", key))["result"] == "confirmed"
+    fake.log.clear()
+    if case == "not a keyfile":  # changed after NetworkManager loaded it
+        earlier(fake, profile)
+        original = alter(fake.read(EARLIER_PATH).decode()).encode()
+        fake.path(EARLIER_PATH).write_bytes(original)
+    else:
+        original = earlier(fake, profile, alter=alter, mode=mode)
+    for item in (request("vlan", "delete", EARLIER, endpoint_impact=EARLIER),
+                 request("ip-address", "create", EARLIER + ":192.0.2.4/24"),
+                 request("static-route", "delete", EARLIER_ROUTE, endpoint_impact=EARLIER_ROUTE)):
+        with pytest.raises(Rejected) as caught:
+            execute.preview(runtime, DEVICE, item)
+        assert caught.value.reason_codes == ["linux_nm_connection_foreign"]
+        assert "canary" not in repr(caught.value.reasons)
+    assert device_writes(fake) == [] and fake.read(EARLIER_PATH) == original
+    # it does not stop the routes of the own VLAN
+    route = request("static-route", "create", "203.0.113.192/27", {"via": "198.51.100.65", "interface": VLAN})
+    assert execute.preview(runtime, DEVICE, route)["result"] == "ready"

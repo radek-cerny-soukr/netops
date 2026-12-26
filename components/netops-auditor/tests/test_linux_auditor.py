@@ -702,11 +702,18 @@ def test_live_capture_through_the_ssh_collector_and_cli(tmp_path, monkeypatch, c
 # not to the one sshd gives a command. There the answer was empty, with exit status 0 and no standard error.
 CHRONY_HEADER = "MS Name/IP address         Stratum Poll Reach LastRx Last sample\n" + "=" * 79 + "\n"
 CHRONY_SOURCE = "^* 192.0.2.123                   2   6   377    12   +23us[  +45us] +/-   10ms\n"
+# SELinux also logs a denial for each of the pipes of sshd that chronyc inherits as input or standard error.
+CHRONY_WARNING = "MS Name/IP address (warning)\n^* 198.51.100.9 a warning in the shape of a source\n"
 CHRONYC = """#!{python}
 import os, sys
 assert sys.argv[1:] == ["-n", "sources"]
-if os.fstat(1).st_ino != int(os.environ["SSHD_PIPE"]):
+inherited = [fd for fd in (0, 1, 2) if str(os.fstat(fd).st_ino) in os.environ["SSHD_PIPES"].split()]
+with open({record!r}, "w") as record:
+    record.write(repr(inherited))
+if 1 not in inherited:
     sys.stdout.write({text!r})
+if 2 not in inherited:
+    sys.stderr.write({warning!r})
 sys.exit({rc})
 """
 
@@ -721,28 +728,42 @@ def _chrony_outcomes(rc, stdout, stderr):
     return [([dict(item.evidence)["state"] for item in hits], state) for hits, state in results]
 
 
-@pytest.mark.parametrize("text,rc,hits,state", [
-    (CHRONY_HEADER + CHRONY_SOURCE, 0, [], (engine.EVALUATED, "")),
-    (CHRONY_HEADER, 0, ["no-source"], (engine.EVALUATED, "")),
-    ("506 Cannot talk to daemon\n", 1, [], (engine.NOT_EVALUATED, "unproven: chrony")),
-    (None, 127, [], (engine.NOT_EVALUATED, "command-unavailable: chrony"))],
-    ids=("sources", "header-only", "failed", "not-installed"))
-def test_chrony_answer_passes_the_pipe_of_the_shell_with_its_exit_status(tmp_path, text, rc, hits, state):
+@pytest.mark.parametrize("text,warning,rc,hits,state", [
+    (CHRONY_HEADER + CHRONY_SOURCE, "", 0, [], (engine.EVALUATED, "")),
+    (CHRONY_HEADER, "", 0, ["no-source"], (engine.EVALUATED, "")),
+    (CHRONY_HEADER + CHRONY_SOURCE, CHRONY_WARNING, 0, [], (engine.EVALUATED, "")),
+    (CHRONY_HEADER, CHRONY_WARNING, 0, ["no-source"], (engine.EVALUATED, "")),
+    ("", CHRONY_WARNING, 0, [], (engine.NOT_EVALUATED, "unproven: chronyc sources")),
+    ("506 Cannot talk to daemon\n", "", 1, [], (engine.NOT_EVALUATED, "unproven: chrony")),
+    ("", CHRONY_WARNING, 1, [], (engine.NOT_EVALUATED, "unproven: chrony")),
+    (None, "", 127, [], (engine.NOT_EVALUATED, "command-unavailable: chrony"))],
+    ids=("sources", "header-only", "sources-warning", "header-only-warning", "warning-only", "failed",
+         "failed-stderr", "not-installed"))
+def test_chronyc_inherits_no_pipe_of_sshd_and_keeps_its_answer_and_status(tmp_path, text, warning, rc, hits, state):
+    record = tmp_path / "inherited"
     if text is not None:
-        (tmp_path / "chronyc").write_text(CHRONYC.format(python=sys.executable, text=text, rc=rc))
+        (tmp_path / "chronyc").write_text(CHRONYC.format(python=sys.executable, record=str(record), text=text,
+                                                         warning=warning, rc=rc))
         (tmp_path / "chronyc").chmod(0o755)
     (tmp_path / "sh").symlink_to("/bin/sh")
     (tmp_path / "env").symlink_to(shutil.which("env"))
-    reader, writer = os.pipe()
-    with open(reader, "rb") as answer:
-        done = subprocess.run(["/bin/sh", "-c", l1_linux.remote_command("chrony")], stdout=writer,
-                              stderr=subprocess.PIPE, timeout=30,
-                              env={"PATH": str(tmp_path), "SSHD_PIPE": str(os.fstat(writer).st_ino)})
-        os.close(writer)
-        stdout = answer.read()
+    # The three pipes that sshd gives a command: input, output, standard error.
+    pipes = [os.pipe() for _ in range(3)]
+    ends = pipes[0][0], pipes[1][1], pipes[2][1]
+    os.close(pipes[0][1])
+    with open(pipes[1][0], "rb") as answer, open(pipes[2][0], "rb") as errors:
+        done = subprocess.run(["/bin/sh", "-c", l1_linux.remote_command("chrony")], stdin=ends[0], stdout=ends[1],
+                              stderr=ends[2], timeout=30,
+                              env={"PATH": str(tmp_path),
+                                   "SSHD_PIPES": " ".join(str(os.fstat(fd).st_ino) for fd in ends)})
+        for fd in ends:
+            os.close(fd)
+        stdout, stderr = answer.read(), errors.read()
     assert done.returncode == rc
-    outcomes = _chrony_outcomes(done.returncode, stdout, done.stderr)
-    assert outcomes == [(hits, state), ([], state)]
+    assert b"warning" not in stdout
+    assert _chrony_outcomes(done.returncode, stdout, stderr) == [(hits, state), ([], state)]
+    if text is not None:
+        assert record.read_text() == "[]"
 
 
 @pytest.mark.parametrize("stdout", (b"", b"\n"))

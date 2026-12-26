@@ -1,0 +1,34 @@
+
+SysName:          host01
+SysLocation:      
+SysContact:       https://www.extremenetworks.com/support/
+System MAC:       00:00:5E:00:53:03
+System MAC Used:  Factory MAC
+System Type:      EXOS-VM
+
+SysHealth check:  Enabled (Normal)
+Recovery Mode:    All
+System Watchdog:  Enabled
+
+Current Time:     Thu Dec 24 10:24:32 2026
+Timezone:         [Auto DST Disabled] GMT Offset: 0 minutes, name is UTC.
+Boot Time:        Thu Dec 24 10:20:07 2026
+Boot Count:       5
+Next Reboot:      None scheduled
+System UpTime:    4 minutes 24 seconds
+
+Current State:    OPERATIONAL             
+Image Selected:   primary                 
+Image Booted:     primary                 
+Primary ver:      33.6.1.14               
+Secondary ver:    33.6.1.14   
+
+Config Selected:  primary.cfg                                          
+Config Booted:    primary.cfg                                          
+Config Automatic: NONE (Disabled)
+
+primary.cfg       Created by ExtremeXOS version 33.6.1.14
+                  262704 bytes saved on Fri Nov 27 19:07:42 2026
+
+
+LAA MAC:          Locally Administered MAC Address Disabled

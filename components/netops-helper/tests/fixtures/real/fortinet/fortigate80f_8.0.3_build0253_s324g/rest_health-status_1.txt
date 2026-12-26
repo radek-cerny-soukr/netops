@@ -1,0 +1,335 @@
+{
+ "http_method": "GET",
+ "results": [
+  {
+   "poe": {
+    "value": 0.0,
+    "max_value": 0,
+    "unit": "watts"
+   },
+   "summary": {
+    "cpu": {
+     "value": 15,
+     "rating": "good"
+    },
+    "memory": {
+     "value": 48,
+     "rating": "good"
+    },
+    "uptime": {
+     "value": 49380,
+     "rating": "fair"
+    },
+    "temperature": {
+     "value": 33.333333333333336,
+     "rating": "good"
+    },
+    "fan": {
+     "Fan1": {
+      "value": "Good",
+      "rating": "good",
+      "fan_speed": {
+       "value": 50.19607925415039,
+       "unit": "%"
+      }
+     },
+     "Fan2": {
+      "value": "Good",
+      "rating": "good",
+      "fan_speed": {
+       "value": 50.19607925415039,
+       "unit": "%"
+      }
+     }
+    },
+    "psu": {
+     "PSU1": {
+      "value": "OK",
+      "rating": "good"
+     },
+     "PSU2": {
+      "value": "OK",
+      "rating": "good"
+     }
+    },
+    "overall": "fair"
+   },
+   "switch-id": "S000SSSS00000006",
+   "serial": "S000SSSS00000006",
+   "performance": {
+    "cpu": {
+     "user": {
+      "value": 12,
+      "unit": "%"
+     },
+     "system": {
+      "value": 3,
+      "unit": "%"
+     },
+     "nice": {
+      "value": 0,
+      "unit": "%"
+     },
+     "idle": {
+      "value": 85,
+      "unit": "%"
+     }
+    },
+    "memory": {
+     "used": {
+      "value": 48,
+      "unit": "%"
+     }
+    },
+    "network": {
+     "in-1min": {
+      "value": 0,
+      "unit": "kbps"
+     },
+     "in-10min": {
+      "value": 0,
+      "unit": "kbps"
+     },
+     "in-30min": {
+      "value": 0,
+      "unit": "kbps"
+     }
+    },
+    "uptime": {
+     "days": {
+      "value": 0,
+      "unit": "days"
+     },
+     "hours": {
+      "value": 13,
+      "unit": "hours"
+     },
+     "minutes": {
+      "value": 43,
+      "unit": "minutes"
+     }
+    }
+   },
+   "temperature": [
+    {
+     "module": "Sensor1",
+     "status": {
+      "value": 32.0,
+      "unit": "celsius"
+     }
+    },
+    {
+     "module": "Sensor2",
+     "status": {
+      "value": 36.0,
+      "unit": "celsius"
+     }
+    },
+    {
+     "module": "Sensor3",
+     "status": {
+      "value": 32.0,
+      "unit": "celsius"
+     }
+    }
+   ],
+   "fan": [
+    {
+     "module": "Fan1",
+     "status": "Good",
+     "speed": {
+      "value": 50.19607925415039,
+      "unit": "%"
+     }
+    },
+    {
+     "module": "Fan2",
+     "status": "Good",
+     "speed": {
+      "value": 50.19607925415039,
+      "unit": "%"
+     }
+    }
+   ],
+   "psu": [
+    {
+     "name": "PSU1",
+     "status": "OK"
+    },
+    {
+     "name": "PSU2",
+     "status": "OK"
+    }
+   ]
+  },
+  {
+   "poe": {
+    "value": 0.0,
+    "max_value": 0,
+    "unit": "watts"
+   },
+   "summary": {
+    "cpu": {
+     "value": 16,
+     "rating": "good"
+    },
+    "memory": {
+     "value": 48,
+     "rating": "good"
+    },
+    "uptime": {
+     "value": 56640,
+     "rating": "fair"
+    },
+    "temperature": {
+     "value": 32.0,
+     "rating": "good"
+    },
+    "fan": {
+     "Fan1": {
+      "value": "Good",
+      "rating": "good",
+      "fan_speed": {
+       "value": 50.19607925415039,
+       "unit": "%"
+      }
+     },
+     "Fan2": {
+      "value": "Good",
+      "rating": "good",
+      "fan_speed": {
+       "value": 50.19607925415039,
+       "unit": "%"
+      }
+     }
+    },
+    "psu": {
+     "PSU1": {
+      "value": "OK",
+      "rating": "good"
+     },
+     "PSU2": {
+      "value": "OK",
+      "rating": "good"
+     }
+    },
+    "overall": "fair"
+   },
+   "switch-id": "S000SSSS00000005",
+   "serial": "S000SSSS00000005",
+   "performance": {
+    "cpu": {
+     "user": {
+      "value": 12,
+      "unit": "%"
+     },
+     "system": {
+      "value": 4,
+      "unit": "%"
+     },
+     "nice": {
+      "value": 0,
+      "unit": "%"
+     },
+     "idle": {
+      "value": 84,
+      "unit": "%"
+     }
+    },
+    "memory": {
+     "used": {
+      "value": 48,
+      "unit": "%"
+     }
+    },
+    "network": {
+     "in-1min": {
+      "value": 0,
+      "unit": "kbps"
+     },
+     "in-10min": {
+      "value": 0,
+      "unit": "kbps"
+     },
+     "in-30min": {
+      "value": 0,
+      "unit": "kbps"
+     }
+    },
+    "uptime": {
+     "days": {
+      "value": 0,
+      "unit": "days"
+     },
+     "hours": {
+      "value": 15,
+      "unit": "hours"
+     },
+     "minutes": {
+      "value": 44,
+      "unit": "minutes"
+     }
+    }
+   },
+   "temperature": [
+    {
+     "module": "Sensor1",
+     "status": {
+      "value": 31.0,
+      "unit": "celsius"
+     }
+    },
+    {
+     "module": "Sensor2",
+     "status": {
+      "value": 35.0,
+      "unit": "celsius"
+     }
+    },
+    {
+     "module": "Sensor3",
+     "status": {
+      "value": 30.0,
+      "unit": "celsius"
+     }
+    }
+   ],
+   "fan": [
+    {
+     "module": "Fan1",
+     "status": "Good",
+     "speed": {
+      "value": 50.19607925415039,
+      "unit": "%"
+     }
+    },
+    {
+     "module": "Fan2",
+     "status": "Good",
+     "speed": {
+      "value": 50.19607925415039,
+      "unit": "%"
+     }
+    }
+   ],
+   "psu": [
+    {
+     "name": "PSU1",
+     "status": "OK"
+    },
+    {
+     "name": "PSU2",
+     "status": "OK"
+    }
+   ]
+  }
+ ],
+ "vdom": "root",
+ "path": "switch-controller",
+ "name": "managed-switch",
+ "action": "health-status",
+ "status": "success",
+ "serial": "SSS00SSS00000001",
+ "version": "v8.0.3",
+ "build": 253
+}

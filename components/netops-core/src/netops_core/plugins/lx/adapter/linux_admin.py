@@ -353,9 +353,25 @@ def read_manager(writer):
         raise Rejected(["the network manager of the host cannot be read"], reason_codes=["linux_read_failed"]) from None
 
 
-def identity(writer, checker):
+def _main_version_supported(found) -> bool:
+    """Whether Admin has an operation for the main version of the system with any network manager."""
+    return any(support.any_supported(found, manager) for manager in (
+        system.NETPLAN, system.NETWORKD, system.NETWORKMANAGER, system.IFUPDOWN, system.IFUPDOWN2))
+
+
+def _require_family(host):
+    if host.manager is None:
+        raise Rejected(["the network manager of the host cannot be determined"],
+                       reason_codes=["linux_family_unsupported"])
+    if not support.any_supported(host.system, host.manager):
+        raise Rejected(["the operating system has no Linux Admin family"],
+                       reason_codes=["linux_family_unsupported"])
+
+
+def identity(writer, checker, *, enrolling=False):
     """The host with its system and network manager. The write account has passwordless sudo and is not root; the
-    check account is unprivileged and has only the approved read commands through sudo (3.6)."""
+    check account is unprivileged and has only the approved read commands through sudo (3.6). An enrollment refuses an
+    unsupported main version before the rights: no sudo entry is approved there."""
     release, found = read_system(writer)
     write_login, write_uid = _login(writer)
     check_login, check_uid = _login(checker)
@@ -367,6 +383,8 @@ def identity(writer, checker):
     if writer.run(protocol.SUDO_PROBE)[0] != 0:
         raise Rejected(["the write account has no passwordless sudo"], reason_codes=["linux_write_account_rights"])
     host = system.Host(release, found, read_manager(writer))
+    if enrolling and not _main_version_supported(host.system):
+        _require_family(host)
     check_rights(checker, host, writer, check_login)
     path = {CHECK_NM_ENTRY: nm.CHECK_PATH, CHECK_SUDO_ENTRY: netplan.NETPLAN_FILE}.get(required_entry(host))
     if path is not None:
@@ -410,13 +428,8 @@ def enroll(runtime, device):
         execute.write_preflight(runtime, device)
         _require_settled(runtime, device)
         with sessions(runtime, device) as (writer, checker):
-            host, write_login, check_login = identity(writer, checker)
-            if host.manager is None:
-                raise Rejected(["the network manager of the host cannot be determined"],
-                               reason_codes=["linux_family_unsupported"])
-            if not support.any_supported(host.system, host.manager):
-                raise Rejected(["the operating system has no Linux Admin family"],
-                               reason_codes=["linux_family_unsupported"])
+            host, write_login, check_login = identity(writer, checker, enrolling=True)
+            _require_family(host)
             fedora = host.system.name == system.FEDORA
             kept = _clean_leftovers(writer)
             if kept:
@@ -711,7 +724,10 @@ def preview(runtime, device, request, *, original=None, issue=False):
                 return execute.gate_refused(device, exc)
     if issue and original is not None:
         execute.issue_preview(runtime, device.name, "undo", original["change_id"], plan["plan_sha256"])
-    return {"result": "ready", "plan": linux_network.public_plan(plan), "plan_sha256": plan["plan_sha256"]}
+    # beside the plan, as on the other platforms: the plan, its hash and the journal do not hold the text
+    profile = _host().profiles.find_profile("linux", request.table, plan["firmware"])
+    return {"result": "ready", "plan": linux_network.public_plan(plan),
+            "rollback_evidence": profile.rollback_evidence, "plan_sha256": plan["plan_sha256"]}
 
 
 def _start(runtime, device, request, plan, change, undo_of):

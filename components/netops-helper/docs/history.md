@@ -80,7 +80,7 @@ prefix never starts:
 - `read_limit`: over the target’s cap of 16 commands or its rate-limit size;
 - `rate_limited`: the window is used, with `retry_after_seconds`;
 - `timeout`: less than two seconds of the call remained, or the call was cancelled; also a read that the deadline
-  ended after it started.
+  ended after it started. On Ruckus Unleashed it can also mean that another user holds the privileged CLI of the access point.
 
 Each such unit is stored as a failed attempt and listed in `pending` by its exact target, kind and serial. A unit
 that alone needs more than the cap is `source_limit` in `missing` (required) and is never pending. A FortiGate or

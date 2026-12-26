@@ -1,0 +1,23 @@
+misc info:	 session_count=89 setup_rate=1 exp_count=0 reflect_count=0 clash=14
+	memory_tension_drop=0 ephemeral=0/252672 removeable=0 extreme_low_mem=0
+	npu_session_count=1
+	nturbo_session_count=1
+delete=39, flush=0, dev_down=121/228
+session walkers: active=0, vf-1321, dev-34987, saddr-0, npu-0, wildcard-0
+TCP sessions:
+	 19 in ESTABLISHED state
+	 1 in TIME_WAIT state
+	 2 in CLOSE_WAIT state
+firewall error stat:
+error1=00000000
+error2=00000000
+error3=00000000
+error4=00000000
+tt=00000000
+cont=00000000
+ips_recv=00002139
+policy_deny=000044d8
+av_recv=00000000
+fqdn_count=00000013
+fqdn6_count=00000005
+global: ses_limit=0 ses6_limit=0 rt_limit=0 rt6_limit=0

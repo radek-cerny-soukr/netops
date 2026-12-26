@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_helper import engine
 from netops_helper.auth import EgressPolicy
 
@@ -70,8 +71,8 @@ def adc(monkeypatch):
             data = answers[command]
             # The real terminal discards the body on a device refusal in run().
             if engine._cli_refused("fortiadc", data, command=command):
-                return engine.core_session.FortinetResult(1, b"", "", "", "", refusal="device_cli_error")
-            return engine.core_session.FortinetResult(0, data.encode(), "", "", "")
+                return fortinet_dialog.FortinetResult(1, b"", "", "", "", refusal="device_cli_error")
+            return fortinet_dialog.FortinetResult(0, data.encode(), "", "", "")
 
     monkeypatch.setattr(engine.core_session, "fortinet_session", connect)
     return answers, calls

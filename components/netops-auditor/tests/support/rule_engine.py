@@ -6,6 +6,9 @@ from netops_core.rules import RuleEngine
 
 
 def substitute(monkeypatch, directory=None, check=None):
+    # The static declarations and the process registry can hold two FortiOS engines (a test that reads the plugin list
+    # of all roles builds new ones), and the registry reads the catalogs when it is built: take both beforehand.
+    natives = [plugin_host.plugin_call("rule_engine", "fortios", static=static)._target for static in (True, False)]
     original = engine.rule_engine()
     catalogs = dict(original.catalogs)
     if directory is not None:
@@ -17,6 +20,6 @@ def substitute(monkeypatch, directory=None, check=None):
     monkeypatch.setattr(engine, "rule_engine", lambda: isolated)
     if directory is not None:
         # Scoped VDOM evaluation is bound to the plugin's own FortiOS engine.
-        # Core host.ConvertingObject forwards reads only. Patch the underlying engine for this test.
-        fortios = plugin_host.capability("rule_engine", "fortios")._target
-        monkeypatch.setattr(fortios, "catalog_path", isolated.catalog_path)
+        # Core host.ConvertingObject forwards reads only. Patch the underlying engines for this test.
+        for fortios in natives:
+            monkeypatch.setattr(fortios, "catalog_path", isolated.catalog_path)

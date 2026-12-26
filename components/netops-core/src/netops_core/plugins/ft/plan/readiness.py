@@ -4,7 +4,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from netops_core.api import Rejected
+from netops_core.api import ACTION_UNSUPPORTED, ADMIN_CONFIGURATION_INVALID, Rejected, VALUE_INVALID
 from netops_core.host import AdminAccess
 from netops_core.readiness import OneshotProof
 
@@ -86,7 +86,8 @@ def _result(device, firmware, operations, versions):
 
 def require_oneshot(device):
     if device.platform != "fortios" or device.schema is not None:
-        raise Rejected(["one-shot enrollment is available for the FortiOS profile workflow"])
+        raise Rejected(["one-shot enrollment is available for the FortiOS profile workflow"],
+                       reason_codes=[ACTION_UNSUPPORTED])
 
 
 def oneshot_report(result):
@@ -181,7 +182,8 @@ def schema_probe(device, calibration, probe, owner_suffix, request_suffix):
     domains = grant.get("vdom_names", device.schema["vdoms"])
     allowed = grant.get("operations", {}).get("create", [])
     if "subnet" not in allowed or not domains:
-        raise Rejected(["schema enrollment requires a calibrated address create probe"])
+        raise Rejected(["schema enrollment requires a calibrated address create probe"],
+                       reason_codes=[ADMIN_CONFIGURATION_INVALID])
     changes = {"subnet": probe}
     if "comment" in allowed:
         changes["comment"] = "operator enrollment self-test"
@@ -210,7 +212,7 @@ def fortiadc_probe(probe):
     parts = probe.split(":") if isinstance(probe, str) else []
     if len(parts) != 4 or not all(parts):
         raise Rejected(["the FortiADC enrollment probe must be POOL:MEMBER:REAL_SERVER:PORT, for example"
-                        " POOL_WEB:99:RS_WEB1:8081"])
+                        " POOL_WEB:99:RS_WEB1:8081"], reason_codes=[VALUE_INVALID])
     pool, member, real_server, port = parts
     changes = {"real-server": real_server, "pool-member-service-port": port, "status": "disable"}
     return "load-balance pool/pool_member", "%s:%s" % (pool, member), changes

@@ -118,16 +118,21 @@ def fingerprint(snapshot, *, allow_unparsed=False):
     return digest(rows)
 
 
-def snapshot(shell, *, allow_unparsed=False):
-    boot = boot_choice(read(shell, BOOT_CHOICE))
+def snapshot(shell, *, allow_unparsed=False, boot=None):
+    """Read both configurations between two reads of the boot choices. With the choices of the previous phase in boot,
+    one read at the end is enough: the result carries the observed choices, which the caller compares."""
+    known = boot is not None
+    if not known:
+        boot = boot_choice(read(shell, BOOT_CHOICE))
     running_text = read(shell, RUNNING)
     read_startup = getattr(shell, "read_startup", None)
     startup_text = read(shell, "more " + boot[0]) if read_startup is None else read_startup(boot[0])
     running, running_hash = _parsed(running_text, "running", allow_unparsed=allow_unparsed)
     startup, startup_hash = _parsed(startup_text, "startup", allow_unparsed=allow_unparsed)
-    if boot_choice(read(shell, BOOT_CHOICE)) != boot:
+    observed = boot_choice(read(shell, BOOT_CHOICE))
+    if observed != boot and not known:
         raise reject("fabric_engine_boot_changed", "Fabric Engine boot configuration choices changed during the read")
-    return Configs(boot, running_hash, startup_hash, running, startup, running_text, startup_text)
+    return Configs(observed, running_hash, startup_hash, running, startup, running_text, startup_text)
 
 
 def _row(entry):

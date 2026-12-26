@@ -11,14 +11,14 @@ from netops_core import inputs, platforms, schema
 from netops_core.plugins.ft.identity import fortios
 from netops_core.plugins.ft.read import fortios_monitoring as monitor, schema_read as reader
 from netops_core.plugins.ft.disclosure import config_fortios
-from netops_helper import configuration, read_policy, wifi_parse
+from netops_helper import configuration, read_policy
 from netops_core.plugins.ft.read import fortigate_tables, fortios_vdom
 from netops_helper.sanitize import redact
 from test_fortios_operational_reads import FIRMWARE, FIXTURES, fixture
 from test_schema_read import auth, registry
 
 
-project = partial(monitor.project, station_signal=wifi_parse.fortios_station_signal,
+project = partial(monitor.project, station_signal=plugin_host.family_layer("fortinet", "read.wifi_parsers").fortios_station_signal,
                   lldp_details=fortigate_tables.lldp_details, assign=fortios_vdom.assign)
 snapshot = partial(reader.snapshot, fortios=fortios, config_instances=schema.config_instances,
                    config_fortios=SimpleNamespace(

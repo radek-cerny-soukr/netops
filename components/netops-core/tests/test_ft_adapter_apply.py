@@ -189,7 +189,7 @@ EXPECTED = {
          True),
     'adc_disconnect': (None, ['execute reboot', 'y'], [], True),
     'adc_context': (('FortiADC HA query did not return to its original context', 0), ['get system status'], [], False),
-    'key_error': ((['the device did not return one API key for the safeguard'], ['unspecified_refusal'], []),
+    'key_error': ((['the device did not return one API key for the safeguard'], ['device_answer_unreadable'], []),
          ['generate', '<input>'],
          [],
          False),

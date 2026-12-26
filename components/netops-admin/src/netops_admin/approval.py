@@ -26,7 +26,7 @@ import unicodedata
 from netops.redaction import redact as core_redact
 from netops_admin import plugin_host
 from netops_admin import state
-from netops_admin.errors import Rejected, StateUnreadable
+from netops_admin.errors import Rejected, StateUnreadable, VALUE_INVALID
 
 CODE = "admin_approval_required"
 ENFORCE, OFF = "enforce", "off"
@@ -71,10 +71,10 @@ def _audit(audit, **fields):
 def _reason(text) -> str:
     """Reject controls before strip() can discard a leading tab or trailing newline."""
     if not isinstance(text, str) or any(not c.isprintable() and unicodedata.category(c) != "Zs" for c in text):
-        raise Rejected([REASON_INVALID])
+        raise Rejected([REASON_INVALID], reason_codes=[VALUE_INVALID])
     text = text.strip()
     if not 1 <= len(text) <= MAX_REASON:
-        raise Rejected([REASON_INVALID])
+        raise Rejected([REASON_INVALID], reason_codes=[VALUE_INVALID])
     return text
 
 
@@ -162,7 +162,7 @@ def mode(store) -> dict:
 def set_mode(store, audit, value: str, reason: str) -> dict:
     """Operator command only: set the approval mode and write it to the Admin audit."""
     if value not in MODES:
-        raise Rejected(["the approval mode is enforce or off"])
+        raise Rejected(["the approval mode is enforce or off"], reason_codes=[VALUE_INVALID])
     text = _reason(reason)
     from netops_admin.audit import now_utc
 
@@ -178,7 +178,8 @@ SUMMARY_FIELDS = ("platform", "firmware", "table", "op", "key", "commands", "pre
                   "operation", "steps", "firmware_support")
 # the target, the backup and what cannot be returned: short, kept also in a summary over MAX_SUMMARY_BYTES
 NOTICE_FIELDS = ("selected", "backup", "boot", "rollback_evidence", "return_note", "rescue", "timer_minutes")
-# the same of a preview without a plan document (every other platform) and of each step of a changeset
+# the same beside the plan: of Linux, of Fabric Engine and its pair, of a preview without a plan document (every other
+# platform) and of each step of a changeset
 PREVIEW_NOTICES = ("rollback_evidence", "return_mechanism", "warnings", "service_outage")
 # built from data of the device; the way back is text of the product, which the masking would damage
 DEVICE_NOTICES = ("warnings", "service_outage")

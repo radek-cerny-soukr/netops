@@ -15,10 +15,13 @@ ADMIN_TESTS = Path(__file__).resolve().parents[3] / "netops-admin/tests"
 # Captured with the same device, transport and manifest encoding on the 1.0.24 release. The 29 exos-* profiles
 # whose measured_evidence names the platform Switch Engine / EXOS-VM (1.0.25, was ExtremeXOS / ExtremeXOS VM) change
 # the exos- value; 1.0.24 had 90a0a3d32e67c0664eca82bf04f7cc47c2bb732d6f024559fa7fe1bf52712179.
+# 1.0.28 changes the text rollback_evidence of fabric-engine-smlt and fabric-engine-virtual-ist, and with it the
+# fabric-engine- value and the binding; 1.0.24 had a0fe1e9af95e97ecaaac2e2ecb3e6d53894c8a862894af7a75ed81e3d4630d7c and
+# 8c3a37c82b21b30e9f91450e6c40b7745409875175ade59b06a1e35180f216fa.
 EXPECTED = {
     "exos-": "3f6eba13e3c95929ad17636bca3388e6f1290fa301e023c3394cc7688eaf8826",
-    "fabric-engine-": "a0fe1e9af95e97ecaaac2e2ecb3e6d53894c8a862894af7a75ed81e3d4630d7c",
-    "binding": "8c3a37c82b21b30e9f91450e6c40b7745409875175ade59b06a1e35180f216fa",
+    "fabric-engine-": "749e48ef5b83bced296e82028aeef022381bc099596099edfd8a4f48370392a9",
+    "binding": "3e1bc986abe24d04ce02cccba4695435c9b4a02fccec2d992c1cfe2d61628f75",
 }
 
 

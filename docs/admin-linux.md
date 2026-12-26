@@ -60,9 +60,9 @@ refuse the undo of a confirmed change.
 `admin doctor` and enrollment list the operations of the host under `operations` in three groups: `tested`, `untested`
 and `unsupported`. In `admin doctor`, `gate_operations` shows the answer of the Admin gate for each operation with live
 evidence, for example `ip-address:create`; `gate` of the table applies to its other supported operations. A table that
-is `unknown` shows `refused (linux_family_unsupported)` in `gate`; accepting the version does not change that. An operation
-with a service after `@` applies only while that service runs. The Helper table `system_support` shows the same system,
-version and network manager without Admin access ([Helper tools](../components/netops-helper/docs/tools.md#linux-system-and-admin-evidence-system_support)).
+is `unknown` shows `refused (linux_family_unsupported)` in `gate`; accepting the version does not change that. The Helper
+table `system_support` shows the same system, version and network manager without Admin access
+([Helper tools](../components/netops-helper/docs/tools.md#linux-system-and-admin-evidence-system_support)).
 
 ## Verification
 
@@ -320,9 +320,10 @@ VLAN creation requires an active NetworkManager connection on the parent. NetOps
 `/etc/NetworkManager/system-connections/netops-PARENT.ID.nmconnection`. The new VLAN starts without IP addresses.
 
 Add IPv4 addresses and routes to that active VLAN using its NetOps-owned connection. An owned connection is identified
-by the UUID, filename, and digest recorded in the Admin journal. A connection created by an administrator is refused
-with `linux_nm_connection_foreign`, and so is a VLAN from
-[an earlier instance](#objects-from-an-earlier-instance), whose journal does not move. The VLAN must be empty before deletion. A route gateway must remain in a connected
+by the UUID, filename, and digest recorded in the Admin journal. A VLAN from
+[an earlier instance](#objects-from-an-earlier-instance), which the journal does not know, is taken over when its keyfile
+belongs to root with mode 0600 and holds only the settings that Admin writes. Any other connection is refused with
+`linux_nm_connection_foreign`. The VLAN must be empty before deletion. A route gateway must remain in a connected
 subnet of the VLAN. Supply `endpoint_impact` with the request key to remove a live address or route. Other network
 managers are grounds for refusal (`linux_mixed_ownership`) when networkd is active or definitions from netplan or
 ifupdown are found, except the netplan files of Raspberry Pi OS 13 named above and its `lo` in ifupdown. As in the
@@ -908,10 +909,7 @@ of NetOps 1.0.26, the **new directory** that of NetOps 1.0.27. Do these steps in
 
    Preview pending changes again. A preview from 1.0.26 is not valid.
 
-10. **Take over VLANs of NetworkManager** on Fedora, only if Admin should manage them further. See
-    [Objects from an earlier instance](#objects-from-an-earlier-instance).
-
-11. **Check restricted SSH accounts of the Helper.** Helper targets need no new registration of their queries. The Linux
+10. **Check restricted SSH accounts of the Helper.** Helper targets need no new registration of their queries. The Linux
     query `bridge_fdb` now runs `/usr/sbin/bridge fdb show`. If the SSH account on the host allows only listed commands,
     replace `bridge fdb show` there with the new command.
 
@@ -920,30 +918,14 @@ of NetOps 1.0.26, the **new directory** that of NetOps 1.0.27. Do these steps in
 
 ### Objects from an earlier instance
 
-The Admin journal does not move to a new instance, so the new instance cannot undo an earlier change. What happens to the
-objects that the earlier instance created depends on the network manager:
+The Admin journal does not move to a new instance, so the new instance cannot undo an earlier change. Admin continues with
+the existing objects, and every [operation](#operations) works on them. This applies to addresses, VLANs and routes with
+every supported network manager, and to NTP servers, syslog hosts, firewall rules, local users and SSH keys. Do not create
+an existing object again (`linux_object_exists`).
 
-- **NetworkManager (Fedora):** the VLANs keep working, but the new instance does not own them. It refuses to delete such a
-  VLAN and to add or remove its addresses and routes (`linux_nm_connection_foreign`). New VLANs are not affected.
-- **Everything else:** Admin continues with the existing objects, and every [operation](#operations) works on them. This
-  applies to addresses, VLANs and routes with netplan, systemd-networkd and ifupdown2, and to NTP servers, syslog hosts,
-  firewall rules, local users and SSH keys. Do not create an existing object again (`linux_object_exists`).
+A VLAN of NetworkManager whose keyfile was edited beyond the settings of Admin stays foreign
+(`linux_nm_connection_foreign`); manage it by hand or replace it. NetOps 1.0.27 refused every such VLAN of an earlier
+instance.
 
-To let Admin manage a VLAN of NetworkManager again, replace it. **This interrupts the traffic of the VLAN.** The example is
-the VLAN `eth1.30`:
-
-1. On the host, write down its addresses and routes:
-
-   ```sh
-   nmcli -f ipv4.addresses,ipv4.routes connection show netops-eth1.30
-   ```
-
-2. Delete the connection. This also removes the interface:
-
-   ```sh
-   sudo nmcli connection delete netops-eth1.30
-   ```
-
-3. Create the VLAN with Admin, then its addresses and then its routes.
-
-On RHEL and CentOS, which Admin no longer supports, manage these VLANs by hand.
+On RHEL, CentOS and Fedora versions outside the [table](#supported-systems), which Admin no longer supports, manage the
+objects by hand.

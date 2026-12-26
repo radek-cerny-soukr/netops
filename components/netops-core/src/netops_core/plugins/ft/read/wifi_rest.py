@@ -25,6 +25,7 @@ from urllib.parse import quote, unquote
 from netops_core.read import rest_rate
 from netops_core.api import Capability, CapabilityKind, PluginResources
 from netops_core.domain import Role
+from netops_core.plugins.ft.read.wifi import MAX_RETRY_PERCENT
 from netops_core.transport_rest import read_chunk_size
 
 
@@ -402,7 +403,7 @@ def _normalise(row, phy_band, zone=None):
             result[key] = _normalise(value, phy_band, zone)
     if "radio_id" in result:
         for key, low, high in (("oper_chan", 0, 233), ("channel_utilization_percent", 0, 100),
-                               ("tx_retries_percent", 0, 100), ("noise_floor", -150, -1),
+                               ("tx_retries_percent", 0, MAX_RETRY_PERCENT), ("noise_floor", -150, -1),
                                ("client_count", 0, None), ("interfering_aps", 0, None)):
             result[key] = _number(result, key, low, high)
         result["channel_width_mhz"] = width_mhz(result.get("channel_bonding"))
@@ -559,7 +560,7 @@ def parse_counted(path, document, *, services: Services, include_vlan=False):
             "link_rx_mbps": _number(row, "data_rxrate_bps", 0) / 1e6 if _number(row, "data_rxrate_bps", 0) is not None else None,
             "link_tx_mbps": _number(row, "data_txrate_bps", 0) / 1e6 if _number(row, "data_txrate_bps", 0) is not None else None,
             "bandwidth_rx": _number(row, "bandwidth_rx", 0), "bandwidth_tx": _number(row, "bandwidth_tx", 0),
-            "tx_retry_percentage": _number(row, "tx_retry_percentage", 0, 100),
+            "tx_retry_percentage": _number(row, "tx_retry_percentage", 0, MAX_RETRY_PERCENT),
             "tx_discard_percentage": _number(row, "tx_discard_percentage", 0, 100),
             "idle_seconds": _number(row, "idle_time", 0),
             "association_time": _utc(associated),

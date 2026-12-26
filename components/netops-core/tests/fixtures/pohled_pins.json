@@ -76,7 +76,7 @@
     "snapshot_id": "s1",
     "status": "stored",
     "strict_coverage": "allowlist",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "fw1"
    },
    {
@@ -85,19 +85,19 @@
     "platform": "cisco_ios",
     "reason": "r",
     "strict_coverage": "allowlist",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "sw"
    },
    {
     "ok": true,
     "platform": 5,
     "strict_coverage": "none",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "ok": true,
     "strict_coverage": "none",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "not a dict",
    null
@@ -156,12 +156,12 @@
     ],
     "ok": true,
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "ok": true,
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    [],
    "x"
@@ -445,40 +445,40 @@
     ],
     "ok": true,
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "error": "error_perm: <UNVERIFIED:opaque-line>",
     "error_type": "error_perm",
     "ok": false,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "error": "timed out",
     "error_type": "timeout",
     "ok": false,
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "error": "<UNVERIFIED:opaque-line>",
     "ok": false,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "error": "<UNVERIFIED:opaque-line>",
     "error_type": 5,
     "ok": false,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "error_type": "error_temp",
     "ok": false,
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "not a dict"
   ],
@@ -620,7 +620,7 @@
      }
     ],
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "nested": {
     "items": [
@@ -636,7 +636,7 @@
     ],
     "platform": "cisco_ios",
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "node": {
     "nodes": [
@@ -665,7 +665,7 @@
      }
     ],
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "noprofile": {
     "records": [
@@ -675,7 +675,7 @@
      }
     ],
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "notadict": [
     1
@@ -702,13 +702,13 @@
      }
     ],
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:opaque-line>"
    },
    "plain": {
     "records": [],
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    }
   },
   "profile_of": [
@@ -1399,7 +1399,7 @@
      ]
     ],
     "refused": "firmware-unverified",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
    },
    {
@@ -1424,7 +1424,7 @@
      ]
     ],
     "refused": "firmware-unverified",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
    },
    {
@@ -1465,7 +1465,7 @@
      ]
     ],
     "refused": "stream-incomplete",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n <UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
    },
    {
@@ -1482,7 +1482,7 @@
      ]
     ],
     "refused": "no-configuration-section",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:opaque-line>\n"
    }
   ],
@@ -1490,7 +1490,7 @@
    {
     "ok": true,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "values": [
      {
       "oid": "1.3.6.1.2.1.1.1.0",
@@ -1505,13 +1505,13 @@
    {
     "ok": true,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "values": "bad"
    },
    {
     "ok": true,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    [],
    "x"
@@ -1975,7 +1975,7 @@
     "prefix": "<UNVERIFIED:opaque-line>",
     "status": "ok",
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "core1",
     "vantage": "from the helper",
     "vdom": "root",
@@ -2052,7 +2052,7 @@
     "prefix": "<UNVERIFIED:opaque-line>",
     "status": "ok",
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "core1",
     "vantage": "from the helper",
     "vdom": "root",
@@ -2129,7 +2129,7 @@
     "prefix": "<UNVERIFIED:opaque-line>",
     "status": "ok",
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "core1",
     "vantage": "from the helper",
     "vdom": "root",
@@ -2206,7 +2206,7 @@
     "prefix": "<UNVERIFIED:opaque-line>",
     "status": "ok",
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "core1",
     "vantage": "from the helper",
     "vdom": "root",
@@ -2283,7 +2283,7 @@
     "prefix": "<UNVERIFIED:opaque-line>",
     "status": "ok",
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "target": "core1",
     "vantage": "from the helper",
     "vdom": "root",
@@ -2318,7 +2318,7 @@
      ]
     ],
     "refused": null,
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "Dec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
    },
    {
@@ -2335,7 +2335,7 @@
      ]
     ],
     "refused": null,
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:opaque-line>\n"
    },
    {
@@ -2376,7 +2376,7 @@
      ]
     ],
     "refused": "stream-incomplete",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n <UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
    },
    null,
@@ -2458,7 +2458,7 @@
      ]
     ],
     "refused": "firmware-unverified",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n<UNVERIFIED:opaque-line>\n"
    },
    {
@@ -2483,7 +2483,7 @@
      ]
     ],
     "refused": "stream-incomplete",
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:cisco-ios-opaque-line>\n<UNVERIFIED:cisco-ios-opaque-line>\n"
    },
    {
@@ -2516,7 +2516,7 @@
      ]
     ],
     "refused": null,
-    "strict_layer": "strict-allowlist-1:743076527869",
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0",
     "text": "<UNVERIFIED:log-body>\nDec 15 10:00:00: %LINK-3-UPDOWN: Interface Gi1/0/1, changed state to down\nDec 15 10:00:05: %SEC-6-IPACCESSLOGP: <UNVERIFIED:log-body>\n"
    },
    null,
@@ -2815,13 +2815,13 @@
      "peer"
     ],
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "ok": true,
     "peers": [],
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "x"
   ],
@@ -2877,7 +2877,7 @@
     ],
     "ok": true,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "events": [
@@ -2889,7 +2889,7 @@
     ],
     "ok": true,
     "strict_coverage": "log",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "events": [],
@@ -2901,7 +2901,7 @@
     ],
     "ok": true,
     "strict_coverage": "facts",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "events": [
@@ -2934,7 +2934,7 @@
     ],
     "ok": true,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    "x",
    {
@@ -2959,7 +2959,7 @@
     ],
     "ok": true,
     "strict_coverage": "opaque",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    },
    {
     "events": [
@@ -2977,7 +2977,7 @@
     ],
     "ok": true,
     "strict_coverage": "log",
-    "strict_layer": "strict-allowlist-1:743076527869"
+    "strict_layer": "strict-allowlist-1:ddd506aa88f0"
    }
   ]
  },

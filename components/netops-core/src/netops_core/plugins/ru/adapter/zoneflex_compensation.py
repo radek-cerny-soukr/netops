@@ -154,6 +154,11 @@ def restore(document, *, plan_sha256: str, identity: dict, steps, window_seconds
     return check(restored)
 
 
+def written(result) -> bool:
+    """Whether the answer of the device confirms a write."""
+    return result.rc == 0 and result.complete and not result.stdout.strip()
+
+
 class Executor:
     """Run, return and recover one transaction.
 
@@ -214,10 +219,6 @@ class Executor:
             raise Unreadable(step["read"])
         return value
 
-    @staticmethod
-    def _written(result) -> bool:
-        return result.rc == 0 and result.complete and not result.stdout.strip()
-
     # -- apply -----------------------------------------------------------------------------------------------------
     def apply(self) -> dict:
         """Write the steps, verify them and confirm the change or return it. The transaction must be prepared and
@@ -246,7 +247,7 @@ class Executor:
                     except self.errors:
                         failure = WRITE_UNANSWERED
                         break
-                    if not self._written(result):
+                    if not written(result):
                         failure = WRITE_REFUSED if result.refusal else WRITE_UNCONFIRMED
                         break
                     self._state(step, SENT)
@@ -345,7 +346,7 @@ class Executor:
                 result = shell.write(step["inverse"])
                 if result.refusal:
                     return self._phase(INCIDENT, INVERSE_REFUSED)
-                if not self._written(result):
+                if not written(result):
                     return _AMBIGUOUS
                 if self._read(shell, step, expected=step["before"]) != step["before"]:
                     return self._phase(INCIDENT, RETURN_UNVERIFIED)

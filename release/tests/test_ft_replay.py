@@ -1,5 +1,5 @@
-"""Fixture replay (Fortinet, Extreme, Linux, Ruckus, Catalyst 9800): plan of a synthetic tree, the comparison against
-the declared differences and the worker over a small synthetic input tree replayed with the product of this tree."""
+"""Fixture replay (Fortinet, Extreme, Linux, Ruckus, Cisco, Arista, Juniper): plan of a synthetic tree, the comparison
+against the declared differences and the worker over a small synthetic input tree replayed with the product of this tree."""
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import functools
@@ -199,7 +199,7 @@ MANIFEST_DIRS = {
 
 @functools.cache
 def device_plans():
-    return {family: ft_replay.make_plan(REPO, family) for family in MANIFEST_DIRS}
+    return {family: ft_replay.make_plan(REPO, family) for family in (*MANIFEST_DIRS, *ft_replay.CLI_FAMILIES)}
 
 
 class DevicePlanTest(unittest.TestCase):
@@ -344,6 +344,185 @@ class DevicePlanTest(unittest.TestCase):
             for entry in part:
                 if entry["os"] == "ruckus_zoneflex" and entry["kind"] == "helper_read":
                     self.assertEqual(place.setdefault(ft_replay.zoneflex_group(entry), number), number)
+
+
+REAL = ft_replay.HELPER_FIXTURES + "real/"
+
+
+class CliPlanTest(unittest.TestCase):
+    """The recorded inputs of Cisco, Arista and Juniper in this tree, and the shapes of their manifests."""
+
+    def test_counts_by_system_and_manifest(self):
+        plans = {family: device_plans()[family]["inputs"] for family in ft_replay.CLI_FAMILIES}
+        counts = {family: Counter((e["kind"], e["os"]) for e in inputs) for family, inputs in plans.items()}
+        self.assertEqual(counts["cs"], {
+            ("auditor_rule", "cisco_ios"): 66, ("auditor_rule", "cisco_nxos"): 57, ("helper_read", "cisco_ios"): 159,
+            ("helper_read", "cisco_nxos"): 129, ("helper_read", "cisco_xe"): 117 + 24})  # 24: Catalyst 9800
+        self.assertEqual(counts["ar"], {("auditor_rule", "arista_eos"): 60, ("helper_read", "arista_eos"): 274})
+        self.assertEqual(counts["ju"], {("auditor_rule", "juniper_junos"): 57,
+                                        ("helper_read", "juniper_junos_els"): 105})
+        reads = [e for inputs in plans.values() for e in inputs
+                 if e["kind"] == "helper_read" and not e["path"].startswith(ft_replay.C9800_DIR)]
+        indexed = [e for e in reads if e["manifest"].endswith(("/index.json", "/index-extra.json"))]
+        self.assertEqual((len(reads), len(indexed)), (784, 647))
+        self.assertEqual(sum(1 for e in reads if e["identity"] or e.get("identity_keys")), 719)
+        for inputs in plans.values():
+            self.assertEqual([key for key, n in Counter(e["id"] for e in inputs).items() if n > 1], [])
+
+    def test_every_command_and_status_is_the_recorded_one(self):
+        for family in ft_replay.CLI_FAMILIES:
+            for entry in device_plans()[family]["inputs"]:
+                if entry["kind"] != "helper_read" or entry["path"].startswith(ft_replay.C9800_DIR):
+                    continue
+                with self.subTest(input=entry["id"]):
+                    recorded = {(item["command"], item["rc"]) for item in self.records(entry["manifest"])}
+                    self.assertIn((entry["command"], entry["rc"]), recorded)
+
+    @staticmethod
+    @functools.cache
+    def records(manifest):
+        found, waiting = [], [json.loads((REPO / manifest).read_text())]
+        while waiting:
+            value = waiting.pop()
+            if isinstance(value, dict) and "command" in value and "rc" in value:
+                found.append(value)
+            elif isinstance(value, (dict, list)):
+                waiting += value.values() if isinstance(value, dict) else value
+        return found
+
+    def test_manifest_shapes_identities_and_reasons(self):
+        ios, eos = REAL + "cisco_ios/one/", REAL + "arista_eos/two/"
+        with tempfile.TemporaryDirectory() as root:
+            write(root, ios + "index.json", json.dumps({
+                "version": {"command": "show version", "rc": 0, "lines": 1},
+                "clock": {"command": "show clock", "rc": 0, "lines": 1},
+                "vlans": {"command": "show vlan brief", "rc": 0, "lines": 7},
+                "users": {"rc": 0, "lines": 1}, "lost": {"command": "show arp", "rc": 0, "lines": 1}}))
+            write(root, ios + "index-extra.json", json.dumps(
+                {"utc": "x", "captures": {"arp": {"command": "show ip arp", "rc": 1, "lines": 1}}}))
+            write(root, ios + "details.json", json.dumps({"command": "show interfaces", "rc": 0}))
+            write(root, ios + "clock.json", json.dumps({"command": "show clock detail", "rc": 0}))
+            for name in ("version", "clock", "vlans", "users", "arp", "details", "show_ip_route"):
+                write(root, ios + name + ".txt", "text\n")
+            write(root, ios + "device.json", json.dumps({"profile": "cisco_xe", "captures": [
+                {"command": "show version", "role": "RO", "rc": 0, "stdout": "v"},
+                {"command": "show version", "role": "ADMIN", "rc": 0, "stdout": "v"},
+                {"command": "show clock", "role": "ADMIN", "rc": 0, "stdout": "c"}, {"command": "show arp", "rc": 0},
+                {"command": "show vrf", "stdout": "no status"}]}))
+            write(root, eos + "index.json", json.dumps({
+                "version_ro": {"command": "show version", "rc": 0, "file": "v-ro.out", "role": "RO", "target": "a"},
+                "version_admin": {"command": "show version", "rc": 0, "file": "v.out", "role": "ADMIN", "target": "a"},
+                "vrf": {"command": "show vrf", "rc": 0, "file": "vrf.out", "role": "RO", "target": "a"},
+                "other": {"command": "show vrf", "rc": 0, "file": "other.out", "role": "RO", "target": "b"},
+                "inline": {"command": "show clock", "rc": 0, "text": "c"},
+                "query": {"query": "users", "rc": 0, "text": "u"}}))
+            for name in ("v-ro", "v", "vrf", "other"):
+                write(root, eos + name + ".out", "text\n")
+            cisco, arista = ft_replay.make_plan(root, "cs"), ft_replay.make_plan(root, "ar")
+        self.assertEqual({e["id"].removeprefix(ios): (e["profile"], e["command"], e["rc"], e["identity"] or
+                                                      e.get("identity_keys")) for e in cisco["inputs"]}, {
+            "version.txt": ("cisco_ios", "show version", 0, ios + "version.txt"),
+            "clock.txt": ("cisco_ios", "show clock", 0, ios + "version.txt"),
+            "arp.txt": ("cisco_ios", "show ip arp", 1, None), "details.txt": ("cisco_ios", "show interfaces", 0, None),
+            "device.json#captures/0": ("cisco_xe", "show version", 0, ["captures", 0, "stdout"]),
+            "device.json#captures/1": ("cisco_xe", "show version", 0, ["captures", 1, "stdout"]),
+            "device.json#captures/2": ("cisco_xe", "show clock", 0, ["captures", 1, "stdout"])})
+        self.assertEqual({k.removeprefix(ios): v for k, v in cisco["unreplayable"].items()}, {
+            "vlans.txt": "binding_unreliable", "users.txt": "binding_incomplete",
+            "show_ip_route.txt": "capture_without_command", "clock.json": "capture_without_command"})
+        self.assertEqual({e["id"].removeprefix(eos): e["identity"] for e in arista["inputs"]}, {
+            "v-ro.out": eos + "v-ro.out", "v.out": eos + "v.out", "vrf.out": eos + "v-ro.out", "other.out": None,
+            "index.json#inline": None})
+        self.assertEqual(arista["unreplayable"], {})  # the index itself is bound by its other answers
+        self.assertEqual(arista["unbound_answers"], {eos + "index.json#query": "binding_incomplete"})
+        self.assertEqual(cisco["unbound_answers"], {ios + "device.json#captures/4": "binding_incomplete"})
+        empty = {"results": {}}
+        text = ft_replay.report(ft_replay.compare(arista, empty, empty, []), arista)
+        self.assertIn(f"- `{eos}index.json#query`: binding_incomplete\n", text)
+
+    def test_a_document_with_only_incomplete_answers_is_binding_incomplete(self):
+        path = REAL + "cisco_ios/one/device.json"
+        with tempfile.TemporaryDirectory() as root:
+            write(root, path, json.dumps({"profile": "cisco_ios", "captures": [{"rc": 0, "stdout": "text"}]}))
+            plan = ft_replay.make_plan(root, "cs")
+        self.assertEqual((plan["inputs"], plan["unreplayable"]), ([], {path: "binding_incomplete"}))
+        self.assertNotIn("unbound_answers", plan)
+
+    def test_an_answer_whose_key_would_be_lost_never_replays_the_whole_file(self):
+        item = {"command": "show version", "rc": 0}
+        inline = {"index.json": {"one": dict(item, text="a"), "two": dict(item, text="b")}}
+        stored = {"index.json": {"one": item, "two": item}, "captures.json": {"one": "a", "two": "b"}}
+        for family, place, documents, lost in (
+                ("xt", "real/exos_new", inline, "index.json"), ("ft", "real/fortinet/fgt", inline, "index.json"),
+                *((family, "real/" + profile, stored, "captures.json") for family, profile in (
+                    ("cs", "cisco_ios"), ("cs", "cisco_nxos"), ("ar", "arista_eos"), ("ju", "juniper_junos_els")))):
+            directory = f"{ft_replay.HELPER_FIXTURES}{place}/"
+            with self.subTest(place=place), tempfile.TemporaryDirectory() as root:
+                for name, document in documents.items():
+                    write(root, directory + name, json.dumps(document))
+                plan = ft_replay.make_plan(root, family)
+                self.assertEqual(plan["inputs"], [])
+                self.assertEqual(plan["unreplayable"][directory + lost], "binding_incomplete")
+
+    def test_a_new_extreme_directory_needs_no_change_of_the_tool(self):
+        """Any Extreme directory with an index.json binds; the one the earlier recorded replays left out stays out."""
+        places = {"fabric_engine_health_1/node": ("fabric_engine", "fabric_engine", None),
+                  "real/voss/9.3.1.0": ("fabric_engine", "fabric_engine", None),
+                  "real/exos_routing_1": ("extreme_exos", "exos", "version.out")}
+        with tempfile.TemporaryDirectory() as root:
+            for place in (*places, "real/lab_endpoints_20261110/exos"):
+                directory = ft_replay.HELPER_FIXTURES + place + "/"
+                write(root, directory + "index.json", json.dumps({
+                    "version": {"command": "show version", "rc": 0, "lines": 1},
+                    "cut": {"command": "show clock", "rc": 0, "lines": 3}}))
+                write(root, directory + "version.out", "text\n")
+                write(root, directory + "cut.out", "text\n")
+            plan = ft_replay.make_plan(root, "xt")
+        inputs = {e["path"].removeprefix(ft_replay.HELPER_FIXTURES): e for e in plan["inputs"]}
+        self.assertEqual(sorted(inputs), sorted(place + "/version.out" for place in places))
+        for place, (profile, system, identity) in places.items():
+            entry = inputs[place + "/version.out"]
+            self.assertEqual((entry["profile"], entry["os"], entry["family"]), (profile, system, system))
+            self.assertEqual(entry["identity"], identity and f"{ft_replay.HELPER_FIXTURES}{place}/{identity}")
+            self.assertEqual(plan["unreplayable"][f"{ft_replay.HELPER_FIXTURES}{place}/cut.out"], "binding_unreliable")
+
+    def test_fabric_engine_answers_keep_the_recorded_exit_status(self):
+        base = ft_replay.HELPER_FIXTURES + "fabric_engine/"
+        inline, refused = base + "health_1/node/index.json", base + "health_1/refused/node/"
+        with tempfile.TemporaryDirectory() as root:
+            write(root, inline, json.dumps({
+                "captured_from": {"model": "x"}, "clock": {"command": "show clock", "rc": 0, "text": "c"},
+                "ntp": {"command": "show ntp", "rc": 1, "text": "% Invalid input"},
+                "lost": {"command": "show ip arp", "text": "a"}}))
+            write(root, base + "vm.json", json.dumps({"arp": {"command": "show ip arp", "text": "a"}}))
+            write(root, refused + "index.json", json.dumps({"ntp": {"command": "show ntp", "rc": 1, "lines": 1}}))
+            write(root, refused + "ntp.txt", "% Invalid input\n")
+            plan = ft_replay.make_plan(root, "xt")
+        self.assertEqual({e["id"]: (e["command"], e["rc"]) for e in plan["inputs"]}, {
+            inline + "#clock": ("show clock", 0), inline + "#ntp": ("show ntp", 1),
+            base + "vm.json#arp": ("show ip arp", 0), refused + "ntp.txt": ("show ntp", 1)})
+        self.assertEqual(plan["unbound_answers"], {inline + "#lost": "binding_incomplete"})
+        self.assertEqual(plan["unreplayable"], {})
+
+    def test_every_measured_extreme_answer_is_bound_with_its_status(self):
+        measured = {ft_replay.HELPER_FIXTURES + "fabric_engine/triage_9.3.1/": 143 + 22,  # 22 refused
+                    ft_replay.HELPER_FIXTURES + "real/exos/triage_33.6.1.14/": 113,
+                    ft_replay.HELPER_FIXTURES + "fabric_engine/triage_9.3.3.0/": 100 + 41,  # 41 refused
+                    ft_replay.HELPER_FIXTURES + "real/exos/triage_33.7.1.6/": 49}
+        plan = ft_replay.make_plan(REPO, "xt")
+        for directory, count in measured.items():
+            with self.subTest(directory=directory):
+                recorded = Counter()
+                for manifest in (REPO / directory).rglob("index.json"):
+                    name = manifest.relative_to(REPO).as_posix()
+                    recorded.update((name, item["command"], item["rc"])
+                                    for item in json.loads(manifest.read_text()).values() if "command" in item)
+                bound = Counter((e.get("manifest", e["path"]), e["command"], e["rc"]) for e in plan["inputs"]
+                                if e["kind"] == "helper_read" and e["path"].startswith(directory))
+                self.assertEqual(sum(recorded.values()), count)
+                self.assertEqual(bound, recorded)
+                self.assertEqual({reason for path, reason in plan["unreplayable"].items()
+                                  if path.startswith(directory)}, {"documentation"})
 
 
 class CollectorPlanTest(unittest.TestCase):
@@ -570,6 +749,23 @@ class CompareTest(unittest.TestCase):
         nothing = {"point": "extender_list", "aspects": {aspect: gap for aspect in ft_replay.ASPECTS}}
         self.assertEqual(self.run_compare({"capture": nothing}, {"capture": nothing}), (1, "incomplete"))
 
+    def test_a_positive_case_without_its_own_rule_is_listed_as_not_compared(self):
+        def observed(state):
+            return {"results": {"case": result("rule", completeness={"verified": {"rule": state}})}}
+
+        proven, unproven = observed(["evaluated", ""]), observed(["not-evaluated", "unproven: users"])
+        for case, tree, gaps in (("positive", unproven, {"own rule": "unproven: users"}), ("positive", proven, {}),
+                                 ("not-evaluated", unproven, {})):
+            with self.subTest(case=case, gaps=gaps):
+                plan = {"files": ["case"], "unreplayable": {}, "family": "cs", "inputs": [
+                    {"id": "case", "kind": "auditor_rule", "family": "cs", "os": "cisco_ios", "files": ["case"],
+                     "rule": "rule", "case": case}]}
+                compared = ft_replay.compare(plan, tree, tree, [])
+                self.assertEqual((compared["inputs"][0]["status"], compared["inputs"][0]["not_compared"]),
+                                 ("match", gaps))
+                line = "- `case` (auditor_rule): own rule (unproven: users)\n"
+                self.assertEqual(line in ft_replay.report(compared, plan), bool(gaps))
+
     def test_query_missing_in_one_tree_is_a_difference(self):
         gone = {"unreplayable": "query_not_in_catalogue"}
         self.assertEqual(self.run_compare({"capture": result()}, {"capture": gone}), (1, "undeclared"))
@@ -762,13 +958,25 @@ C9800_VERSION = ft_replay.C9800_DIR + "version.out"
 CLIENTS_ALT = ft_replay.C9800_DIR + "clients_alt.out"
 WHOLE_WLANS = ft_replay.ZONEFLEX_HELPER + "#wlans/get wlanlist"
 WHOLE_CLIENTS = ft_replay.ZONEFLEX_HELPER + "#clients/get wlanlist"
+CLI_READS = {REAL + name for name in (
+    "cisco_ios/iosvl2_15.2.20200924/vlans.txt", "cisco_xe/iolxe_17.18.2/arp_table.txt",
+    "cisco_nxos/nexus9300v_9.3.12/vlans.txt", "arista_eos/ceos_4.36.1F/vlans.txt",
+    "juniper_junos_els/vjunosswitch_26.2R1.7/vlans.txt")}
+CLI_RULES = {RULE_CASES + name + "/positive.conf" for name in (
+    "cisco-ios.mgmt.telnet-enabled", "cisco-nxos.mgmt.telnet-enabled", "arista-eos.mgmt.telnet-enabled",
+    "juniper-junos.aaa.default-account")}
+XE_READ, = [key for key in CLI_READS if "/cisco_xe/" in key]
+# A finding that needs the intent and a proven section
+PROVEN_RULE = RULE_CASES + "cisco-nxos.l2.default-vlan/positive.conf"
+# The case has no `show snmp user` answer, so its own rule stays not evaluated.
+UNPROVEN_RULE = RULE_CASES + "cisco-ios.snmp.v3-auth-priv/positive.conf"
 # The fixed selection of the worker test: the inputs of MUTATIONS, one more of every other source and one capture per
 # family that no query of the catalogue asks for. All inputs of all families are replayed by `ft_replay.py run` in the
 # release run.
 SELECTED = {
     LINKS, LINUX_RULE, SNAPSHOT, ft_replay.HELPER_FIXTURES + "real/linux_history_20261127/routes.out",
     CLIENTS, CONFIG, ZONEFLEX, WHOLE_WLANS, WHOLE_CLIENTS, RUCKUS_RULE, UNLEASHED_COLLECT, ZONEFLEX_COLLECT,
-    ft_replay.ZONEFLEX_SECURITY + "#shapes/wpa2-psk/get encryption wlan1"}
+    ft_replay.ZONEFLEX_SECURITY + "#shapes/wpa2-psk/get encryption wlan1", *CLI_READS, *CLI_RULES, PROVEN_RULE}
 UNREPLAYABLE = {ft_replay.HELPER_FIXTURES + "real/linux-route-attributes/nexthops.txt",
                 ft_replay.HELPER_FIXTURES + "ruckus_wireless_inventory/ap_mac_uppercase.out"}
 # The Wi-Fi parsers of the Catalyst 9800 reads: {parser: ((source line, changed line), captures it reads)}
@@ -808,7 +1016,14 @@ MUTATIONS = {
         ('"Signal": ("signal", _r_int)', '"Signal": ("signal", _r_text)'),
         ('"service_enabled": status.lower() == "up"', '"service_enabled": status.lower() != "up"'),
         ('Software, Version[ \\t]+(\\S+)" ) if xe else None', 'Software, Version[ \\t]+(\\S+)" ) if not xe else None'),
-    ], {LINKS: "parser", CLIENTS: "parser", ZONEFLEX: "parser", C9800_VERSION: "parser"}),
+        ("record('vlan', vlan_id=int(m[1]), name=m[2], ports=port_list(m[4] or ''))",
+         "record('vlan', vlan_id=int(m[1]), name=None, ports=port_list(m[4] or ''))"),
+        ("ip=address, mac=normalize_mac(fields[1]) if known else None, interface=interface, vrf=vrf[0],",
+         "ip=address, mac=None, interface=interface, vrf=vrf[0],"),
+        ("record('vlan', name=m[2], vlan_id=int(m[3]) if m[3].isdigit() else None, ports=port_list(m[4]))",
+         "record('vlan', name=m[2], vlan_id=None, ports=port_list(m[4]))"),
+    ], {LINKS: "parser", CLIENTS: "parser", ZONEFLEX: "parser", C9800_VERSION: "parser",
+        **dict.fromkeys(CLI_READS, "parser")}),
     # Every Catalyst 9800 Wi-Fi parser; `show version` has its mutation above, because it stops all these reads.
     "c9800": ([change for change, _ in C9800_PARSERS.values()],
               {ft_replay.C9800_DIR + name + ".out": "parser" for _, names in C9800_PARSERS.values() for name in names}),
@@ -816,7 +1031,8 @@ MUTATIONS = {
         ("    return chain.redact_response(_layers(), text, secrets)", "    return text"),
         ('return match[1] + "<REDACTED>" if _secret_line_value(match) is not None else match[0]', "return match[0]"),
         ('return match[1] + "<REDACTED>" + match[3]', "return match[0]"),
-    ], {LINKS: "masking", CONFIG: "masking", ZONEFLEX: "masking", C9800_VERSION: "masking"}),
+    ], {LINKS: "masking", CONFIG: "masking", ZONEFLEX: "masking", C9800_VERSION: "masking",
+        **dict.fromkeys(CLI_READS, "masking")}),
     # Only the first WLAN of the list: a session with a single captured WLAN (ZONEFLEX) cannot show it.
     "first WLAN": ([("return list(items.values())[:cli.MAX_WLANS]", "return list(items.values())[:1]")],
                    {WHOLE_WLANS: "parser", WHOLE_CLIENTS: "parser"}),
@@ -828,8 +1044,27 @@ MUTATIONS = {
     "rule": ([
         ("MAX_AUTH_TRIES = 4\n", "MAX_AUTH_TRIES = 6\n"),
         ('lambda f, p: _expected(f, "telnet", False)', 'lambda f, p: _expected(f, "telnet", True)'),
+        ('"VTY transport") and "telnet" in modes:', '"VTY transport") and "telnet" not in modes:'),
+        ('"feature", "telnet"), state="enabled"),) if enabled else ()',
+         '"feature", "telnet"), state="enabled"),) if not enabled else ()'),
+        ('yield _hit(section, scope, "telnet-listener-enabled", shutdown)', "pass"),
+        ('if mode in ("deny", "deny-password") or', 'if mode in ("allow", "deny-password") or'),
     ], {LINUX_RULE: "audit", SNAPSHOT: "audit", RUCKUS_RULE: "audit", UNLEASHED_COLLECT: "audit",
-        ZONEFLEX_COLLECT: "audit"}),
+        ZONEFLEX_COLLECT: "audit",
+        # Every case is audited under all rules of its platform, so the NX-OS change shows in both NX-OS cases.
+        **dict.fromkeys(CLI_RULES | {PROVEN_RULE}, "audit")}),
+    # A refused identity of IOS XE: the read path stops before the query in both modes.
+    "identity": ([('if not (xe if profile == "cisco_xe" else', 'if not (not xe if profile == "cisco_xe" else')],
+                 {XE_READ: "state"}),
+    # The name of the section that a rule requires; the previous file audit does not show it.
+    "section": ([
+        ('(row and row.mode != "set" or a.full("interface")):\n            vlan = 1\n        if mode == "access"',
+         '(row and row.mode != "set" or a.full("interfaces")):\n            vlan = 1\n        if mode == "access"'),
+        ('ios.full("snmp"), "SNMP community visibility"', 'ios.full("snmp-server"), "SNMP community visibility"'),
+        ('        if _verified(context, "ntp"):', '        if _verified(context, "ntp server"):'),
+        ('    return Result(_reason(tree, context, "snmp"))', '    return Result(_reason(tree, context, "snmp v3"))'),
+    ], {PROVEN_RULE: "completeness", **dict.fromkeys(
+        (key for key in CLI_RULES if "/cisco-nxos." not in key), "completeness")}),
 }
 
 
@@ -847,7 +1082,7 @@ def mutated_tree(target, changes):
 
 
 class DeviceWorkerTest(unittest.TestCase):
-    """Linux, Ruckus and Catalyst 9800 through the product: the same tree matches, a mutated tree does not."""
+    """Linux, Ruckus, Cisco, Arista and Juniper through the product: the same tree matches, a mutated tree does not."""
 
     @classmethod
     def setUpClass(cls):
@@ -856,7 +1091,9 @@ class DeviceWorkerTest(unittest.TestCase):
             raise unittest.SkipTest("product dependencies are not installed: " + missing)
         everything = {entry["id"]: entry for plan in device_plans().values() for entry in plan["inputs"]}
         cls.c9800 = {key for key in everything if key.startswith(ft_replay.C9800_DIR)}
-        cls.plans = {"baseline": SELECTED | UNREPLAYABLE | cls.c9800, "again": SELECTED | UNREPLAYABLE,
+        cls.plans = {"baseline": SELECTED | UNREPLAYABLE | cls.c9800 | {UNPROVEN_RULE},
+                     "again": SELECTED | UNREPLAYABLE | {UNPROVEN_RULE}, "section": CLI_RULES | {PROVEN_RULE},
+                     "identity": {XE_READ},
                      "parser": MUTATIONS["parser"][1], "masking": MUTATIONS["masking"][1],
                      "c9800": cls.c9800, "first WLAN": {WHOLE_WLANS, WHOLE_CLIENTS, ZONEFLEX},
                      "length": {CONFIG, LINKS}, "rule": SELECTED}
@@ -896,10 +1133,15 @@ class DeviceWorkerTest(unittest.TestCase):
              "--pair", "1.0.24", "1.0.25", "--out", str(Path(cls.work, "run"))], capture_output=True, text=True)
 
     def test_a_tree_against_itself_has_no_difference_and_no_incomplete_input(self):
-        """The fixed selection of lx and ru; the whole families run in the release run."""
+        """The fixed selection of the families without the Catalyst 9800 captures; the whole families run in the
+        release run."""
         rows = ft_replay.compare(self.plans["again"], self.baseline, self.observed["again"], [])["inputs"]
         self.assertEqual({row["id"]: row["status"] for row in rows},
-                         {**dict.fromkeys(SELECTED, "match"), **dict.fromkeys(UNREPLAYABLE, "unreplayable")})
+                         {**dict.fromkeys(SELECTED | {UNPROVEN_RULE}, "match"),
+                          **dict.fromkeys(UNREPLAYABLE, "unreplayable")})
+        self.assertEqual({row["id"]: row["not_compared"]["own rule"] for row in rows
+                          if "own rule" in row["not_compared"]},
+                         {UNPROVEN_RULE: "unproven: show snmp user visibility"})
 
     def test_the_run_command_replays_every_c9800_capture(self):
         self.assertEqual(self.done.returncode, 0, self.done.stdout[-3000:] + self.done.stderr[-3000:])
@@ -929,6 +1171,51 @@ class DeviceWorkerTest(unittest.TestCase):
             self.assertEqual({key for key, row in rows.items() if row["status"] != "match"}, set(expected), kind)
             if kind == "length":
                 self.assertEqual([item["aspect"] for item in rows[CONFIG]["details"]], ["completeness"])
+            if kind == "section":  # nothing else shows the changed name
+                self.assertEqual({key: [item["aspect"] for item in rows[key]["details"]] for key in expected},
+                                 dict.fromkeys(expected, ["completeness"]))
+
+    def test_cli_rule_cases_use_their_intent_and_a_proven_snapshot(self):
+        results = self.baseline["results"]
+        for key in CLI_RULES:
+            audit = results[key]["aspects"]["audit"]
+            for hits in (audit["findings"], audit["verified"]):
+                self.assertIn(results[key]["point"], {hit["rule"] for hit in hits}, key)
+        proven = results[PROVEN_RULE]["aspects"]
+        found = {name: results[PROVEN_RULE]["point"] in {hit["rule"] for hit in proven["audit"][name]}
+                 for name in ("findings", "verified")}
+        self.assertEqual(found, {"findings": False, "verified": True})
+        self.assertEqual([proven["completeness"][name][results[PROVEN_RULE]["point"]][0]
+                          for name in ("states", "verified")], ["not-evaluated", "evaluated"])
+
+    def test_a_verified_snapshot_records_the_sections_each_rule_depends_on(self):
+        for key, rule, sections in (
+                (PROVEN_RULE, "cisco-nxos.l2.default-vlan", {"interface", "global"}),
+                (RULE_CASES + "cisco-ios.mgmt.telnet-enabled/positive.conf", "cisco-ios.snmp.v1v2c-community",
+                 {"snmp"})):
+            needs = self.baseline["results"][key]["aspects"]["completeness"]["sections"]
+            self.assertEqual({section for section, rules in needs.items() if rule in rules}, sections, key)
+
+    @staticmethod
+    def read_gaps(entry, aspects):
+        """What keeps a captured read from counting as read: no identity, an unanswered command, a mode not ok."""
+        gaps = [] if entry["identity"] or entry.get("identity_keys") else ["no identity"]
+        answered = {entry["command"], ft_replay.version_command(entry["profile"])}
+        gaps += sorted(set(aspects["command"]["read_capture"]["sent"]) - answered)
+        state = aspects["state"]["read_capture"]
+        return gaps + [mode for mode in ("standard", "strict") if state[mode]["ok"] is not True]
+
+    def test_cli_reads_pass_the_identity_and_succeed_in_both_modes(self):
+        entries = {entry["id"]: entry for entry in self.plans["baseline"]["inputs"]}
+        for key in sorted(CLI_READS):  # one of each system, without an exception
+            with self.subTest(input=key):
+                aspects = self.baseline["results"][key]["aspects"]
+                self.assertEqual(self.read_gaps(entries[key], aspects), [])
+                self.assertEqual(set(aspects["command"]["read_capture"]["sent"]),
+                                 {entries[key]["command"], ft_replay.version_command(entries[key]["profile"])})
+        # A refused identity is not a successful read.
+        self.assertEqual(self.read_gaps(entries[XE_READ], self.observed["identity"]["results"][XE_READ]["aspects"]),
+                         ["standard", "strict"])
 
     def test_the_whole_wlan_list_is_read_in_one_session(self):
         audit = json.loads((REPO / ft_replay.ZONEFLEX_AUDIT).read_text())
@@ -947,7 +1234,7 @@ class DeviceWorkerTest(unittest.TestCase):
         results = self.baseline["results"]
         self.assertNotIn("synthetic-canary", self.texts["baseline"])
         self.assertNotIn("FAKE-SECRET", self.texts["baseline"])
-        for key in (CONFIG, LINKS, *sorted(self.c9800)):
+        for key in (CONFIG, LINKS, *sorted(CLI_READS), *sorted(self.c9800)):
             masking = results[key]["aspects"]["masking"]
             for name in ("read_capture", "read_probe"):
                 self.assertEqual([masking[name][mode]["secret"] for mode in ("standard", "strict")], [False] * 2, key)

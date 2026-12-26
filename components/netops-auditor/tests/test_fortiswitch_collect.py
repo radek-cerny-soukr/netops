@@ -26,6 +26,7 @@ from netops_auditor.store import Store
 from test_channel_events_on_failure import HOST, KEY, KEY_BLOB, KEY_PIN, LOGIN, Credential
 from test_fortiswitch_contract import extend_custom_command
 from test_fortiswitch_contract import DERIVED, F60, F80, SN108, SN224, SN224B, session as captured
+from test_fortiswitch_contract import F80_324, SN324, SN324B
 
 # Synthetic probes are split so secret scanners do not flag them.
 _PEM_BEGIN = '-----BEGIN'
@@ -617,6 +618,15 @@ def test_delegated_collection_refuses_a_fortiswitch(tmp_path):
     record, section = inventory.resolved(devices, inventory.device(devices, "fsw-a"))
     with pytest.raises(collect.CollectError, match="Delegation requires SSH on FortiOS"):
         collect.check_delegated_target(record, section, Credential())
+
+
+@pytest.mark.parametrize("serial", (SN324, SN324B))
+def test_the_324g_build_is_tested_and_its_idle_ports_are_evaluated(tmp_path, monkeypatch, capsys, serial):
+    _inventory(tmp_path, ("fsw-a", serial, {}))
+    fake_ssh(tmp_path, monkeypatch, captured(F80_324 / "good" / "ro", serial), serial)
+    _code, report, err = _collect_cli(tmp_path, capsys, "fsw-a", {})
+    assert "warnings" not in report, (report.get("warnings"), err)
+    assert report["rule_status"]["fortiswitch.l2.idle-port-enabled"]["status"] == "evaluated"
 
 
 def test_switch_build_outside_the_tested_list_is_a_warning_only(tmp_path, monkeypatch, capsys):

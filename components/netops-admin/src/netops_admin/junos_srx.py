@@ -11,7 +11,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from .errors import Rejected
+from .errors import Rejected, VALUE_INVALID
 from .junos_profile_leaves import Leaf, Object, require_impact
 
 ZONE = "security-zone"
@@ -84,7 +84,7 @@ def canonical_changes(table, changes):
             elif name in ("prefix", "source-address", "destination-address") or (name == "address" and table == NAT_POOL):
                 result[name] = prefix_text(value, host_only=name == "address")
     except ValueError as exc:
-        raise Rejected(["invalid Junos SRX attribute %s: %s" % (name, exc)]) from None
+        raise Rejected(["invalid Junos SRX attribute %s: %s" % (name, exc)], reason_codes=[VALUE_INVALID]) from None
     return result
 
 
@@ -97,7 +97,8 @@ def split_key(table, key):
         return parts
     if table in (ZONE, ADDRESS, ADDRESS_SET, NAT_POOL, VPN) and len(parts) == 1 and re.fullmatch(NAME, key):
         return parts
-    raise Rejected(["the key does not name a %s (policy FROM@TO@POLICY, NAT RULESET@RULE)" % table])
+    raise Rejected(["the key does not name a %s (policy FROM@TO@POLICY, NAT RULESET@RULE)" % table],
+                   reason_codes=[VALUE_INVALID])
 
 
 # ---- reading the set-format configuration ----

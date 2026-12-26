@@ -4,7 +4,10 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from .errors import Rejected
+from .errors import (
+    ACTION_UNSUPPORTED, ATTRIBUTE_UNSUPPORTED, OBJECT_EXISTS, OBJECT_IN_USE, OBJECT_MISSING, OUTSIDE_PROFILE,
+    PRECONDITION_FAILED, Rejected, VALUE_INVALID,
+)
 from .ios import route_key, route_name
 
 ROUTE = "static-route"
@@ -62,7 +65,8 @@ def canonical_changes(changes):
                     raise ValueError
                 values[name] = str(address)
         except ValueError:
-            raise Rejected(["%s must be a valid unicast address in the profile format" % name]) from None
+            raise Rejected(["%s must be a valid unicast address in the profile format" % name],
+                           reason_codes=[VALUE_INVALID]) from None
     return values
 
 
@@ -330,7 +334,7 @@ def snapshot_after(snapshot, plan):
 
 def _check_vrf(snapshot, vrf, protected):
     if vrf not in vrf_names(snapshot):
-        raise Rejected(["VRF %s does not exist" % vrf])
+        raise Rejected(["VRF %s does not exist" % vrf], reason_codes=[OBJECT_MISSING])
     if vrf.casefold() in {name.casefold() for name in protected.get("vrf", ())}:
         raise Rejected(["VRF %s is protected" % vrf], reason_codes=["port_protected"])
 
@@ -344,7 +348,7 @@ def _interface_prechecks(snapshot, key, op, before, after):
     svi = SVI.fullmatch(key)
     if not svi:
         if op != "update" or key not in snapshot.interfaces:
-            raise Rejected(["a physical Ethernet interface can only be updated"])
+            raise Rejected(["a physical Ethernet interface can only be updated"], reason_codes=[ACTION_UNSUPPORTED])
         if any(line.startswith("channel-group ") for line in lines):
             raise Rejected(["the port belongs to a port-channel"], reason_codes=["port_lag_member"])
         if any(line.startswith(("switchport trunk ", "switchport mode trunk")) for line in lines):
@@ -354,25 +358,26 @@ def _interface_prechecks(snapshot, key, op, before, after):
         if changing_link and any(
                 not _own_interface(INTERFACE, key, line) and not line.startswith(("mtu ", "speed "))
                 for line in lines):
-            raise Rejected(["changing the port would affect configuration outside the L3 profile"])
+            raise Rejected(["changing the port would affect configuration outside the L3 profile"],
+                           reason_codes=[OUTSIDE_PROFILE])
         if any(name in after for name in ("ipv4-address", "ipv6-address", "vrf")) and after.get("mode") != "routed":
-            raise Rejected(["an Ethernet port must be routed to hold L3 settings"])
+            raise Rejected(["an Ethernet port must be routed to hold L3 settings"], reason_codes=[VALUE_INVALID])
     elif "mode" in (after or {}):
-        raise Rejected(["an SVI has no switchport mode"])
+        raise Rejected(["an SVI has no switchport mode"], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if any(line.startswith(("ip address ", "ipv6 address ")) and not
            any(line == name + " " + value for name, value in (
                ("ip address", (before or {}).get("ipv4-address", "")),
                ("ipv6 address", (before or {}).get("ipv6-address", ""))))
            for line in lines):
-        raise Rejected(["the interface holds additional or unsupported IP addresses"])
+        raise Rejected(["the interface holds additional or unsupported IP addresses"], reason_codes=[OUTSIDE_PROFILE])
     if op == "delete":
         if any(not _own_interface(INTERFACE, key, line) for line in lines):
-            raise Rejected(["the SVI has configuration outside the L3 profile"])
+            raise Rejected(["the SVI has configuration outside the L3 profile"], reason_codes=[OUTSIDE_PROFILE])
         reference = re.compile(r"(?<![\w/.-])(?:%s|Vlan %s)(?![\w/.-])" % (key, svi[1]), re.IGNORECASE)
         if any(reference.search(line) for block in snapshot.blocks
                if block.header != "interface " + key and not re.fullmatch(r"vlan [0-9,-]+", block.header)
                for line in (block.header, *block.children) if not line.lstrip().startswith("description ")):
-            raise Rejected(["the SVI is referenced in the configuration"])
+            raise Rejected(["the SVI is referenced in the configuration"], reason_codes=[OBJECT_IN_USE])
     if after is not None:
         for name in ("ipv4-address", "ipv6-address"):
             if name not in after or (before or {}).get(name) == after[name]:
@@ -380,7 +385,8 @@ def _interface_prechecks(snapshot, key, op, before, after):
             address = ipaddress.ip_interface(after[name])
             if address.version == 4 and address.network.prefixlen < 31 and address.ip in (
                     address.network.network_address, address.network.broadcast_address):
-                raise Rejected(["the interface address is the network or broadcast address"])
+                raise Rejected(["the interface address is the network or broadcast address"],
+                               reason_codes=[VALUE_INVALID])
             vrf = after.get("vrf", "default")
             for other in snapshot.interfaces:
                 if other == key or interface_vrf(snapshot, other) != vrf:
@@ -392,10 +398,12 @@ def _interface_prechecks(snapshot, key, op, before, after):
                         except ValueError:
                             continue
                         if address.network.overlaps(existing.network):
-                            raise Rejected(["the interface address overlaps %s in VRF %s" % (other, vrf)])
+                            raise Rejected(["the interface address overlaps %s in VRF %s" % (other, vrf)],
+                                           reason_codes=[OBJECT_EXISTS])
         if (before or {}).get("ipv4-address") != after.get("ipv4-address") and any(
                 line.startswith(("vrrp ", VARP_COMMAND)) for line in lines):
-            raise Rejected(["remove the gateway configuration before changing its SVI IPv4 address"])
+            raise Rejected(["remove the gateway configuration before changing its SVI IPv4 address"],
+                           reason_codes=[OBJECT_IN_USE])
 
 
 def prechecks(snapshot, table, key, op, before, after, protected):
@@ -403,10 +411,11 @@ def prechecks(snapshot, table, key, op, before, after, protected):
     if table == ROUTE:
         vrf, network = route_key(key)
         if vrf == "default":
-            raise Rejected(["omit vrf:default: from a route in the default VRF"])
+            raise Rejected(["omit vrf:default: from a route in the default VRF"], reason_codes=[VALUE_INVALID])
         _check_vrf(snapshot, vrf or "default", protected)
         if after and ipaddress.ip_address(after["next-hop"]).version != network.version:
-            raise Rejected(["the route and its next hop must use the same address family"])
+            raise Rejected(["the route and its next hop must use the same address family"],
+                           reason_codes=[VALUE_INVALID])
         return
     if table == ROUTING:
         _check_vrf(snapshot, key, protected)
@@ -415,7 +424,7 @@ def prechecks(snapshot, table, key, op, before, after, protected):
         if any(line.startswith((VARP_COMMAND, "ipv6 virtual-router address ", "ip address virtual ",
                                 "ipv6 address virtual "))
                for name in snapshot.interfaces for line in snapshot.interface_lines(name)):
-            raise Rejected(["the global virtual MAC is in use by a virtual router"])
+            raise Rejected(["the global virtual MAC is in use by a virtual router"], reason_codes=[OBJECT_IN_USE])
         return
     name = target(table, key)
     svi = SVI.fullmatch(name)
@@ -431,26 +440,28 @@ def prechecks(snapshot, table, key, op, before, after, protected):
         _interface_prechecks(snapshot, key, op, before, after)
         return
     if table == VRRP and not 1 <= int(key.split(":")[1]) <= 255:
-        raise Rejected(["VRRP group must be between 1 and 255"])
+        raise Rejected(["VRRP group must be between 1 and 255"], reason_codes=[VALUE_INVALID])
     if name not in snapshot.interfaces:
-        raise Rejected(["the gateway requires an existing SVI"])
+        raise Rejected(["the gateway requires an existing SVI"], reason_codes=[OBJECT_MISSING])
     if before is not None and "virtual-ip" not in before:
-        raise Rejected(["existing gateway has no restorable primary IPv4 address"])
+        raise Rejected(["existing gateway has no restorable primary IPv4 address"], reason_codes=[OUTSIDE_PROFILE])
     if after is None:
         return
     lines = snapshot.interface_lines(name)
     for line in lines:
         if (table == VRRP and line.startswith(VARP_COMMAND)
                 or table == VARP and line.startswith("vrrp ")):
-            raise Rejected(["the SVI already has a different gateway protocol"])
+            raise Rejected(["the SVI already has a different gateway protocol"], reason_codes=[OBJECT_EXISTS])
     ipv4 = next((line.split()[2] for line in lines if line.startswith("ip address ")), "")
     try:
         interface = ipaddress.IPv4Interface(ipv4)
     except ValueError:
-        raise Rejected(["the gateway requires a static IPv4 address on the SVI"]) from None
+        raise Rejected(["the gateway requires a static IPv4 address on the SVI"],
+                       reason_codes=[PRECONDITION_FAILED]) from None
     address = ipaddress.IPv4Address(after["virtual-ip"])
     if address not in interface.network or address in (interface.ip, interface.network.network_address,
                                                        interface.network.broadcast_address):
-        raise Rejected(["the gateway must use a free host address within the SVI subnet"])
+        raise Rejected(["the gateway must use a free host address within the SVI subnet"],
+                       reason_codes=[VALUE_INVALID])
     if table == VARP and not any(MAC_LINE.fullmatch(block.header) for block in snapshot.blocks):
-        raise Rejected(["configure the global VARP MAC before adding a gateway"])
+        raise Rejected(["configure the global VARP MAC before adding a gateway"], reason_codes=[OBJECT_MISSING])

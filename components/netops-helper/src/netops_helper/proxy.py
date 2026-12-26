@@ -72,13 +72,20 @@ from netops_core.read.proxy_contract import (
     CONTROL_TOOLS, DISK_TOOLS, GENERIC_INVENTORY_KINDS, LOCATE_MAX_READS, LONG_CALL_SECONDS,
     LOOKUP_SLOT_KINDS, MULTI_TARGET, SAFE_INTERFACE_VALUE, SAFE_QUERY_NAME, SAFE_SERVICE_VALUE,
     SAFE_SWITCH_VALUE, STRICT_SCHEMA_TOOLS, TRIAGE_HEALTH_READS, TRIAGE_ROUTING_READS, TRIAGE_WIFI_READS,
-    WIFI_REST_READS, canonical_decimal as _canonical_decimal, lookup_enrolled as _lookup_enrolled,
+    WIFI_REST_READS, lookup_enrolled as _lookup_enrolled,
     lookup_network as _lookup_network,
 )
 from netops_core import vault as core_vault
 from netops_core.transport_snmp import validate_snmp_usm
 from netops_core.inputs import InputError, read_regular
 from netops_helper.device_logs import is_log_recipe, strip_log_output
+from netops_helper.family_cisco_slots import _CISCO_CANONICALIZERS
+from netops_helper.family_eos_slots import (
+    _EOS_ETHERNET, _EOS_INTERFACE, _EOS_PHYSICAL, _EOS_PHYSICAL_OR_PC,
+)
+from netops_helper.family_junos_slots import (
+    _JUNOS_INTERFACE, _JUNOS_LACP, _JUNOS_LINE, _JUNOS_LOGICAL,
+)
 from netops_helper import inventory as helper_inventory
 from netops_helper.query_catalog import proxy_read_tables
 from netops_helper.read_policy import CATALOG_PLATFORM_FILTER, LOG_WINDOW_KINDS, PLATFORM_MAP, check_log_range
@@ -153,299 +160,9 @@ SUPPORTED_SSH_PLATFORMS = set(PLATFORM_MAP)
 # leaves out the fixed Linux overview read, which enrollment and the read policy authorize. The proxy checks every
 # call against these tables itself and does not ask the read policy to accept a slot value first.
 READ_QUERY_NAMES, READ_QUERY_SLOTS = proxy_read_tables()
-from netops_helper.query_catalog.cisco import IOS_ADMIN_READS, IOS_XE_ADMIN_READS, XE_LOG_HISTORY, xe_log_window
-from netops_helper.query_catalog.cisco import NXOS_LOG_HISTORY, nxos_log_window
-from netops_helper.query_catalog.junos import CONFIG_READ_QUERIES as JUNOS_CONFIG_READS
-from netops_helper.query_catalog.junos import LOG_HISTORY_QUERY, PROFILES as JUNOS_PROFILES, log_window
-
-_EOS_ETHERNET = r"Ethernet[0-9]{1,5}(?:/[0-9]{1,5}){0,2}"
-_EOS_PHYSICAL = (
-    rf"(?:{_EOS_ETHERNET}|"
-    r"Management[0-9]{1,5}(?:/[0-9]{1,5})?)"
-)
-_EOS_PC = r"Port-Channel[0-9]{1,5}"
-_EOS_LOOP = r"Loopback[0-9]{1,5}"
-_EOS_VLAN = r"Vlan[0-9]{1,5}"
-_EOS_INTERFACE = rf"(?:{_EOS_PHYSICAL}|{_EOS_PC}|{_EOS_LOOP}|{_EOS_VLAN})"
-_EOS_PHYSICAL_OR_PC = rf"(?:{_EOS_PHYSICAL}|{_EOS_PC})"
-
-_JUNOS_LINE = r"(?:(?:et|fe|ge|xe)-[0-9]{1,2}/[0-9]{1,2}/[0-9]{1,2})"
-_JUNOS_BASE = (
-    rf"(?:{_JUNOS_LINE}|ae[0-9]{{1,4}}|reth[0-9]{{1,4}}|lo0|irb|"
-    r"em[0-9]{1,2}|fxp[0-9]{1,2}|me[0-9]{1,2}|vme)"
-)
-_JUNOS_INTERFACE = rf"{_JUNOS_BASE}(?:\.[0-9]{{1,5}})?"
-_JUNOS_LOGICAL = rf"{_JUNOS_BASE}\.[0-9]{{1,5}}"
-_JUNOS_LACP = (
-    rf"(?:ae[0-9]{{1,4}}|(?:et|fe|ge|xe)-[0-9]{{1,2}}/"
-    r"[0-9]{1,2}/[0-9]{1,2})"
-)
-
-_CISCO_IOS_RESERVED = frozenset({
-    "all", "brief", "module", "vlan", "accounting", "capabilities",
-    "counters", "debounce", "description", "etherchannel", "flowcontrol",
-    "link", "private-vlan", "pruning", "stats", "status", "switchport",
-    "transceiver", "trunk",
-})
-_CISCO_NXOS_RESERVED = frozenset({
-    "all", "module", "non-zero", "aggregate-counters", "bbcredit", "brief",
-    "cable-diagnostics-tdr", "capabilities", "chassis-info", "controller",
-    "counters", "dampening", "debounce", "description", "detail-counters",
-    "fcoe", "fec", "flowcontrol", "hardware-mappings", "mac-address",
-    "priority-flow-control", "private-vlan", "pruning", "queuing-drop",
-    "quick", "snmp-ifindex", "status", "storm-control", "switchport",
-    "transceiver", "trunk", "untagged-cos", "vlan",
-})
-
-
-def _canonical_cisco_ethernet(value: str) -> str | None:
-    match = re.fullmatch(r"(Ethernet|Et)([0-9]+)/([0-9]+)", value)
-    if not match:
-        return None
-    slot = _canonical_decimal(match[2], 0, 15)
-    port = _canonical_decimal(match[3], 0, 15)
-    if slot is None or port is None:
-        return None
-    return f"Ethernet{slot}/{port}"
-
-
-def _canonical_cisco_ios_interface(value: str, physical_only: bool, *, allow_vlan: bool = True,
-                                   port_channel_max: int = 48) -> str | None:
-    if value.casefold() in _CISCO_IOS_RESERVED:
-        return None
-    ethernet = _canonical_cisco_ethernet(value)
-    if ethernet is not None:
-        return ethernet
-    match = re.fullmatch(
-        r"(FastEthernet|Fa|GigabitEthernet|Gi|TenGigabitEthernet|Te)([0-9]+)/([0-9]+)(?:/([0-9]+))?",
-        value,
-    )
-    if match:
-        prefix = {"Fa": "FastEthernet", "Gi": "GigabitEthernet", "Te": "TenGigabitEthernet"}.get(match[1], match[1])
-        # IOS names use slot/port or stack-or-slot/module/port.
-        first = _canonical_decimal(match[2], 0, 8)
-        if match[4] is None:
-            port = _canonical_decimal(match[3], 0, 99)
-            if first is not None and port is not None:
-                return f"{prefix}{first}/{port}"
-            return None
-        module = _canonical_decimal(match[3], 0, 8)
-        port = _canonical_decimal(match[4], 0, 99)
-        if first is not None and module is not None and port is not None:
-            return f"{prefix}{first}/{module}/{port}"
-        return None
-    if physical_only:
-        return None
-    match = re.fullmatch(r"(Port-channel|Po)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, port_channel_max)
-        return None if number is None else f"Port-channel{number}"
-    if not allow_vlan:
-        return None
-    match = re.fullmatch(r"(Vlan|Vl)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, 4094)
-        return None if number is None else f"vlan {number}"
-    return None
-
-
-def _canonical_cisco_xe_physical(value: str) -> str | None:
-    ethernet = _canonical_cisco_ethernet(value)
-    if ethernet is not None:
-        return ethernet
-    match = re.fullmatch(
-        r"(GigabitEthernet|Gi|TwoGigabitEthernet|Tw|"
-        r"FiveGigabitEthernet|Fi|TenGigabitEthernet|Te|"
-        r"TwentyFiveGigE|Twe|FortyGigabitEthernet|Fo|"
-        r"HundredGigE|Hu)([0-9]+)/([0-9]+)(?:/([0-9]+))?",
-        value,
-    )
-    if not match:
-        return None
-    prefix, member_text, slot_text, port_text = match.groups()
-    canonical_prefix = {
-        "Gi": "GigabitEthernet",
-        "Tw": "TwoGigabitEthernet",
-        "Fi": "FiveGigabitEthernet",
-        "Te": "TenGigabitEthernet",
-        "Twe": "TwentyFiveGigE",
-        "Fo": "FortyGigabitEthernet",
-        "Hu": "HundredGigE",
-    }.get(prefix, prefix)
-    member = _canonical_decimal(member_text, 0, 8)
-    slot = _canonical_decimal(slot_text, 0, 1)
-    if port_text is None:
-        if (
-            canonical_prefix == "GigabitEthernet"
-            and member == 0
-            and slot == 0
-        ):
-            return "GigabitEthernet0/0"
-        return None
-    port = _canonical_decimal(port_text, 1, 48)
-    if (
-        member is None
-        or not 1 <= member <= 8
-        or slot is None
-        or port is None
-    ):
-        return None
-    allowed = False
-    if canonical_prefix == "GigabitEthernet":
-        allowed = slot in {0, 1}
-    elif canonical_prefix == "TwoGigabitEthernet":
-        allowed = slot == 0 and port <= 36
-    elif canonical_prefix == "FiveGigabitEthernet":
-        allowed = slot == 0
-    elif canonical_prefix == "TenGigabitEthernet":
-        allowed = slot in {0, 1} and (port <= 24 or port >= 37)
-    elif canonical_prefix in {"TwentyFiveGigE", "FortyGigabitEthernet"}:
-        allowed = slot == 1 and port <= 2
-    elif canonical_prefix == "HundredGigE":
-        allowed = slot in {0, 1}
-    if not allowed:
-        return None
-    return f"{canonical_prefix}{member}/{slot}/{port}"
-
-
-def _canonical_cisco_xe_interface(
-    value: str,
-    physical_only: bool,
-    *,
-    switchport_only: bool = False,
-) -> str | None:
-    if value.casefold() in _CISCO_IOS_RESERVED:
-        return None
-    physical = _canonical_cisco_xe_physical(value)
-    if physical is not None or physical_only:
-        return physical
-    match = re.fullmatch(r"(Port-channel|Po)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, 128)
-        return None if number is None else f"Port-channel{number}"
-    if switchport_only:
-        return None
-    match = re.fullmatch(r"(Vlan|Vl)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, 4094)
-        return None if number is None else f"vlan {number}"
-    match = re.fullmatch(r"(Loopback|Tunnel)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 0, 2_147_483_647)
-        return None if number is None else f"{match[1]}{number}"
-    return None
-
-
-def _canonical_cisco_nxos_interface(
-    value: str,
-    errors_only: bool,
-    *,
-    allow_ethernet_subinterface: bool = False,
-) -> str | None:
-    if value.casefold() in _CISCO_NXOS_RESERVED:
-        return None
-    match = re.fullmatch(
-        r"Ethernet([0-9]{1,3})/([0-9]{1,3})"
-        r"(?:/([0-9]{1,3}))?(?:\.([0-9]{1,4}))?",
-        value,
-    )
-    if match:
-        components = [
-            _canonical_decimal(match[1], 1, 999),
-            _canonical_decimal(match[2], 1, 999),
-        ]
-        if match[3] is not None:
-            components.append(_canonical_decimal(match[3], 1, 999))
-        subinterface = (
-            None
-            if match[4] is None
-            else _canonical_decimal(match[4], 1, 4094)
-        )
-        if any(component is None for component in components):
-            return None
-        if match[4] is not None and subinterface is None:
-            return None
-        if errors_only and subinterface is not None and not allow_ethernet_subinterface:
-            return None
-        rendered = "Ethernet" + "/".join(
-            str(component) for component in components
-        )
-        return (
-            rendered
-            if subinterface is None
-            else f"{rendered}.{subinterface}"
-        )
-    match = re.fullmatch(r"Loopback([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[1], 0, 1023)
-        return None if number is None else f"Loopback{number}"
-    if errors_only:
-        return None
-    if value == "mgmt0":
-        return value
-    match = re.fullmatch(
-        r"Port-channel([0-9]+)(?:\.([0-9]+))?",
-        value,
-    )
-    if match:
-        number = _canonical_decimal(match[1], 1, 4096)
-        subinterface = (
-            None
-            if match[2] is None
-            else _canonical_decimal(match[2], 1, 4094)
-        )
-        if number is None or (
-            match[2] is not None and subinterface is None
-        ):
-            return None
-        rendered = f"Port-channel{number}"
-        return (
-            rendered
-            if subinterface is None
-            else f"{rendered}.{subinterface}"
-        )
-    match = re.fullmatch(r"Vlan([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[1], 1, 4094)
-        return None if number is None else f"Vlan{number}"
-    match = re.fullmatch(r"Tunnel([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[1], 0, 9999)
-        return None if number is None else f"Tunnel{number}"
-    return None
-
-
-_CISCO_CANONICALIZERS = {
-    "cisco_ios_interface": lambda value: _canonical_cisco_ios_interface(
-        value, False,
-    ),
-    "cisco_ios_physical_interface": lambda value: _canonical_cisco_ios_interface(
-        value, True,
-    ),
-    "cisco_ios_switchport": lambda value: _canonical_cisco_ios_interface(
-        value, False, allow_vlan=False, port_channel_max=64,
-    ),
-    "cisco_xe_interface": lambda value: _canonical_cisco_xe_interface(
-        value, False,
-    ),
-    "cisco_xe_switchport": lambda value: _canonical_cisco_xe_interface(value, False, switchport_only=True),
-    "cisco_xe_physical_interface": lambda value: _canonical_cisco_xe_interface(
-        value, True,
-    ),
-    "cisco_nxos_interface": lambda value: _canonical_cisco_nxos_interface(
-        value, False,
-    ),
-    "cisco_nxos_errors_interface": lambda value: _canonical_cisco_nxos_interface(
-        value, True, allow_ethernet_subinterface=True,
-    ),
-    "cisco_nxos_non_subinterface": lambda value: _canonical_cisco_nxos_interface(
-        value, True,
-    ),
-    "cisco_nxos_ethernet": lambda value: _canonical_cisco_nxos_interface(value, True)
-    if value.startswith("Ethernet") else None,
-    "cisco_nxos_port_channel": lambda value: _canonical_cisco_nxos_interface(value, False)
-    if re.fullmatch(r"Port-channel[0-9]{1,4}", value) else None,
-}
+from netops_helper import family_cisco_proxy as _cisco, family_eos_proxy as _eos, family_junos_proxy as _junos
+_ruckus = plugin_host.ru_layer("read.proxy_ruckus")
+_extreme = plugin_host.xt_layer("read.proxy_extreme")
 
 
 # The short and the full IOS name of one port are the same enrolled port (router ports r3): both sides are
@@ -456,11 +173,6 @@ _CANONICAL_MEMBERSHIP_KINDS = frozenset({"cisco_ios_interface", "cisco_ios_physi
 def enrolled_interface(value: object, kind: str, listed: Any) -> bool:
     return contract.enrolled_interface(value, kind, listed, _SLOT_RULES, _CANONICAL_MEMBERSHIP_KINDS)
 
-
-_JUNOS_VLAN_KEYWORDS = frozenset({
-    "all", "brief", "detail", "extensive", "instance", "interface", "logical-system",
-    "object-summary", "operational", "satellite", "vlan-groups",
-})
 
 _ROLE_PATTERNS = {
     "acl_policy": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"),
@@ -520,14 +232,12 @@ def _refused_slot(value: str, kind: str) -> bool:
     folded = value.casefold()
     if kind == "acl_policy":
         return folded in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}
-    if kind == "junos_vlan_name":
-        return any(word.startswith(folded) for word in _JUNOS_VLAN_KEYWORDS)
-    if kind == "junos_firewall_filter":
-        return any(word.startswith(folded) for word in ("regex", "version"))
+    if (refused := _junos.refused_slot(folded, kind)) is not None:
+        return refused
     if kind == "vlan_name":
         return folded in {"all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports", "virtual-router", "statistics"}
-    if kind == "ruckus_wlan_name":
-        return folded == "all"
+    if (refused := _ruckus.refused_slot(folded, kind)) is not None:
+        return refused
     return _slots.refused(value, kind)
 
 
@@ -536,6 +246,22 @@ def _refused_slot(value: str, kind: str) -> bool:
 _family = plugin_host.capability("proxy.family", "fortinet", services=())
 _slots, _options = _family.slots, _family.tool_options
 _costs, _plan = _family.costs, _family.proxy_plan
+# What each family states about itself; a common step asks these instead of naming platforms.
+_CONFIG_FAMILIES = (_extreme, _cisco, _eos, _junos)
+_CONFIG_PLATFORMS = tuple(name for family in (*_CONFIG_FAMILIES, _ruckus) for name in family.CONFIG_PLATFORMS)
+_STARTUP_DIFF_READS = {**_eos.STARTUP_DIFF_READS, **_cisco.STARTUP_DIFF_READS}
+_TRIAGE_HEALTH_IDENTITY = {
+    **_costs.TRIAGE_IDENTITY, **_junos.TRIAGE_IDENTITY, **_ruckus.TRIAGE_IDENTITY, **_cisco.TRIAGE_IDENTITY,
+    **_extreme.TRIAGE_IDENTITY}
+_TRIAGE_ROUTING = {profile: (identity, "route_lookup") for profile, identity in (
+    *_junos.TRIAGE_IDENTITY.items(), *_costs.TRIAGE_IDENTITY.items())} | _extreme.TRIAGE_ROUTING
+_TRIAGE_PORT_KINDS = (*_extreme.TRIAGE_PORT_KINDS, *_eos.TRIAGE_PORT_KINDS, *_junos.TRIAGE_PORT_KINDS,
+                      *_cisco.TRIAGE_PORT_KINDS)
+_TRIAGE_PORT_PROFILES = (*_extreme.TRIAGE_PORT_PROFILES, *_eos.TRIAGE_PORT_PROFILES, *_junos.TRIAGE_PORT_PROFILES)
+_TRIAGE_PORT = {**_extreme.TRIAGE_PORT, **_eos.TRIAGE_PORT}
+_WIFI_TRIAGE_PROFILES = (*_costs.WIFI_TRIAGE_PROFILES, *_ruckus.WIFI_TRIAGE_PROFILES, *_cisco.WIFI_TRIAGE_PROFILES)
+_LEASE_PROFILES = (*_costs.LEASE_PROFILES, *_extreme.LEASE_PROFILES)
+_LISTED_SLOT_KINDS = (*_costs.LISTED_SLOT_KINDS, *_ruckus.LISTED_SLOT_KINDS)
 _proxy_tools = _family.proxy_tools
 _tables = contract.compose_tools(overview.ARGUMENTS, _proxy_tools.FAMILY, _ROLE_TOOLS)
 SSH_TOOLS = _tables.SSH_TOOLS
@@ -738,40 +464,30 @@ def _diagnostics():
 
 def _read_command(platform, section, include_all, defaults):
     from netops_helper import configuration
-    if platform == "fortiadc":
-        return _family.adc_read_command(section, include_all, defaults)
+    command = _costs.adc_read_command(platform, section, include_all, defaults, read_command=_family.adc_read_command)
+    if command is not None:
+        return command
     return _family.os_read_command(section, include_all, defaults, configuration=configuration)
 
 
 def _config_diff_mode(args):
-    from netops_helper import config_junos_adapter, plugin_host
-
-    config_exos_adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
     platform = args.get("platform")
     snapshots = args.get("base_snapshot"), args.get("other_snapshot")
-    if ((platform == "exos" and config_exos_adapter.live_comparison(*snapshots))
-            or (platform in config_junos_adapter.PLATFORMS and config_junos_adapter.live_comparison(*snapshots))):
+    if _extreme.live_comparison(platform, *snapshots) or _junos.live_comparison(platform, *snapshots):
         return "live"
-    if platform in ("arista_eos", "cisco_nxos", "cisco_ios", "cisco_xe") and snapshots == ("startup", "running"):
+    if platform in tuple(_STARTUP_DIFF_READS) and snapshots == ("startup", "running"):
         return "startup_running"
     return "snapshots"
 
 
 def _config_branch(tool, normalized, options):
-    if normalized.get("platform") not in ("exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
-                                          "juniper_junos", "juniper_junos_els", "ruckus_unleashed"):
+    if normalized.get("platform") not in _CONFIG_PLATFORMS:
         return _options.config_branch(tool, normalized, options)
     if tool == "config_diff":
         return
-    from netops_helper import configuration, config_cisco_ios_adapter, config_cisco_xe_adapter, plugin_host
-    from netops_helper import config_arista_eos_adapter, config_cisco_nxos_adapter, config_junos_adapter
-    from netops_helper.config_cisco_projection import PLATFORMS as CISCO_PROJECTION_PLATFORMS
-    config_exos_adapter = plugin_host.xt_layer("disclosure.config_exos_adapter")
+    from netops_helper import configuration
     name = normalized["platform"]
-    adapter = {"exos": config_exos_adapter, "cisco_ios": config_cisco_ios_adapter,
-               "cisco_xe": config_cisco_xe_adapter, "cisco_nxos": config_cisco_nxos_adapter,
-               "arista_eos": config_arista_eos_adapter, "juniper_junos": config_junos_adapter,
-               "juniper_junos_els": config_junos_adapter}.get(name)
+    adapter = next((found for family in _CONFIG_FAMILIES if (found := family.config_adapter(name)) is not None), None)
     field, hint = "redaction", name + " supports only redaction full (the default)"
     try:
         # full is the schema default (an omitted argument was refused).
@@ -779,7 +495,7 @@ def _config_branch(tool, normalized, options):
             raise ValueError()
         section_value = normalized["section"]
         defaults = normalized.get("include_defaults", False)
-        projected = name in CISCO_PROJECTION_PLATFORMS and section_value != "all"
+        projected = _cisco.projects_sections(name) and section_value != "all"
         if projected:
             field, hint = "section", "Use interface, interface NAME, vlan or vlan ID"
             adapter.read_command(section_value, False, False)
@@ -799,13 +515,11 @@ def _config_branch(tool, normalized, options):
             if normalized.get("include_all", False) is not True:
                 raise ValueError()
             field, hint = "section", name + " supports only section all with include_all true"
-            if name == "ruckus_unleashed":
-                if section_value != "all":
-                    raise ValueError()
-                field, hint = "approve_baseline", "Unleashed snapshots support in-memory comparison"
-                if normalized.get("approve_baseline", False):
-                    raise ValueError()
-            else:
+            refusal = _ruckus.capture_refusal(name, normalized, (field, hint))
+            if refusal is not None:
+                field, hint = refusal
+                raise ValueError()
+            if adapter is not None:
                 adapter.read_command(section_value, True, False)
         field, hint = "contains", "contains is 1 to 64 printable ASCII characters or null"
         configuration.filter_arguments(normalized.get("contains"))
@@ -1105,7 +819,7 @@ class Proxy:
             envelope["snmp_usm"] = dict(usm)
         if getattr(section, "tls_ca_certificate", None) is not None:
             envelope["tls_ca_certificate"] = section.tls_ca_certificate
-        if (tool == "tls_probe" or (tool == "ssh_read" and section.catalog_platform() == "fortiadc"
+        if (tool == "tls_probe" or (tool == "ssh_read" and section.catalog_platform() in _costs.CERTIFICATE_PLATFORMS
                                    and "certificate_inventory" in section.enabled_queries)
                 ) and getattr(section, "fortios_rest_certificate_sha256", None):
             envelope["fortios_rest_certificate_sha256"] = section.fortios_rest_certificate_sha256
@@ -1146,7 +860,7 @@ class Proxy:
                 config_branch=lambda name, args: _config_branch(name, args, options),
                 config_diff_mode=_config_diff_mode,
                 snapshot_aliases=lambda name, args: (name == "base_snapshot" and args.get(name) == "baseline"
-                                                     and args.get("platform") != "ruckus_unleashed"),
+                                                     and args.get("platform") not in _ruckus.CONFIG_PLATFORMS),
                 family_checks=(lambda name, args: _options.validate(name, args, options),
                                lambda name, args: cls._validate_role_arguments(name, args, switch_profile)),
                 custom_limit_tools=_options.CUSTOM_LIMIT_TOOLS)
@@ -1157,8 +871,7 @@ class Proxy:
     def _validate_role_arguments(cls, tool, normalized, switch_profile):
         if tool == "triage_port":
             if not any(_valid_typed_inventory_value(normalized["interface"], kind)
-                       for kind in ("extreme_physical_port", "eos_stp_interface", "junos_physical_interface",
-                                    "cisco_ios_interface", "cisco_xe_interface")):
+                       for kind in _TRIAGE_PORT_KINDS):
                 raise argument_error("interface")
             if not _valid_typed_inventory_value(normalized.get("domain", "s0"), "service"):
                 raise argument_error("domain")
@@ -1172,19 +885,7 @@ class Proxy:
             if sla is not None and (type(sla) is not int or not 1 <= sla <= 2147483647):
                 raise argument_error("sla_id", "sla_id must be a positive operation identifier")
 
-        if tool == "triage_nxos_path":
-            if not _valid_typed_inventory_value(normalized["interface"], "cisco_nxos_interface"):
-                raise argument_error("interface")
-            if not _valid_typed_inventory_value(normalized["address"], "ipv4_address"):
-                raise argument_error("address", "address is one IPv4 address literal")
-
-        if tool == "vpc_compare":
-            targets = normalized["targets"]
-            if (not isinstance(targets, list) or len(targets) != 2
-                    or any(not cls._valid_alias(target) for target in targets) or targets[0] == targets[1]):
-                raise argument_error("targets", "Provide two distinct enrolled NX-OS target aliases")
-            if not _valid_typed_inventory_value(normalized["vpc_id"], "vpc_id"):
-                raise argument_error("vpc_id", "Provide the vPC number as a decimal string from 1 to 4096")
+        _cisco.validate_arguments(tool, normalized, valid=_valid_typed_inventory_value, valid_alias=cls._valid_alias)
         if tool == "locate_endpoint":
             from netops_helper.locate import MAX_TARGETS, selector
             targets = normalized['targets']
@@ -1201,13 +902,12 @@ class Proxy:
                                                        ("max_bytes", 16_000, 1_000, 48_000)))
             from netops_helper.tables import FIELDS as SWITCH_TABLES, NXOS_VRF_TABLE_QUERIES, request
             from netops_helper.page_metadata import BASELINE_PATTERN
-            fabric_engine = switch_profile is not None and switch_profile(normalized["target"]) == "fabric_engine"
-            if fabric_engine:
-                FABRIC_ENGINE_TABLES = plugin_host.xt_layer("read.fabric_engine_tables").BINDINGS
-                SWITCH_TABLES = SWITCH_TABLES.keys() | FABRIC_ENGINE_TABLES.keys()
+            own_tables = _extreme.own_tables(switch_profile(normalized["target"]) if switch_profile is not None else None)
+            if own_tables is not None:
+                SWITCH_TABLES = SWITCH_TABLES.keys() | own_tables.keys()
             table = normalized['table']
             if not isinstance(table, str) or table not in SWITCH_TABLES:
-                choices = sorted(SWITCH_TABLES) if fabric_engine else SWITCH_TABLES
+                choices = sorted(SWITCH_TABLES) if own_tables is not None else SWITCH_TABLES
                 raise argument_error("table", "table is one of " + ", ".join(choices))
             # Counter deltas and short modes exist only for interface_errors; the engine decodes the token.
             if normalized.get("baseline") is not None and (
@@ -1224,8 +924,8 @@ class Proxy:
                         validate_template_slot(normalized[name], kind)
                     except (ValueError, TypeError):
                         raise argument_error(name) from None
-            if fabric_engine:
-                # Authorization applies the Fabric Engine request rules to all selectors of this target.
+            if own_tables is not None:
+                # Authorization applies the request rules of the profile to all selectors of this target.
                 return normalized
             try:
                 # interface_errors validates its port selector per platform at read time.
@@ -1240,17 +940,9 @@ class Proxy:
                 guessed = ('exos' if table in ('poe_budget', 'poe_port', 'optics_port', 'port_utilization', 'port_packets', 'lacp_member')
                            else 'arista_eos' if eos
                            else 'cisco_nxos' if table in NXOS_VRF_TABLE_QUERIES or table == 'dhcp_binding' or normalized.get('vrf') is not None or normalized.get('address_family') is not None else 'cisco_ios')
-                from netops_helper.ios_ports import TABLES as IOS_TABLES
-                # router ports: the same tables exist for IOS with IOS interface names; either profile's rules may accept.
-                candidates = [guessed] + (['cisco_ios'] if table in IOS_TABLES | {'mac_entry', 'neighbor_l3', 'dhcp_binding'} and guessed != 'cisco_ios' else [])
-                if table == 'ip_interface_v6' and guessed != 'cisco_nxos':
-                    candidates.append('cisco_nxos')
-                if table in IOS_TABLES and 'cisco_nxos' not in candidates:
-                    candidates.append('cisco_nxos')
-                if table in IOS_TABLES | {'mac_entry', 'neighbor_l3', 'dhcp_binding'} and 'cisco_xe' not in candidates:
-                    candidates.append('cisco_xe')
+                candidates = [guessed, *_cisco.table_candidates(table, guessed)]
                 if table == 'dhcp_binding':
-                    candidates.append('fortinet')
+                    candidates.extend(_costs.LEASE_PROFILES)
                 for position, candidate in enumerate(candidates):
                     try:
                         request(candidate, table, normalized.get('vlan_id'), normalized.get('mac'), normalized.get('ip'),
@@ -1298,15 +990,8 @@ class Proxy:
         def listed(category: str) -> Any:
             return section.read_inventory.get(category, ())
 
-        if section.catalog_platform() == "ruckus_zoneflex" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
-            require(tool == "ssh_read", "account_role")
-        if section.catalog_platform() == "cisco_ios" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
-            require(tool == "ssh_read" and args.get("query") in IOS_ADMIN_READS, "account_role")
-        if section.catalog_platform() == "cisco_xe" and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE:
-            require(tool in ("config_read", "config_diff")
-                    or tool == "ssh_read" and args.get("query") in IOS_XE_ADMIN_READS
-                    or tool == "switch_read" and args.get("table") in {"mac_entry", "neighbor_l3", "dhcp_binding"},
-                    "account_role")
+        _ruckus.authorize_account(tool, section, helper_inventory.ADMIN_BOUNDED_ROLE)
+        _cisco.authorize_account(tool, args, section)
         if (section.catalog_platform() in helper_inventory.CONFIG_ONLY_ADMIN_PROFILES
                 and section.account_role == helper_inventory.ADMIN_BOUNDED_ROLE):
             require(tool in {"config_read", "config_diff"}, "account_role")
@@ -1320,21 +1005,15 @@ class Proxy:
         if tool in ("config_read", "config_diff"):
             if tool == "config_read" and args.get("approve_baseline"):
                 require("read" in listed("config_access") and "compare" in listed("config_access"), "config_access")
-            if tool == "config_read" and args.get("platform") == "exos":
-                require(section.catalog_platform() == "exos", "platform")
-                require("read" in listed("config_access"), "config_access")
-                require(cls._port_allowed(entry.port, egress, "tcp"), "egress")
+            if _extreme.authorize_config_read(tool, args, entry, section):
                 return
-            if tool == "config_read" and args.get("platform") in ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
-                                                                  "juniper_junos", "juniper_junos_els", "ruckus_unleashed"):
-                # Exact inventory platform (cisco_ios, cisco_xe, cisco_nxos or arista_eos, never each other); never the FortiOS/FortiADC branch below.
+            if tool == "config_read" and args.get("platform") in _CONFIG_PLATFORMS:
+                # Exact inventory platform (never one Cisco system for another); never the FortiOS/FortiADC branch below.
                 require(section.catalog_platform() == args.get("platform"), "platform")
                 require("read" in listed("config_access"), "config_access")
                 require(cls._port_allowed(entry.port, egress, "tcp"), "egress")
                 return
-            if tool == "config_diff" and args.get("platform") in ("exos", "cisco_ios", "cisco_xe", "cisco_nxos",
-                                                                  "arista_eos", "juniper_junos", "juniper_junos_els",
-                                                                  "ruckus_unleashed"):
+            if tool == "config_diff" and args.get("platform") in _CONFIG_PLATFORMS:
                 # Exact inventory platform and both permissions, including a live ExtremeXOS comparison.
                 require(section.catalog_platform() == args.get("platform"), "platform")
                 require("read" in listed("config_access") and "compare" in listed("config_access"), "config_access")
@@ -1343,16 +1022,12 @@ class Proxy:
             return _costs.authorize_config(tool, args, entry, section)
         if tool == "triage_slb":
             return _costs.authorize_triage_slb(args, entry, section)
-        if tool == "fortios_diagnostics":
-            return _costs.authorize_fortios_diagnostics(
-                args, section, probe_target_kind=_probe_target_kind, adc_validate=_diagnostics().adc_validate)
+        if _costs.authorize_diagnostics_tool(tool, args, section, probe_target_kind=_probe_target_kind,
+                                             diagnostics=_diagnostics):
+            return
         if tool in {"triage_health", "triage_vpn"}:
             profile = section.catalog_platform()
-            identity_queries = {"fortinet": "system_status"}
-            if tool == "triage_health":
-                identity_queries.update(dict.fromkeys(JUNOS_PROFILES, "version"))
-                identity_queries["ruckus_unleashed"] = "system_info"
-                identity_queries.update(dict.fromkeys(("cisco_ios", "cisco_xe", "cisco_nxos", "exos", "fabric_engine"), "version"))
+            identity_queries = _TRIAGE_HEALTH_IDENTITY if tool == "triage_health" else _costs.TRIAGE_IDENTITY
             require(profile in identity_queries, "platform")
             require(identity_queries[profile] in section.enabled_queries, "enabled_queries")
             if tool == "triage_vpn":
@@ -1365,45 +1040,13 @@ class Proxy:
             return _costs.authorize_wifi_rest(section)
         if tool == "wifi_triage":
             profile = section.catalog_platform()
-            require(profile in ("fortinet", "ruckus_unleashed", "cisco_xe"), "platform")
-            if profile == "cisco_xe":
-                if args.get("mac") is None:
-                    raise argument_error("mac", "Catalyst 9800 requires one client MAC")
-                require({"version", "c9800_client_detail"} <= set(section.enabled_queries), "enabled_queries")
-                return
-            if profile == "ruckus_unleashed":
-                from netops_helper.plugin_host import ru_layer
-                client_query = ru_layer("read.triage_wifi_ruckus").ruckus_client_query
-                if args.get("name") is not None:
-                    raise argument_error("name", "Ruckus Unleashed requires mac or ip")
-                require({"system_info", client_query(args.get("mac"))} <= set(section.enabled_queries),
-                        "enabled_queries")
+            require(profile in _WIFI_TRIAGE_PROFILES, "platform")
+            if _cisco.authorize_wifi_triage(args, section) or _ruckus.authorize_wifi_triage(args, section):
                 return
             return _costs.authorize_wifi_triage(section)
         if tool in {"triage_port", "triage_routing", "triage_flow"}:
-            from netops_helper.triage_routing import CISCO_RUNBOOK_TESTED, cisco_runbook_plan
-
-            profile = section.catalog_platform()
-            if profile in CISCO_RUNBOOK_TESTED:
-                require("version" in section.enabled_queries, "enabled_queries")
-                if tool == "triage_port" and args.get("domain", "s0") != "s0":
-                    raise argument_error("domain", "domain applies only to Switch Engine triage_port")
-                if tool == "triage_flow" and args.get("interface") is None:
-                    raise argument_error("interface", "interface is required for Cisco triage_flow")
-                for field, category, kind in (
-                    ("interface", "interfaces", "interface" if tool == "triage_flow" else profile + "_interface"),
-                    ("vrf", "vrfs", "vrf"),
-                    ("address", "addresses", "ipv4_address"), ("src", "addresses", "ipv4_address"),
-                    ("dst", "addresses", "ipv4_address"),
-                ):
-                    if (value := args.get(field)) is not None:
-                        if not _valid_typed_inventory_value(value, kind):
-                            raise argument_error(field)
-                        require(value in listed(category), category)
-                for query, parameters in cisco_runbook_plan(tool, args):
-                    if query in section.enabled_queries:
-                        cls._authorize_tool("ssh_read", {"platform": profile, "query": query,
-                                                          "parameters": parameters}, entry, section)
+            if _cisco.authorize_runbook(tool, args, entry, section, authorize=cls._authorize_tool,
+                                        valid=_valid_typed_inventory_value):
                 return
             if tool == "triage_routing" and (args.get("vrf") is not None or args.get("sla_id") is not None):
                 raise argument_error("vrf/sla_id", "vrf and sla_id apply to Cisco triage_routing")
@@ -1411,67 +1054,39 @@ class Proxy:
                 raise argument_error("interface", "interface applies to Cisco triage_flow")
         if tool == "triage_port":
             profile = section.catalog_platform()
-            require(profile in ("exos", "arista_eos", "juniper_junos_els"), "platform")
-            if profile == "juniper_junos_els":
-                if not _valid_typed_inventory_value(args["interface"], "junos_physical_interface"):
-                    raise argument_error("interface")
-                if args.get("domain", "s0") != "s0":
-                    raise argument_error("domain", "domain applies only to Switch Engine triage_port")
-                require("interface_details" in section.enabled_queries, "enabled_queries")
-                require(args["interface"] in listed("interfaces"), "interfaces")
+            require(profile in _TRIAGE_PORT_PROFILES, "platform")
+            if _junos.authorize_triage_port(args, section, valid=_valid_typed_inventory_value):
                 return
-            eos = profile == "arista_eos"
-            kind = "eos_stp_interface" if eos else "extreme_physical_port"
+            kind, query = _TRIAGE_PORT[profile]
             if not _valid_typed_inventory_value(args["interface"], kind):
                 raise argument_error("interface")
-            query = "stp_interface_detail" if eos else "stp_port_detail"
             require(query in section.enabled_queries, "enabled_queries")
+            _extreme.require_port_query(profile, section)
             require(args["interface"] in listed("interfaces"), "interfaces")
             domain = args.get("domain", "s0")
-            if eos and domain != "s0":
-                raise argument_error("domain", "domain applies only to Switch Engine triage_port")
-            if not eos:
-                require(domain in listed("services"), "services")
+            _eos.check_triage_domain(profile, domain)
+            _extreme.check_triage_domain(profile, domain, listed("services"))
             return
         if tool == "triage_routing":
             profile = section.catalog_platform()
-            require(profile in JUNOS_PROFILES | {"fortinet"}, "platform")
-            identity = "version" if profile in JUNOS_PROFILES else "system_status"
-            require({identity, "route_lookup"} <= set(section.enabled_queries), "enabled_queries")
+            require(profile in _TRIAGE_ROUTING, "platform")
+            require(set(_TRIAGE_ROUTING[profile]) <= set(section.enabled_queries), "enabled_queries")
             require(_valid_typed_inventory_value(args["address"], "ipv4_address")
                     and args["address"] in listed("addresses"), "addresses")
             return
-        if tool == "triage_nxos_path":
-            from netops_helper.triage_flow import NXOS_PATH_REQUIRED, nxos_path_plan
-
-            profile = "cisco_nxos"
-            require(section.catalog_platform() == profile, "platform")
-            for query, parameters in nxos_path_plan(args["interface"], args["address"]):
-                if query in NXOS_PATH_REQUIRED or query in section.enabled_queries:
-                    cls._authorize_tool("ssh_read", {"platform": profile, "query": query,
-                                                      "parameters": parameters}, entry, section)
+        if _cisco.authorize_nxos_tool(tool, args, entry, section, authorize=cls._authorize_tool):
             return
         if tool == "triage_flow":
             return _costs.authorize_triage_flow(section)
         if tool == "schema_read":
             return _costs.authorize_schema_read(args, section)
-        if tool == "vpc_compare":
-            for query, parameters in (("vpc_status", {}), ("vpc_member_consistency", {"vpc_id": args["vpc_id"]})):
-                cls._authorize_tool("ssh_read", {"platform": "cisco_nxos", "query": query,
-                                                 "parameters": parameters}, entry, section)
-            if section.rate_limit["requests"] < 2:
-                raise PolicyScopeError(data={
-                    "hint": "Set helper.rate_limit.requests to at least 2 for the two vpc_compare queries.",
-                })
-            return
         if tool == "locate_endpoint":
             from netops_helper.locate import c9800_reader, is_reader, name_reads, ruckus_reader, selector
             from netops_helper.normalization import IDENTITY_PROFILES
-            if section.catalog_platform() == "ruckus_unleashed":
-                require(ruckus_reader(section), "enabled_queries")
+            if _ruckus.authorize_locate(section, ruckus_reader):
                 return
             kind, value = selector(args['endpoint'])
-            if (section.catalog_platform() not in IDENTITY_PROFILES | {'fortinet'}
+            if (section.catalog_platform() not in IDENTITY_PROFILES | _costs.TABLE_PROFILES
                     or not (is_reader(section) or c9800_reader(section)
                             or kind == 'hostname' and any(name_reads(section, value)))):
                 raise PolicyScopeError()
@@ -1501,75 +1116,32 @@ class Proxy:
                     raise argument_error('vr', str(exc)) from None
                 if 'managed_switch' in str(exc):
                     raise argument_error('managed_switch', str(exc)) from None
-                if profile == 'fortinet' and args.get('managed_switch') is None and args['table'] != 'route':
-                    # FortiGate-local tables: the fixed message of fortigate_tables.request names the cause.
-                    message = str(exc)
-                    raise argument_error('address_family' if 'address_family' in message else
-                                         'interface' if 'interface' in message else 'table', message) from None
-                if profile == "fabric_engine":
-                    message = str(exc)
-                    field = next((name for name in ("interface", "address_family", "managed_switch", "vrf", "vlan_id",
-                                                     "mac", "ip") if name in message), "table")
-                    raise argument_error(field, message) from None
-                if profile in ('cisco_ios', 'cisco_xe') and table in ('mac_entry', 'neighbor_l3'):
-                    field = next((name for name in ('interface', 'address_family', 'vrf') if name in str(exc)), 'table')
-                    raise argument_error(field, str(exc)) from None
+                _costs.refuse_table_selector(profile, args, str(exc))
+                _extreme.refuse_table_selector(profile, str(exc))
+                _cisco.refuse_table_selector(profile, table, str(exc))
                 if args['table'] == 'dhcp_binding':
                     raise argument_error('table', str(exc)) from None
                 if args['table'] == 'interface_errors':
                     raise argument_error('interface', 'Provide an interface name in the format supported by this platform; on Junos interface is required and must be enrolled') from None
-                if profile == 'cisco_nxos' and args['table'] in ('lag_member', 'optics_port') and args.get('interface') is None:
-                    raise argument_error('interface', str(exc)) from None
+                _cisco.refuse_missing_port(profile, args, str(exc))
                 raise argument_error('ip', 'route requires ip on this profile (an enrolled address for catalogue lookup)') from None
-            if profile == 'fortinet' and args.get('managed_switch') is not None and table in MANAGED_STEP_QUERIES:
-                # Every further FortiLink read of a multi-read table must be enabled; its slots are checked by the
-                # reader against the enrolled values before each read.
-                require(all(name in section.enabled_queries for name in MANAGED_STEP_QUERIES[table]),
-                        "enabled_queries")
-            if profile == 'fortinet' and args.get('managed_switch') is not None and table in MANAGED_READERS:
-                try:
-                    plan = managed_sources(table, args['managed_switch'], section.read_inventory)
-                except ValueError:
-                    refuse("managed_switches")
-                for source in plan:
-                    cls._authorize_tool("ssh_read", {"platform": profile, "query": source["query"],
-                                                     "parameters": source["parameters"]}, entry, section,
-                                        table_source=True)
+            if _costs.authorize_managed_switch(
+                    profile, table, args, entry, section, step_queries=MANAGED_STEP_QUERIES, readers=MANAGED_READERS,
+                    sources=managed_sources, authorize=cls._authorize_tool):
                 return
             if query is None:
                 # Unsupported output is harmless, but still requires an enrolled
                 # SSH profile; never grants access to another platform.
                 from netops_helper.normalization import IDENTITY_PROFILES
-                if profile not in IDENTITY_PROFILES | {'fortinet'}:
+                if profile not in IDENTITY_PROFILES | _costs.TABLE_PROFILES:
                     raise PolicyScopeError()
                 return
-            if profile == 'cisco_nxos' and table == 'interface_errors' and args.get('interface') is not None:
-                from netops_helper.port_errors import nxos_detail_scope
-                scope = nxos_detail_scope(args['interface'], section.enabled_queries, section.read_inventory)
-                if scope is not None:
-                    query, parameters = 'interface_details', scope
-            if profile == 'cisco_xe' and table == 'interface_errors' and args.get('interface') is not None:
-                from netops_helper.port_errors import bounded_queries
-                queries = bounded_queries(profile, args['interface'], section.enabled_queries, section.read_inventory)
-                if queries:
-                    for name, query_parameters in queries.items():
-                        cls._authorize_tool('ssh_read', {'platform': profile, 'query': name,
-                                                         'parameters': query_parameters}, entry, section)
-                    return
-            if profile == 'cisco_ios' and table == 'interface_errors' and args.get('interface') is not None:
-                # Authorize the queries port_errors.read can use for an enrolled IOS port.
-                from netops_helper import port_errors
-                queries = port_errors.bounded_queries(profile, args['interface'], section.enabled_queries,
-                                                      section.read_inventory)
-                if not queries and enrolled_interface(args['interface'], 'cisco_ios_physical_interface',
-                                                      listed('interfaces')):
-                    queries = {query: parameters, 'interfaces_details': {}}
-                if queries:
-                    for name, query_parameters in queries.items():
-                        cls._authorize_tool('ssh_read', {'platform': profile, 'query': name,
-                                                         'parameters': query_parameters}, entry, section)
-                    return
-            if profile in {"fortinet", "exos"} and table == "dhcp_binding":
+            remaining = _cisco.authorize_port_errors(profile, table, args, entry, section, query, parameters,
+                                                     authorize=cls._authorize_tool, enrolled=enrolled_interface)
+            if remaining is None:
+                return
+            query, parameters = remaining
+            if profile in _LEASE_PROFILES and table == "dhcp_binding":
                 from netops_helper.clients.capture import LEASE_SCOPES, lease_selectors
                 selectors = lease_selectors(profile, section.read_inventory, args.get("interface"))
                 require(bool(selectors), LEASE_SCOPES[profile][0])
@@ -1578,13 +1150,8 @@ class Proxy:
                                                      "parameters": selector}, entry, section,
                                         table_source=True)
                 return
-            if profile == 'arista_eos' and table == 'mac_entry' and query not in section.enabled_queries:
-                from netops_helper.eos_ports import mac_queries
-                raise PolicyScopeError(data={"field": "enabled_queries", "queries": mac_queries(
-                    args.get('vlan_id'), args.get('mac'), args.get('interface'))})
-            if profile == 'cisco_nxos' and table == 'redundancy_status' and 'reset_reason' in enabled:
-                cls._authorize_tool('ssh_read', {'platform': profile, 'query': 'reset_reason', 'parameters': {}},
-                                    entry, section, table_source=True)
+            _eos.authorize_mac_table(profile, table, query, args, section)
+            _cisco.authorize_reset_reason(profile, table, entry, section, authorize=cls._authorize_tool)
             return cls._authorize_tool('ssh_read', {'platform': profile, 'query': query, 'parameters': parameters},
                                        entry, section, table_source=True)
         if tool == "ssh_read":
@@ -1592,18 +1159,8 @@ class Proxy:
             query = args["query"]
             require(section.ssh_platform is not None and platform == section.catalog_platform(), "platform")
             require(bool(section.enabled_queries) and query in section.enabled_queries, "enabled_queries")
-            if platform == "fabric_engine" and query in plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").SNAPSHOT_QUERIES:
-                require(section.account_role == "admin-bounded" and "read" in listed("config_access"), "config_access")
-            if platform in JUNOS_PROFILES and query in JUNOS_CONFIG_READS:
-                require("read" in listed("config_access"), "config_access")
-            if platform in JUNOS_PROFILES and query == LOG_HISTORY_QUERY:
-                require("uptime" in section.enabled_queries, "enabled_queries")
-            xe_history = platform in {"cisco_ios", "cisco_xe"} and query == XE_LOG_HISTORY
-            if xe_history:
-                require("clock" in section.enabled_queries, "enabled_queries")
-            if platform == "fortiadc" and query == "certificate_inventory":
-                require(section.fortios_rest_certificate_sha256 is not None, "fortios_rest_certificate_sha256")
-                require(cls._port_allowed(section.fortios_rest_port, egress, "tcp"), "egress")
+            for family in (_extreme, _junos, _cisco, _costs):
+                family.authorize_query(platform, query, section)
             from netops_helper.read_policy import is_private_table_query, read_query_definition
             if is_private_table_query(platform, query):
                 require(table_source, "enabled_queries")
@@ -1618,16 +1175,8 @@ class Proxy:
             required = {name for name, slot in slots.items() if not slot.get("optional")}
             if not required <= set(parameters) <= set(slots):
                 refuse("parameters")
-            if platform in JUNOS_PROFILES and query == LOG_HISTORY_QUERY:
-                try:
-                    log_window(parameters)
-                except ValueError as exc:
-                    raise argument_error("parameters", str(exc)) from None
-            if xe_history:
-                try:
-                    xe_log_window(parameters)
-                except (TypeError, ValueError) as exc:
-                    raise argument_error("parameters", str(exc)) from None
+            _junos.check_log_window(platform, query, parameters)
+            _cisco.check_xe_log_window(platform, query, parameters)
             # A literal slot (no inventory) is validated by its type only. A wtp_id (or Ruckus WLAN name) outside the
             # enrolled list is verified by the Helper engine against the access points (WLANs) the target itself listed.
             refused = [
@@ -1637,7 +1186,7 @@ class Proxy:
                     parameters[name], slot["kind"], lookup_only=slot.get("lookup_only", False))
                 or not (_lookup_enrolled(parameters[name], LOOKUP_SLOT_KINDS[slot["kind"]], section.read_inventory)
                         if slot["kind"] in LOOKUP_SLOT_KINDS else
-                        slot["inventory"] in (None, "literal") or slot["kind"] in ("fortios_wtp_id", "ruckus_wlan_name")
+                        slot["inventory"] in (None, "literal") or slot["kind"] in _LISTED_SLOT_KINDS
                         or enrolled_interface(parameters[name], slot["kind"], listed(slot["inventory"])))
             ]
             if refused:
@@ -1646,10 +1195,8 @@ class Proxy:
                     "parameters": [name for name, _ in refused],
                 })
             try:
-                if platform == "cisco_nxos" and query == NXOS_LOG_HISTORY:
-                    nxos_log_window(parameters)
-                if platform == "exos" and query == "log_history":
-                    check_log_range(parameters)
+                _cisco.check_nxos_log_window(platform, query, parameters)
+                _extreme.check_log_window(platform, query, parameters, check_log_range)
             except ValueError as exc:
                 raise argument_error("parameters", str(exc)) from None
             return
@@ -1735,47 +1282,9 @@ class Proxy:
 
     @staticmethod
     def _role_rate_cost(tool, rest_token, section, args, c9800_location):
-        if tool == "ssh_read" and args and args.get("platform") == "fabric_engine":
-            if args.get("offset"):
-                return 0
-            return 2 if args.get("query") == "version" else 6
-        if tool == "ssh_read" and args and args.get("platform") == "ruckus_unleashed":
-            # The enrolled identity query can accompany a fresh read; redeemed pages are free.
-            return 1 + (not args.get("offset") and args.get("query") != "system_info"
-                        and section is not None and "system_info" in section.enabled_queries)
-        if tool == "ssh_read" and args and args.get("platform") in JUNOS_PROFILES and args.get("query") == LOG_HISTORY_QUERY:
-            return 2  # The log read can also read the enrolled device clock.
-        if tool == "ssh_read" and args and args.get("platform") in {"cisco_ios", "cisco_xe"} and args.get("query") == XE_LOG_HISTORY:
-            return 2  # Includes the independent read of the enrolled clock.
-        if tool in {"triage_port", "triage_routing", "triage_flow"} and section is not None and args is not None:
-            from netops_helper.triage_routing import CISCO_RUNBOOK_TESTED, cisco_runbook_plan
-
-            profile = section.catalog_platform()
-            if profile in CISCO_RUNBOOK_TESTED:
-                queries = set(section.enabled_queries)
-                plan = {query for query, _ in cisco_runbook_plan(tool, args)} - {"version"}
-                if tool == "triage_flow" and profile == "cisco_ios":
-                    global_reads = {"route_lookup", "cef_lookup"}
-                    vrf_reads = {"vrf_route_lookup", "vrf_cef_lookup"} if section.read_inventory.get("vrfs") else set()
-                    routing_reads = (max(len(queries & global_reads), len(queries & vrf_reads))
-                                     if "ip_interface_details" in queries else 0)
-                    return 1 + 2 * (routing_reads + len(queries & (plan - global_reads)))
-                if tool == "triage_flow":
-                    # Each scoped read substitutes for one global read.
-                    if "vrf_route_lookup" in queries:
-                        queries.add("route_lookup")
-                    if "vrf_cef_lookup" in queries:
-                        queries.add("cef_lookup")
-                return 1 + 2 * len(queries & plan)
-        if tool == "triage_nxos_path" and section is not None and args is not None:
-            from netops_helper.triage_flow import nxos_path_plan
-
-            # Fresh catalogue reads each check identity; the version read itself costs one.
-            return 1 + 2 * sum(query != "version" and query in section.enabled_queries
-                               for query, _ in nxos_path_plan(args["interface"], args["address"]))
-        if tool == "vpc_compare":
-            # Reserve both vPC queries and as many of their identity checks as the rate limit allows.
-            return min(4, section.rate_limit["requests"]) if section is not None else 4
+        for family in (_extreme, _ruckus, _junos, _cisco):
+            if (cost := family.rate_cost(tool, args, section)) is not None:
+                return cost
         if tool == "locate_endpoint" and section is not None:
             # Reserve an upper bound, capped by the enrolled rate limit. The
             # worker enforces this same per-alias cap on actual transport reads.
@@ -1786,8 +1295,6 @@ class Proxy:
             from netops_helper.locate import name_reads, selector
             from netops_helper.port_vlan import BINDINGS, CAMPUS
             profile = section.catalog_platform()
-            if profile == 'ruckus_unleashed':
-                return min(2, section.rate_limit["requests"])
             trunk_reads = _costs.locate_trunk_reads(profile, section)
             name_reads_cost = 0
             if args is not None:
@@ -1796,83 +1303,51 @@ class Proxy:
                     name_reads_cost = sum(1 for _ in name_reads(section, value))
             ap_reads = (sum(query in section.enabled_queries for query in ("cdp_neighbor_interface", "power_inline_detail"))
                         + sum(query in section.enabled_queries for query in ("interface_errors", "interface_details"))
-                        if c9800_location and profile in ("cisco_ios", "cisco_xe") and "switch" in section.device_types else 0)
-            vlan_reads = (1 + (profile in CAMPUS or profile == 'exos')) if BINDINGS.get(profile) in section.enabled_queries else 0
+                        if c9800_location and profile in _cisco.AP_PORT_PROFILES and "switch" in section.device_types else 0)
+            vlan_reads = (1 + (profile in CAMPUS or profile in _extreme.SWITCH_ENGINE_PROFILES)) if BINDINGS.get(profile) in section.enabled_queries else 0
             # A usable REST token adds the Wi-Fi step's three possible GETs (client,
             # managed_ap, device query) under the same caps.
-            return min(LOCATE_MAX_READS, section.rate_limit["requests"], 7 + (profile == "exos") + vlan_reads + ap_reads
+            return min(LOCATE_MAX_READS, section.rate_limit["requests"], 7 + (profile in _extreme.SWITCH_ENGINE_PROFILES) + vlan_reads + ap_reads
                        + _costs.locate_switch_reads(profile, section)
                        + trunk_reads + name_reads_cost + (3 if rest_token else 0))
         if tool == "switch_read" and section is not None and args is not None:
             from netops_helper.port_vlan import CAMPUS, IOS_VOICE_PROFILES, SWITCHPORT
             profile, table = section.catalog_platform(), args.get('table')
             from netops_helper.tables import MANAGED_COSTS, MANAGED_READERS, managed_sources
-            if profile == 'fabric_engine':
-                return 6  # Identity, enable, boot flags, account role, table, and software evidence.
             from netops_helper.clients.capture import lease_selectors
+            cost = _extreme.switch_read_cost(profile, table, args, section, lease_selectors=lease_selectors)
+            if cost is not None:
+                return cost
             cost = _costs.switch_read_cost(
                 profile, table, args, section, managed_readers=MANAGED_READERS, managed_costs=MANAGED_COSTS,
                 managed_sources=managed_sources, lease_selectors=lease_selectors)
             if cost is not None:
                 return cost
-            if (profile in ('cisco_ios', 'cisco_xe') and table == 'route'
-                    and isinstance(args.get('ip'), str) and ':' not in args['ip']):
-                return 1 + ('route_table' in section.enabled_queries)
-            if profile == "exos" and table == "dhcp_binding":
-                return 2 * len(lease_selectors(profile, section.read_inventory, args.get("interface")))
-            if profile == 'exos' and table == 'interface':
-                return 1 + ('vlan_detail' in section.enabled_queries) + ('ports_description' in section.enabled_queries)
+            cost = _cisco.switch_read_cost(profile, table, args, section)
+            if cost is not None:
+                return cost
             if table == 'port_vlan':
-                secondary = 'interfaces' if profile in CAMPUS else 'ports' if profile == 'exos' else None
+                secondary = 'interfaces' if profile in CAMPUS else 'ports' if profile in _extreme.SWITCH_ENGINE_PROFILES else None
                 voice = (profile in IOS_VOICE_PROFILES and args.get('interface') is not None
                          and 'interfaces' in section.enabled_queries and SWITCHPORT in section.enabled_queries)
                 return 1 + (secondary is not None and secondary in section.enabled_queries) + voice
-            if table == 'vlan' and profile in ('cisco_ios', 'cisco_xe'):
-                return 1 + ('interfaces_trunk' in section.enabled_queries)
             if table == "interface_errors":
                 from netops_helper.port_errors import read_cost
                 return read_cost(profile, args.get("interface"), section.enabled_queries)
             # A Junos ELS MAC table is joined with a second read of the VLAN table, an ip_interface
             # table with the route table (IOS, IOS XE, NX-OS) or the VLAN table (EXOS).
-            if profile == 'cisco_nxos' and table == 'redundancy_status':
-                # Reserve the companion read before dispatch. The engine can skip it on incomplete status.
-                return 1 + ('reset_reason' in section.enabled_queries)
-            if profile == "cisco_nxos" and table == "ip_interface" and args.get("vrf") is not None:
-                return 1 + ("route_table_vrf" in section.enabled_queries)
             from netops_helper.ip_interfaces import join_queries
-            return 1 + (section.catalog_platform() == "juniper_junos_els" and args.get("table") == "mac_entry"
+            return 1 + (section.catalog_platform() in _junos.MAC_VLAN_PROFILES and args.get("table") == "mac_entry"
                         and "vlans" in section.enabled_queries) + (
                 len(join_queries(section.catalog_platform(), section.enabled_queries))
                 if args.get("table") == "ip_interface" else 0)
-        if tool == "config_read" and args is not None and args.get("platform") == "exos":
-            # Fresh capture: show version, show switch and show configuration; a cached page reads nothing.
-            return 0 if args.get("snapshot_id") else 3
-        if tool == "config_diff" and args is not None and args.get("platform") == "exos":
-            from netops_helper import plugin_host
-            live_comparison = plugin_host.xt_layer("disclosure.config_exos_adapter").live_comparison
-            if live_comparison(args.get("base_snapshot"), args.get("other_snapshot")):
-                return 4 + args["base_snapshot"].startswith("saved:")
-        if tool == "config_diff" and args is not None and args.get("platform") in ("juniper_junos",
-                                                                                   "juniper_junos_els"):
-            from netops_helper.config_junos_adapter import live_comparison
-            if live_comparison(args.get("base_snapshot"), args.get("other_snapshot")):
-                # show version, the visibility probe and show configuration | compare rollback <n> (junos config).
-                return 3
-        if tool == "config_read" and args is not None and args.get("platform") == "ruckus_unleashed":
-            if args.get("snapshot_id"):
-                return 0
-            return 1 + (section is not None and "system_info" in section.enabled_queries)
-        if tool == "config_read" and args is not None and args.get("platform") in ("cisco_ios", "cisco_xe", "cisco_nxos",
-                                                                                   "arista_eos", "juniper_junos",
-                                                                                   "juniper_junos_els"):
+        if tool == "config_read" and args is not None and args.get("platform") in _CONFIG_PLATFORMS:
             # Fresh capture: show version and show running-config; a cached page reads nothing.
             return 0 if args.get("snapshot_id") else 2
         if tool == "config_diff" and args is not None and (
                 args.get("base_snapshot"), args.get("other_snapshot")) == ("startup", "running"):
-            if args.get("platform") in ("arista_eos", "cisco_ios", "cisco_xe"):
-                return 5  # Two identity/capture pairs and the native diff status.
-            if args.get("platform") == "cisco_nxos":
-                return 7  # Identical plan plus a device line count for each capture.
+            if (cost := _STARTUP_DIFF_READS.get(args.get("platform"))) is not None:
+                return cost
         return authorize.default_cost(tool, TRIAGE_READS, _costs.rest_surcharge(tool, rest_token))
 
     def _overview_cost(self, spec, entry, section, token):

@@ -19,9 +19,10 @@ from netops_core import legacy_ssh as legacy
 from netops_core.api import CollectError
 from netops_core.host import AuditorHost
 from netops_core.platforms import device_identity
-from netops_core.session import SessionError, fortinet_session
+from netops_core.transport_session import SessionError
 
 from ..identity import fortios as l1_fortios
+from ..identity.dialog import fortinet_session
 from . import checks_fortiadc, fortiadc_audit, fortiadc_certificates
 
 PLATFORM_FORTIOS = "fortios"

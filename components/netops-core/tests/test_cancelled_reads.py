@@ -16,6 +16,7 @@ import pytest
 
 from netops_core import session, ssh as ssh_module
 from netops_core.ssh import SshError, run_command
+from netops_core.plugins.ft.identity import dialog
 from test_capture_limits import (COMMAND, DEAF_BUT_ALIVE, FLOOD_BYTES, HOST, HOST_KEY_LINE, LOGIN, PORT,
                                  QUIET_BUT_SLOW, SMALL, FakeCredential, _call, _gone, _program)
 from test_fortinet_session import _device, fake_ssh  # noqa: F401 (pytest fixture)
@@ -94,7 +95,7 @@ def _terminal(descriptor, cancelled, monkeypatch, clock=None):
     With ``clock`` (a one-item list) the session reads a controlled monotonic time: no time passes between the
     deadline and the computed wait, and a wait that finds nothing ready advances the clock by its timeout."""
     waits = []
-    real = session.select.select
+    real = dialog.select.select
 
     def recording(readers, writers, errors, timeout):
         waits.append(timeout)
@@ -104,10 +105,10 @@ def _terminal(descriptor, cancelled, monkeypatch, clock=None):
         return ready
 
     if clock is not None:
-        monkeypatch.setattr(session, "time", SimpleNamespace(monotonic=lambda: clock[0]))
+        monkeypatch.setattr(dialog, "time", SimpleNamespace(monotonic=lambda: clock[0]))
 
-    monkeypatch.setattr(session, "select", SimpleNamespace(select=recording))
-    handle = object.__new__(session._FortinetSession)
+    monkeypatch.setattr(dialog, "select", SimpleNamespace(select=recording))
+    handle = object.__new__(dialog._FortinetSession)
     handle._fd = descriptor
     handle._cancelled = cancelled
     return handle, waits
@@ -186,7 +187,7 @@ def test_fortinet_session_passes_cancelled_only_when_given(monkeypatch):
         def __init__(self, *args):
             seen.append(args)
 
-    monkeypatch.setattr(session, "_FortinetSession", Recording)
+    monkeypatch.setattr(dialog, "_FortinetSession", Recording)
     marker = lambda: False  # noqa: E731
     session.fortinet_session(_device(), key_credential())
     session.fortinet_session(_device(), key_credential(), cancelled=marker)

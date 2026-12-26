@@ -129,14 +129,22 @@ def _source_roots() -> list:
     return [Path(execute.__file__).parent, *(plugins / name for name in PLUGIN_PACKAGES)]
 
 
+def _source_files() -> list:
+    """The Python files of the source roots without the read layer of the plugins: its codes are the findings of the
+    Helper diagnostics, for example link_down of triage_port, and no Admin refusals."""
+    admin, *plugins = _source_roots()
+    return sorted([*admin.rglob("*.py"), *(path for root in plugins for path in root.rglob("*.py")
+                                           if path.relative_to(root).parts[0] != "read")])
+
+
 def _source_codes() -> set:
     """The reason codes of the Admin source, its subpackages (netops_admin.changeset) included, of the plugin
-    packages that hold the Admin layers (PLUGIN_PACKAGES), and the codes that A-REG founded for the 1.0.14 groups
-    (netops_admin.slots), which hold from the commit that founded them."""
-    from netops_admin import changeset, port_guard, slots
+    packages that hold the Admin layers (PLUGIN_PACKAGES) without their read layer, and the codes that A-REG founded
+    for the 1.0.14 groups (netops_admin.slots), which hold from the commit that founded them."""
+    from netops_admin import changeset, errors, port_guard, slots
 
-    codes = set(slots.REASON_CODES) | set(changeset.CODES) | set(port_guard.CODES)
-    for path in sorted(path for root in _source_roots() for path in root.rglob("*.py")):
+    codes = set(slots.REASON_CODES) | set(changeset.CODES) | set(port_guard.CODES) | set(errors.SHARED_CODES)
+    for path in _source_files():
         text = path.read_text(encoding="utf-8")
         for pattern in CODE_PATTERNS:
             codes.update(pattern.findall(text))
@@ -160,6 +168,13 @@ def test_the_source_scan_reaches_the_plugin_packages():
     # poe_unsupported is raised only in the Extreme plan layer of the plugin
     plan = (roots[PLUGIN_PACKAGES.index("xt") + 1] / "plan" / "exos.py").read_text(encoding="utf-8")
     assert "poe_unsupported" in {code for pattern in CODE_PATTERNS for code in pattern.findall(plan)}
+    # only the read layer, which holds the findings of the Helper, is left out
+    files = _source_files()
+    for root in roots[1:]:
+        layers = {path.parent.relative_to(root).parts[0] for path in root.rglob("*.py") if path.parent != root}
+        scanned = {path.parent.relative_to(root).parts[0] for path in files
+                   if path.is_relative_to(root) and path.parent != root}
+        assert {"plan", "adapter"} <= scanned and layers - scanned == {"read"}, root.name
 
 
 def test_port_and_poe_refusals_carry_named_codes():
@@ -181,7 +196,7 @@ def test_the_version_gate_codes_are_gone_and_t1_has_its_technical_code():
 PORT_CHECK_CODES = {
     "port_neighbor_switch", "port_neighbor_router", "port_neighbor_unreadable", "port_neighbor_ambiguous",
     "port_neighbor_unidentified", "port_spanning_tree_root", "port_management_path",
-    "port_management_path_unreadable",
+    "port_management_path_unreadable", "port_management_path_extender",
 }
 
 
@@ -223,3 +238,133 @@ def test_endpoint_impact_on_an_object_without_impact_semantics_is_action_unsuppo
     assert refused['result'] == 'rejected'
     assert refused['reason_codes'] == ['action_unsupported']
     assert any('endpoint_impact is not supported' in reason for reason in refused['reasons'])
+
+
+# The shared vocabulary (netops_core.api): a refusal whose check has no code of its own names what the operator does
+# next. Callers that replace such a refusal by their own must decide the same as they did for unspecified_refusal.
+def _own(code):
+    return Rejected(["text"], reason_codes=[code])
+
+
+def _shared(code):
+    from netops_admin import errors
+
+    return Rejected(["text"], reason_codes=[next(shared for shared in errors.SHARED_CODES if shared == code)])
+
+
+def _replaceable():
+    """The refusals without an own code: as today, and as they are once the checks name a shared code."""
+    return [Rejected(["text"]), Rejected(["text"], reason_codes=["unspecified_refusal"]),
+            _shared("device_answer_unreadable"), _shared("state_unreadable")]
+
+
+def _kept():
+    # state_unreadable as the own code of a check is no shared use, although the text is the same
+    return [_own("state_unreadable"), _own("port_protected"), StateUnreadable(["text"]),
+            Rejected(["text"], reason_codes=["unspecified_refusal", "port_protected"])]
+
+
+def test_the_shared_vocabulary_is_small_unique_and_the_same_in_core_and_admin():
+    from netops_admin import errors
+    from netops_core import api
+
+    assert errors.SHARED_CODES is api.SHARED_CODES and errors.without_own_code is api.without_own_code
+    assert len(set(api.SHARED_CODES)) == len(api.SHARED_CODES) <= 15
+    assert "unspecified_refusal" not in api.SHARED_CODES
+    assert all(re.fullmatch(r"[a-z]+(_[a-z]+)+", code) for code in api.SHARED_CODES)
+
+
+def test_a_shared_code_is_its_text_outside_the_process():
+    import copy
+    import json
+    import pickle
+
+    from netops_admin.errors import VALUE_INVALID, is_shared_code
+
+    assert VALUE_INVALID == "value_invalid" and json.dumps([VALUE_INVALID]) == '["value_invalid"]'
+    assert "%s %r" % (VALUE_INVALID, VALUE_INVALID) == "value_invalid 'value_invalid'"
+    assert is_shared_code(copy.deepcopy(VALUE_INVALID)) and is_shared_code(pickle.loads(pickle.dumps(VALUE_INVALID)))
+    assert not is_shared_code("value_invalid")
+
+
+def test_only_a_refusal_without_an_own_code_is_replaceable():
+    from netops_admin import plugin_host
+    from netops_admin.errors import OBJECT_MISSING, VALUE_INVALID, without_own_code
+
+    refusals = [(refused, True) for refused in _replaceable()] + [(refused, False) for refused in _kept()]
+    refusals += [(Rejected(["a", "b"], reason_codes=[VALUE_INVALID, OBJECT_MISSING]), True),
+                 (Rejected(["a"], reason_codes=[]), False)]
+    for refused, replaceable in refusals:
+        assert without_own_code(refused) is replaceable, refused.reason_codes
+        # raised again with the same codes, and converted to the plugin error and back
+        again = Rejected(refused.reasons, reason_codes=refused.reason_codes)
+        plugin = plugin_host.to_api(refused)
+        assert [without_own_code(error) for error in (again, plugin, plugin_host.to_role(plugin))] == [replaceable] * 3
+
+
+def _raising(error):
+    def call(*_arguments, **_options):
+        raise error
+    return call
+
+
+def _codes(call):
+    with pytest.raises(Rejected) as caught:
+        call()
+    return caught.value.reason_codes
+
+
+def test_a_changeset_lock_replaces_only_a_refusal_without_an_own_code(tmp_path, monkeypatch):
+    from netops_admin import state
+    from netops_admin.changeset.journal import Journal
+
+    runtime, _change = delivery_bench(tmp_path)
+
+    def lock():
+        with Journal(runtime, "changeset-codes").lock():
+            raise AssertionError("the lock was taken")
+
+    for refused, expected in ([(refused, ["changeset_running"]) for refused in _replaceable()]
+                              + [(refused, refused.reason_codes) for refused in _kept()]):
+        monkeypatch.setattr(state.DeviceLock, "__enter__", _raising(refused))
+        assert _codes(lock) == expected
+
+
+@pytest.mark.parametrize("module, name", [("cisco_forwarding_guard", "management"),
+                                          ("cisco_port_settings", "_live_prechecks")])
+def test_a_cisco_preflight_replaces_only_a_refusal_without_an_own_code(monkeypatch, module, name):
+    from netops_admin import cisco_forwarding_guard, cisco_port_settings
+
+    plan = {"platform": "nxos", "table": "static-arp", "key": "192.0.2.10"}
+    owner, call = {
+        "cisco_forwarding_guard": (cisco_forwarding_guard,
+                                   lambda: cisco_forwarding_guard.prechecks(None, None, None, plan)),
+        "cisco_port_settings": (cisco_port_settings, lambda: cisco_port_settings.live_prechecks(None, None, plan, "")),
+    }[module]
+    for refused, expected in ([(refused, ["port_usage_unreadable"]) for refused in _replaceable()]
+                              + [(refused, refused.reason_codes) for refused in _kept()]):
+        monkeypatch.setattr(owner, name, _raising(refused))
+        assert _codes(call) == expected
+
+
+def test_a_junos_profile_preflight_replaces_only_a_refusal_without_an_own_code(monkeypatch):
+    from netops_admin import exec_junos, junos
+
+    plan = {"table": next(iter(junos.admin_access.OBJECTS)), "key": "sample", "firmware": None, "prechecks": []}
+    monkeypatch.setattr(junos, "load", lambda *_arguments: None)
+    for refused, expected in ([(refused, ["junos_profile_readback_unreadable"]) for refused in _replaceable()]
+                              + [(refused, refused.reason_codes) for refused in _kept()]):
+        monkeypatch.setattr(junos.admin_access, "preflight", _raising(refused))
+        assert _codes(lambda: exec_junos._admin_profile_preflight(None, None, plan, "")) == expected
+
+
+def test_a_repeated_trusthost_check_keeps_only_an_own_code():
+    from test_family_execute import Trusthost
+
+    changed = (execute.PLAN_CHANGED, {"reason_code": "plan_changed"})
+    for refused in _replaceable():
+        assert Trusthost(state=_raising(refused)).refusal({}) == changed, refused.reason_codes
+    for refused in _kept():
+        assert Trusthost(state=_raising(refused)).refusal({}) == (
+            "text", {"reason_codes": refused.reason_codes, "reason_details": []})
+    assert Trusthost(state=_raising(Rejected(["text"], reason_codes=[]))).refusal({}) == changed

@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 
-from netops_core.api import Rejected, SnapshotRejected
+from netops_core.api import Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected
 from netops_core.config.policy import policy_digest as _digest
 from netops_core.host import AdminHost
 from netops_core.plan_state import PLAN_FORMAT
@@ -72,7 +72,7 @@ class Observation:
         self.profile = host.profiles.find_profile("fortios", self.table, plan["firmware"])
         entries = self.snapshot.entries(self.table)
         if entries is None:
-            raise SnapshotRejected(["snapshot holds no %s section" % self.table], "snapshot_incomplete")
+            raise SnapshotRejected(["snapshot holds no %s section" % self.table], SNAPSHOT_INCOMPLETE)
         self.entry = entries.get(self.key)
         item = derived(self.table)
         self.derived = None
@@ -111,6 +111,7 @@ class Observation:
         """The digest of the configuration without the object and its derived interface."""
         snapshot = fortios.load(self.public, self.snapshot.firmware, vdom=self.snapshot.vdom,
                                  requests=self.snapshot.requests)
+        snapshot.root = fortios.own_tree(snapshot.root)
         item = derived(self.table)
         # A create or removal owns the object's child sections as well. Ordinary updates keep them in the rest.
         for table in (self.table, item[0]) if item is not None else (self.table,):

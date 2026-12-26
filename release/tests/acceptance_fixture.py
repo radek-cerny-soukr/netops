@@ -335,10 +335,10 @@ class AcceptanceDir:
 
 # The first scoped release and the current release use the published predecessor manifests.
 SCOPED_VERSION = "1.0.24"
-NEXT_VERSION = "1.0.27"
+NEXT_VERSION = "1.0.28"
 SCOPED_SOURCE = ("1.0.23", "486e505bd2154ee15f73da0628362705b5ebad63",
                  "ghcr.io/radek-cerny-soukr/netops@sha256:b280759d579232ccdc2f3c2b112b284e0ed303e0b32a41f80b2e54f96b8c79d9")
-_previous = json.loads(Path(HERE, "fixtures/release-1.0.26/netops-1.0.26-manifest.json").read_text())
+_previous = json.loads(Path(HERE, "fixtures/release-1.0.27/netops-1.0.27-manifest.json").read_text())
 NEXT_SOURCE = (_previous["version"], _previous["source"]["commit"],
                _previous["image"]["name"] + "@" + _previous["image"]["index_digest"])
 

@@ -7,8 +7,12 @@ import re
 
 from ..identity import fortios
 from netops_core.inputs import read_regular
-from netops_core.api import Rejected
+from netops_core.api import (
+    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, DEVICE_STATE_CHANGED, OUTSIDE_PROFILE,
+    Rejected, VALUE_INVALID,
+)
 from ..audit.schema_checks import SECRET_ATTRIBUTE
+from .fortios import own_tree, shared_tree
 
 FORMAT="netops-schema-calibration/1"
 SHA256=re.compile(r"^[a-f0-9]{64}$")
@@ -64,7 +68,7 @@ class References:
  def __init__(self,library,text):
   if not isinstance(text,str) or len(text.encode("utf-8"))>16*1024*1024:raise ValueError("reference snapshot exceeds its limit")
   try:
-   self.tree=fortios.parse(text)
+   self.tree=own_tree(shared_tree(text))
    _unique_snapshot_attributes(text)
   except fortios.ParseError:raise ValueError("reference snapshot is incomplete or malformed") from None
   self.library=library;self.identity=tuple(library.identity);self.schema_sha256=library.sha256
@@ -206,32 +210,39 @@ class Policy:
      for names in operations.values():
       if not isinstance(names,list) or len(names)>64 or len(names)!=len(set(names)) or not all(isinstance(x,str) and x in node["attrs"] for x in names):raise ValueError()
   except (ValueError,TypeError,KeyError):
-   raise Rejected(["schema calibration is invalid or is not bound to this exact measured library"]) from None
+   raise Rejected(["schema calibration is invalid or is not bound to this exact measured library"],
+                  reason_codes=[ADMIN_CONFIGURATION_INVALID]) from None
   self.library=library;self.objects=copy.deepcopy(objects);self.sha256=digest
 
  def require(self,path,scope,operation,changes,state,references=None,snapshot_sha256=None):
   if scope is not None and (not isinstance(scope,str) or not scope or not scope.isprintable() or len(scope.encode("utf-8"))>128):
-   raise Rejected(["schema VDOM scope is invalid"])
-  if not isinstance(state,dict):raise Rejected(["schema object state is invalid"])
+   raise Rejected(["schema VDOM scope is invalid"], reason_codes=[VALUE_INVALID])
+  if not isinstance(state,dict):raise Rejected(["schema object state is invalid"], reason_codes=[ANSWER_UNREADABLE])
   if references is not None and (snapshot_sha256 is None or not bound(references,self.library,snapshot_sha256)):
-   raise Rejected(["the reference snapshot is not bound to this exact library and snapshot"])
+   raise Rejected(["the reference snapshot is not bound to this exact library and snapshot"],
+                  reason_codes=[DEVICE_STATE_CHANGED])
   domain="global" if scope is None else "vdom"
   try:grant=self.objects[path][domain];allowed=grant["operations"][operation]
-  except (KeyError,TypeError):raise Rejected(["the schema object and operation have no byte-exact rollback calibration"]) from None
+  except (KeyError,TypeError):raise Rejected(["the schema object and operation have no byte-exact rollback calibration"],
+                                             reason_codes=[OUTSIDE_PROFILE]) from None
   if grant.get("vdom_names") is not None and scope not in grant["vdom_names"]:
-   raise Rejected(["the requested VDOM has no rollback calibration"])
+   raise Rejected(["the requested VDOM has no rollback calibration"], reason_codes=[OUTSIDE_PROFILE])
   if operation not in OPS or not isinstance(changes,dict) or set(changes)-set(allowed):
-   raise Rejected(["the requested attributes are outside the rollback calibration"])
+   raise Rejected(["the requested attributes are outside the rollback calibration"], reason_codes=[OUTSIDE_PROFILE])
   if any(SECRET_ATTRIBUTE.search(name) for name in changes):
-   raise Rejected(["secret-bearing attributes are not accepted by this schema write policy"])
+   raise Rejected(["secret-bearing attributes are not accepted by this schema write policy"],
+                  reason_codes=[ATTRIBUTE_UNSUPPORTED])
   try:canonical=self.library.validate(path,changes) if changes else {}
-  except ValueError:raise Rejected(["the schema change values cannot be validated"]) from None
+  except ValueError:raise Rejected(["the schema change values cannot be validated"],
+                                   reason_codes=[VALUE_INVALID]) from None
   if any("%%" in token for tokens in canonical.values() if tokens for token in tokens):
-   raise Rejected(["automation placeholders cannot be restored as literal values by the timed safeguard"])
+   raise Rejected(["automation placeholders cannot be restored as literal values by the timed safeguard"],
+                  reason_codes=[OUTSIDE_PROFILE])
   metadata=self.library.node(path)["attrs"]
   verdicts=[condition_state(metadata[name],metadata,state,scope,references,path) for name in changes]
-  if False in verdicts:raise Rejected(["a measured attribute visibility condition is not satisfied"])
-  if None in verdicts:raise Rejected([UNKNOWN_VISIBILITY])
+  if False in verdicts:raise Rejected(["a measured attribute visibility condition is not satisfied"],
+                                      reason_codes=[ATTRIBUTE_UNSUPPORTED])
+  if None in verdicts:raise Rejected([UNKNOWN_VISIBILITY], reason_codes=[OUTSIDE_PROFILE])
   return {"risk":risk(path,changes),"calibration_sha256":self.sha256,"evidence_sha256":grant["evidence_sha256"],
           "safeguard_required":True,"independent_readback_required":True,"canonical_changes":canonical,"generated_on_create":grant.get("generated_on_create",[]) if operation=="create" else []}
 
@@ -244,5 +255,6 @@ def load(library,path,expected_sha256):
   document=json.loads(raw.decode("utf-8"),object_pairs_hook=_unique,
                       parse_constant=lambda value:(_ for _ in ()).throw(ValueError("invalid number")))
  except (OSError,ValueError,TypeError,RecursionError):
-  raise Rejected(["the operator schema calibration cannot be read or its digest does not match"]) from None
+  raise Rejected(["the operator schema calibration cannot be read or its digest does not match"],
+                 reason_codes=[ADMIN_CONFIGURATION_INVALID]) from None
  return Policy(library,document,digest)

@@ -26,6 +26,13 @@ def redact_event_secrets(text: str) -> str:
     return _EVENT_SECRET.sub(r"\1\2<REDACTED>", text)
 
 
+def redact_log(output: str, platform: str) -> str:
+    """The Unleashed part of the role's device log redaction."""
+    if platform == "ruckus_unleashed":
+        output = redact_event_secrets(output)
+    return output
+
+
 _CLIENT_EVENTS = "Last 300 Events/Activities"
 
 

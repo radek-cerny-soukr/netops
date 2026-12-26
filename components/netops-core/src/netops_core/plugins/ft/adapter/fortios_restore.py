@@ -251,7 +251,7 @@ def _proof_holds(record, sent, reading):
             and reading["answered_at"] - reading["uptime"] >= proof["earliest_start"])
 
 
-def _device_state(access):
+def _device_state(access, *, undo=False):
     identity = maintenance._identity(access)
     _require(identity["mode"] == "standalone", "fortios_restore_not_standalone",
              "The restore supports a standalone FortiGate only")
@@ -259,7 +259,7 @@ def _device_state(access):
                                      REBOOT_SETTING)
     _require(setting == "enable", "fortios_restore_reboot_disabled",
              "reboot-upon-config-restore must be enabled: the restored configuration is verified after the restart")
-    restart_gate = maintenance._guard_gate(access, identity)
+    restart_gate = maintenance._guard_gate(access, identity, undo=undo)
     return identity, maintenance._configuration_checksum(access), restart_gate
 
 
@@ -330,7 +330,7 @@ def _build(host, runtime, device, access, request, key, *, preview):
     _console(request["console_verified_at"], runtime.store.budget_now())
     _require(request["endpoint_impact"] == device.name, "endpoint_impact_required",
              "Approve the interruption of the whole FortiGate: endpoint_impact must name the device")
-    identity, checksum, restart_gate = _device_state(access)
+    identity, checksum, restart_gate = _device_state(access, undo=request.get("undo") is not None)
     directory = backup._backup_destination(Path(request["directory"]))
     original = None
     if request.get("undo") is not None:
@@ -678,8 +678,9 @@ def run(resources: PluginResources, call: RestoreRequest):
             digest = plan["plan_sha256"]
             result = {"result": "ready", "device": device.name, "plan_sha256": digest, "plan": plan}
             if not applying:
+                warnings = maintenance.save_warnings(access, undo=True) if plan["op"] == "undo" else []
                 host.execute.issue_preview(runtime, device_name, KIND, request_sha, digest)
-                return result
+                return {**result, **({"warnings": warnings} if warnings else {})}
             _require(compare_digest(digest, expected_plan_sha256), "plan_changed",
                      "The FortiGate, the archive or the request changed since the preview")
             with runtime.store.admission():

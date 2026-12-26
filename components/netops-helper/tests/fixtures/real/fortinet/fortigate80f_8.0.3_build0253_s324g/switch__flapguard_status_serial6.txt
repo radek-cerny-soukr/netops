@@ -1,0 +1,36 @@
+Vdom: root Vfid: 0
+
+Managed Switch : S000SSSS00000006	0
+
+
+  Portname             State      Status       Timeout(m)    flap-rate    flap-duration   flaps/duration  Last-Event
+  _________________   _______    _________    ___________    _________    ____________   ______________  ___________
+
+  port1              disabled     -              -          5             30                0           -
+  port2              disabled     -              -          5             30                0           -
+  port3              disabled     -              -          5             30                0           -
+  port4              disabled     -              -          5             30                0           -
+  port5              disabled     -              -          5             30                0           -
+  port6              disabled     -              -          5             30                0           -
+  port7              disabled     -              -          5             30                0           -
+  port8              disabled     -              -          5             30                0           -
+  port9              disabled     -              -          5             30                0           -
+  port10             disabled     -              -          5             30                0           -
+  port11             disabled     -              -          5             30                0           -
+  port12             disabled     -              -          5             30                0           -
+  port13             disabled     -              -          5             30                0           -
+  port14             disabled     -              -          5             30                0           -
+  port15             disabled     -              -          5             30                0           -
+  port16             disabled     -              -          5             30                0           -
+  port17             disabled     -              -          5             30                0           -
+  port18             disabled     -              -          5             30                0           -
+  port19             disabled     -              -          5             30                0           -
+  port20             disabled     -              -          5             30                0           -
+  port21             disabled     -              -          5             30                0           -
+  port22             disabled     -              -          5             30                0           -
+  port23             disabled     -              -          5             30                0           -
+  port24             disabled     -              -          5             30                0           -
+  port25             disabled     -              -          5             30                0           -
+  port26             disabled     -              -          5             30                0           -
+  port27             disabled     -              -          5             30                0           -
+  port28             disabled     -              -          5             30                0           -

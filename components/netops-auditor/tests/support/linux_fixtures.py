@@ -39,7 +39,7 @@ COMMANDS = {
     "sudoers-files": "sudo -n /usr/bin/find /etc/sudoers /etc/sudoers.d -maxdepth 1 -ls",
     "timedatectl": "timedatectl show",
     "timesync": "timedatectl show-timesync --all",
-    "chrony": "sh -c 'out=$(chronyc -n sources); rc=$?; printf \"%s\\n\" \"$out\"; exit $rc'",
+    "chrony": "sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; printf \"%s\\n\" \"$out\"; exit $rc'",
     "rsyslog": "grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d",
     "journald": "systemd-analyze cat-config systemd/journald.conf",
     "journal-dir": "stat -c %F /var/log/journal",

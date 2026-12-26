@@ -9,6 +9,7 @@ import runpy
 import unittest
 
 from netops_core.hostkey import fingerprint_of
+from netops_core.plugins.ft.identity.dialog import FortinetResult
 from netops_helper import disclosure, engine
 from netops_helper.auth import TargetAuth, EgressPolicy
 
@@ -145,7 +146,7 @@ class ConfigurationBlock(TestCase):
             encoded = urlsafe_b64encode(json.dumps(decoded).encode()).decode().rstrip('=')
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 TargetAuth.decode('fixture', encoded)
-        transport = mock.Mock(return_value=engine.core_session.FortinetResult(0, b'', '', '', ''))
+        transport = mock.Mock(return_value=FortinetResult(0, b'', '', '', ''))
         terminal = SimpleNamespace(run=transport)
         with mock.patch.object(engine.core_session, 'fortinet_session', return_value=nullcontext(terminal)), \
                 mock.patch.object(engine, '_paced_connection'):
@@ -575,7 +576,7 @@ class StreamingConfigurationBlock(TestCase):
             self.assertEqual(command, 'show system interface')
             self.assertIs(kwargs['stdout_consumer'], consume)
             kwargs['stdout_consumer'](b'fixture bytes')
-            return engine.core_session.FortinetResult(0, b'', '', '', '')
+            return FortinetResult(0, b'', '', '', '')
         terminal = SimpleNamespace(run=native)
         with mock.patch.object(engine.core_session, 'fortinet_session', return_value=nullcontext(terminal)), \
                 mock.patch.object(engine, '_paced_connection'):

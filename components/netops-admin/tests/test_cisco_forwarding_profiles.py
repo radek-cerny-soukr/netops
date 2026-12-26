@@ -11,7 +11,7 @@ from fake_cisco_forwarding import FakeCapture, FakeCiscoForwarding
 from fake_ios import FakeIos
 from fake_nxos import FakeNxos
 from netops_admin import cisco_capture_profiles as capture, cisco_forwarding_guard as guard
-from netops_admin import engine, exec_ios, exec_nxos, execute, prediction, profiles
+from netops_admin import engine, exec_ios, exec_nxos, execute, ios, nxos, prediction, profiles
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_cisco_routing_profiles import add, planned, request
@@ -237,7 +237,7 @@ def test_e03_span_views_and_second_source(filename, platform, source, destinatio
 
 
 def test_ios_management_checks_return_egress_for_non_loopback():
-    snapshot = engine.ios.load(FakeIos("iosv").snapshot(), "15.9(3)M12")
+    snapshot = ios.load(FakeIos("iosv").snapshot(), "15.9(3)M12")
     local, interface = next(iter(snapshot.addresses().items()))
     peer = "203.0.113.22"
     cmd = "show ip cef " + peer + " detail"
@@ -326,12 +326,12 @@ def test_recover_capture_despite_running_config_drift(tmp_path, phase):
     if phase == "exported":
         fake.apply([target.commands[-3]], None)
         steps.append({"step": "capture_export_started"})
-    assert engine.ios.clear_snapshot_digest(fake.snapshot()) != plan["snapshot_sha256"]
+    assert ios.clear_snapshot_digest(fake.snapshot()) != plan["snapshot_sha256"]
     runtime.access_factory = lambda _: fake
     runtime.sleep = fake.sleep if phase == "started" else fake.sleep_calls.append
     runtime.store.save({"change_id": "a" * 32, "device": device.name, "request_id": req.request_id,
-                        "kind": execute.CLEAR_KINDS["iosxe"], "status": "running",
-                        "hostname": engine.ios.load(initial, device.firmware).hostname, "steps": steps, "plan": plan})
+                        "kind": execute._clear_kinds()["iosxe"], "status": "running",
+                        "hostname": ios.load(initial, device.firmware).hostname, "steps": steps, "plan": plan})
     previous_commands = len(fake.commands)
 
     recovered, = execute.recover(runtime, device.name)
@@ -403,7 +403,7 @@ class ForwardingIos(FakeIos):
         self._fire()
         if command in (f"show interfaces {self.source} switchport", f"show interfaces {self.destination} switchport"):
             interface = command.split()[2]
-            short = engine.ios.short_name(interface)
+            short = ios.short_name(interface)
             vlan = "40" if interface == self.source else "41"
             return (f"Name: {short}\nSwitchport: Enabled\nAdministrative Mode: static access\n"
                     f"Operational Mode: down\nAdministrative Trunking Encapsulation: negotiate\nAccess Mode VLAN: {vlan} (test)\n"
@@ -427,8 +427,8 @@ class ForwardingIos(FakeIos):
             parts = command.split()
             assert parts[-1] == "detail"
             peer = parts[-2]
-            snapshot = engine.ios.load(self.snapshot(), self.firmware)
-            pairs = engine.ios.session_pairs(super().query("show tcp brief"))
+            snapshot = ios.load(self.snapshot(), self.firmware)
+            pairs = ios.session_pairs(super().query("show tcp brief"))
             local = next(local for local, remote in pairs if remote == peer)
             port = self.route_override or snapshot.addresses()[local]
             return f"{peer}/32, flags\n  nexthop {peer} {port}\n"
@@ -438,8 +438,8 @@ class ForwardingIos(FakeIos):
                 return "No SPAN configuration is present in the system."
             source, destination = paths
             return (f"Session {source[2]}\nType : Local Session\nSource Ports :\n"
-                    f" {source[-1].title()} : {engine.ios.short_name(source[-2])}\n"
-                    f"Destination Ports : {engine.ios.short_name(destination[-1])}\n")
+                    f" {source[-1].title()} : {ios.short_name(source[-2])}\n"
+                    f"Destination Ports : {ios.short_name(destination[-1])}\n")
         return super().query(command)
 
     def check_query_status(self, command):
@@ -567,7 +567,7 @@ def test_capture_refuses_a_failed_final_scope_check_before_writing(tmp_path, mon
 
 def test_nxos_egress_recurses_and_rejects_another_vrf():
     base = FakeNxos()
-    snapshot = engine.nxos.load(base.snapshot(), base.firmware)
+    snapshot = nxos.load(base.snapshot(), base.firmware)
     routes = {
         "show ip route 203.0.113.9 vrf management":
             "0.0.0.0/0, ubest/mbest: 1/0\n   *via 192.0.2.1, [1/0], 12w0d, static",
@@ -589,8 +589,8 @@ def test_nxos_management_protects_in_band_ssh_and_tacacs_routes():
         "interface Vlan410", "  ip address 198.51.100.1/26", "interface Ethernet1/49",
         "  no switchport", "  ip address 203.0.113.1/24",
     ]))
-    snapshot = engine.nxos.load(text, base.firmware)
-    local = next(str(address.ip) for name, _, address in engine.nxos.interface_addresses(snapshot) if name == "mgmt0")
+    snapshot = nxos.load(text, base.firmware)
+    local = next(str(address.ip) for name, _, address in nxos.interface_addresses(snapshot) if name == "mgmt0")
     fixture = Path(__file__).parent / "fixtures/nxos_nxos_routing_admin/ssh-sockets-management.txt"
     sockets = fixture.read_text().replace("sockets: 5", "sockets: 4").replace("198.51.100.55", local)
     sockets = sockets.replace("Kernel Socket Connection:", "\n".join([
@@ -746,7 +746,7 @@ end
         text = text.replace(" switchport mode access\n switchport access vlan 901", " no switchport")
         vlan = vlan.replace("    Et1/0", "")
         switches = switches.replace("Access Mode VLAN: 901 (EXAMPLE-TEST)", "Access Mode VLAN: 1 (default)")
-    snapshot = engine.ios.load(text, "17.18.2")
+    snapshot = ios.load(text, "17.18.2")
     plan = planned("iosxe", "17.18.2", text, "igmp-snooping", "901", {"snooping-disabled": "enabled"}, impact=True)
     reads = {"show vlan id 901": vlan, "show interfaces switchport": switches,
              "show interfaces Ethernet1/0 switchport": re.search(r"Name: Et1/0\n.*?(?=^Name: )", switches, re.M | re.S)[0],

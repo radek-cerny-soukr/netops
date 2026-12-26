@@ -1,4 +1,5 @@
 """Admin dispatch with distinct views of the same Switch Engine and Fabric Engine modules."""
+import ast
 import json
 from pathlib import Path
 import subprocess
@@ -68,7 +69,7 @@ def test_fabric_dispatch(monkeypatch):
     from netops_admin.errors import Rejected
 
     platforms = {"exos", "eos", "ios", "iosxe", "nxos", "junos", "ruckus", "fortios", "fortiadc"}
-    assert set(engine.ADAPTERS) == set(execute.ADAPTERS) == platforms
+    assert set(engine._adapters()) == set(execute._adapters()) == platforms
     with pytest.raises(Rejected, match="unknown platform"):
         engine.adapter_for("fabric_engine")
     with pytest.raises(Rejected, match="no plan and apply adapter"):
@@ -82,7 +83,7 @@ def test_fabric_dispatch(monkeypatch):
 
     def select(name):
         layer = original(name)
-        if name in ("plan.fabric_engine_admin", "adapter.exec_fabric_engine"):
+        if name in ("plan.fabric_engine_admin", "adapter.transaction_fabric_engine"):
             raise LayerSelected(layer)
         return layer
 
@@ -92,7 +93,7 @@ def test_fabric_dispatch(monkeypatch):
     assert plan.value.args[0] is original("plan.fabric_engine_admin")
     with pytest.raises(LayerSelected) as execution:
         execute._fabric_engine_status(None)
-    assert execution.value.args[0] is original("adapter.exec_fabric_engine")
+    assert execution.value.args[0] is original("adapter.transaction_fabric_engine")
 
 
 # One scenario for each original branch. The replay uses the Admin fixtures in a separate process
@@ -201,22 +202,49 @@ def exercise(case, path, patch):
             assert execute._unblock_check(runtime, runtime.config.devices["sw"]) is not None
 
 
-def dispatch_lines(engine, execute, mcp_server):
-    """Match the original branch order within each adapter family to executable source lines."""
+# Where each original branch is now: the file, the function and a statement that runs only in the branch. The condition
+# itself stands for the branch where the scenario must reach it but not enter it (4593) or where it has no own statement.
+ROLE, ADAPTER = "netops-admin/src/netops_admin/", "netops-core/src/netops_core/plugins/xt/adapter/"
+BRANCHES = {
+    516: (ADAPTER + "cli_extreme.py", "apply_approved_cycle", "return planner.apply("),
+    693: (ADAPTER + "cli_extreme.py", "preview_requested_cycle", "return planner.preview("),
+    777: (ROLE + "execute_return.py", "_persist", "extreme.configures(plan) and "),
+    787: (ADAPTER + "return_extreme.py", "record_save", "exos_restore.record_save("),
+    833: (ADAPTER + "return_extreme.py", "recover_stage", "access.recover_stage()"),
+    1361: ("netops-core/src/netops_core/plugins/xt/plan/build_commands_extreme.py", "render_service",
+           '"service" if p.profile.table in p.exos_services.TABLES'),
+    2577: (ADAPTER + "prepare_extreme.py", "file_access", "return exec_exos_acl.wrap_access("),
+    2625: (ADAPTER + "prepare_extreme.py", "allows_unsaved", "request.table in exec_exos.RUNNING_ONLY"),
+    2639: (ROLE + "execute_prepare.py", "_prepared", "ports = (adapter.ports("),
+    2661: (ADAPTER + "prepare_extreme.py", "vlan_read_refusal", "return StateUnreadable("),
+    2716: (ADAPTER + "prepare_extreme.py", "prepare_save", "return exos_save.prepare("),
+    2834: (ADAPTER + "prepare_extreme.py", "plan_options", 'options["exos_sysname"] ='),
+    2837: (ADAPTER + "prepare_extreme.py", "plan_options", "exec_exos.link_model("),
+    2840: (ADAPTER + "prepare_extreme.py", "plan_options", "exec_exos.vr_model("),
+    2911: (ADAPTER + "prepare_extreme.py", "check_changeset_ports", "exec_exos.changeset_vlan_ports("),
+    3089: (ADAPTER + "prepare_extreme.py", "restored_rule", 'return "exos.logging.no-syslog-target"'),
+    3159: (ADAPTER + "prepare_extreme.py", "refuse_membership", "exos_g44.binding_refuse("),
+    3346: (ADAPTER + "apply_extreme.py", "bind_file_plan", "access.bind_plan(plan)"),
+    3441: (ROLE + "execute_apply.py", "_apply", '"adapter.clear_extreme")._execute_exos_save'),
+    4593: (ADAPTER + "change_extreme.py", "separate_save_refusal", 'plan["table"] in exec_exos.SEPARATE_SAVE'),
+    5278: (ADAPTER + "recover_extreme.py", "file_access", "exec_exos_acl.wrap_access("),
+    5616: (ADAPTER + "undo_extreme.py", "file_access", "exec_exos_acl.wrap_access("),
+}
+
+
+def dispatch_lines():
+    """The source line of each original branch in the module that holds it now."""
+    assert BRANCHES.keys() == CASES.keys()
     locations = {}
-
-    def bind(module, keys, marker):
-        lines = Path(module.__file__).read_text().splitlines()
-        hits = [i for i, line in enumerate(lines, 1) if marker(line)]
-        for key, number in zip(keys, hits, strict=True):
-            locations[key] = (module.__file__, number)
-
-    bind(engine, [1361], lambda s: '"service" if profile.table in exos_services.TABLES' in s)
-    bind(mcp_server, [516, 693], lambda s: 'module is not None and runtime.config.devices[device].platform == "exos"' in s)
-    acl = [833, 2577, 3346, 5278, 5616]
-    regular = [key for key in CASES if key not in locations and key not in acl]
-    for keys, name in ((acl, "exec_exos_acl"), (regular, "exec_exos")):
-        bind(execute, keys, lambda s: "adapter_key" in s and "platform, table" not in s and f'== "{name}"' in s)
+    for key, (name, function, marker) in BRANCHES.items():
+        path = COMPONENTS / name
+        source = path.read_text(encoding="utf-8")
+        node = next(node for node in ast.parse(source).body if getattr(node, "name", None) == function)
+        hits = [number for number, line in enumerate(source.splitlines(), 1)
+                if node.lineno <= number <= node.end_lineno and marker in line]
+        assert len(hits) == 1, (key, hits)
+        locations[key] = str(path), hits[0]
+    assert len(set(locations.values())) == len(CASES)
     return locations
 
 
@@ -243,7 +271,7 @@ def replay(root):
         return (distinct("plan.exos_poe"), action) if action else (module, action)
 
     baseline = root.name == "baseline"
-    locations = {} if baseline else dispatch_lines(engine, execute, mcp_server)
+    locations = {} if baseline else dispatch_lines()
     sources = {filename for filename, _ in locations.values()}
 
     def trace(frame, event, arg):
@@ -261,11 +289,11 @@ def replay(root):
                 if not baseline:
                     patch.setattr(plugin_host, "xt_layer", distinct)
                     patch.setattr(mcp_server, "_cycle", selected)
-                    assert "fabric_engine" not in engine.ADAPTERS
-                    assert "fabric_engine" not in execute.ADAPTERS
-                    assert engine.ADAPTERS["exos"] is not original("plan.exos")
+                    assert "fabric_engine" not in engine._adapters()
+                    assert "fabric_engine" not in execute._adapters()
+                    assert engine._adapters()["exos"] is not original("plan.exos")
                     assert execute._adapter("exos", table="vlan") is not original("adapter.exec_exos")
-                    assert execute._adapter("exos", table=execute.acl.POLICY) is not original("adapter.exec_exos_acl")
+                    assert execute._adapter("exos", table=plugin_host.xt_layer("plan.exos_acl").POLICY) is not original("adapter.exec_exos_acl")
                     sys.settrace(trace)
                 try:
                     exercise(case, root / case, patch)

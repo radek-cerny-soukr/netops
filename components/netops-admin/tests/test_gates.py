@@ -40,7 +40,7 @@ def test_forbidden_capability_is_reported(tree, line, fragment):
     module.write_text(module.read_text(encoding="utf-8") + line, encoding="utf-8")
     assert any(fragment in error for error in gates.import_errors(tree)), gates.import_errors(tree)
 
-@pytest.mark.parametrize("name", ["access.py", "audit_gate.py", "schema_runtime.py", "unlisted_module.py"])
+@pytest.mark.parametrize("name", ["access.py", "audit_gate.py", "engine_read.py", "unlisted_module.py"])
 @pytest.mark.parametrize("line", ["from netops_auditor import collect\n", "from netops_auditor import management\n",
                                   "from netops_auditor.engine import EVALUATED\n", "import netops_auditor.collect\n"])
 def test_the_auditor_is_admitted_to_no_module(tree, name, line):
@@ -112,18 +112,20 @@ def test_access_allows_dns_resolution_without_opening_socket_transport(tree):
     assert _new_import_errors(tree, "access.py", "from socket import socket")
 
 
+# The modules that may import netops_core.platforms, with the files that the division of one of them creates.
+PLATFORMS_ADMITTED = {"access.py", "gate.py", "profiles.py"}
+PLATFORMS_ADMITTED |= {part for part, originals in gates.ORIGINS.items() if PLATFORMS_ADMITTED & set(originals)}
 OTHER_ADMIN_MODULES = sorted(
     ({path.name for path in (ROOT / "src" / "netops_admin").rglob("*.py")} | set(gates.FILE_RULES) | {"unlisted_module.py"}
      | {"exos_access_profiles.py"}  # Still reject its former Admin path after the last caller moved.
-     | {name + ".py" for _, layer, names in gates.XT_WRITE_IMPORTS if layer in {"adapter", "plan"}
-        for name in names})
-    - {"access.py", "gate.py", "profiles.py"}
+     | {name.partition(".")[2] + ".py" for name in gates._registry_layers() if name.startswith(("adapter.", "plan."))})
+    - PLATFORMS_ADMITTED
 )
 
 def test_the_platforms_admission_check_covers_existing_listed_and_unlisted_modules():
-    assert {"cli.py", "engine.py", "execute.py", "schema_runtime.py", "unlisted_module.py"} <= set(OTHER_ADMIN_MODULES)
-    assert set(gates.FILE_RULES) - {"access.py", "gate.py"} <= set(OTHER_ADMIN_MODULES)
-    assert not {"access.py", "gate.py", "profiles.py"} & set(OTHER_ADMIN_MODULES)
+    assert {"cli.py", "engine.py", "execute.py", "exec_exos.py", "unlisted_module.py"} <= set(OTHER_ADMIN_MODULES)
+    assert set(gates.FILE_RULES) - PLATFORMS_ADMITTED <= set(OTHER_ADMIN_MODULES)
+    assert not PLATFORMS_ADMITTED & set(OTHER_ADMIN_MODULES)
 
 def test_platforms_is_admitted_for_gate_and_profiles_only_by_name(tree):
     for name in ("gate.py", "profiles.py"):
@@ -157,7 +159,6 @@ def test_access_stays_closed_to_the_rest_of_netops_core(tree, line, fragment):
     ("access.py", "cli.py", "from netops_core import firmware_warnings"),
     ("cli.py", "mcp_server.py", "from netops_core.firmware_warnings import firmware_result"),
     ("mcp_server.py", "cli.py", "from netops_core.firmware_warnings import with_firmware_warnings"),
-    ("fortios.py", "cli.py", "from netops_core.fortios import CONFIG_HEADER"),
 ])
 def test_firmware_warning_imports_are_limited_to_their_callers(tree, caller, other, statement):
     assert _new_import_errors(tree, caller, statement) == []
@@ -174,21 +175,26 @@ def test_only_the_backup_module_can_import_the_backup_transport(tree):
     assert any("imports HTTPConnection from http.client" in error for error in errors), errors
 
 
-def test_exos_backup_admits_only_the_pinned_sftp_download(tree):
+def test_no_module_takes_the_exos_backup_or_its_sftp_download(tree):
     statement = "from netops_core.sftp import read_exos_configuration"
     layer = 'backup = plugin_host.xt_layer("adapter.backup_exos")'
-    assert _new_import_errors(tree, "cli.py", layer) == []
-    assert _new_import_errors(tree, "unlisted_module.py", layer)
+    # The commands reach the archive through the plugin's cli_extreme, so no module of the role takes this layer.
+    for name in ("cli.py", "execute.py", "unlisted_module.py"):
+        assert _new_import_errors(tree, name, layer)
     assert any("imports read_exos_configuration from netops_core.sftp" in error
                for error in _new_import_errors(tree, "cli.py", statement))
     assert any("imports sftp from netops_core" in error
                for error in _new_import_errors(tree, "backup_exos.py", "from netops_core import sftp"))
 
 
-def test_fabric_engine_transport_imports_stay_in_access_and_backup(tree):
+def test_the_fabric_engine_shell_stays_in_access(tree):
     read_startup = 'read = plugin_host.xt_layer("adapter.backup_fabric_engine").read_startup'
-    assert _new_import_errors(tree, "access.py", read_startup) == []
-    assert _new_import_errors(tree, "engine.py", read_startup)
+    # The access reaches the startup file through the plugin's shell_fabric_engine.
+    shell = 'shell = plugin_host.xt_layer("adapter.shell_fabric_engine")'
+    assert _new_import_errors(tree, "access.py", shell) == []
+    for name in ("access.py", "engine.py"):
+        assert _new_import_errors(tree, name, read_startup)
+    assert _new_import_errors(tree, "engine.py", shell)
     assert _new_import_errors(tree, "legacy.py", "from netops_core import fabric_engine_ssh")
     assert _new_import_errors(tree, "execute.py", "from netops_core.plugins.xt.identity.fabric_engine_ssh import open_session")
     assert _new_import_errors(tree, "profiles.py", "from importlib import import_module")
@@ -207,12 +213,12 @@ def test_eos_backup_only_admits_the_reviewed_ssh_transport(tree):
         assert any(fragment in error for error in errors), errors
 
 
-def test_fortinet_dialog_imports_framing_only_and_config_imports_pin_validation_only(tree):
+def test_no_module_imports_the_dialog_framing_and_config_imports_pin_validation_only(tree):
     framing = "from netops_core.session import _FortinetOutput"
-    assert _new_import_errors(tree, "fortinet_cli.py", framing) == []
+    for name in ("fortinet_cli.py", "cli.py"):
+        assert any("imports _FortinetOutput" in error for error in _new_import_errors(tree, name, framing))
     assert any("imports fortinet_session" in error for error in _new_import_errors(
         tree, "fortinet_cli.py", "from netops_core.session import fortinet_session"))
-    assert any("imports _FortinetOutput" in error for error in _new_import_errors(tree, "cli.py", framing))
     validation = "from netops_core.hostkey import checked_public_key"
     assert _new_import_errors(tree, "config.py", validation) == []
     assert any("imports scan" in error for error in _new_import_errors(
@@ -330,7 +336,7 @@ def test_error_pair_requires_a_literal_registry_branch(tree):
 
 @pytest.mark.parametrize("member", ["NotInlinePower", "Rejected", "SnapshotRejected"])
 def test_converted_layer_errors_cannot_be_caught_in_admin(tree, member):
-    source = f"try: pass\nexcept (ValueError, exos.{member}): pass"
+    source = f'exos = plugin_host.xt_layer("plan.exos")\ntry: pass\nexcept (ValueError, exos.{member}): pass'
     errors = _new_import_errors(tree, "engine.py", source)
     assert any(f"exos.{member}" in error for error in errors), errors
 
@@ -366,8 +372,7 @@ def test_planning_imports_are_limited_to_their_callers(tree, caller, statement):
     ("enrollment.py", 'package = plugin_host.xt_layer("plan")\n'),
     ("access.py", 'session = plugin_host.xt_layer("identity.fabric_engine_ssh")\n'),
     ("access.py", 'Plan = plugin_host.xt_layer("plan.fabric_engine_l2").Plan\n'),
-    ("membership.py", 'model = plugin_host.xt_layer("audit.management_exos")\n'),
-    ("legacy.py", 'save = plugin_host.xt_layer("adapter.exos_save")\n'),
+    ("legacy.py", 'fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")\n'),
 ])
 def test_allowed_xt_layer_passes(tree, caller, line):
     assert _new_import_errors(tree, caller, line) == []
@@ -415,8 +420,10 @@ def test_the_gate_checks_every_xt_layer_call_of_the_tree(monkeypatch):
         for node in gates.ast.walk(gates.ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, gates.ast.Call) and getattr(node.func, "attr", None) == "xt_layer":
                 calls.setdefault(path.relative_to(ROOT).as_posix(), []).append(node.lineno)
-    expected = {"src/netops_admin/" + caller for caller, _, _ in gates.XT_WRITE_IMPORTS}
-    assert expected <= calls.keys(), expected - calls.keys()
+    # A divided module may leave its calls to its parts, which exist only after the division.
+    for caller in {caller for caller, _, _ in gates.XT_WRITE_IMPORTS}:
+        files = {caller, *(part for part, originals in gates.ORIGINS.items() if caller in originals)}
+        assert {"src/netops_admin/" + file for file in files} & calls.keys(), caller
     real = gates._rules
 
     def without_xt(relative):
@@ -456,7 +463,7 @@ def test_fortios_context_exception_does_not_cover_another_block(tree, name):
 
 
 @pytest.mark.parametrize(("caller", "line", "fragment"), [
-    ("access.py", 'ssh = plugin_host.ru_layer("identity.ruckus_zoneflex_ssh")\n', None),
+    ("execute_apply.py", 'apply = plugin_host.lx_layer("adapter.apply_linux")\n', None),
     ("family_ruckus.py", 'users = plugin_host.ru_layer("plan.ruckus_users")\n', None),
     ("cli.py", 'ssh = plugin_host.ru_layer("identity.ruckus_zoneflex_ssh")\n',
      "takes ruckus_zoneflex_ssh from netops_core.plugins.ru.identity through ru_layer"),
@@ -478,3 +485,29 @@ def test_a_renamed_layer_accessor_is_reported(tree, accessor, module):
     """A call under another name would pass the layer check unseen."""
     errors = _new_import_errors(tree, "cli.py", f'from {module} import {accessor} as x\nplan = x("plan.common")\n')
     assert len(errors) == 1 and errors[0].endswith(f"imports {accessor} under another name"), errors
+
+
+def test_a_part_of_a_divided_module_has_the_rules_of_its_original(tree):
+    """The parts are listed before they exist; each takes the imports and layers of the file it comes from."""
+    assert len(gates.ORIGINS) == sum(len(files) for _, files in gates.PARTS)
+    for part, originals in gates.ORIGINS.items():
+        modules, allowed = gates._rules("src/netops_admin/" + part)
+        for original in originals:
+            wanted, names = gates._rules("src/netops_admin/" + original)
+            assert wanted <= modules, (part, original)
+            missing = {module for module, found in names.items() if not found <= allowed.get(module, set())}
+            assert all(module.startswith("netops_core.plugins.") for module in missing), (part, original, missing)
+    layer = 'exec_exos = plugin_host.xt_layer("adapter.exec_exos")\n'
+    assert _new_import_errors(tree, "execute_apply.py", layer) == []
+    assert _new_import_errors(tree, "engine_digest.py", layer)
+    state = "from types import SimpleNamespace\n"
+    assert _new_import_errors(tree, "engine_build.py", state) == []
+    assert _new_import_errors(tree, "engine_read.py", state)
+
+
+def test_a_reserved_plugin_module_is_admitted_to_the_files_it_takes_code_from(tree):
+    for line, caller in (('new = plugin_host.xt_layer("adapter.dispatch_extreme")\n', "execute_adapters.py"),
+                         ('new = plugin_host.lx_layer("adapter.cli_linux")\n', "cli.py"),
+                         ('new = plugin_host.ru_layer("plan.state_ruckus")\n', "engine_state.py")):
+        assert _new_import_errors(tree, caller, line) == [], line
+        assert _new_import_errors(tree, "unlisted_module.py", line), line

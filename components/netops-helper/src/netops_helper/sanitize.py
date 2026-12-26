@@ -172,11 +172,8 @@ def _mask_logged_command(command: str, platform: str) -> str:
     body = command[start:]
     if platform in {"juniper_junos", "juniper_junos_els"}:
         body = _mask_log_values(body, _LOG_JUNOS_CREDENTIAL)
-    if platform == "exos":
-        exos = _exos()
-        body = _mask_log_values(body, exos._LOG_EXOS_CREDENTIAL)
-        if user := exos._LOG_EXOS_SNMP_USER_START.match(body):
-            body = body[:user.end()] + _mask_log_values(body[user.end():], exos._LOG_EXOS_SNMP_USER)
+    if step := _COMMAND_STEPS.get(platform):
+        body = step(body, platform)
     if user := _cisco._LOG_CISCO_SNMP_USER_START.match(body):
         body = body[:user.end()] + _mask_log_values(body[user.end():], _cisco._LOG_CISCO_SNMP_USER)
     return command[:start] + _mask_log_values(body, _cisco._LOG_COMMAND_TRAILING_CREDENTIAL,
@@ -199,6 +196,24 @@ def _fortinet_log(output: str, platform: str) -> str:
         output=output, platform=platform, patterns=_fortinet_log_patterns()))
 
 
+# The step of the one plugin that has rules for a log of the platform. The platform decides before the plugin is asked,
+# so a log of another family loads no plugin.
+_COMMAND_STEPS = {
+    "exos": lambda body, platform: _exos().mask_logged_command(body, platform, mask_log_values=_mask_log_values),
+}
+_LOG_STEPS = {
+    "exos": lambda output, platform, logged_command: _exos().redact_log(
+        output, platform, logged_command=logged_command, mask_log_values=_mask_log_values),
+    **dict.fromkeys(("fortinet", "fortiadc"), lambda output, platform, logged_command: _fortinet_log(output, platform)),
+    "linux": lambda output, platform, logged_command: _linux().redact_log(
+        output, platform, mask_log_values=_mask_log_values),
+    "ruckus_unleashed": lambda output, platform, logged_command: plugin_host.ru_layer(
+        "disclosure.ruckus_redaction").redact_log(output, platform),
+}
+# The step of a plugin after every other rule: it only masks more of the text that they leave.
+_LOG_LAST_STEPS = {"linux": lambda output: _linux().mask_shell_commands(output)}
+
+
 def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str = "") -> str:
     """Preserve captured log text except for credential values and terminal controls."""
     output = strip_terminal_controls(output.replace("\r\n", "\n").replace("\r", "\n"))
@@ -218,23 +233,8 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
                                                         _cisco._LOG_NXOS_CREDENTIAL)
 
         output = _cisco._LOG_NXOS_AUDIT.sub(nxos_audit, output)
-    if platform == "exos":
-        exos = _exos()
-        output = exos._LOG_EXOS_COMMAND.sub(logged_command, output)
-        output = exos._LOG_EXOS_CONTINUATIONS.sub(
-            lambda m: m[0][:m.start("body") - m.start()] + _mask_log_values(m["body"],
-                                                                            exos._LOG_EXOS_CONTINUATION_VALUE),
-            output,
-        )
-    if platform in {"fortinet", "fortiadc"}:
-        output = _fortinet_log(output, platform)
-    if platform == "linux":
-        linux = _linux()
-        output = edits(output, linux._linux_argv_edits(output))
-        output = _mask_log_values(output, linux._LOG_LINUX_OPTIONS, *linux.LOG_LINUX_KEYS)
-    if platform == "ruckus_unleashed":
-        from . import plugin_host
-        output = plugin_host.ru_layer("disclosure.ruckus_redaction").redact_event_secrets(output)
+    if step := _LOG_STEPS.get(platform):
+        output = step(output, platform, logged_command)
     output = _mask_log_values(output, _LOG_AUTHFAIL_COMMUNITY, _LOG_BAD_COMMUNITY,
                               _LOG_HTTP_AUTHORIZATION, *_LOG_WEBHOOK_PATHS, _LOG_HTTP_QUERY, _LOG_CREDENTIAL)
     # `secret <value>`, the SNMP community in CLI syntax and tokens of a known shape (the rules of the product
@@ -249,7 +249,8 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
                        for start, end, low, high in common_secret_form_redaction_spans(output, pattern)]
             if changes:
                 output = _spans.edits(output, changes)
-    return redact_log_secrets(output, secrets)
+    output = redact_log_secrets(output, secrets)
+    return step(output) if (step := _LOG_LAST_STEPS.get(platform)) else output
 
 
 CISCO_TYPE7_SECRET = re.compile(r"(?im)(\b(?:key|key-string|md5|password)[ \t]+7[ \t]+)\S+")
@@ -569,7 +570,7 @@ from . import (  # noqa: E402
 )
 
 # The Switch Engine (EXOS) part is a layer of the Extreme plugin (through the registry); the chain above reads its
-# rules from the layer on the first Switch Engine log, not at import (importing this module activates no plugin).
+# rules from the layer on the first device log, not at import (importing this module activates no plugin).
 # None of its names is bound in this module: a caller asks the layer
 # (`plugin_host.xt_layer("disclosure.sanitize_exos")`).
 def _exos():

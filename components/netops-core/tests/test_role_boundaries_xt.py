@@ -194,5 +194,4 @@ def test_default_run_reports_xt_failures_under_roles(tree):
 def test_repository_has_no_xt_failure():
     assert (CORE.parents[1] / gates.XT_PACKAGE).is_file()
     errors, pending = gates.xt_removal(CORE)
-    assert errors == []
-    assert len(pending) <= len(gates.XT_READ) + len(gates.XT_WRITE)
+    assert errors == [] and pending == []

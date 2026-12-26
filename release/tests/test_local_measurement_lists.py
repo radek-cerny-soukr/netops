@@ -1,7 +1,7 @@
 """Every local list of tested firmware names measured identities, or says why it does not.
 
 The roles, Core and the Fortinet plugin keep local lists of the builds an operation or a read was tested on (navrh-v4, inventory of local
-declarations: 79 places originally in 47 files; JOINED below names the two that only join other lists, so 48 files hold 76 local
+declarations: 79 places originally in 47 files; JOINED below names the two that only join other lists, so 49 files hold 77 local
 assignments, including six consumers of the Extreme declaration). A list may be a condition of the role. The test only compares, and it compares
 identities, not tokens: a version with its build (the build as a string, "0253" is not "253"), in the context of the
 tuple, dict or string that spells it out, and of the model where the list names one. A model is a platform of the
@@ -74,7 +74,7 @@ INVENTORY = {
     f"{FT}/identity/tested_builds.py": ('CONNECTION', '_FORTIADC_LIVE', '_IPSEC_LIVE', 'FUNCTIONS'),
     "netops-admin/src/netops_admin/nxos_clear.py": ('FIRMWARE',),
     f"{AUDIT}/checks_fortiadc.py": ('TESTED', 'FULL_READ_VERIFIED'),
-    "netops-auditor/src/netops_auditor/disclosure.py": ('FORTI_FIRMWARE',),
+    f"{AUDIT}/disclosure_role.py": ('FORTI_FIRMWARE',),
     f"{AUDIT}/fortiswitch_audit.py": ('TESTED_SWITCH_FIRMWARE',),
     f"{RU}/audit/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
     "netops-helper/src/netops_helper/config_arista_eos_adapter.py": ('TESTED',),
@@ -92,7 +92,8 @@ INVENTORY = {
     f"{FT}/read/overview/fortinet.py": ('TESTED',),
     "netops-helper/src/netops_helper/query_catalog/junos.py": ('TESTED_JUNOS_PLATFORM',),
     f"{FT}/read/_vpn_health.py": ('IDENTITIES',),
-    "netops-helper/src/netops_helper/triage_health.py": ('XE_HEALTH_QUERIES', 'C9800_HA_QUERIES', 'EXOS_HEALTH_TESTED'),
+    "netops-helper/src/netops_helper/triage_health.py": ('XE_HEALTH_QUERIES', 'C9800_HA_QUERIES'),
+    f"{XT}/read/triage_health_exos.py": ('EXOS_HEALTH_TESTED',),
     "netops-helper/src/netops_helper/triage_routing.py": ('CISCO_RUNBOOK_TESTED',),
     f"{FT}/read/triage_vpn.py": ('DETAIL_IDENTITIES',),
     f"{RU}/read/triage_wifi_ruckus.py": ('RUCKUS_IDENTITIES',),
@@ -102,7 +103,7 @@ INVENTORY = {
 # Lists that name no version or build of their own, with the reason. An empty declaration is not among them.
 NO_IDENTITIES = {
     (f"{FT}/plan/fortios_write_scope.py", "EXACT_VERSIONS"): "empty on purpose: no profile write in a VDOM is qualified yet (the module says so)",
-    ("netops-auditor/src/netops_auditor/disclosure.py", "FORTI_FIRMWARE"): "derived from the FORTI_TABLES of the module, no literal build",
+    (f"{AUDIT}/disclosure_role.py", "FORTI_FIRMWARE"): "derived from the FORTI_TABLES of the module, no literal build",
     (f"{XT}/disclosure/config_exos_adapter.py", "READ_IDENTITIES"): "joins TESTED, TESTED_VM and TESTED_SWITCH_ENGINE of the module",
     (f"{XT}/disclosure/config_exos_adapter.py", "BACKUP_IDENTITIES"): "joins TESTED and TESTED_VM of the module",
     (f"{FT}/disclosure/config_fortiadc.py", "TESTED"): "joins SUPPORTED of the module",
@@ -175,11 +176,12 @@ SCOPES = {
     (f"{FT}/read/fortios_diagnostics.py", "G10_IDENTITIES"): ("within", ('fortigate-60f',)),
     (f"{FT}/read/fortios_diagnostics.py", "PREFIX_RANGE_IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
     (f"{FT}/read/overview/fortinet.py", "TESTED"): ("within", ('fortigate-80f',)),
-    (f"{FT}/read/triage_vpn.py", "DETAIL_IDENTITIES"): ("within", ('fortigate-60f',)),
+    (f"{FT}/read/triage_vpn.py", "DETAIL_IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
     (f"{FT}/read/_vpn_health.py", "IDENTITIES"): ("within", ('fortigate-60f', 'fortigate-80f')),
     (f"{FT}/disclosure/config_fortios.py", "_BUILDS"): ("within", ('fortigate-60f', 'fortigate-80f')),
     (f"{FT}/read/fortios_monitoring.py", "_UNAVAILABLE_FORMS"): ("within", ('fortigate-80f',)),
-    (f"{AUDIT}/fortiswitch_audit.py", "TESTED_SWITCH_FIRMWARE"): ("within", ('fortiswitch-108e', 'fortiswitch-224e-poe')),
+    (f"{AUDIT}/fortiswitch_audit.py", "TESTED_SWITCH_FIRMWARE"): (
+        "within", ('fortiswitch-108e', 'fortiswitch-224e-poe', 'fortiswitch-324g')),
     (XT + "/adapter/backup_exos.py", "TESTED_BUILDS"): ("within", ('exos-vm', 'x440-g2')),
     (XT + "/adapter/exos_maintenance.py", "VERSIONS"): ("within", ('x435', 'x440-g2')),
 }
@@ -188,7 +190,7 @@ SCOPES = {
 # EXOS_LOG_TESTED adds two measured builds to the health list.
 JOINED = {
     (f"{XT}/disclosure/config_exos_adapter.py", "READ_IDENTITIES"): ("TESTED", "TESTED_VM", "TESTED_SWITCH_ENGINE"),
-    ("netops-helper/src/netops_helper/triage_health.py", "EXOS_LOG_TESTED"): ("EXOS_HEALTH_TESTED",),
+    (f"{XT}/read/triage_health_exos.py", "EXOS_LOG_TESTED"): ("EXOS_HEALTH_TESTED",),
 }
 
 # Spellings of a model in the local lists that are no prefix of a platform name of the catalogue: the platforms they
@@ -413,8 +415,8 @@ def local_extreme_copies(measurements):
         f"{XT}/plan/exos.py": ("PORT_ACTION_FIRMWARE", "CLEAR_FIRMWARE", "L3_FIRMWARE", "port_action_support"),
         f"{XT}/plan/exos_services.py": ("VERSIONS",),
         f"{XT}/read/overview/overview_exos.py": ("assemble",),
-        "netops-helper/src/netops_helper/triage_health.py": ("EXOS_HEALTH_TESTED", "EXOS_LOG_TESTED"),
-        "netops-helper/src/netops_helper/engine.py": ("_locate_firmware",),
+        f"{XT}/read/triage_health_exos.py": ("EXOS_HEALTH_TESTED", "EXOS_LOG_TESTED"),
+        f"{XT}/read/locate_exos.py": ("firmware",),
     }
     for source in COMPONENTS.glob("netops-*/src/**/*.py"):
         path = source.relative_to(COMPONENTS).as_posix()
@@ -453,12 +455,13 @@ class LocalMeasurementListsTest(unittest.TestCase):
         self.assertIn(build, self.tested.scopes["fortiadc-kvm"])
         self.assertNotIn(build, self.known.measured)
 
-    def test_the_inventory_names_77_assignments_in_48_files_and_two_joined_ones(self):
+    def test_the_inventory_names_77_assignments_in_49_files_and_two_joined_ones(self):
         # 1.0.25: the Fortinet builds of Core tested.py, of live_admin_builds.py (LIVE_8_0_3,
         # OPERATION_BUILDS, the FortiADC entries of BUILDS) and the unused IDENTITIES of the Helper triage_flow,
         # triage_routing and triage_wifi moved to or were replaced by the plugin declaration
         # (plugins/ft/identity/tested_builds.py: four assignments): 77 - 5 + 4 = 76, 48 - 1 + 1 = 48 files.
         # 1.0.26: the FULL_READ_VERIFIED list of the FortiADC audit adds one assignment.
+        # 1.0.28: the Switch Engine list of the Helper health triage has its own file in the plugin.
         local = {path: names for path, names in INVENTORY.items() if path != XT_BUILDS}
         for path, names in XT_CONSUMERS.items():
             local[path] = local.get(path, ()) + names
@@ -467,7 +470,7 @@ class LocalMeasurementListsTest(unittest.TestCase):
                     value = declaration(COMPONENTS / path, name)
                     self.assertIsNotNone(value)
                     self.assertEqual(identities(value), [], "local copy of an Extreme measurement")
-        self.assertEqual((len(local), sum(map(len, local.values()))), (48, 77))
+        self.assertEqual((len(local), sum(map(len, local.values()))), (49, 77))
         self.assertEqual(len(JOINED), 2, "the two joined lists")
         for path, names in INVENTORY.items():
             for name in names:
@@ -497,7 +500,7 @@ class LocalMeasurementListsTest(unittest.TestCase):
     def test_joined_list_cannot_drop_a_reference(self):
         for key, reference in (
                 ((f"{XT}/disclosure/config_exos_adapter.py", "READ_IDENTITIES"), "TESTED_VM"),
-                (("netops-helper/src/netops_helper/triage_health.py", "EXOS_LOG_TESTED"), "EXOS_HEALTH_TESTED")):
+                ((f"{XT}/read/triage_health_exos.py", "EXOS_LOG_TESTED"), "EXOS_HEALTH_TESTED")):
             with self.subTest(key=key):
                 value = copy.deepcopy(declaration(COMPONENTS / key[0], key[1]))
                 for node in ast.walk(value):

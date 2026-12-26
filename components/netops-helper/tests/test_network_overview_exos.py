@@ -348,6 +348,23 @@ def test_mlag_without_checkpoint_or_with_contradicting_count_is_incomplete(setup
     assert read(row, "mlag_peer")["status"] == read(row, "mlag_ports")["status"] == "incomplete"
 
 
+def test_a_peer_list_cut_inside_its_last_line_is_incomplete(setup):
+    """The end of the reply is missing: a further peer may follow, so the peers read are not the whole list."""
+    table = answers(VM)
+    rc, text = capture("exos/mlag_peer/vm-pair-member")
+    table[command("mlag_ports")] = capture("exos/mlag_ports/vm-pair-member")
+    table[command("ports")] = capture("exos/ports/vm-pair-member")
+    for reply, status in ((text, "ok"), (text.rstrip()[:-1], "incomplete")):
+        setup.calls.clear()
+        table[command("mlag_peer")] = rc, reply
+        row = one(setup, table)
+        assert row["redundancy"] == [{"kind": "mlag", "state": "ok", "members": 1,
+                                      "read_ids": ["mlag_peer", "mlag_ports"]}]
+        assert read(row, "mlag_peer")["status"] == status
+        assert read(row, "mlag_ports")["status"] == "ok"
+    assert ("unparsed", "mlag_peer") in reasons(row, "redundancy")
+
+
 def test_header_only_peer_without_group_count_is_not_an_absent_mlag(setup):
     table = answers(X440)
     table[command("mlag_ports")] = 0, REFUSED

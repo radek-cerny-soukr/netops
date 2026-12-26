@@ -8,14 +8,14 @@ from __future__ import annotations
 import pytest
 from fake_ios import FakeIos
 
-from netops_admin import exec_ios, execute
+from netops_admin import exec_ios, family_cisco_dispatch
 from netops_admin.access import AccessError
 from test_ios import CONFIRM, REVERT_NOW, make_runtime, steps
 
 # The device clock runs 10 % slow: an N-minute timer ends 10 % of N minutes after its nominal end.
 SLOW = 0.10
-# Every exec read of the loaded node opens a new SSH connection (1.0.18): login with the IOSv banner 2.9 s plus an
-# exec read 1.1 s, the measured maxima (docs/admin-configuration.md, minimum timer).
+# An exec read of the loaded node with a new SSH connection: login with the IOSv banner 2.9 s plus the read 1.1 s, the
+# measured maxima (docs/admin-configuration.md, minimum timer). Admin now reads in a kept session, so this is slower.
 READ_SECONDS = 4
 START_SECONDS = 13
 
@@ -60,7 +60,7 @@ def _enroll(tmp_path, monkeypatch, node, seconds, snapshot_seconds):
     from netops_admin import enrollment
 
     device = FakeIos(node)
-    nominal = ((seconds + 59) // 60) * 60
+    nominal = exec_ios.ENROLLMENT_TIMER_SECONDS  # the timer of the self-test, whatever safeguard_seconds is
     # measured on the loaded IOSvL2 node: the timer started about 13 s after it was requested
     device.timer_shift = round(nominal * SLOW) + START_SECONDS
     device.read_seconds = None
@@ -75,8 +75,7 @@ def _enroll(tmp_path, monkeypatch, node, seconds, snapshot_seconds):
 
 
 @pytest.mark.parametrize("node,seconds,snapshot_seconds", [
-    # 120 and 180 s: the timers of the live IOSvL2 enrollment; 240 and 300 s ended unknown before (the readback ran
-    # out of the nominal end plus the reserve), 900 s was forced back as revert_timer_still_active before
+    # the configured safeguard_seconds; since 1.0.28 the self-test runs with a one-minute timer for every one of them
     ("iosvl2", 120, 6), ("iosvl2", 180, 6), ("iosvl2", 240, 6), ("iosvl2", 300, 6), ("iosvl2", 900, 6),
     ("iosv", 900, 6), ("iolxe-l2", 900, 2),
 ])
@@ -106,8 +105,8 @@ def test_the_reserve_after_a_late_timer_still_bounds_the_verification(tmp_path, 
     assert runtime.store.enrollment("lab-ios") is None and runtime.store.blocked("lab-ios")
     detail = next(step["detail"] for step in record["steps"] if step["step"] == "revert_unverified")
     assert detail == "AccessError: show running-config read hit its deadline"
-    reserve = execute.IOS_ENROLLMENT_RESERVE_BY_FIRMWARE.get(device.firmware,
-                                                             execute.IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS)
+    reserve = family_cisco_dispatch.IOS_ENROLLMENT_RESERVE_BY_FIRMWARE.get(device.firmware,
+                                                             family_cisco_dispatch.IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS)
     assert observations["snapshots"][0] < 300 and observations["snapshots"][0] <= reserve
     assert device.timer is None and original() == before and device.saves == 0
 
@@ -133,6 +132,6 @@ def test_a_timer_that_never_ends_is_awaited_only_up_to_the_safety_cap(tmp_path, 
     assert record["result"] == "unknown" and record["reason_codes"] == ["revert_timer_still_active"], steps(record)
     assert runtime.store.enrollment("lab-ios") is None and runtime.store.blocked("lab-ios")
     # two full timers plus the one-minute reserve from the request, the last read with five seconds left
-    cap = 2 * 120 + execute.IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS
-    assert reads[-1] == cap - execute.IOS_ENROLLMENT_FINAL_READ_SECONDS
+    cap = 2 * exec_ios.ENROLLMENT_TIMER_SECONDS + family_cisco_dispatch.IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS
+    assert reads[-1] == cap - family_cisco_dispatch.IOS_ENROLLMENT_FINAL_READ_SECONDS
     assert device.timer is not None and device.saves == 0 and CONFIRM not in device.applied_blocks

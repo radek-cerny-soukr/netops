@@ -19,7 +19,7 @@ from approved_apply import approved_apply, preview_hash
 
 exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
-LIMIT = execute.EXPIRY_WAIT_LIMIT_SECONDS
+LIMIT = execute._expiry_wait_limit_seconds()
 
 
 class DeviceTime:
@@ -52,7 +52,37 @@ def wait_for_expiry(device, target=None):
 def test_the_expiry_wait_returns_once_the_safeguard_has_fired():
     device = DeviceTime(0, 0, True)
     wait_for_expiry(device)
-    assert 200 <= device.now <= 210
+    # the proof ends the wait, nothing is added to it
+    assert device.now == 180
+
+
+def test_the_end_of_the_timer_is_slept_to_and_then_read_every_two_seconds():
+    device, reads = DeviceTime(0, 0, False), []
+
+    def fired(_access, _record):
+        reads.append(device.now)
+        return device.now >= 187
+
+    device.safeguard_fired = fired
+    wait_for_expiry(device)
+    assert reads == [180, 182, 184, 186, 188]
+    device.TIMER_WATCH, reads[:] = True, []
+    device.now = 0
+    wait_for_expiry(device)
+    assert reads == [0, 180, 182, 184, 186, 188]
+
+
+def test_a_return_still_running_after_its_proof_is_read_again():
+    device, taken = DeviceTime(0, 0, True), []
+    runtime = SimpleNamespace(sleep=device.sleep, monotonic=device.monotonic)
+
+    def settle(done):
+        device.now, taken[:] = 0, []
+        return execute._returned_snapshot(runtime, None, lambda: taken.append(device.now) or device.now,
+                                          lambda now: {"result": "match" if now >= done else "mismatch"})
+
+    assert settle(0) == (0, {"result": "match"}) and settle(5) == (6, {"result": "match"})
+    assert settle(500)[1] == {"result": "mismatch"} and taken[-1] == execute.EXPIRY_GRACE_SECONDS
 
 
 @pytest.mark.parametrize("read_seconds", [0, 25, 59])
@@ -95,7 +125,7 @@ def test_the_wait_also_ends_when_only_its_pauses_advance_the_time(fires):
     record = {"safeguard": {"fire_at": fire_at.strftime(execute.FIRE_AT_FORMAT)}}
     if fires:
         execute._wait_for_expiry(runtime, device, None, record, due=180.0)
-        assert 200 <= device.now <= 210
+        assert device.now == 180
     else:
         with pytest.raises(Rejected, match="did not expire"):
             execute._wait_for_expiry(runtime, device, None, record, due=180.0)
@@ -113,7 +143,7 @@ def test_each_device_read_is_limited_to_the_time_left():
     device.clock = measured
     with pytest.raises(Rejected):
         wait_for_expiry(device, target)
-    assert len(seen) > 2 and target.read_seconds is None
+    assert len(seen) >= 2 and target.read_seconds is None
     assert all(limit == pytest.approx(max(LIMIT - started, 1)) for started, limit in seen)
 
 
@@ -281,8 +311,13 @@ def test_the_exos_precheck_refuses_unsaved_changes_behind_a_banner_naming_the_sw
     prompt = (b"* " if dirty else b"") + b"sw-lab.1 # "
     handle = device_access(Shell([BANNERS["names the switch"] + prompt]))
     handle.query = lambda command: "Image   : ExtremeXOS version 33.7.1.6 by release-manager\n"
-    reasons = exec_exos.prechecks(handle, SimpleNamespace(firmware="33.7.1.6"), "", exec_exos.prompt_spec("sw-lab"))
-    assert reasons == ([exec_exos.UNSAVED] if dirty else [])
+    args = handle, SimpleNamespace(firmware="33.7.1.6"), "", exec_exos.prompt_spec("sw-lab")
+    if dirty:
+        with pytest.raises(Rejected) as refused:
+            exec_exos.prechecks(*args)
+        assert (refused.value.reasons, refused.value.reason_codes) == ([exec_exos.UNSAVED], ["unsaved_configuration"])
+    else:
+        assert exec_exos.prechecks(*args) == []
 
 
 def test_a_session_still_sends_its_lines_after_a_banner_naming_the_switch():

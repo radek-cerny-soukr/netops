@@ -371,6 +371,26 @@ def test_the_new_reads_in_both_disclosure_modes(wire, monkeypatch, query):
         assert strict["strict_coverage"] != "facts" and "host01.example" not in repr(strict)
 
 
+@pytest.mark.parametrize("mode", ["standard", "strict"])
+@pytest.mark.parametrize("command", RECIPES["management_access"])
+def test_a_password_line_of_a_service_read_is_masked(wire, monkeypatch, mode, command):
+    from netops_helper import disclosure, read_visibility
+
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    engine._SSH_PAGE_CACHE.clear()
+    read_visibility._VIEWS.clear()
+    # derived: the captured reply with one more line
+    frame = SECURITY_FRAMES[command].replace("disabled\n", "disabled\npassword : canary-7Qx\n", 1)
+    assert "canary-7Qx" in frame
+    with disclosure.use(disclosure.Input({"schema": "netops-security-modes-1", "disclosure": mode})):
+        result = read_visibility.ssh_read(_ap(wire, "management_access", replacements={command: frame}), "wire-test",
+                                          "ruckus_zoneflex", "management_access", None, 0, 48_000, None)
+    assert "canary-7Qx" not in repr(result)
+    text = result["untrusted_device_output"]
+    assert "password <REDACTED>" in text
+    assert "Telnet Service is disabled" in text and "HTTP access is disabled" in text
+
+
 def test_invalid_wan_address_preserves_the_management_record(wire):
     wan, mgmt = RECIPES["management_ip"]
     # Keep the captured WAN layout and derive a valid management frame with a different address.

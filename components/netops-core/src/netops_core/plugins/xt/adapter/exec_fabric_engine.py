@@ -22,6 +22,8 @@ CANCEL = "reset -cancel"
 CANCELED = "Scheduled reset successfully canceled!"
 _CLOCK_ERROR = 2
 _CANCEL_MARGIN = 5
+# How long one read of the countdown stays the proof for the next command of the same transaction.
+_FRESH_SECONDS = 2
 _UPTIME = re.compile(r"SysUpTime\s*:\s*([0-9]{1,6}) day\(s\), ([0-9]{2}):([0-9]{2}):([0-9]{2})")
 _TIMER = re.compile(r"Reset in\s*:\s*(?:(\d{1,2}) days?(?:, | and | ))?"
                     r"(?:(\d{1,2}) hours?(?:, | and | ))?"
@@ -215,10 +217,17 @@ class Executor:
     An unverified restart may leave the change active after an unacknowledged cancel.
     Reconcile any mismatch under a separate operator approval, then verify the resulting
     state and record the evidence and operator decision before releasing the journal block.
+
+    planned_here states that the plan was built from the identity and configurations which this
+    writer session read under the same lease. Each phase then reads them once: the baseline with
+    the plan, the result after the write and again after the cancel. Only the running configuration
+    is read once more right before arming, since the restart would drop a foreign unsaved change.
+    The countdown read right after arming, or by observe, is the proof for the next command while
+    it is fresh.
     """
 
     def __init__(self, shell: AdminShell, enrolled, *, load, journal, exclusive, clock=time.time,
-                 confirm_margin_seconds=_CANCEL_MARGIN):
+                 confirm_margin_seconds=_CANCEL_MARGIN, planned_here=False):
         self.shell = shell
         self.enrolled = enrolled
         self.load = load
@@ -226,12 +235,17 @@ class Executor:
         self.exclusive = exclusive
         self.clock = clock
         self.confirm_margin = max(_CANCEL_MARGIN, confirm_margin_seconds)
+        self.planned_here = planned_here
         self._armed_plan = None
+        self._observed = None
 
     def _transition(self, record, **changes):
         record = replace(record, **changes)
         self.journal(record)
         return record
+
+    def _known_boot(self, record):
+        return record.boot if self.planned_here else None
 
     def _require_lease(self):
         if not self.exclusive() or self.shell.login != self.enrolled.writer_login:
@@ -249,6 +263,11 @@ class Executor:
         if end < start:
             raise persistence.reject("fabric_engine_clock_changed", "Fabric Engine countdown observation crossed a clock correction")
         return start, end, countdown(software), software
+
+    def observe(self, shell):
+        """Read the countdown through either enrolled account as the proof for the next command."""
+        self._observed = self._status(shell)
+        return self._observed
 
     def _clean(self, shell):
         if self._status(shell)[2] is not None:
@@ -276,11 +295,14 @@ class Executor:
     def _owned(self, record):
         if self.clock() >= record.deadline_earliest:
             raise persistence.reject("fabric_engine_timer_elapsed", "The earliest Fabric Engine restart deadline has passed")
-        start, end, remaining, _ = self._status(self.shell)
-        if end >= record.deadline_earliest:
+        fresh = (self.planned_here and self._observed is not None
+                 and 0 <= self.clock() - self._observed[1] <= _FRESH_SECONDS)
+        start, end, remaining, _ = self._observed if fresh else self.observe(self.shell)
+        now = self.clock() if fresh else end
+        if now >= record.deadline_earliest:
             raise persistence.reject("fabric_engine_timer_elapsed", "The earliest Fabric Engine restart deadline has passed")
         if (remaining is None or remaining <= self.confirm_margin or start < record.arming_started
-                or end + self.confirm_margin >= record.deadline_earliest
+                or now + self.confirm_margin >= record.deadline_earliest
                 or start + remaining > record.deadline_latest + _CLOCK_ERROR
                 or end + remaining < record.deadline_earliest - _CLOCK_ERROR
                 or (record.remaining is not None and remaining > record.remaining)):
@@ -300,14 +322,16 @@ class Executor:
         if plan.binding != self.enrolled.binding or plan.plan_sha256 != expected_plan_sha256:
             raise persistence.reject("plan_changed", "The approved Fabric Engine change plan is missing or stale")
         _require_config_commands(plan.commands, domain=plan.domain_plan is not None)
-        if enrollment.identity(self.shell) != self.enrolled.identity:
-            raise persistence.reject("fabric_engine_identity_changed", "The Fabric Engine identity changed since enrollment")
-        current = persistence.snapshot(self.shell)
-        if (current.boot != plan.boot or current.running_sha256 != running_sha256
-                or current.startup_sha256 != plan.baseline):
-            raise persistence.reject("plan_changed", "The Fabric Engine rollback baseline changed since preview")
+        if not self.planned_here:
+            if enrollment.identity(self.shell) != self.enrolled.identity:
+                raise persistence.reject("fabric_engine_identity_changed", "The Fabric Engine identity changed since enrollment")
+            current = persistence.snapshot(self.shell)
+            if (current.boot != plan.boot or current.running_sha256 != running_sha256
+                    or current.startup_sha256 != plan.baseline):
+                raise persistence.reject("plan_changed", "The Fabric Engine rollback baseline changed since preview")
         prior_boot = self._boot_time(self.shell)
-        self._clean(self.shell)
+        if not self.planned_here:
+            self._clean(self.shell)
         started = self.clock()
         deadline = started + plan.timer_minutes * 60
         # Until the recovery inverse is verified, retain the approved hash of the state it will invert.
@@ -317,6 +341,10 @@ class Executor:
         self.journal(record)
         try:
             self._require_lease()
+            if self.planned_here:
+                running = persistence.read(self.shell, persistence.RUNNING)
+                if persistence._parsed(running, "running")[1] != running_sha256:
+                    raise persistence.reject("plan_changed", "The Fabric Engine configuration changed since it was read for the plan")
             self._clean(self.shell)
         except Rejected as exc:
             self._transition(record, phase="refused", reason=exc.reason_codes[0])
@@ -354,11 +382,12 @@ class Executor:
         _require_config_commands(plan.commands, domain=plan.domain_plan is not None)
         try:
             self._on_writer(record)
-            self._owned(record)
-            current = persistence.snapshot(self.shell)
-            if (current.boot != record.boot or current.running_sha256 != record.baseline
-                    or current.startup_sha256 != record.baseline):
-                return self._transition(record, phase="recovery_pending", reason="plan_changed")
+            if not self.planned_here:
+                self._owned(record)
+                current = persistence.snapshot(self.shell)
+                if (current.boot != record.boot or current.running_sha256 != record.baseline
+                        or current.startup_sha256 != record.baseline):
+                    return self._transition(record, phase="recovery_pending", reason="plan_changed")
             remaining = self._owned(record)
         except Rejected as exc:
             return self._timer_failure(record, exc)
@@ -368,13 +397,14 @@ class Executor:
             self._owned(record)
         except Rejected as exc:
             return self._timer_failure(record, exc)
+        self._observed = None
         try:
             if plan.domain_plan is None:
                 self._answer(self.shell.configure, plan.commands)
             else:
                 fabric_engine_execution.execute_plan(self.shell, plan.domain_plan, undo=plan.reverse,
                                                      credentials=credentials)
-            current = persistence.snapshot(self.shell)
+            current = persistence.snapshot(self.shell, boot=self._known_boot(record))
         except fabric_engine_execution.Refused as exc:
             return self._transition(record, phase="recovery_pending", reason=exc.code)
         except (Rejected, SessionError):
@@ -383,6 +413,9 @@ class Executor:
                    else plan.comparison(current.running))
         if current.boot != record.boot or current.startup_sha256 != record.baseline or not matches:
             return self._transition(record, phase="recovery_pending", reason="fabric_engine_prediction_mismatch")
+        if self.planned_here:
+            # The independent check reads the countdown next, and confirm requires it.
+            return self._transition(record, phase="verified", predicted=current.running_sha256)
         try:
             remaining = self._owned(record)
         except Rejected as exc:
@@ -404,10 +437,12 @@ class Executor:
             self._owned(record)
         except Rejected as exc:
             return self._timer_failure(record, exc)
+        self._observed = None
         try:
-            if self._answer(self.shell.execute, CANCEL) != CANCELED or self._status(self.shell)[2] is not None:
+            if (self._answer(self.shell.execute, CANCEL) != CANCELED
+                    or not self.planned_here and self._status(self.shell)[2] is not None):
                 raise persistence.reject("fabric_engine_cancel_unknown", "Fabric Engine did not verify cancellation")
-            current = persistence.snapshot(self.shell)
+            current = persistence.snapshot(self.shell, boot=self._known_boot(record))
             if (current.boot != record.boot or current.startup_sha256 != record.baseline
                     or current.running_sha256 != record.predicted):
                 raise persistence.reject("fabric_engine_cancel_unknown", "Fabric Engine changed during cancellation")
@@ -418,6 +453,9 @@ class Executor:
 
     def confirmable(self, record):
         self._on_writer(record)
+        if self.planned_here:
+            # apply read the result through the writer and the caller through the check account.
+            return self._owned(record)
         self._owned(record)
         current = persistence.snapshot(self.shell)
         if (current.boot != record.boot or current.startup_sha256 != record.baseline
@@ -534,22 +572,25 @@ class Executor:
             return self._transition(record, phase="recovery_pending", reason=exc.reason_codes[0])
         return self._transition(record, phase="recovered", remaining=None, reason=None)
 
-    def save(self, *, expected_plan_sha256):
-        """A separate approval is required even after a successful confirmation."""
+    def save(self, *, expected_plan_sha256, boot=None):
+        """A separate approval is required even after a successful confirmation. boot is the pair of boot choices that
+        this session read with the plan."""
         self._require_lease()
         record = self.load()
         if record is not None and (record.binding != self.enrolled.binding
                                    or record.phase not in ("refused", "confirmed", "recovered", "saved")):
             raise persistence.reject("fabric_engine_recovery_required", "Fabric Engine has an unresolved change or save")
-        if enrollment.identity(self.shell) != self.enrolled.identity:
+        if not self.planned_here and enrollment.identity(self.shell) != self.enrolled.identity:
             raise persistence.reject("fabric_engine_identity_changed", "The Fabric Engine identity changed since enrollment")
-        current = persistence.snapshot(self.shell, allow_unparsed=True)
+        current = persistence.snapshot(self.shell, allow_unparsed=True, boot=boot)
         plan = persistence.verify_plan(current, self.enrolled.binding, expected_plan_sha256)
         if record is not None and record.phase == "confirmed" and (current.running_sha256 != record.predicted
                                    or current.startup_sha256 != record.baseline or current.boot != record.boot):
             raise persistence.reject("plan_changed", "Fabric Engine configuration changed since confirmation")
-        self._clean(self.shell)
-        if current.startup_sha256 == current.running_sha256:
+        saved = current.startup_sha256 == current.running_sha256
+        if saved or not self.planned_here:
+            self._clean(self.shell)
+        if saved:
             self.journal(SaveRecord(self.enrolled.binding, plan["plan_sha256"], "saved"))
             return plan
         saving = SaveRecord(self.enrolled.binding, plan["plan_sha256"], "saving")
@@ -565,7 +606,7 @@ class Executor:
             raise
         try:
             self._answer(self.shell.execute, persistence.COMMAND)
-            persistence.verify_saved(persistence.snapshot(self.shell, allow_unparsed=True), plan)
+            persistence.verify_saved(persistence.snapshot(self.shell, allow_unparsed=True, boot=boot), plan)
             self._clean(self.shell)
         except (Rejected, SessionError):
             self._transition(saving, phase="save_unknown")

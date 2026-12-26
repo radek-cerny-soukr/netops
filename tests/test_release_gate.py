@@ -47,7 +47,8 @@ def test_except_branch_coverage_baseline_follows_the_source() -> None:
     assert core["disclosure"]["min_percent"] >= 73
     assert core["plugins"]["min_percent"] >= 31
     assert core["plugins"]["covered"] >= 96
-    for module in ("netops_core/session.py", "netops_core/transport_session.py"):
+    for module in ("netops_core/session.py", "netops_core/transport_session.py",
+                   "netops_core/plugins/ft/identity/dialog.py"):
         assert core["modules"][module]["min_percent"] == 100
     for component, modules in gate.MODULES.items():
         recorded = baseline["components"][component]
@@ -130,6 +131,11 @@ def test_except_branch_coverage_discovers_nested_plugins() -> None:
 
 def test_except_branch_coverage_guards_the_ssh_collection_of_the_auditor() -> None:
     gate = _load_except_coverage()
+    # The reduced tree holds the collector, the store and the commands; the other listed parts are measured the same way.
+    reduced = ("netops_auditor/collect.py", "netops_auditor/store.py", "netops_auditor/cli.py",
+               "netops_core/ssh_collection.py")
+    assert set(reduced) < set(gate.MODULES["netops-auditor"])
+    gate.MODULES["netops-auditor"] = reduced
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         core = root / "components/netops-core/src/netops_core"

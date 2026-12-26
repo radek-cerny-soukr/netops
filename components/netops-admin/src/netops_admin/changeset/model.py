@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import engine, execute, ios, junos, plugin_host, prediction
+from netops_admin import engine, execute, family_ruckus, ios, junos, plugin_host, prediction
 from netops_core import changeset as core
 from netops_core.changeset import difference, input_metadata, matches, preview_digest, sha, step_request_id, text, undo_digest
 from netops_admin.changeset import STEP_SHARED_FIELDS, STEP_UNSUPPORTED_KINDS, STEP_UNSUPPORTED_OPS
-from netops_admin.errors import Rejected
+from netops_admin.errors import DEVICE_STATE_CHANGED, OUTSIDE_PROFILE, Rejected
 from netops_admin.profiles import SECRET_REF, load_profiles
 from netops_admin.request import BATCH, DEVICE, REQUEST_FIELDS, ProfileBatch, parse_request
 
@@ -87,8 +87,8 @@ def eligibility(runtime, device, request, index):
             raise refuse("changeset_step_unsupported", "This operation cannot be a changeset step", index=at)
         if device.platform in ("fortios", "fortiadc"):
             plugin_host.exports("changeset", device.platform).eligibility(device.platform, item.table, item.op, at)
-        running_only = ((device.platform == "exos" and item.table in execute.exec_exos.RUNNING_ONLY)
-                        or (device.platform == "iosxe" and item.table in engine.ios.ios_services.TABLES))
+        running_only = ((device.platform == "exos" and item.table in execute._adapters()[device.platform].RUNNING_ONLY)
+                        or (device.platform == "iosxe" and item.table in ios.ios_services.TABLES))
         if running_only:
             raise refuse("changeset_step_not_returnable", "This table has no supported persistent return", index=at)
 
@@ -96,8 +96,8 @@ def eligibility(runtime, device, request, index):
 def inverse(device, request, plan, before_text):
     original = {"change_id": "0" * 32, "device": device.name, "kind": "change", "status": "finished",
                 "result": "confirmed", "plan": plan}
-    if device.platform == "ruckus" and engine.ruckus.writes_passphrase(plan):
-        raise Rejected(["a WLAN passphrase cannot be returned"])
+    if device.platform == "ruckus" and family_ruckus.planning().writes_passphrase(plan):
+        raise Rejected(["a WLAN passphrase cannot be returned"], reason_codes=[OUTSIDE_PROFILE])
     opposite, _ = execute.undo_request(original, "Validate changeset inverse")
     manual_policy_uuid = (device.platform != "fortios"
                           or plugin_host.exports("changeset").inverse_manual_policy_uuid(plan))
@@ -110,7 +110,7 @@ def inverse(device, request, plan, before_text):
             batch = dict(batch, **{engine.SECURITY_MODES: plan[engine.SECURITY_MODES]})
             batch["plan_sha256"] = engine.plan_digest(batch)
         if batch["plan_sha256"] != plan["plan_sha256"]:
-            raise Rejected(["the original batch prediction did not match"])
+            raise Rejected(["the original batch prediction did not match"], reason_codes=[DEVICE_STATE_CHANGED])
         returned, _ = engine.build_batch(
             device.platform, predicted.encode("utf-8"), opposite, plan["firmware"], device.protected,
             device=device.name, undo_plan=plan, manual_policy_uuid=manual_policy_uuid)
@@ -122,7 +122,8 @@ def inverse(device, request, plan, before_text):
             ports=plan.get("ports"), undo=True, device=device.name, undo_plan=plan, manual_policy_uuid=manual_policy_uuid,
             vdom=plan.get("vdom"))
         if returned["predicted"]["after"] != plan["predicted"]["before"]:
-            raise Rejected(["the inverse would not restore the original object state"])
+            raise Rejected(["the inverse would not restore the original object state"],
+                           reason_codes=[OUTSIDE_PROFILE])
         commands_fit = [returned]
     return commands_fit
 
@@ -165,4 +166,4 @@ def check_trunk_addition(plan, snapshot_text):
 
 
 def valid_state(kind, value, changeset_id):
-    return core.valid_state(kind, value, changeset_id, platforms=engine.ADAPTERS)
+    return core.valid_state(kind, value, changeset_id, platforms=engine._adapters())

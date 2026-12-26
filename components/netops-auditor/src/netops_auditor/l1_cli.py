@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import re
+from netops_core.domain_schema import SSHStep
 from netops_core.formats import Command, Configuration, ParseError, SECTIONS, TOKEN, family, parse
+
+RUNNING = "show running-config"
+SNMP_USERS = SSHStep("show snmp user", section="snmp users")
 
 
 def ios_full_privilege(privilege, view):

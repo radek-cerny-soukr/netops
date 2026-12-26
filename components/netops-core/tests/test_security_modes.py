@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_core import security_modes as modes
+from netops_core import platforms, security_modes as modes
 
 UID = os.geteuid()
 DEFAULT_DISCLOSURE = {"disclosure": "strict", "disclosure_source": "default"}
@@ -302,6 +302,43 @@ def test_cli_change_refuses_an_invalid_file_and_records_a_pending_edit_first(tmp
     modes.change(tmp_path, UID, lambda d: {**d, "admin_gate": "enforce"}, command="set", reason="tighten",
                  actor="uid=0")
     assert [record["source"] for record in audit(tmp_path)] == ["file", "cli"]
+
+
+def acceptance(platform, **values):
+    return {"platform": platform, "firmware": "200.15.6.212 build 27", "reason": "x", "accepted": "2026-12-08",
+            "all_devices": True, **values}
+
+
+def accept(directory, entry):
+    return modes.change(directory, UID, lambda d: {**d, "admin_gate_accept": [*d.get("admin_gate_accept", ()), entry]},
+                        command="accept-firmware", reason="x", actor="uid=0")
+
+
+@pytest.mark.parametrize("name", ("ruckus_unleashed", "ruckus-unleashed", "FortiOS"))
+def test_a_new_acceptance_names_a_platform_of_admin(tmp_path, name):
+    with pytest.raises(modes.ConfigError) as caught:
+        accept(tmp_path, acceptance(name))
+    # the gate compares the Admin names; the list is the one of the platform registry
+    assert str(caught.value) == "--platform must be one of " + ", ".join(sorted(platforms.ADMIN_PROFILES))
+    assert "ruckus, ruckus_zoneflex" in str(caught.value)
+    assert list(tmp_path.iterdir()) == []
+    for platform in platforms.ADMIN_PROFILES:
+        assert accept(tmp_path, acceptance(platform)) is not None
+        assert modes.accepted(modes.load(tmp_path, UID), platform, "200.15.6.212 build 27", "any")
+
+
+def test_a_stored_acceptance_of_an_unknown_platform_stays_and_can_be_revoked(tmp_path):
+    old = acceptance("ruckus_unleashed")
+    write(tmp_path, doc(admin_gate_accept=[old]))
+    assert modes.load(tmp_path, UID).error is None
+    accept(tmp_path, acceptance("ruckus"))
+    assert modes.load(tmp_path, UID).document["admin_gate_accept"] == [old, acceptance("ruckus")]
+    # the stored one is no reason to add another
+    with pytest.raises(modes.ConfigError, match="must be one of"):
+        accept(tmp_path, acceptance("ruckus_unleashed", accepted="2026-12-09"))
+    modes.change(tmp_path, UID, lambda d: {**d, "admin_gate_accept": d["admin_gate_accept"][1:]},
+                 command="accept-firmware --revoke", reason="x", actor="uid=0")
+    assert modes.load(tmp_path, UID).document["admin_gate_accept"] == [acceptance("ruckus")]
 
 
 def test_atomic_write_keeps_the_previous_file_on_failure(tmp_path, monkeypatch):

@@ -1,0 +1,265 @@
+"""The reserved plugin modules, the layers that each package serves, the role lookups and the lists of single moves."""
+
+import ast
+import importlib
+import importlib.util
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+from netops_core import platforms, registry
+from netops_core.api import Family
+from netops_core.domain import Role
+
+CORE = Path(__file__).resolve().parents[1]
+REPO = CORE.parents[1]
+PLUGINS = CORE / "src/netops_core/plugins"
+CORE_SRC = "components/netops-core/src/netops_core/"
+FAMILIES = {"ft": Family.FORTINET, "xt": Family.EXTREME, "lx": Family.LINUX, "ru": Family.RUCKUS}
+ROLE_ONLY = {"cisco", "arista", "juniper"}
+HOSTS = {Role.HELPER: "netops_helper", Role.AUDITOR: "netops_auditor", Role.ADMIN: "netops_admin"}
+OPERATOR = {
+    "access": ("HOSTNAME", "LOGIN_TIMEOUT_SECONDS", "PASSWORD_PROMPT", "QUERY_TIMEOUT_SECONDS"),
+    "audit_gate": ("FabricEngineSnapshot", "sha256"),
+    "cli": ("EXIT_NOT_CONFIRMED", "EXIT_REJECTED", "build_runtime", "emit"),
+    "config": ("DEVICE_NAME", "absolute", "require"),
+    "engine": ("adapters", "build_plan", "checks", "decode_snapshot", "difference", "entry_state", "find_entry",
+               "normalizer", "snapshot_after"),
+    "enrollment": ("binding",),
+    "execute": ("PLAN_SHA256", "adapters", "compensate", "stored_plan"),
+    "profiles": ("ProfileError",),
+    "readiness": ("REFUSED",),
+}
+
+SPEC = importlib.util.spec_from_file_location("core_check_gates_kostra",
+                                              Path(__file__).with_name("support") / "check_gates.py")
+gates = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(gates)
+
+
+def served(family):
+    """The layer names of module(name), read from the source of the package."""
+    tree = ast.parse((PLUGINS / family / "__init__.py").read_text(encoding="utf-8"))
+    lookup = next(node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "module")
+    return [node.test.comparators[0].value for node in ast.walk(lookup) if isinstance(node, ast.If)]
+
+
+def reserved(family):
+    """The targets of the single moves of one plugin, as layer names."""
+    prefix = CORE_SRC + f"plugins/{family}/"
+    return {row[1].removeprefix(prefix).removesuffix(".py").replace("/", ".")
+            for row in gates.FAMILY_MOVES[family].SYMBOLS}
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_the_package_serves_its_layers_and_every_reserved_module(family):
+    names = served(family)
+    assert len(names) == len(set(names))
+    existing = {name for name in reserved(family) if name not in names}
+    # A target that a named operation of the Fortinet plugin already reaches needs no layer.
+    assert family == "ft" or not existing, existing
+    for name in names:
+        assert registry.layer(FAMILIES[family], name).__name__ == f"netops_core.plugins.{family}.{name}"
+    for name in ("identity", "plan.missing"):
+        with pytest.raises(KeyError) as caught:
+            registry.layer(FAMILIES[family], name)
+        assert caught.value.args == ((FAMILIES[family], name),)
+
+
+@pytest.mark.parametrize("family", FAMILIES)
+def test_a_layer_loads_no_other_plugin(family):
+    code = (f"import sys\nfrom netops_core import registry\nfrom netops_core.api import Family\n"
+            f"registry.layer(Family({family!r}), {served(family)[0]!r})\n"
+            "print(sorted({m.split('.')[2] for m in sys.modules if m.startswith('netops_core.plugins.')}))")
+    result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == repr([family])
+
+
+def test_the_registry_names_no_layer_of_a_plugin():
+    names = {node.name for node in ast.parse((CORE / "src/netops_core/registry.py").read_text(encoding="utf-8")).body
+             if isinstance(node, ast.FunctionDef)}
+    assert "layer" in names and not names & {"_linux_layer", "_ruckus_layer"}
+
+
+@pytest.mark.parametrize("role", list(Role))
+def test_family_layer_takes_the_family_from_the_platform_table(role):
+    host = importlib.import_module(HOSTS[role] + ".plugin_host")
+    platforms_seen = set()
+    for spec in platforms.MANIFEST.values():
+        name = getattr(spec, role.value)
+        if name is None:
+            continue
+        platforms_seen.add(spec.vendor)
+        found = host.family_layer(name, "audit.cli_role")
+        if spec.vendor in ROLE_ONLY:
+            assert found is None, name
+        else:
+            family = Family[spec.vendor.upper()]
+            assert found is registry.layer(family, "audit.cli_role"), name
+            with pytest.raises(KeyError):
+                host.family_layer(name, "plan.missing")
+    assert platforms_seen >= ROLE_ONLY | {"fortinet", "extreme", "linux", "ruckus"}
+    with pytest.raises(Exception, match="platform") as caught:
+        host.family_layer("no-such-system", "audit.cli_role")
+    assert not isinstance(caught.value, KeyError)
+
+
+def test_the_admin_takes_a_write_layer_as_its_stable_object():
+    from netops_admin import plugin_host
+
+    assert plugin_host.family_layer("exos", "plan.exos") is plugin_host.xt_layer("plan.exos")
+    assert plugin_host.family_layer("linux", "plan.common") is plugin_host.lx_layer("plan.common")
+    assert plugin_host.family_layer("ruckus", "plan.ruckus") is plugin_host.ru_layer("plan.ruckus")
+    first = plugin_host.family_layer("fortios", "adapter.apply_fortinet")
+    assert isinstance(first, plugin_host.ConvertingObject)
+    assert first is plugin_host.family_layer("fortiadc", "adapter.apply_fortinet")
+
+
+def test_the_admin_host_offers_the_members_that_the_plugins_will_take():
+    from netops_admin import plugin_host
+
+    # The host reads its members once; one assembled under another test's patch is not this one.
+    plugin_host.host.cache_clear()
+    host = plugin_host.host()
+    for group, members in OPERATOR.items():
+        module = importlib.import_module("netops_admin." + group)
+        for member in members:
+            source = getattr(module, member, None)
+            source = getattr(module, "_" + member) if source is None else source
+            offered = getattr(getattr(host, group), member)
+            assert getattr(offered, "__wrapped__", offered) is source or offered is source, (group, member)
+
+
+@pytest.mark.parametrize(("lookup", "table", "module", "os"), [
+    (registry_lookup, table, module, os) for registry_lookup, table, rows in (
+        ("login_patterns", "LOGIN_PATTERNS", (("ft.disclosure.failed_login_fortios", "fortios"),
+                                              ("xt.disclosure.failed_login_exos", "exos"))),
+        ("firmware_records", "FIRMWARE_RECORDS", (("ft.identity.firmware_fortinet", "fortiadc"),
+                                                  ("xt.identity.firmware_extreme", "fabric_engine"),
+                                                  ("ru.identity.firmware_ruckus", "ruckus_unleashed"))))
+    for module, os in rows])
+def test_core_asks_the_plugin_for_its_rows(monkeypatch, lookup, table, module, os):
+    ask = getattr(registry, lookup)
+    for other in ("linux", "cisco_ios", "arista_eos", "juniper_junos", "no-such-system"):
+        assert ask(other) is None
+    target = importlib.import_module("netops_core.plugins." + module)
+    row = object()
+    monkeypatch.setattr(target, table, {os: row}, raising=False)
+    assert ask(os) is row
+
+
+# The lists of single moves -------------------------------------------------------------------------------------------
+
+def write(path, source=""):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+
+
+ROW = next(row for row in gates.FAMILY_MOVES["ft"].SYMBOLS if row[3] and any("." not in name for name in row[4])) \
+    if "ft" in gates.FAMILY_MOVES else None
+
+
+@pytest.fixture
+def tree(tmp_path):
+    """One row of the Fortinet list: the shared original defines its symbols, the reserved module is empty."""
+    write(tmp_path / CORE_SRC / "plugins/ft/__init__.py")
+    write(tmp_path / ROW[1])
+    write(tmp_path / ROW[0], "".join(f"def {name}():\n    return {name!r}\n" for name in ROW[4]))
+    return tmp_path
+
+
+def check(tree):
+    errors, pending = gates.family_removal(tree / "components/netops-core")
+    return errors, pending["ft"]
+
+
+def test_a_symbol_waits_in_the_original_or_in_its_part(tree):
+    assert check(tree) == ([], [ROW[:3]])
+    write(tree / ROW[3][0], (tree / ROW[0]).read_text(encoding="utf-8"))
+    write(tree / ROW[0], f"from .{Path(ROW[3][0]).stem} import {', '.join(ROW[4])}\n")
+    assert check(tree) == ([], [ROW[:3]])
+
+
+def test_a_copied_and_a_lost_symbol_fail_and_a_binding_passes(tree):
+    source = (tree / ROW[0]).read_text(encoding="utf-8")
+    label = f"rule 7: ft {ROW[2]} {ROW[0]} -> {ROW[1]}: "
+    write(tree / ROW[1], source)
+    assert check(tree) == ([label + "symbols defined on both sides (copy instead of a move): " + ", ".join(ROW[4])], [])
+    write(tree / ROW[0], "".join(f"{name} = layer.{name}\n" for name in ROW[4]))
+    assert check(tree) == ([], [])
+    write(tree / ROW[0])
+    assert check(tree) == ([], [])
+    write(tree / ROW[1])
+    errors, pending = check(tree)
+    assert errors == [label + "symbols defined on neither side: " + ", ".join(ROW[4])] and pending == [ROW[:3]]
+
+
+def test_the_repository_has_no_waiting_move():
+    errors, pending = gates.family_removal(CORE)
+    assert errors == []
+    for family, moves in gates.FAMILY_MOVES.items():
+        rows = {row[:3] for row in moves.SYMBOLS}
+        assert len(rows) == len(moves.SYMBOLS) and pending[family] == []
+        assert all((REPO / row[1]).is_file() for row in moves.SYMBOLS)
+
+
+def test_the_removal_run_leaves_the_fortinet_list_to_the_default_run():
+    result = subprocess.run([sys.executable, "-I", "-B", str(Path(gates.__file__)), "--removal"],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "gate_ft=pending" not in result.stdout
+
+
+HELPER, ADMIN = "components/netops-helper/src/netops_helper/", "components/netops-admin/src/netops_admin/"
+
+
+@pytest.mark.parametrize(("original", "limit", "divided", "waiting"), [
+    (HELPER + "engine.py", (21, 54), (
+        "engine_config.py", "engine_locate.py", "engine_overview.py", "engine_page.py", "engine_probes.py",
+        "engine_tables.py", "engine_triage.py", "family_cisco_engine.py", "family_eos_engine.py",
+        "family_extreme_engine.py", "family_extreme_page.py", "family_fortinet_engine.py", "family_fortinet_page.py",
+        "family_junos_engine.py", "family_linux_page.py", "family_ruckus_engine.py", "family_ruckus_page.py"),
+     "family_cisco_page.py"),
+    (ADMIN + "execute.py", (75, 37), (
+        "execute_adapters.py", "execute_apply.py", "execute_change.py", "execute_clear.py", "execute_compensating.py",
+        "execute_fabric_engine.py", "execute_fabric_engine_ops.py", "execute_journal.py", "execute_prepare.py",
+        "execute_preview.py", "execute_recover.py", "execute_return.py", "execute_unblock.py", "execute_undo.py",
+        "execute_values.py", "execute_wait.py"), "family_eos_dispatch.py"),
+    (ADMIN + "engine.py", (33, 75), (
+        "engine_build.py", "engine_build_commands.py", "engine_build_document.py", "engine_build_input.py",
+        "engine_build_state.py", "engine_digest.py", "engine_operations.py", "engine_read.py", "engine_state.py",
+        "engine_values.py", "engine_verify.py"), "family_junos_state.py")])
+def test_the_parts_share_the_limit_of_the_divided_module(original, limit, divided, waiting):
+    """The limits of a divided module and its parts add up to the former limit of the module; a file that a later
+    point creates has that former limit."""
+    limits, folder = gates.XT_ADAPTER_PLACES, original.rpartition("/")[0] + "/"
+    shares = [limits.get(path, (0, 0)) for path in (original, *(folder + part for part in divided))]
+    assert all((REPO / folder / part).is_file() for part in divided)
+    assert all(sum(kind) <= maximum for kind, maximum in zip(zip(*shares), limit)), shares
+    assert (REPO / folder / waiting).is_file() or limits[folder + waiting] == limit
+
+
+# The names of the parts of the modules whose except branches were measured before the division.
+MEASURED_PARTS = {
+    "netops-admin": (ADMIN, ("execute_*.py", *(f"family_*_{part}.py" for part in (
+        "apply", "change", "clear", "dispatch", "prepare", "recover", "return", "undo")))),
+    "netops-helper": (HELPER, ("engine_*.py", *(f"family_*_{part}.py" for part in (
+        "config", "engine", "locate", "page", "proxy", "tables", "transport", "triage")))),
+}
+
+
+@pytest.mark.parametrize("component", MEASURED_PARTS)
+def test_the_except_branch_gate_lists_every_part_of_a_measured_module(component):
+    """A part is listed also while it has no except branch, so that a later branch is measured."""
+    tree = ast.parse((REPO / "scripts/except_branch_coverage.py").read_text(encoding="utf-8"))
+    listed = next(ast.literal_eval(node.value) for node in tree.body
+                  if isinstance(node, ast.Assign) and node.targets[0].id == "SECURITY_MODULES")[component]
+    folder, patterns = MEASURED_PARTS[component]
+    parts = {path.relative_to(REPO / folder).as_posix() for pattern in patterns
+             for path in (REPO / folder).glob(pattern)}
+    package = Path(folder).name
+    assert parts and {f"{package}/{part}" for part in parts} <= set(listed), sorted(
+        {f"{package}/{part}" for part in parts} - set(listed))

@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from fake_nxos import FakeNxos
-from netops_admin import execute, nxos_clear
+from netops_admin import exec_nxos, execute, nxos_clear
 from netops_admin.errors import Rejected
 from test_nxos import FIRMWARE, make_runtime, request, steps
 
@@ -592,7 +592,7 @@ def test_the_safeguard_of_another_operation_does_not_block_a_clear(tmp_path):
     # a configuration change of a safeguard-less kind still sees it: the configuration change path is untouched
     other = FakeNxos()
     other.files = {"netops-48e8f155cbf8-pred.cfg"}
-    assert any("48e8f155cbf8" in name for name in execute.exec_nxos.leftovers(other))
+    assert any("48e8f155cbf8" in name for name in exec_nxos.leftovers(other))
 
 
 def _slow_clear(monkeypatch, device, seconds):

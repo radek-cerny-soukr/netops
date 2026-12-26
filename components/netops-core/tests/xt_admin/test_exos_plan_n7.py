@@ -209,14 +209,14 @@ def test_active_host():
 
 
 def test_admin_handlers():
-    from netops_admin import execute, plugin_host
+    from netops_admin import plugin_host
     from netops_core.plugins.xt.plan import fabric_engine_admin, fabric_engine_fabric
     from netops_core import api, registry
 
     gates = runpy.run_path(str(ADMIN / "tests/support/check_gates.py"))
     assert gates["import_errors"](ADMIN) == []
     refused = registry.layer(api.Family.EXTREME, "plan.fabric_engine_l2").Refused
-    assert fabric_engine_admin.l2.Refused is fabric_engine_fabric.Refused is execute.fabric_engine_execution.Refused is refused
+    assert fabric_engine_admin.l2.Refused is fabric_engine_fabric.Refused is plugin_host.xt_layer("adapter.fabric_engine_execution").Refused is refused
     assert not issubclass(refused, api.PluginError)
     error = refused("invalid_key")
     assert plugin_host.to_role(error) is error
@@ -224,7 +224,7 @@ def test_admin_handlers():
 
 # Digests of the public preview fields from the original Admin planner.
 EXPECTED = {
-    "membership": "a305b2d41e1edbc86989802022e7a00c6754553e411517ca9cefb72305c525be",
+    "membership": "0949f84dd0f4290a97b4b25afc1becfdcaacf2872214801741288a1ef1ffc400",
     "exos_aaa": "9135c7d1bb7e8330b2e123eb8ea21b76c365dcf5ecb42fa28525046da485d835",
     "exos_access_profiles": "53493d575c03629198daee9e530fa5c6d890bb84235d426ecea773eef1297e41",
     "exos_acl": "cd9d5207691af554f54be483a210dbff9b7440c6f73c05f4131e69d33ec08f22",
@@ -254,7 +254,10 @@ def test_preview(name, tmp_path):
     # The execution adapter recognizes the measured answer before the row parser.
     if name == "refusal":
         sources.append("netops_core.plugins.xt.plan.exos")
-    elif name != "membership":
+    elif name == "membership":
+        # The state of the plan is built in the plugin, so its own refusal is the cause of the Admin error.
+        sources.append("netops_core.api")
+    else:
         sources.extend(["netops_core.api", "netops_admin.errors"])
     kind = "NotInlinePower" if name == "refusal" else "Rejected"
     assert chain == [[source, kind, "; ".join(result["reasons"]), result["reason_codes"], result["reason_details"]]

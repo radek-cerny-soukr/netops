@@ -23,10 +23,13 @@ PROMPTS = ("FortiADC-KVM #", "FortiADC-KVM $")
 STATUS = "Version: FortiADC-KVM v7.6.7,build0676,260522 (GA.M)\n"
 CLIENT, VS, UNUSED = "198.51.100.100", "198.51.100.10", "198.51.100.99"
 APPLIANCE, BACKEND = "192.0.2.1", "192.0.2.11"
+ARP_FIXTURES = FIXTURES.with_name("fortiadc-kvm_7.6.8_capture_arp_20261226")
+GATEWAY, MANAGEMENT = "203.0.113.1", "203.0.113.81"
 
 
 def raw(name):
-    with open(FIXTURES / name, encoding="utf-8", newline="") as handle:
+    folder = ARP_FIXTURES if name.startswith("capture-arp-") else FIXTURES
+    with open(folder / name, encoding="utf-8", newline="") as handle:
         return handle.read()
 
 
@@ -346,6 +349,79 @@ def test_deadline_with_positive_counter_and_no_rows_is_incomplete(monkeypatch):
     assert result["state"] == "incomplete" and not result["complete"], result
     assert result["device_received"] == 27 and result["packets_returned"] == 0
     assert "reported 27" in result["capture_summary"] and "no packet matched" not in result["capture_summary"]
+
+
+# --- ARP in the capture (FortiADC-KVM 7.6.8 build0711) ---------------------------------------------------------
+
+ARP_INVENTORY = {"diagnostic_recipes": ("packet_capture",), "interfaces": ("port1", "port3"),
+                 "addresses": (BACKEND, APPLIANCE, GATEWAY, MANAGEMENT)}
+
+
+def arp_capture(monkeypatch, name, **arguments):
+    return capture(monkeypatch, name, inventory=ARP_INVENTORY, **arguments)[0]
+
+
+def test_unanswered_arp_requests_show_why_a_backend_does_not_answer(monkeypatch):
+    result = arp_capture(monkeypatch, "capture-arp-unanswered.out", interrupted=True, address=BACKEND,
+                         interface="port3", count=10, timeout=1)
+    assert result["ok"] and result["complete"] and result["state"] == "deadline_reached", result
+    assert result["packets_returned"] == len(result["records"]) == 5 and result["discarded_lines"] == 0
+    assert result["device_received"] == 6 and not result["unrecognized_body"] and "capture_summary" not in result
+    assert result["untrusted_device_output"].splitlines() == packet_lines("capture-arp-unanswered.out")
+    assert result["records"][0] == {"time_utc": "2026-12-26 03:32:05.679600", "interface": "port3", "protocol": "arp",
+                                    "source": APPLIANCE, "source_port": None, "destination": BACKEND,
+                                    "destination_port": None, "detail": "who-has 192.0.2.11 tell 192.0.2.1"}
+
+
+def test_arp_request_and_reply_of_a_pair_reach_the_count(monkeypatch):
+    result = arp_capture(monkeypatch, "capture-arp-pair.out", address=MANAGEMENT, source_address=GATEWAY,
+                         interface="port1", count=2)
+    assert result["ok"] and result["state"] == "count_reached" and result["packets_returned"] == 2, result
+    assert result["records"][1] == {"time_utc": "2026-12-26 03:34:55.510439", "interface": "port1", "protocol": "arp",
+                                    "source": GATEWAY, "source_port": None, "destination": None,
+                                    "destination_port": None, "detail": "reply 203.0.113.1 is-at 0:0:5e:0:53:b"}
+
+
+def test_arp_reply_to_the_filtered_host_is_returned(monkeypatch):
+    # The reply of the appliance to the gateway does not print the gateway, the only host of the filter.
+    result = arp_capture(monkeypatch, "capture-arp-one-host.out", interrupted=True, address=GATEWAY,
+                         interface="port1", count=10, timeout=1)
+    assert result["ok"] and result["packets_returned"] == 4 == result["device_received"], result
+    assert [(row["source"], row["destination"]) for row in result["records"]] == [
+        (GATEWAY, MANAGEMENT), (MANAGEMENT, None), (MANAGEMENT, GATEWAY), (GATEWAY, None)]
+
+
+@pytest.mark.parametrize("original,replacement", [
+    ("who-has " + GATEWAY, "who-has 203.0.113.99"),
+    ("reply " + GATEWAY, "reply 203.0.113.99"),
+    ("port1 -- arp reply", "port3 -- arp reply"),
+])
+def test_arp_outside_the_filter_is_withheld(monkeypatch, original, replacement):
+    # DERIVED: one measured field of the pair capture replaced.
+    changed = body("capture-arp-pair.out").replace(original, replacement, 1)
+    result = arp_capture(monkeypatch, "capture-arp-pair.out", answer=changed, address=MANAGEMENT,
+                         source_address=GATEWAY, interface="port1", count=2)
+    assert not result["ok"] and result["state"] == "incomplete" and result["discarded_lines"] == 1, result
+    assert replacement not in json.dumps(result)
+
+
+def test_arp_never_matches_a_port_filter():
+    parsed = adc.parse_capture(body("capture-arp-pair.out"), "port1", "host %s and host %s" % (GATEWAY, MANAGEMENT),
+                               {GATEWAY, MANAGEMENT}, 80, 2)
+    assert parsed["packets"] == [] and parsed["discarded_lines"] == 2
+
+
+@pytest.mark.parametrize("line", [
+    # A frame of the same appliance captured with another filter, and DERIVED forms of the measured ARP lines.
+    "2026-12-26 03:32:31.482644 port1 -- stp 802.1s, rapid stp, cist flags [proposal, learn, forward, agreement]",
+    "2026-12-26 03:34:55.510439 port1 -- arp reply 203.0.113.1 is-at",
+    "2026-12-26 03:34:55.510439 port1 -- arp who-has 203.0.113.1",
+])
+def test_unknown_line_among_arp_is_incomplete(monkeypatch, line):
+    changed = body("capture-arp-pair.out") + line + "\n"
+    result = arp_capture(monkeypatch, "capture-arp-pair.out", answer=changed, address=MANAGEMENT,
+                         source_address=GATEWAY, interface="port1", count=2)
+    assert not result["ok"] and result["state"] == "incomplete" and result["unrecognized_body"], result
 
 
 @pytest.mark.parametrize("arguments,match", [

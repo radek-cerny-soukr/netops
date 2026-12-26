@@ -58,7 +58,7 @@ def visibility(profile: str, query: str) -> str | None:
 
 def stated_flags(profile: str, query: str) -> Callable[[Mapping, str], Any] | None:
     """The rule that the plugin declares beside a query whose device prints a boolean in its own words."""
-    if profile != "ruckus_zoneflex":
+    if profile != plugin_host.ru_layer("read.enrolment_zoneflex").PROFILE:
         return None
     return plugin_host.ru_layer("read.query_catalog.catalog_ruckus_zoneflex").STATED_FLAGS.get(query)
 

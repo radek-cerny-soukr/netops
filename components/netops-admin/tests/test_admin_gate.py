@@ -37,8 +37,13 @@ UNTESTED = ("8.0.0", "0168")
 # 1.0.21 to 1.0.24: c548c3f7ade3ced690934a8538e2c83044288d828abbf8d082327b196eebb312 and
 # 9f77ec820ecde7551fd5604c2d6cf58ac827953b94d80c38aacb5a3233a57894. 1.0.25 (xt-nazvy): the measured_evidence of the 29
 # exos-* profiles names Switch Engine / EXOS-VM, their fingerprints change and every enrollment bound to them is renewed.
-GOLDEN_PROFILES_1021 = "3236f5923127f39ec35efdf1d92bfb1da79bf34c34c7e7d119bb9aa789180c8e"
-GOLDEN_ENROLLMENT_1021 = "423d9c1a414e9697204faeb649c313d290cdb00edb60d73c64cdd8dd89c8322f"
+# 1.0.25 to 1.0.27: 3236f5923127f39ec35efdf1d92bfb1da79bf34c34c7e7d119bb9aa789180c8e and
+# 423d9c1a414e9697204faeb649c313d290cdb00edb60d73c64cdd8dd89c8322f. 1.0.28: the rollback_evidence of the five
+# Linux profiles (ip-address, ntp-server, static-route, syslog-host, vlan) describes the restart-safe timer and
+# ruckus-wlan-tuning records the options verified live on the R610.
+# The eleven NX-OS profiles describe rollback to the checkpoint file.
+GOLDEN_PROFILES_1021 = "f7fe0f974491191f311725cbed51e4626e2b37a78579534717116e25a4c9dc25"
+GOLDEN_ENROLLMENT_1021 = "d029121b1387e761265b094fd4f0f9b326da2b416b21cf7b7767e0ca42070b11"
 
 
 def modes(admin_gate=None, devices=None, accept=None, header=None, disclosure=None):

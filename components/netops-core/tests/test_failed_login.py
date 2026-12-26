@@ -5,6 +5,8 @@ from pathlib import Path
 import pytest
 
 from netops_core import failed_login, pseudonym
+from netops_core.plugins.ft.disclosure import failed_login_fortios
+from netops_core.plugins.xt.disclosure import failed_login_exos
 
 COMPONENTS = Path(__file__).resolve().parents[2]
 GOLDEN = Path(__file__).with_name("fixtures") / "failed-login-decisions.json"
@@ -122,8 +124,10 @@ def test_common_names_and_existence_signal_stay_visible(monkeypatch):
     common = line.replace("user01", "Admin")
     result = failed_login.pseudonymize_failed_logins(common, "exos", pseudonym=KEY.user)
     assert (result.text, [item.reason for item in result.decisions]) == (common, ["common"])
-    signalled = failed_login.LinePattern("derived-exists", "failed", failed_login._EXOS[0].regex, account_exists=True)
-    monkeypatch.setitem(failed_login.CATALOG, "exos", (signalled,))
+    signalled = failed_login.LinePattern("derived-exists", "failed", failed_login_exos._EXOS[0].regex,
+                                          account_exists=True)
+    monkeypatch.setitem(failed_login_exos.LOGIN_PATTERNS, "exos",
+                        ((signalled,), failed_login_exos.LOGIN_PATTERNS["exos"][1]))
     result = failed_login.pseudonymize_failed_logins(line, "exos", pseudonym=KEY.user)
     assert (result.text, [item.reason for item in result.decisions]) == (line, ["existing-by-log"])
 
@@ -172,8 +176,11 @@ def test_only_ios_matches_a_15_character_name_by_prefix():
 def test_catalog_has_patterns_only_for_platforms_with_a_real_fixture():
     captured = {path.name for path in FAILED_LOGIN.iterdir() if path.is_dir()}
     # vJunos-switch (the captured device) is an ELS platform; both Junos platforms share its lines.
-    assert set(failed_login.CATALOG) == captured | {"exos", "juniper_junos_els"}
-    for platform, catalog in failed_login.CATALOG.items():
+    declared = {platform: rows[0] for module in (failed_login_fortios, failed_login_exos)
+                for platform, rows in module.LOGIN_PATTERNS.items()}
+    assert set(declared) == {"fortios", "exos"} and not set(declared) & set(failed_login.CATALOG)
+    assert set(failed_login.CATALOG) | set(declared) == captured | {"exos", "juniper_junos_els"}
+    for platform, catalog in {**failed_login.CATALOG, **declared}.items():
         assert len({pattern.id for pattern in catalog}) == len(catalog), platform
         assert {pattern.kind for pattern in catalog} <= {"failed", "success"}
         assert any(pattern.kind == "failed" for pattern in catalog), platform

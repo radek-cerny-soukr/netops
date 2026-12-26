@@ -6,7 +6,7 @@ import pytest
 from ft_admin_pins import pin
 
 from netops_admin import access, engine, execute, mcp_server
-from netops_admin import plugin_host
+from netops_admin import fortinet_execution, plugin_host
 from netops_core import api
 from netops_core.plugins.ft.adapter import exec_fortiadc as adapter
 from netops_core.plugins.ft.adapter import fortiadc_admin_session_scope as scope, fortiadc_maintenance as maintenance
@@ -140,6 +140,7 @@ def test_ha_dispatch_uses_pair_readback(tmp_path, host, monkeypatch):
     change = operational_request(ha.FAILOVER, "adc", op="execute",
                                  changes={"peer": "peer", "maintenance-window": "approved"})
     approved = execute.preview(runtime, "adc", change)["plan_sha256"]
+    fortinet_execution.exec_fortiadc.run_device_action  # bind the real signature (cached) before the replacement
     module = plugin_host.native("admin.exec_fortiadc", "fortiadc")
     registered = module.run_device_action
     dispatched = []
@@ -174,6 +175,8 @@ def test_lost_session_during_action(tmp_path, host, monkeypatch, operation, star
         raise access.AuditSessionLost("session-lost")
 
     # Inject a transport fault only once the registry has bound the real operation.
+    # Admin caches the signature at the first lookup; that of the replacement below does not name the host.
+    getattr(fortinet_execution.exec_fortiadc, name)
     module = plugin_host.native("admin.exec_fortiadc", "fortiadc")
     registered = getattr(module, name)
 

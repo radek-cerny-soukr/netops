@@ -5,12 +5,13 @@ import hashlib
 import re
 
 from netops_core.api import AccessError, Rejected
-from netops_core.sftp import SftpError, put_exos_policy, read_exos_policy, remove_exos_policy, rename_exos_policy
+from netops_core.sftp import SftpError
 
 from ..plan import exos, exos_acl as acl, membership
 from . import exec_exos
 # Only acl.POLICY selects this adapter. The shared port selector returns None for a standalone file.
 from .exec_exos import accounts_check, foreign_sessions, hostname, ports, prechecks, prompt_spec
+from .sftp_exos import put_exos_policy, read_exos_policy, remove_exos_policy, rename_exos_policy
 
 COMPENSATING = True
 RETURN_MECHANISM = "pinned-sftp-compensation"

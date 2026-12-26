@@ -27,6 +27,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 from subprocess import CompletedProcess, TimeoutExpired
 import sys
@@ -295,20 +296,26 @@ def observe_auditor(case, monkeypatch):
 
 def observe_admin(case, monkeypatch):
     """The Admin's snapshot of one case: DeviceAccess.snapshot of an EXOS device over the same fake transport."""
-    from netops_admin import access
-
     answers, _intent = _cases()[case]
+    return admin_snapshot(answers, monkeypatch)
+
+
+def admin_snapshot(answers, monkeypatch):
+    from netops_admin import access
+    from netops_admin.errors import Rejected
+
     transport = _Transport(answers)
-    transport.install(monkeypatch)
-    _readback_sessions(monkeypatch)
-    _still_clock(monkeypatch)
     device = SimpleNamespace(name=DEVICE, platform="exos", address=HOST, port=22, host_key_fingerprint=KEY_PIN,
                              legacy_ssh=None, host_key=None)
     reader = object.__new__(access.DeviceAccess)  # the credentials are given here instead of a vault
     reader.device, reader.credential = device, _Credential()
     try:
-        text = reader.snapshot()
-    except access.AccessError as error:
+        with monkeypatch.context() as patch:
+            transport.install(patch)
+            _readback_sessions(patch)
+            _still_clock(patch)
+            text = reader.snapshot()
+    except (access.AccessError, Rejected) as error:
         return {"commands": transport.commands, "error": _error(error)}
     return {"commands": transport.commands, "text": _digest(text), "size": len(text)}
 
@@ -337,9 +344,47 @@ def test_auditor_collection_keeps_the_results(case, monkeypatch):
 def test_admin_snapshot_keeps_the_results(case, monkeypatch):
     found = observe_admin(case, monkeypatch)
     assert found == EXPECTED["admin"][case]
-    if "error" in found:
+    if case == "switch-engine-cut":
+        assert found["error"][0] == "netops_admin.errors.SnapshotRejected"
+    elif "error" in found:
         assert found["error"][0] == "netops_admin.access.AccessError"
         assert found["error"][1].startswith("snapshot collection failed: ")
+
+
+RECORDED = ("switch-engine-5320", "switch-engine-4220", "x440-g2", "x435-poe", "exos-vm-compare-saved")
+
+
+def _stack(answers):
+    """The recorded X440-G2 as a stack: the System Type with (Stack) of the command reference (derived)."""
+    return {**answers, SWITCH: _changed(answers[SWITCH], b"X440G2-12p-10G4", b"X440G2-12p-10G4 (Stack)")}
+
+
+@pytest.mark.parametrize("case", (*RECORDED, "stack"))
+def test_the_admin_takes_a_recorded_dump_only_whole(case, monkeypatch):
+    """The dump of every recorded model passes; cut before any of its modules, or in the middle, it is refused."""
+    answers = _stack(_cases()["x440-g2"][0]) if case == "stack" else _cases()[case][0]
+    dump = answers[SHOW]
+    assert "text" in admin_snapshot(answers, monkeypatch)
+    ends = [match.start() for match in re.finditer(rb"^# Module ", dump, re.M)][1:]
+    assert len(ends) > 3
+    for end in (*ends, len(dump) // 2):
+        found = admin_snapshot({**answers, SHOW: dump[:end]}, monkeypatch)
+        assert found["error"][0] == "netops_admin.errors.SnapshotRejected", (end, found)
+
+
+@pytest.mark.parametrize("case", ["switch-engine-pager", "switch-engine-error-line", "version-timeout"])
+def test_the_admin_refuses_what_the_auditor_takes_as_incomplete(case, monkeypatch):
+    assert observe_admin(case, monkeypatch)["error"][0] == "netops_admin.errors.SnapshotRejected"
+
+
+def test_the_admin_takes_a_model_without_a_known_end(monkeypatch):
+    """The Auditor proves no end for this model; the Admin reads its dump and the checks that need no model stay."""
+    answers = _cases()["switch-engine-unmeasured-model"][0]
+    dump = answers[SHOW]
+    assert "text" in admin_snapshot(answers, monkeypatch)
+    for damaged in (dump[:-1], dump[:len(dump) // 2 + 5], dump + b"--More--\n", dump + b"Error: internal failure\n"):
+        found = admin_snapshot({**answers, SHOW: damaged}, monkeypatch)
+        assert found["error"][0] == "netops_admin.errors.SnapshotRejected"
 
 
 def test_an_unparsable_dump_is_a_truncated_snapshot(monkeypatch):
@@ -479,3 +524,18 @@ def test_the_repository_split_is_done():
     errors, pending = gates.xt_removal(TESTS.parent)
     assert errors == [] and (ORIGINAL, TARGET, "1025-p-xt-c1") in gates.XT_READ
     assert [entry for entry in pending if entry[2] == "1025-p-xt-c1"] == []
+
+
+def test_empty_terminal_modules_still_have_their_headers():
+    from netops_core.plugins.xt.audit import l1_exos
+
+    dumps = {case: _cases()[case][0][SHOW] for case in RECORDED}
+    dumps["x440-other"] = _interactive(HELPER / "switch-config-20261118/x440-running.out")
+    modules = {}
+    for case, dump in dumps.items():
+        tree = l1_exos.parse(dump.decode("utf-8"))
+        modules[case] = tree.modules
+        last = tree.modules[-1]
+        assert last in ("upm", "vpex", "vsm")
+        assert not any(command.module == last for command in tree.commands), case
+    assert modules["x440-other"] == modules["x440-g2"]

@@ -50,6 +50,7 @@ def released_operations(systems):
     # from components tree add81f08d5d379300d7de7bb520c2d64d24f209c (1.0.23); the query rows name the Switch Engine
     # profile exos since 1.0.25 (xt-id) and since 1.0.27 include ruckus_zoneflex ntp and management_access and linux
     # system_support. The Admin rows include the update of ruckus_zoneflex ntp and management-access since 1.0.27.
+    # Since 1.0.28 the query rows include eight fabric_engine reads for its diagnostics.
     # No earlier row is missing or changed.
     sources = json.loads((COMPONENTS / "netops-helper/docs/query-sources.json").read_text())
     queries = [(q["profile"], q["query"]) for q in sources["queries"].values()
@@ -71,7 +72,7 @@ def released_operations(systems):
             operations.extend((profile["platform"], profile["table"], field, op)
                               for field in ("ops", "undo_ops") for op in profile.get(field, ()))
     for rows, digest in (
-        (queries, "095a70e4360eb55c7dc76b35f896dd5904d1a5067447e008d1de48621dfb920c"),
+        (queries, "65b7ab40b1219c7b418df9a744a6e24533348d764b376e81fdbf5dc2a88dbe0e"),
         (rules, "ade37fa3f638fdf04a02ab4d0a10032a8029c0a14dc4b93a09ad68c352910306"),
         (operations, "f2702eb716b934dadc80e17035f7284b861df927527e8817c82aca4d28551ab7"),
     ):

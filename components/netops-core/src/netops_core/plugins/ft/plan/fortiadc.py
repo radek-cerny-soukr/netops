@@ -4,7 +4,7 @@ from dataclasses import dataclass
 import hashlib
 import ipaddress
 import re
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, Rejected
 from ..adapter.exec_fortios import PromptSpec
 
 STATUSES = ("enable", "disable", "maintain")
@@ -265,7 +265,7 @@ def show_command(pool: str) -> str:
 
 
 def _unreadable(why: str) -> Rejected:
-    return Rejected(["the pool listing cannot be read (%s)" % why])
+    return Rejected(["the pool listing cannot be read (%s)" % why], reason_codes=[ANSWER_UNREADABLE])
 
 
 def _words(raw: str) -> list:
@@ -296,7 +296,8 @@ def vs_stat_command(vs: str) -> str:
 
 
 def _health_unreadable(why: str) -> Rejected:
-    return Rejected(["the health of the pool members cannot be read (%s); the change is refused" % why])
+    return Rejected(["the health of the pool members cannot be read (%s); the change is refused" % why],
+                    reason_codes=[ANSWER_UNREADABLE])
 
 
 def parse_vs_stat(text: str, vs: str | None = None, pool: str | None = None) -> dict:
@@ -343,9 +344,9 @@ def _hostname(access) -> str:
     try:
         found = HOSTNAME_LINE.findall(access.query("get system status").replace("\r", ""))
     except Exception:
-        raise Rejected(["the device state cannot be read"]) from None
+        raise Rejected(["the device state cannot be read"], reason_codes=[ANSWER_UNREADABLE]) from None
     if len(found) != 1 or HOSTNAME.fullmatch(found[0]) is None:
-        raise Rejected(["the device hostname cannot be established"])
+        raise Rejected(["the device hostname cannot be established"], reason_codes=[ANSWER_UNREADABLE])
     return found[0]
 
 

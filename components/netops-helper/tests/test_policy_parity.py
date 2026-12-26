@@ -384,7 +384,7 @@ class PolicyParityTests(unittest.TestCase):
             "linux": 18,
             "fortinet": 161,
             "exos": 119,
-            "fabric_engine": 97,
+            "fabric_engine": 105,
             "cisco_ios": 152,
             "cisco_xe": 179,
             "cisco_nxos": 172,

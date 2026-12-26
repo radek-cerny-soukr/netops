@@ -25,7 +25,7 @@ import ipaddress
 import re
 
 from . import fortios, fortios_tables
-from netops_core.api import Rejected
+from netops_core.api import PRECONDITION_FAILED, Rejected, VALUE_INVALID
 from ..identity import fortios as l1_fortios
 
 TABLE = "system sdwan"
@@ -143,7 +143,7 @@ def _management_member(snapshot, protected, interface, zone) -> list:
 def member_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo):
     seq = _member_ids(key)
     if not seq.isdigit() or not 1 <= int(seq) <= MEMBER_MAX:
-        raise Rejected(["the SD-WAN member seq-num must lie in 1..%d" % MEMBER_MAX])
+        raise Rejected(["the SD-WAN member seq-num must lie in 1..%d" % MEMBER_MAX], reason_codes=[VALUE_INVALID])
     node = _snapshot_parent(snapshot)
     reasons = []
     for side in (before, after):
@@ -169,7 +169,7 @@ def member_prechecks(snapshot, profile, op, key, before, after, protected, impac
             reasons.append("SD-WAN member %s is used by %s" % (seq, ", ".join(used)))
     reasons = list(dict.fromkeys(reasons))
     if reasons:
-        raise Rejected(reasons)
+        raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
     if _active(node):
         _require_impact(impact, key, undo, "the SD-WAN is enabled: a member change alters the path of its traffic")
     return []
@@ -217,10 +217,10 @@ def health_prechecks(snapshot, profile, op, key, before, after, protected, impac
             except ValueError:
                 reasons.append("the health check server %s is no IPv6 address" % item)
     if reasons:
-        raise Rejected(reasons)
+        raise Rejected(reasons, reason_codes=[VALUE_INVALID])
     reasons = _probed_management(snapshot, node, protected, before, after)
     if reasons:
-        raise Rejected(reasons)
+        raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
     if _active(node) and (before or {}).get("members"):
         _require_impact(impact, key, undo,
                         "the health check probes SD-WAN members of an enabled SD-WAN: a new server changes the SLA"
@@ -231,7 +231,7 @@ def health_prechecks(snapshot, profile, op, key, before, after, protected, impac
 def service_prechecks(snapshot, profile, op, key, before, after, protected, impact, undo):
     rule = fortios.split_nested(SERVICE, key)[1]
     if not rule.isdigit() or not 1 <= int(rule) <= SERVICE_MAX:
-        raise Rejected(["the SD-WAN rule id must lie in 1..%d" % SERVICE_MAX])
+        raise Rejected(["the SD-WAN rule id must lie in 1..%d" % SERVICE_MAX], reason_codes=[VALUE_INVALID])
     node = _snapshot_parent(snapshot)
     members = children(node, MEMBERS)
     reasons = []
@@ -253,7 +253,7 @@ def service_prechecks(snapshot, profile, op, key, before, after, protected, impa
                                               entry.value("zone", DEFAULT_ZONE)))
     reasons = list(dict.fromkeys(reasons))
     if reasons:
-        raise Rejected(reasons)
+        raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
     if _active(node) and "enable" in ((before or {}).get("status", "enable"), (after or {}).get("status", "enable")):
         _require_impact(impact, key, undo, "the SD-WAN rule is active: the change moves the traffic it matches")
     return []

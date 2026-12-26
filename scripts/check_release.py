@@ -53,7 +53,7 @@ ALLOWED_LITERALS = frozenset(
     ("33.7.1.6",
         "33.6.1.14",
         # Fabric Engine firmware, plus the ExtremeXOS and VSP versions used as identity controls.
-        "9.3.1.0", "9.3.3.0", "33.7.1.0", "4.1.0.0",
+        "9.3.1.0", "9.3.3.0", "9.4.1.0", "33.7.1.0", "4.1.0.0",
         "1.3.6.1",
         "aa:bb:cc:dd:ee:ff", "1.0.1.9", "2.0.0.6", "255.255.255.255", "31.7.3.37", "32.6.2.68",
         "5.2.1.1", "169.254.0.0", "00:00:00:00:00:00",
@@ -67,11 +67,12 @@ ALLOWED_LITERALS = frozenset(
         "239.255.255.250",  # SSDP discovery group
         # Ruckus Unleashed firmware version of the measured Admin profiles (like the EXOS versions above)
         "200.15.6.212",
-        # ExtremeXOS release of the measured X670G2-48x-4q (31.7.1.4-patch1-56)
-        "31.7.1.4",
         # non-contiguous IOS wildcard mask of the measured IOS XE ACL fixture (a mask, not an address)
         "0.0.0.254",)
 )
+# ExtremeXOS release of the measured X670G2-48x-4q, accepted only with its patch suffix. "show version" prints the
+# release once more in front of it.
+EXOS_PATCH_RELEASE = re.compile(r"31\.7\.1\.4(?=(?: 31\.7\.1\.4)?-patch1-56)")
 # EXOS "show interfaces detail" prints the all-ones IPv6 flow key mask
 ALLOWED_IPV6_LITERALS = frozenset(("ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff",))
 # an STP bridge identifier is two priority octets plus a MAC; it is accepted when the MAC is a documentation MAC
@@ -294,7 +295,7 @@ def _address_errors(relative: str, text: str, domains: bool) -> list[str]:
         for match in IPV4_PATTERN.finditer(line):
             if (number, match.start(1), match.end(1)) in negative_literals:
                 continue
-            if match.group(1) in ALLOWED_LITERALS:
+            if match.group(1) in ALLOWED_LITERALS or EXOS_PATCH_RELEASE.match(line, match.start(1)):
                 continue
             if _documented_ipv4(match.group(1)) is False:
                 errors.append(

@@ -55,7 +55,8 @@ def _adapter(module, **bindings):
 
 
 def schema_execution(host):
-    return _adapter(exec_schema_fortios, host=(host, ("accounts_check", "legacy_accounts_match", "prechecks")))
+    return _adapter(exec_schema_fortios, host=(host, ("accounts_check", "legacy_accounts_match", "prechecks",
+                                                       "revert_now")))
 
 
 def _execution(resources, plan):
@@ -67,7 +68,7 @@ def _execution(resources, plan):
         "plan_prechecks", "batch_prechecks", "safeguard_preflight", "install_safeguard", "observe",
         "observe_rename", "verify_management_readback", "prepare_ipsec", "wireless_impact", "oneshot_plan",
         "lldp_detail", "management_path", "switch_port_preflight", "request", "preview", "apply",
-        "oneshot_before_reset", "oneshot_send", "run_switch_cycle", "audit_source",
+        "oneshot_before_reset", "oneshot_send", "run_switch_cycle", "audit_source", "revert_now",
     )))
 
 

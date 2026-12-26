@@ -1,0 +1,6 @@
+D-SwitchID : S000SSSS00000005
+
+Managed Switch : S000SSSS00000005 0
+
+command parse error before 'ip-source-guard-violations'
+Command fail. Return code -61

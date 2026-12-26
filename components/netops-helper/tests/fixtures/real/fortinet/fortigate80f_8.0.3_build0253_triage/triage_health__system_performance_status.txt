@@ -1,0 +1,23 @@
+CPU states: 3% user 0% system 0% nice 97% idle 0% iowait 0% irq 0% softirq
+CPU0 states: 19% user 0% system 0% nice 81% idle 0% iowait 0% irq 0% softirq
+CPU1 states: 2% user 2% system 0% nice 96% idle 0% iowait 0% irq 0% softirq
+CPU2 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU3 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU4 states: 2% user 0% system 0% nice 98% idle 0% iowait 0% irq 0% softirq
+CPU5 states: 2% user 0% system 0% nice 98% idle 0% iowait 0% irq 0% softirq
+CPU6 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU7 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+Memory: 3843548k total, 2425572k used (63.1%), 970088k free (25.2%), 447888k freeable (11.7%)
+Average network usage: 180 / 99 kbps in 1 minute, 208 / 130 kbps in 10 minutes, 287 / 207 kbps in 30 minutes
+Maximal network usage: 334 / 187 kbps in 1 minute, 1376 / 1315 kbps in 10 minutes, 7551 / 7499 kbps in 30 minutes
+Average sessions: 85 sessions in 1 minute, 92 sessions in 10 minutes, 90 sessions in 30 minutes
+Maximal sessions: 92 sessions in 1 minute, 112 sessions in 10 minutes, 118 sessions in 30 minutes
+Average session setup rate: 0 sessions per second in last 1 minute, 0 sessions per second in last 10 minutes, 0 sessions per second in last 30 minutes
+Maximal session setup rate: 1 sessions per second in last 1 minute, 11 sessions per second in last 10 minutes, 12 sessions per second in last 30 minutes
+Average NPU sessions: 0 sessions in last 1 minute, 1 sessions in last 10 minutes, 1 sessions in last 30 minutes
+Maximal NPU sessions: 4 sessions in last 1 minute, 8 sessions in last 10 minutes, 8 sessions in last 30 minutes
+Average nTurbo sessions: 0 sessions in last 1 minute, 1 sessions in last 10 minutes, 1 sessions in last 30 minutes
+Maximal nTurbo sessions: 4 sessions in last 1 minute, 8 sessions in last 10 minutes, 8 sessions in last 30 minutes
+Virus caught: 0 total in 1 minute
+IPS attacks blocked: 0 total in 1 minute
+Uptime: 0 days,  16 hours,  12 minutes

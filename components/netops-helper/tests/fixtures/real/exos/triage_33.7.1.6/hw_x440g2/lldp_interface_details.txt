@@ -1,0 +1,36 @@
+
+-----------------------------------------------------------------------------
+LLDP Port 1 detected 1 neighbor
+  Neighbor: 00:00:5E:00:53:05/gigabitEthernet 1/0/24, age 7 seconds
+    - Chassis ID type: MAC address (4)
+      Chassis ID     : 00:00:5E:00:53:05
+    - Port ID type: ifName (5)
+      Port ID     : "gigabitEthernet 1/0/24"
+    - Time To Live: 40 seconds
+    - System Name: "host02"
+    - System Description: "JetStream 24-Port Gigabit L2+ Managed Switch with\
+                            4 10GE SFP+ Slots"
+    - System Capabilities : "Bridge, Router"
+      Enabled Capabilities: "Bridge, Router"
+    - Management Address Subtype: IPv4 (1)
+      Management Address        : 198.51.100.6
+      Interface Number Subtype  : ifIndex (2)
+      Interface Number          : 10
+      Object ID String          : "null"
+    - Port Description: "gigabitEthernet 1/0/24"
+    - IEEE802.1 Port VLAN Identifier: 10
+    - IEEE802.1 Port & Protocol VLAN
+      Capability/Status: Incapable, Enabled (0x02)
+      PPVID Reference  : 0
+    - IEEE802.1 VLAN Name: "LAN", VLAN ID: 10
+    - IEEE802.3 Link-aggregation
+      Capability/Status : Capable, Disabled (0x01)
+      Aggregated Port ID: 0 (0x00000000)
+    - IEEE802.3 MAC/PHY Configuration/Status
+      Auto-negotiation       : Supported, Enabled (0x03)
+      Operational MAU Type   : 1000BaseTFD (30)
+    - IEEE802.3 Power via MDI
+      Port Class           : Powered Device (PD)
+      MDI Power Support    : Not Supported
+    - IEEE802.3 Maximum Frame Size: 1518 bytes
+

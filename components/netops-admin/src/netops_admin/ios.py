@@ -22,8 +22,11 @@ from netops_core.port_protection import IOS_PORT_NAMES as SHORT_NAMES
 from netops_admin import cisco_routing
 from netops_admin import ios_acl, ios_services
 from netops_admin import cisco_identity, cisco_management_auth, cisco_port_auth, cisco_port_settings
-from netops_admin.errors import (SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, Rejected,
-                                 SnapshotRejected)
+from netops_admin.errors import (
+    ACTION_UNSUPPORTED, ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, OBJECT_EXISTS,
+    OBJECT_MISSING, OUTSIDE_PROFILE, Rejected, SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE,
+    SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
+)
 
 PLATFORMS = ("ios", "iosxe")
 BUILDING = "Building configuration..."
@@ -101,7 +104,7 @@ class Snapshot:
     def __init__(self, text: str, firmware: str | None):
         if not firmware:
             raise Rejected(["an IOS running configuration names only its release train; the caller must state the "
-                            "firmware"])
+                            "firmware"], reason_codes=[ADMIN_CONFIGURATION_INVALID])
         lines = text.replace("\r", "").split("\n")
         filled = [line.strip() for line in lines if line.strip()]
         if any(line.startswith(EXEC_REFUSED) for line in filled[:3]):
@@ -341,9 +344,7 @@ class Snapshot:
                 if not own:
                     kept.append(line)
             return hashlib.sha256("\n".join(kept).encode()).hexdigest()
-        for line in self.lines:
-            if line.startswith(VOLATILE_HEADER):
-                continue
+        for line in cisco_port_settings.digest_lines(self.lines, VOLATILE_HEADER):
             if not line.startswith(" "):
                 inside = line == "interface %s" % key
                 kept.append(line)
@@ -385,7 +386,7 @@ def absent(snapshot, table: str, key: str) -> list:
 
 def _text(value: str) -> str:
     if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value cannot be written safely"])
+        raise Rejected(["the value cannot be written safely"], reason_codes=[VALUE_INVALID])
     return value
 
 
@@ -397,7 +398,7 @@ def render_create(profile, key: str, attributes: dict) -> list:
         return render_state(profile.table, key, None, attributes)
     if profile.table == "vlan":
         return ["configure terminal", "vlan " + key, "name " + _text(attributes["name"]), "end"]
-    raise Rejected(["IOS %s objects are only updated" % profile.table])
+    raise Rejected(["IOS %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def render_delete(profile, key: str) -> list:
@@ -406,7 +407,7 @@ def render_delete(profile, key: str) -> list:
         return []
     if profile.table == "vlan":
         return ["configure terminal", "no vlan " + key, "end"]
-    raise Rejected(["IOS %s objects are only updated" % profile.table])
+    raise Rejected(["IOS %s objects are only updated" % profile.table], reason_codes=[ACTION_UNSUPPORTED])
 
 
 def _line(name: str, value) -> str:
@@ -414,7 +415,7 @@ def _line(name: str, value) -> str:
         return "no description" if value is None else "description %s" % _text(value)
     if name == "admin-state":
         if value not in (None, "enabled", "disabled"):
-            raise Rejected(["admin-state must be enabled or disabled"])
+            raise Rejected(["admin-state must be enabled or disabled"], reason_codes=[VALUE_INVALID])
         return "shutdown" if value == "disabled" else "no shutdown"
     if name in ("mode", "trunk-encapsulation"):
         if value is None or value in ("dynamic auto", "negotiate"):
@@ -430,9 +431,9 @@ def _line(name: str, value) -> str:
         # the return to VLAN 1 names it: show running-config then shows no access VLAN line (the default)
         value = DEFAULT_VLAN if value is None else str(value)
         if not value.isdigit():
-            raise Rejected(["access-vlan must be a VLAN number"])
+            raise Rejected(["access-vlan must be a VLAN number"], reason_codes=[VALUE_INVALID])
         return "switchport access vlan %s" % value
-    raise Rejected(["attribute %s is not known on IOS" % name])
+    raise Rejected(["attribute %s is not known on IOS" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
 
 
 def render_update(profile, key: str, assign: dict, remove: list) -> list:
@@ -461,15 +462,16 @@ def poe_line(state) -> str | None:
     state = state or {}
     mode = state.get("mode", "auto")
     if mode not in ("auto", "never", "static"):
-        raise Rejected(["mode must be auto, never or static"])
+        raise Rejected(["mode must be auto, never or static"], reason_codes=[VALUE_INVALID])
     maximum = state.get("max-milliwatts")
     if mode == "never":
         if maximum is not None:
-            raise Rejected(["max-milliwatts applies to the modes auto and static, not to never"])
+            raise Rejected(["max-milliwatts applies to the modes auto and static, not to never"],
+                           reason_codes=[ATTRIBUTE_UNSUPPORTED])
         return "power inline never"
     if maximum is not None:
         if not str(maximum).isdigit() or not POE_MAX_RANGE[0] <= int(maximum) <= POE_MAX_RANGE[1]:
-            raise Rejected(["max-milliwatts must be %d-%d" % POE_MAX_RANGE])
+            raise Rejected(["max-milliwatts must be %d-%d" % POE_MAX_RANGE], reason_codes=[VALUE_INVALID])
         return "power inline %s max %s" % (mode, maximum)
     return None if mode == "auto" else "power inline static"
 
@@ -493,7 +495,8 @@ def poe_after(table: str, key: str, before, after, changes) -> dict:
     after = dict(after)
     if after.get("mode") == "never":
         if "max-milliwatts" in changes and changes["max-milliwatts"] is not None:
-            raise Rejected(["max-milliwatts applies to the modes auto and static, not to never"])
+            raise Rejected(["max-milliwatts applies to the modes auto and static, not to never"],
+                           reason_codes=[ATTRIBUTE_UNSUPPORTED])
         after.pop("max-milliwatts", None)
     poe_line(after)
     return after
@@ -540,7 +543,7 @@ def prechecks(snapshot, profile, op: str, key: str, after, *, before=None) -> li
             raise Rejected(["default or reserved VLAN cannot be changed"], reason_codes=["vlan_reserved"])
         block = next((block for block in snapshot.blocks if block.header == "vlan " + key), None)
         if block and any(not child.strip().startswith("name ") for child in block.children):
-            raise Rejected(["VLAN holds configuration outside the name profile"])
+            raise Rejected(["VLAN holds configuration outside the name profile"], reason_codes=[OUTSIDE_PROFILE])
         if op == "create" and after is not None:
             used = {vid for vid, entry in (snapshot.entries("vlan") or {}).items()
                     if entry.attributes.get("name") == after.get("name")}
@@ -581,12 +584,12 @@ def prechecks(snapshot, profile, op: str, key: str, after, *, before=None) -> li
         for attr in ("access-vlan", "native-vlan", "voice-vlan"):
             value = state.get(attr)
             if value is not None and value != "none" and (not str(value).isdigit() or not 1 <= int(value) <= 4094):
-                raise Rejected(["%s must be a VLAN in 1..4094" % attr])
+                raise Rejected(["%s must be a VLAN in 1..4094" % attr], reason_codes=[VALUE_INVALID])
             if value in RESERVED_VLANS:
                 raise Rejected(["reserved VLAN cannot be assigned"], reason_codes=["vlan_reserved"])
         mode = state.get("mode", "dynamic auto")
         if mode == "trunk" and state.get("trunk-encapsulation") != "dot1q":
-            raise Rejected(["trunk mode requires trunk-encapsulation dot1q"])
+            raise Rejected(["trunk mode requires trunk-encapsulation dot1q"], reason_codes=[VALUE_INVALID])
         wanted = str(state.get("access-vlan", DEFAULT_VLAN))
         if wanted in RESERVED_VLANS:
             raise Rejected(["VLAN %s is a reserved VLAN (1002-1005), not an Ethernet access VLAN" % wanted],
@@ -826,7 +829,7 @@ def unreadable(what: str):
 def privilege(text: str) -> int:
     match = PRIVILEGE.search(text)
     if match is None:
-        raise Rejected(["the privilege level of the account is not readable"])
+        raise Rejected(["the privilege level of the account is not readable"], reason_codes=[ANSWER_UNREADABLE])
     return int(match.group(1))
 
 
@@ -836,7 +839,7 @@ def version(text: str) -> dict:
         return {"xe": True, "image": controller["image"], "version": controller["version"], "switch": False}
     match = VERSION_LINE.search(text)
     if match is None:
-        raise Rejected(["the device does not report its IOS software version"])
+        raise Rejected(["the device does not report its IOS software version"], reason_codes=[ANSWER_UNREADABLE])
     # Older XE releases name the OS separately from the IOSd version and image.
     return {"xe": match.group("xe") is not None or XE_HEADER.search(text) is not None,
             "image": match.group("image"), "version": match.group("version"),
@@ -866,7 +869,8 @@ def unsaved(text: str) -> list:
     between the startup and the running configuration (measured on IOL XE 17.18.2) and is not an unsaved change."""
     lines = [line.rstrip() for line in text.replace("\r", "").split("\n") if line.strip()]
     if not lines or lines[0].strip() != "!Contextual Config Diffs:":
-        raise Rejected(["the difference of the startup and the running configuration is not readable"])
+        raise Rejected(["the difference of the startup and the running configuration is not readable"],
+                       reason_codes=[ANSWER_UNREADABLE])
     found, certificate = [], False
     for line in lines[1:]:
         if line.strip() == "!No changes were found":
@@ -1013,14 +1017,14 @@ def switchport(text: str, key: str, *, allow_unassigned=False):
     name, vlan, mode = SWITCHPORT_NAME.search(text), ACCESS_VLAN.search(text), ADMIN_MODE.search(text)
     state = SWITCHPORT_STATE.search(text)
     if name is None or state is None:
-        raise Rejected(["the switchport answer about %s is not recognised" % key])
+        raise Rejected(["the switchport answer about %s is not recognised" % key], reason_codes=[ANSWER_UNREADABLE])
     if name.group(1) != short_name(key):
-        raise Rejected(["the switchport answer names another interface"])
+        raise Rejected(["the switchport answer names another interface"], reason_codes=[ANSWER_UNREADABLE])
     if state.group(1) != "Enabled":
         return {"mode": "routed", "access-vlan": None}
     unassigned = allow_unassigned and "Access Mode VLAN: unassigned" in text.splitlines()
     if (vlan is None and not unassigned) or mode is None:
-        raise Rejected(["the switchport answer about %s is not recognised" % key])
+        raise Rejected(["the switchport answer about %s is not recognised" % key], reason_codes=[ANSWER_UNREADABLE])
     return {"mode": mode.group(1), "access-vlan": vlan.group(1) if vlan else None}
 
 
@@ -1037,13 +1041,13 @@ def vlan_exists(text: str, vlan: str) -> bool:
     missing = VLAN_MISSING.search(text)
     if missing is not None:
         if missing.group(1) != vlan:
-            raise Rejected(["the VLAN answer names another VLAN"])
+            raise Rejected(["the VLAN answer names another VLAN"], reason_codes=[ANSWER_UNREADABLE])
         return False
     for line in text.split("\n"):
         words = line.split()
         if words[:1] == [vlan] and len(words) >= 3 and words[2] == "active":
             return True
-    raise Rejected(["the answer about VLAN %s is not recognised" % vlan])
+    raise Rejected(["the answer about VLAN %s is not recognised" % vlan], reason_codes=[ANSWER_UNREADABLE])
 
 
 def ip_interfaces(text: str) -> dict:
@@ -1073,7 +1077,7 @@ def users(text: str) -> tuple:
 
     The idle console of IOL (con 0 without a user) is not a session of someone else."""
     if "Line" not in text or "User" not in text:
-        raise Rejected(["the session list is not readable"])
+        raise Rejected(["the session list is not readable"], reason_codes=[ANSWER_UNREADABLE])
     rows = [line for line in text.replace("\r", "").split("\n")
             if re.match(r"^[ *]\s*[0-9]+ (?:vty|con|aux|tty) [0-9]+", line)]
     own = sum(1 for row in rows if row.startswith("*"))
@@ -1126,11 +1130,12 @@ def vlan_numbers(value):
     found = set()
     for part in str(value).split(","):
         if not re.fullmatch(r"[0-9]{1,4}(?:-[0-9]{1,4})?", part):
-            raise Rejected(["allowed-vlans must be all, none or comma separated VLAN numbers/ranges"])
+            raise Rejected(["allowed-vlans must be all, none or comma separated VLAN numbers/ranges"],
+                           reason_codes=[VALUE_INVALID])
         ends = [int(word) for word in part.split("-")]
         lo, hi = ends[0], ends[-1]
         if not 1 <= lo <= hi <= 4094:
-            raise Rejected(["VLAN ranges must lie in 1..4094"])
+            raise Rejected(["VLAN ranges must lie in 1..4094"], reason_codes=[VALUE_INVALID])
         found.update(range(lo, hi + 1))
     return found
 
@@ -1306,14 +1311,15 @@ def route_key(key: str) -> tuple:
     if key.startswith("vrf:"):
         parts = key.split(":", 2)
         if len(parts) != 3 or not VRF_NAME.fullmatch(parts[1]):
-            raise Rejected(["route key must be [vrf:<name>:]<network>/<length>"])
+            raise Rejected(["route key must be [vrf:<name>:]<network>/<length>"], reason_codes=[VALUE_INVALID])
         vrf, text = parts[1], parts[2]
     try:
         network = ipaddress.ip_network(text, strict=True)
     except ValueError:
-        raise Rejected(["route key must be [vrf:<name>:]<network>/<length> without host bits"]) from None
+        raise Rejected(["route key must be [vrf:<name>:]<network>/<length> without host bits"],
+                       reason_codes=[VALUE_INVALID]) from None
     if route_name(vrf, network) != key:
-        raise Rejected(["route key must be written as %s" % route_name(vrf, network)])
+        raise Rejected(["route key must be written as %s" % route_name(vrf, network)], reason_codes=[VALUE_INVALID])
     return vrf, network
 
 
@@ -1324,7 +1330,7 @@ def route_name(vrf, network) -> str:
 def canonical_address(name: str, value) -> str:
     """The canonical value of next-hop (an address), ipv4-address ("A M") and ipv6-address ("addr/len", lower case)."""
     if not isinstance(value, str):
-        raise Rejected(["attribute %s must be a string" % name])
+        raise Rejected(["attribute %s must be a string" % name], reason_codes=[VALUE_INVALID])
     text = value.strip()
     try:
         if name == "next-hop":
@@ -1350,8 +1356,8 @@ def canonical_address(name: str, value) -> str:
         raise Rejected(["attribute %s: expected a usable %s" % (
             name, {"next-hop": "unicast next-hop address", "ipv4-address": "IPv4 host address with its "
                                "mask (/8 to /32)", "ipv6-address": "global IPv6 address with its prefix length"}[name])
-                        ]) from None
-    raise Rejected(["attribute %s is not an address attribute" % name])
+                        ], reason_codes=[VALUE_INVALID]) from None
+    raise Rejected(["attribute %s is not an address attribute" % name], reason_codes=[ATTRIBUTE_UNSUPPORTED])
 
 
 def _route_line(header: str):
@@ -1500,10 +1506,11 @@ def _vrf_check(snapshot, vrf, families) -> None:
                        reason_codes=["port_management_interface"])
     defined = vrf_families(snapshot, vrf)
     if defined is None:
-        raise Rejected(["VRF %s is not defined in the running configuration" % vrf])
+        raise Rejected(["VRF %s is not defined in the running configuration" % vrf], reason_codes=[OBJECT_MISSING])
     missing = sorted(set(families) - defined)
     if missing:
-        raise Rejected(["VRF %s has no address-family %s" % (vrf, " ".join("ipv%d" % family for family in missing))])
+        raise Rejected(["VRF %s has no address-family %s" % (vrf, " ".join("ipv%d" % family for family in missing))],
+                       reason_codes=[OBJECT_MISSING])
 
 
 def route_prechecks(snapshot, key: str, after) -> list:
@@ -1515,11 +1522,13 @@ def route_prechecks(snapshot, key: str, after) -> list:
     if after is not None:
         hop = ipaddress.ip_address(after["next-hop"])
         if hop.version != network.version:
-            raise Rejected(["next-hop %s is not an IPv%d address" % (after["next-hop"], network.version)])
+            raise Rejected(["next-hop %s is not an IPv%d address" % (after["next-hop"], network.version)],
+                           reason_codes=[VALUE_INVALID])
         if hop in network:
-            raise Rejected(["next-hop %s lies in the destination %s" % (after["next-hop"], network)])
+            raise Rejected(["next-hop %s lies in the destination %s" % (after["next-hop"], network)],
+                           reason_codes=[VALUE_INVALID])
         if network.version == 6 and int(after.get("distance", "1")) > 254:
-            raise Rejected(["the distance of an IPv6 route lies in 1..254"])
+            raise Rejected(["the distance of an IPv6 route lies in 1..254"], reason_codes=[VALUE_INVALID])
     return []
 
 
@@ -1529,16 +1538,18 @@ def l3_prechecks(snapshot, op: str, key: str, after) -> list:
                        reason_codes=["port_management_interface"])
     parent = SUBINTERFACE.match(key)
     if parent is not None and parent.group(1) not in snapshot.interfaces:
-        raise Rejected(["the parent interface %s is not in the running configuration" % parent.group(1)])
+        raise Rejected(["the parent interface %s is not in the running configuration" % parent.group(1)],
+                       reason_codes=[OBJECT_MISSING])
     if after is None:
         return []
     if parent is not None and "encapsulation" not in after:
-        raise Rejected(["a subinterface needs encapsulation (the 802.1Q VLAN) when it is created"])
+        raise Rejected(["a subinterface needs encapsulation (the 802.1Q VLAN) when it is created"],
+                       reason_codes=[VALUE_INVALID])
     if parent is not None and "admin-state" in after:
         raise Rejected(["the admin state of a subinterface follows its parent port %s; change the parent with the "
-                        "interface table" % parent.group(1)])
+                        "interface table" % parent.group(1)], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if parent is None and "encapsulation" in after:
-        raise Rejected(["encapsulation applies to a subinterface only"])
+        raise Rejected(["encapsulation applies to a subinterface only"], reason_codes=[ATTRIBUTE_UNSUPPORTED])
     if parent is not None and op == "create":
         # measured ios static routing (IOSv 15.9): IOS refuses a second subinterface of the port with the same VID
         # ("%Configuration of multiple subinterfaces ... is not permitted") and still creates the empty subinterface
@@ -1547,14 +1558,14 @@ def l3_prechecks(snapshot, op: str, key: str, after) -> list:
             if name != key and name.startswith(parent.group(1) + ".") and any(
                     line.split()[:3] == encapsulation for line in snapshot.interface_lines(name)):
                 raise Rejected(["VLAN %s is already the 802.1Q VLAN of subinterface %s of the same port"
-                                % (after["encapsulation"], name)])
+                                % (after["encapsulation"], name)], reason_codes=[OBJECT_EXISTS])
     vrf = after.get("vrf")
     # the VRF needs the address families of the configured addresses (an IPv6-only interface lives in a VRF with
     # only address-family ipv6, measured); without an address it needs at least one family
     families = {family for family, name in ((4, "ipv4-address"), (6, "ipv6-address")) if name in after}
     _vrf_check(snapshot, vrf, families)
     if vrf is not None and not families and not vrf_families(snapshot, vrf):
-        raise Rejected(["VRF %s has no address-family" % vrf])
+        raise Rejected(["VRF %s has no address-family" % vrf], reason_codes=[OBJECT_MISSING])
     own = []
     if "ipv4-address" in after:
         own.append(ipaddress.IPv4Interface("/".join(after["ipv4-address"].split())).network)
@@ -1562,7 +1573,8 @@ def l3_prechecks(snapshot, op: str, key: str, after) -> list:
         own.append(ipaddress.IPv6Interface(after["ipv6-address"]).network)
     for name, other_vrf, network in interface_networks(snapshot, skip=key):
         if other_vrf == vrf and any(mine.version == network.version and mine.overlaps(network) for mine in own):
-            raise Rejected(["the address of %s overlaps %s of interface %s" % (key, network, name)])
+            raise Rejected(["the address of %s overlaps %s of interface %s" % (key, network, name)],
+                           reason_codes=[OBJECT_EXISTS])
     return []
 
 
@@ -1649,7 +1661,7 @@ def state_snapshot_after(text: str, plan) -> str:
 
 def _check_refused(text: str, command: str):
     if refused(text):
-        raise Rejected(["the check account was refused %s" % command])
+        raise Rejected(["the check account was refused %s" % command], reason_codes=[ANSWER_UNREADABLE])
 
 
 def static_route_state(text: str, key: str):
@@ -1663,7 +1675,8 @@ def static_route_state(text: str, key: str):
             if any(line.startswith(("Codes in (): ", "Codes in []: ")) for line in lines) and not any(
                     re.match(r"^\S+\s+\S+/[0-9]+\s+\[", line) for line in lines):
                 return None
-            raise Rejected(["the static route list (show ip static route) is not recognised"])
+            raise Rejected(["the static route list (show ip static route) is not recognised"],
+                           reason_codes=[ANSWER_UNREADABLE])
         rows, current = [], None
         for line in lines:
             match = re.match(r"^\S+\s+(?:(\S+/[0-9]+)\s+)?\[([0-9]+)/[0-9]+\] via (\S+)", line)
@@ -1674,7 +1687,8 @@ def static_route_state(text: str, key: str):
                 rows.append((match.group(3), match.group(2)))
     else:
         if not any(line.strip() == "IPv6 Static routes Table - %s" % (vrf or "default") for line in lines):
-            raise Rejected(["the static route list (show ipv6 static) is not recognised"])
+            raise Rejected(["the static route list (show ipv6 static) is not recognised"],
+                           reason_codes=[ANSWER_UNREADABLE])
         rows = []
         for line in lines:
             words = line.replace("*", " ").split()
@@ -1684,17 +1698,19 @@ def static_route_state(text: str, key: str):
                 continue
             match = re.match(r"^\S+ via ([0-9A-Fa-f:]+), distance ([0-9]+)$", " ".join(words))
             if match is None:
-                raise Rejected(["the static route %s is not a route through an address" % key])
+                raise Rejected(["the static route %s is not a route through an address" % key],
+                               reason_codes=[OUTSIDE_PROFILE])
             rows.append(match.groups())
     if not rows:
         return None
     if len(rows) > 1:
-        raise Rejected(["the static route %s has %d next hops" % (key, len(rows))])
+        raise Rejected(["the static route %s has %d next hops" % (key, len(rows))], reason_codes=[OUTSIDE_PROFILE])
     hop, distance = rows[0]
     try:
         hop = str(ipaddress.ip_address(hop))
     except ValueError:
-        raise Rejected(["the static route %s is not a route through an address" % key]) from None
+        raise Rejected(["the static route %s is not a route through an address" % key],
+                       reason_codes=[OUTSIDE_PROFILE]) from None
     return {"next-hop": hop, "distance": distance}
 
 
@@ -1703,19 +1719,20 @@ def ip_interface_state(text: str, key: str) -> dict:
     _check_refused(text, "show ip interface " + key)
     lines = [line.rstrip() for line in text.replace("\r", "").split("\n") if line.strip()]
     if not lines or not lines[0].startswith(key + " is "):
-        raise Rejected(["the answer of show ip interface %s is not recognised" % key])
+        raise Rejected(["the answer of show ip interface %s is not recognised" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     state = {}
     for line in lines[1:]:
         match = re.match(r"^\s+Internet address is ([0-9.]+/[0-9]+)$", line)
         if match:
             state["ipv4-address"] = canonical_address("ipv4-address", match.group(1))
         elif re.match(r"^\s+Secondary address ", line):
-            raise Rejected(["interface %s carries a secondary address" % key])
+            raise Rejected(["interface %s carries a secondary address" % key], reason_codes=[OUTSIDE_PROFILE])
         match = re.match(r'^\s+VPN Routing/Forwarding "([^"]+)"$', line)
         if match:
             state["vrf"] = match.group(1)
     if "ipv4-address" not in state and not any("Internet protocol processing disabled" in line for line in lines):
-        raise Rejected(["show ip interface %s names no address" % key])
+        raise Rejected(["show ip interface %s names no address" % key], reason_codes=[ANSWER_UNREADABLE])
     return state
 
 
@@ -1728,10 +1745,12 @@ def ipv6_interface_state(text: str, key: str) -> dict:
         return {}
     lines = text.replace("\r", "").split("\n")
     if not lines[[line.strip() != "" for line in lines].index(True)].startswith(key + " is "):
-        raise Rejected(["the answer of show ipv6 interface %s is not recognised" % key])
+        raise Rejected(["the answer of show ipv6 interface %s is not recognised" % key],
+                       reason_codes=[ANSWER_UNREADABLE])
     found = re.findall(r"^\s+([0-9A-Fa-f:]+), subnet is [0-9A-Fa-f:]+/([0-9]+)", text, re.MULTILINE)
     if len(found) > 1:
-        raise Rejected(["interface %s carries %d global IPv6 addresses" % (key, len(found))])
+        raise Rejected(["interface %s carries %d global IPv6 addresses" % (key, len(found))],
+                       reason_codes=[OUTSIDE_PROFILE])
     state = {"ipv6-address": str(ipaddress.IPv6Interface("%s/%s" % found[0]))} if found else {}
     vrf = re.search(r'^\s+VPN Routing/Forwarding "([^"]+)"$', text.replace("\r", ""), re.MULTILINE)
     if vrf:
@@ -1743,7 +1762,7 @@ def encapsulation_state(text: str, key: str) -> dict:
     _check_refused(text, "show interfaces " + key)
     match = re.search(r"Encapsulation 802\.1Q Virtual LAN, Vlan ID\s+([0-9]+)\.", text)
     if match is None:
-        raise Rejected(["show interfaces %s names no 802.1Q VLAN" % key])
+        raise Rejected(["show interfaces %s names no 802.1Q VLAN" % key], reason_codes=[ANSWER_UNREADABLE])
     return {"encapsulation": match.group(1)}
 
 
@@ -1917,7 +1936,7 @@ def member_prechecks(snapshot, key: str, after) -> list:
         raise Rejected(["interface %s is not an Ethernet port; only physical Ethernet ports join a port-channel"
                         % key], reason_codes=["port_unsupported_interface"])
     if key not in snapshot.interfaces:
-        raise Rejected(absent(snapshot, MEMBER_TABLE, key))
+        raise Rejected(absent(snapshot, MEMBER_TABLE, key), reason_codes=[OBJECT_MISSING])
     lines = snapshot.interface_lines(key)
     if any(TRUNK.match(line) for line in lines):
         raise Rejected(["port %s is a trunk or negotiates trunking; it is treated as an uplink and is not changed"
@@ -2031,7 +2050,7 @@ def member_state(text: str, key: str):
         return None
     if found["protocol"] != "LACP":
         raise Rejected(["port %s is in channel-group %s with protocol %s, not LACP"
-                        % (key, found["channel-group"], found["protocol"])])
+                        % (key, found["channel-group"], found["protocol"])], reason_codes=[OUTSIDE_PROFILE])
     return {"channel-group": found["channel-group"], "mode": found["mode"]}
 
 
@@ -2204,7 +2223,8 @@ def dhcp_prechecks(snapshot, table, key, after):
                     raise ValueError("field is not in canonical IOS spelling")
             if table == DHCP_RESERVATION:
                 if sum(name in after for name in ("client-identifier", "hardware-address")) != 1:
-                    raise Rejected(["a reservation needs exactly one of hardware-address and client-identifier"])
+                    raise Rejected(["a reservation needs exactly one of hardware-address and client-identifier"],
+                                   reason_codes=[VALUE_INVALID])
                 # IOS maintains the manual binding by address and identifier as well as by pool name.
                 for block in snapshot.blocks:
                     if (not block.header.startswith(DHCP_POOL_LINE) or block.header == DHCP_POOL_LINE + key
@@ -2215,9 +2235,10 @@ def dhcp_prechecks(snapshot, table, key, after):
                     same_client = any(other.get(name, "").split()[:1] == after[name].split()[:1]
                                       for name in ("hardware-address", "client-identifier") if name in after)
                     if same_host or same_client:
-                        raise Rejected(["the host address or identifier is already in another DHCP reservation"])
+                        raise Rejected(["the host address or identifier is already in another DHCP reservation"],
+                                       reason_codes=[OBJECT_EXISTS])
     except ValueError:
-        raise Rejected(["invalid DHCP address, range or option format"]) from None
+        raise Rejected(["invalid DHCP address, range or option format"], reason_codes=[VALUE_INVALID]) from None
     return []
 
 

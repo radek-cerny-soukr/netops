@@ -15,6 +15,7 @@ from dataclasses import replace
 import pytest
 
 from conftest import FORTIADC_STATUS, PORT, _fortinet_wire, _target
+from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_helper import configuration
 from netops_helper.auth import EgressPolicy
 from netops_helper.config_limits import ConfigurationLimits
@@ -343,11 +344,11 @@ def test_adc_capture_checks_final_transport_frame(wire, monkeypatch, closing_pro
 
         def run(self, command, *, stdout_consumer, **kwargs):
             if command == "get system status":
-                return engine.core_session.FortinetResult(0, FORTIADC_STATUS.encode(), "", "", "")
+                return fortinet_dialog.FortinetResult(0, FORTIADC_STATUS.encode(), "", "", "")
             assert command == "show full-configuration load-balance profile LB_PROF_TCP"
             stdout_consumer(data)
             self._last_prompt = closing_prompt
-            return engine.core_session.FortinetResult(0, b"", "", "", "")
+            return fortinet_dialog.FortinetResult(0, b"", "", "", "")
 
     closed = []
 

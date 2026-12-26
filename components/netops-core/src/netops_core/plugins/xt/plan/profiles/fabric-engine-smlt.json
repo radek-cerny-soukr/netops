@@ -24,7 +24,7 @@
   "volatile": [],
   "reserved_values": {},
   "inverse_identity_changes": {},
-  "rollback_evidence": "Requires a pre-existing isolated MLT on both peers and an established vIST. Any static member ports must be administratively shut down on both peers.",
+  "rollback_evidence": "The delayed reset guards both peers: Admin schedules it on each peer before the first write and cancels it only after the readback of both. If the change fails, Admin tries to return each changed peer with the inverse commands under its delayed reset and verifies the original state of the pair. A delayed reset that is not canceled restarts its peer with the saved configuration. Requires a pre-existing isolated MLT on both peers and an established vIST. Any static member ports must be administratively shut down on both peers.",
   "measured": false,
   "table_scoped_key": true
 }

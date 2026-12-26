@@ -19,7 +19,7 @@ _CLIENT_FIELDS = ('mac', 'ip', 'ssid')
 
 def controllers(auths):
     """Enrolled FortiOS targets that already carry a REST credential and a certificate pin or CA."""
-    return [a for a in auths if a.ssh_platform == 'fortinet' and a.fortios_rest_token
+    return [a for a in auths if getattr(locate.family(a.ssh_platform), 'REST_CONTROLLER', False) and a.fortios_rest_token
             and (a.fortios_rest_certificate_sha256 or a.tls_ca_certificate)]
 
 
@@ -176,7 +176,8 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
             for gap in answer.get('missing', ()):
                 miss(auth.alias, gap['step'], gap['reason'])
             for row in answer.get('records', ()):
-                item = _ruckus_candidate(auth.alias, row)
+                item = locate.family('ruckus_unleashed')._ruckus_candidate(
+                    auth.alias, row, _management_ip=_management_ip, _text=_text)
                 if item not in candidates:
                     candidates.append(item)
             continue
@@ -253,17 +254,6 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     if location['verdict'] == 'ambiguous':
         return checkpoint('ambiguous', wireless, location)
     return checkpoint('incomplete' if missing else 'located', wireless, location)
-
-
-def _ruckus_candidate(alias, row):
-    ap = row.get('ap') or {}
-    return {'controller': alias,
-            'client': {key: row.get(key) for key in ('mac', 'ip', 'wlan', 'vlan_id')},
-            'ap': {'mac': ap.get('mac'), 'name': _text(ap.get('name')),
-                   'management_ip': _management_ip(ap.get('ip')), 'role': _text(ap.get('role')),
-                   'uplink_ports': list(ap.get('uplink_ports') or ())},
-            'channel': row.get('channel'), 'radio': row.get('radio'), 'joined': bool(ap.get('mac')),
-            **({'locally_switched': row['locally_switched']} if 'locally_switched' in row else {})}
 
 
 def _with_wireless_coverage(auths, result, missing, vantage):

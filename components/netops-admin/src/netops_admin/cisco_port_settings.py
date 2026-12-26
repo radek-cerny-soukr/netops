@@ -4,7 +4,7 @@ import hashlib
 import re
 
 from netops_admin import cisco_l2_access as access_cfg, cisco_l2_guard as guard, cisco_link_profile as link, cisco_port_auth
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, without_own_code
 from netops_core.port_protection import port_protected
 
 PLATFORMS = ("ios", "iosxe", "nxos")
@@ -192,8 +192,20 @@ def entries(platform, snapshot, table, key, entry_type):
     return {key: _entry(platform, snapshot, table, key, entry_type)}
 
 
+def digest_lines(lines, volatile):
+    """The lines of a running configuration for a rest digest, without the volatile header.
+
+    After a restart IOS prints one separator "!" above the first statement; the first change adds the comment with its
+    time and a second separator. The separators above the first statement always count as these two, so a digest stored
+    by an earlier version still matches. Every other "!" stays: it can be the text of a banner. NX-OS has none here."""
+    kept = [line for line in lines if not line.startswith(volatile)]
+    first = next((index for index, line in enumerate(kept) if not line.startswith("!")), len(kept))
+    header = [line for line in kept[:first] if line != "!"]
+    return kept if len(header) == first else ["!", "!", *header, *kept[first:]]
+
+
 def rest_digest(platform, snapshot, table, key, volatile, *, safeguard=None):
-    lines = [line for line in snapshot.lines if not line.startswith(volatile)]
+    lines = digest_lines(snapshot.lines, volatile)
     if safeguard:
         kept, skipping = [], False
         for line in lines:
@@ -656,7 +668,7 @@ def live_prechecks(access, device, plan, snapshot_text, *, require_connected=Fal
     try:
         _live_prechecks(access, device, plan, snapshot_text, require_connected=require_connected)
     except Rejected as exc:
-        if exc.reason_codes != ["unspecified_refusal"]:
+        if not without_own_code(exc):
             raise
         raise reject("a Cisco port or VLAN preflight answer could not be verified") from None
     return []

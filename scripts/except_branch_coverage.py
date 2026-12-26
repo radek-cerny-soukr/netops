@@ -9,7 +9,8 @@ module or of the component falls below the floor recorded in except_branch_cover
 keeping the Core security-state floor separate from the additional disclosure and plugin
 modules so neither group can dilute the other. Core also runs Helper and Admin, measuring
 only plugins from Core during those suites. The Auditor suite also measures the SSH collection
-that lives in Core (netops_core/ssh_collection.py). A joint run reuses the Helper and Admin measurements.
+that lives in Core (netops_core/ssh_collection.py) and the Auditor parts of the plugins. A joint
+run reuses the Helper and Admin measurements.
 --min overrides the component floor, --report-only prints
 without judging and --write-baseline records the measured floors. --jobs N (or
 NETOPS_EXCEPT_COVERAGE_JOBS) runs the test modules of a component in N pytest processes under
@@ -28,7 +29,7 @@ Helper and Admin shards in DIR/netops-helper/ and DIR/netops-admin/ as well for 
 checks. With separate shard directories use netops-core --coverage-data-dir CORE
 --coverage-data-dir HELPER --coverage-data-dir ADMIN. Omitting the Helper or Admin
 contribution can undercount plugin coverage. Never include Helper or Admin measurements
-of Core security-state or disclosure modules.
+of Core security-state or disclosure modules; the Fortinet dialog is a plugin file, so they count it too.
 Run python3 -B scripts/except_branch_coverage.py --check-coverage-dir DIR --json branches.json
 to check all recorded module and component floors without running pytest or updating
 the baseline. A component name limits the check to that component. The tables go to
@@ -61,13 +62,64 @@ finally:
     sys.path.pop(0)
 
 BASELINE = Path(__file__).with_suffix(".json")
+# The modules that keep security state, with every file that took a part of them. A part without an except branch is
+# listed as well, so that a later branch is measured. The Auditor lists the parts of its collector and commands that are
+# in the plugins; the dialog of the Fortinet plugin came from netops_core/session.py and keeps the floor of that module.
 SECURITY_MODULES = {
-    "netops-auditor": ("netops_auditor/collect.py", "netops_auditor/store.py", "netops_auditor/cli.py",
-                       "netops_core/ssh_collection.py"),
-    "netops-admin": ("netops_admin/execute.py", "netops_admin/notify.py", "netops_admin/state.py", "netops_admin/audit.py"),
-    "netops-helper": ("netops_helper/proxy.py", "netops_helper/engine.py"),
-    "netops-core": ("netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py",
-                    "netops_core/transport_session.py"),
+    "netops-auditor": (
+        "netops_auditor/collect.py", "netops_auditor/collect_exec.py", "netops_auditor/family_cisco.py",
+        "netops_auditor/family_eos.py", "netops_auditor/family_junos.py", "netops_auditor/store.py",
+        "netops_auditor/cli.py", "netops_core/ssh_collection.py", "netops_core/plugins/ft/audit/cli_role.py",
+        "netops_core/plugins/ft/audit/collect_role.py", "netops_core/plugins/ru/audit/cli_role.py",
+        "netops_core/plugins/ru/audit/collect_role.py",
+    ),
+    "netops-admin": (
+        "netops_admin/execute.py", "netops_admin/execute_adapters.py", "netops_admin/execute_apply.py",
+        "netops_admin/execute_change.py", "netops_admin/execute_clear.py",
+        "netops_admin/execute_compensating.py", "netops_admin/execute_fabric_engine.py",
+        "netops_admin/execute_fabric_engine_ops.py", "netops_admin/execute_journal.py",
+        "netops_admin/execute_prepare.py", "netops_admin/execute_preview.py", "netops_admin/execute_recover.py",
+        "netops_admin/execute_return.py", "netops_admin/execute_unblock.py", "netops_admin/execute_undo.py",
+        "netops_admin/execute_values.py", "netops_admin/execute_wait.py", "netops_admin/engine_build.py",
+        "netops_admin/engine_state.py", "netops_admin/engine_verify.py", "netops_admin/family_cisco_apply.py",
+        "netops_admin/family_cisco_change.py", "netops_admin/family_cisco_clear.py",
+        "netops_admin/family_cisco_dispatch.py", "netops_admin/family_cisco_prepare.py",
+        "netops_admin/family_cisco_recover.py", "netops_admin/family_cisco_return.py",
+        "netops_admin/family_cisco_undo.py", "netops_admin/family_eos_apply.py",
+        "netops_admin/family_eos_change.py", "netops_admin/family_eos_clear.py",
+        "netops_admin/family_eos_dispatch.py", "netops_admin/family_eos_prepare.py",
+        "netops_admin/family_eos_recover.py", "netops_admin/family_eos_undo.py",
+        "netops_admin/family_junos_apply.py", "netops_admin/family_junos_change.py",
+        "netops_admin/family_junos_clear.py", "netops_admin/family_junos_dispatch.py",
+        "netops_admin/family_junos_prepare.py", "netops_admin/family_junos_recover.py",
+        "netops_admin/family_junos_return.py", "netops_admin/family_junos_undo.py", "netops_admin/notify.py",
+        "netops_admin/state.py", "netops_admin/audit.py",
+    ),
+    "netops-helper": (
+        "netops_helper/proxy.py", "netops_helper/engine.py", "netops_helper/engine_config.py",
+        "netops_helper/engine_locate.py", "netops_helper/engine_overview.py", "netops_helper/engine_page.py",
+        "netops_helper/engine_probes.py", "netops_helper/engine_tables.py", "netops_helper/engine_triage.py",
+        "netops_helper/family_cisco_config.py", "netops_helper/family_cisco_engine.py",
+        "netops_helper/family_cisco_locate.py", "netops_helper/family_cisco_page.py",
+        "netops_helper/family_cisco_proxy.py", "netops_helper/family_cisco_tables.py",
+        "netops_helper/family_cisco_transport.py", "netops_helper/family_cisco_triage.py",
+        "netops_helper/family_eos_engine.py", "netops_helper/family_eos_page.py",
+        "netops_helper/family_eos_proxy.py", "netops_helper/family_eos_tables.py",
+        "netops_helper/family_eos_triage.py", "netops_helper/family_extreme_engine.py",
+        "netops_helper/family_extreme_page.py", "netops_helper/family_fortinet_config.py",
+        "netops_helper/family_fortinet_engine.py", "netops_helper/family_fortinet_locate.py",
+        "netops_helper/family_fortinet_page.py", "netops_helper/family_fortinet_tables.py",
+        "netops_helper/family_fortinet_transport.py", "netops_helper/family_fortinet_triage.py",
+        "netops_helper/family_junos_config.py", "netops_helper/family_junos_engine.py",
+        "netops_helper/family_junos_page.py", "netops_helper/family_junos_proxy.py",
+        "netops_helper/family_junos_tables.py", "netops_helper/family_junos_transport.py",
+        "netops_helper/family_junos_triage.py", "netops_helper/family_linux_page.py",
+        "netops_helper/family_ruckus_engine.py", "netops_helper/family_ruckus_page.py",
+    ),
+    "netops-core": (
+        "netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py",
+        "netops_core/transport_session.py", "netops_core/plugins/ft/identity/dialog.py",
+    ),
 }
 PYTEST = ("-m", "pytest", "-q", "-rfE", "-p", "no:cacheprovider")
 SUMMARY_LINES = 60
@@ -136,7 +188,10 @@ def discovered_modules(package: Path) -> tuple[str, ...]:
 
 
 MODULES = dict(SECURITY_MODULES)
-MODULES["netops-core"] += discovered_modules(ROOT / "components/netops-core/src/netops_core")
+# A plugin module that a component lists above is measured there, not a second time with the other plugins.
+MODULES["netops-core"] += tuple(
+    module for module in discovered_modules(ROOT / "components/netops-core/src/netops_core")
+    if not any(module in listed for listed in SECURITY_MODULES.values()))
 
 
 def module_path(component: str, module: str) -> Path:
@@ -336,7 +391,8 @@ def _groups(component: str, results: list[ModuleResult]):
     yield "", [result for result in results if result.module in security]
     yield "disclosure", [result for result in results if result.module not in security
                          and not result.module.startswith("netops_core/plugins/")]
-    yield "plugins", [result for result in results if result.module.startswith("netops_core/plugins/")]
+    yield "plugins", [result for result in results if result.module not in security
+                      and result.module.startswith("netops_core/plugins/")]
 
 
 def render(component: str, results: list[ModuleResult]) -> str:

@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from release_pins import check_release
+from release_pins import check_release, without_added_builds
 
 from netops_core.api import CapabilityKind, PluginResources
 from netops_core.domain import Role
@@ -61,7 +61,7 @@ def test_full_response_and_slots(request, tunnel):
               for (_, query), name in zip(plugin.STEPS + plugin.DETAIL_STEPS, files, strict=True)}
     calls, result = invoke(plugin, tunnel, values)
     assert (calls, result) == invoke(plugin_host, tunnel, values)
-    check_release(request.node.name, (calls, result))
+    check_release(request.node.name, without_added_builds((calls, result)))
     assert result["missing"] == []
     assert calls == [(q, None) for _, q in plugin.STEPS] + (
         [] if tunnel == "absent" else [(q, {"tunnel": tunnel}) for _, q in plugin.DETAIL_STEPS])
@@ -83,7 +83,7 @@ def test_partial_results(request, query, answer):
     values[query] = answer
     actual = invoke(plugin, UP, values)
     assert actual == invoke(plugin_host, UP, values)
-    check_release(request.node.name, actual)
+    check_release(request.node.name, without_added_builds(actual))
     assert actual[1]["verdict"] == ("fault_found" if answer == reply("") else "incomplete")
 
 
@@ -95,7 +95,7 @@ def test_refusal_stops_reads(request, tunnel, status):
     answers = {"system_status": status}
     calls, result = invoke(plugin, tunnel, answers)
     assert (calls, result) == invoke(plugin_host, tunnel, answers)
-    check_release(request.node.name, (calls, result))
+    check_release(request.node.name, without_added_builds((calls, result)))
     assert calls == ([] if status is None else [("system_status", None)])
     assert result[0] == ("ValueError" if status is None else "UnsupportedPlatform")
 

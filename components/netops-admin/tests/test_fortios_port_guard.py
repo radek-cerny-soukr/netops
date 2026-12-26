@@ -25,7 +25,9 @@ from netops_admin.errors import Rejected, StateUnreadable
 LAB = Path(__file__).parent / "fixtures" / "mgmt-path" / "fortios" / "7.6.9"
 FG80F_DETAIL = Path(__file__).parent / "fixtures" / "port_guard" / "fortiswitch-fg80f__lldp-detail.txt"
 ROUTE = "get router info routing-table details "
-NEW_READS = (ROUTE, "get system arp", "get system admin list", "lldp neighbors-detail", " stp ")
+SYS_INFO = "get extender sys-info "
+EXTENDERS = "show extension-controller extender"
+NEW_READS = (ROUTE, SYS_INFO, EXTENDERS, "get system arp", "get system admin list", "lldp neighbors-detail", " stp ")
 PEER = "192.0.2.50"
 PEER_MAC = "00:00:5e:00:53:50"
 
@@ -71,6 +73,9 @@ class LabSwitch(Switch):
         # the entries of config vpn ipsec phase1-interface (none in the lab) and further interface entries
         self.phase1 = ""
         self.extra_interfaces = ""
+        # the entries of config extension-controller extender (none in the lab) and the sys-info answer of each serial
+        self.extenders = ""
+        self.sys_info = {}
         self.answers = {}
 
     def port_config(self):
@@ -84,8 +89,12 @@ class LabSwitch(Switch):
     def phase1_section(self):
         return "config vpn ipsec phase1-interface\n" + self.phase1 + "end\n"
 
+    def extender_section(self):
+        return "config extension-controller extender\n" + self.extenders + "end\n"
+
     def snapshot(self):
         phase1 = self.phase1_section() if self.phase1 else ""
+        phase1 += self.extender_section() if self.extenders else ""
         return super().snapshot().replace("config system interface\n",
                                           phase1 + "config system interface\n" + self.interface_blocks(), 1)
 
@@ -101,9 +110,12 @@ class LabSwitch(Switch):
         prefix, serial = exec_fortios.SWITCH_INFO, self.serial
         if command.startswith(ROUTE):
             return self.routes[command[len(ROUTE):]]
+        if command.startswith(SYS_INFO):
+            return self.sys_info[command[len(SYS_INFO):]]
         table = {"get system admin list": self.sessions, "get system arp": self.arp,
                  "show system interface": "config system interface\n" + self.interface_blocks() + "end\n",
                  exec_fortios.GUARD_PHASE1: self.phase1_section(),
+                 EXTENDERS: self.extender_section(),
                  f"{prefix} trunk status {serial}": lab("fsw108e__trunk-status.txt"),
                  f"{prefix} mac-table {serial}": self.mac_table(),
                  f"{prefix} lldp neighbors-summary {serial}": self.summary,
@@ -732,6 +744,8 @@ REMOTE_GW = "203.0.113.29"
 BGP_PATH = "  * vrf default(0) 203.0.113.254 priority 1 (recursive via VPN-T1 tunnel 203.0.113.253)\n"
 UNDERLAY_PATHS = ("  * vrf default(0) 203.0.113.61, via WAN-XX1, origin 2\n"
                   "  * vrf default(0) 203.0.113.73, via WAN-XX2, origin 2\n")
+FEX1, FEX2 = "FXE11FTQ00000001", "FXE11FTQ00000002"
+FEX1_ADDRESS, FEX1_MAC = "198.51.100.202", "00:00:5e:00:53:a2"
 VPN_T1 = '    edit "VPN-T1"\n        set interface "WAN-XX1"\n'
 
 
@@ -750,6 +764,11 @@ def vpn_switch(cls=LabSwitch):
     switch.routes[REMOTE_GW] = vpn("fg80f__route-details-remote-gateway.txt")
     switch.phase1 = blocks(vpn("fg80f__show-vpn-ipsec-phase1-interface.txt"))
     switch.extra_interfaces = blocks(vpn("fg80f__show-system-interface-wan-xx1.txt"))
+    # WAN-XX1 is the WAN of the FortiExtender FEX-1, plugged directly into wan2 of the FortiGate (real answers)
+    switch.extenders = blocks(vpn("fg80f__show-extension-controller-extender.txt"))
+    switch.sys_info = {FEX1: vpn("fg80f__get-extender-sys-info-fex1.txt"),
+                       FEX2: vpn("fg80f__get-extender-sys-info-fex2.txt")}
+    switch.arp = vpn("fg80f__get-system-arp.txt")
     assert VPN_T1 in switch.phase1 and UNDERLAY_PATHS in switch.routes[REMOTE_GW]
     return switch
 
@@ -827,7 +846,10 @@ def test_session_over_an_ipsec_tunnel_on_an_independent_wan_allows_the_empty_acc
     assert enforce["result"] == "ready", enforce
     # the preview takes the phase1-interface from the configuration snapshot of the plan (no new read)
     assert [command for command in reads if command.startswith(ROUTE)] == [ROUTE + VPN_PEER, ROUTE + REMOTE_GW]
-    assert "get system arp" not in reads and exec_fortios.GUARD_PHASE1 not in reads
+    # the WAN of the tunnel belongs to a FortiExtender: its identity and one ARP read locate it
+    assert [command for command in reads if command.startswith(SYS_INFO)] == [SYS_INFO + FEX1]
+    assert reads.count("get system arp") == 1
+    assert exec_fortios.GUARD_PHASE1 not in reads and EXTENDERS not in reads
 
 
 def test_bounce_with_the_session_over_an_ipsec_tunnel_is_confirmed_in_enforce(tmp_path):
@@ -844,7 +866,7 @@ def test_bounce_with_the_session_over_an_ipsec_tunnel_is_confirmed_in_enforce(tm
     assert len(switch.applied_blocks) == 2
     assert reads.count(ROUTE + VPN_PEER) == 2 and reads.count(ROUTE + REMOTE_GW) == 2
     # immediately before the off step the phase1-interface entries are read again with the write account
-    assert reads.count(exec_fortios.GUARD_PHASE1) == 1
+    assert reads.count(exec_fortios.GUARD_PHASE1) == 1 and reads.count(EXTENDERS) == 1
 
 
 def test_poe_cycle_of_an_access_point_with_the_session_over_an_ipsec_tunnel_is_confirmed_in_enforce(tmp_path):
@@ -869,7 +891,7 @@ def test_poe_cycle_of_an_access_point_with_the_session_over_an_ipsec_tunnel_is_c
         result = exec_fortios.apply(runtime, "lab", "poe-cycle", item, expected_plan_sha256=preview["plan_sha256"])
     assert result["result"] == "confirmed", result
     assert reads.count(ROUTE + VPN_PEER) == 3 and reads.count(ROUTE + REMOTE_GW) == 3
-    assert "get system arp" not in reads
+    assert reads.count(SYS_INFO + FEX1) == 3 and reads.count("get system arp") == 3
     assert switch.applied_blocks == [[exec_fortios.fortios.switch_poe_reset(switch.key)]]
 
 
@@ -1011,7 +1033,8 @@ def test_session_over_a_numbered_tunnel_with_a_connected_route_checks_the_underl
         checks = [check for check in enforce["prechecks"] if check.startswith("port check (admin_gate enforce)")]
         assert checks and "does not carry the management path" in checks[0]
     assert [command for command in reads if command.startswith(ROUTE)] == [ROUTE + VPN_PEER, ROUTE + REMOTE_GW]
-    assert reads.count("get system arp") == (0 if wan == "independent" else 1)
+    assert reads.count("get system arp") == 1
+    assert reads.count(SYS_INFO + FEX1) == (1 if wan == "independent" else 0)
 
 
 @pytest.mark.parametrize("case, detail", [
@@ -1146,3 +1169,219 @@ def test_tunnel_underlay_is_read_again_immediately_before_the_off_step(tmp_path,
     assert result["result"] == "rejected", result
     assert ("port_management_path" if case == "moved" else "port_management_path_unreadable") in result["reason_codes"]
     assert switch.applied_blocks == []
+
+
+# --- 1.0.28: a FortiExtender WAN on the management path (FortiOS 8.0.3, fixtures/mgmt-path/fortios/8.0.3) ------------
+# The real FortiExtender is plugged into the FortiGate itself (ARP entry on wan2, no row in the MAC table of the
+# switch). DERIVED: extender_behind moves its ARP entry to a FortiLink VLAN and adds its row to the switch MAC table.
+
+EXTENDER = "port_management_path_extender"
+
+
+def extender_behind(switch, port, address=FEX1_ADDRESS, mac=FEX1_MAC):
+    """DERIVED from the real answers: the FortiExtender behind the managed switch; port None: on a FortiLink VLAN, but
+    not learned on this switch."""
+    row = next(line for line in switch.arp.splitlines() if line.startswith(address + " "))
+    assert row.endswith(mac + " wan2")
+    switch.arp = switch.arp.replace(row, row.replace(" wan2", " _default"))
+    if port is not None:
+        switch.macs.append(mac_row(mac, port))
+
+
+def direct_session(switch, route=True):
+    """DERIVED: the Admin session over the FortiExtender WAN itself, without a tunnel: ingress WAN-XX1 and (route) the
+    real default route of the FortiGate over both FortiExtender WANs, reduced to WAN-XX1."""
+    peer = "203.0.113.36"
+    switch.sessions = lab("fg60f__get-system-admin-list.txt").replace("wan1:", "WAN-XX1:")
+    assert "WAN-XX1:" in switch.sessions
+    if route:
+        switch.routes[peer] = vpn("fg80f__route-details-remote-gateway.txt").replace(
+            "  * vrf default(0) 203.0.113.73, via WAN-XX2, origin 2\n", "")
+    return peer
+
+
+def extender_reads(reads):
+    return [command for command in reads if command.startswith(SYS_INFO) or command == EXTENDERS]
+
+
+@pytest.mark.parametrize("path", ["tunnel", "numbered-tunnel", "direct", "ingress-only"])
+@pytest.mark.parametrize("place, code", [
+    ("port2", EXTENDER), ("port3", None), ("fortigate", None), ("other-switch", "port_management_path_unreadable")])
+@pytest.mark.parametrize("impact", [False, True])
+def test_extender_wan_on_the_management_path_is_decided_by_the_place_of_the_extender(tmp_path, path, place, code,
+                                                                                     impact):
+    switch = vpn_switch()
+    if path == "numbered-tunnel":
+        switch.routes[VPN_PEER] = numbered_tunnel_route()
+    elif path in ("direct", "ingress-only"):
+        direct_session(switch, route=path == "direct")
+    if place != "fortigate":
+        extender_behind(switch, None if place == "other-switch" else place)
+    warn, enforce, warn_reads, reads = previews(tmp_path, switch, impact)
+    assert new_reads(warn_reads) == []
+    assert extender_reads(reads) == [SYS_INFO + FEX1]
+    # a learned MAC address decides without the ARP table
+    assert reads.count("get system arp") == (0 if place in ("port2", "port3") else 1)
+    if impact:
+        assert warn["result"] == "ready", warn
+    if code is None:
+        if impact:
+            assert enforce["result"] == "ready", enforce
+        else:
+            refused(enforce, "endpoint_impact_required")
+        return
+    refused(enforce, code)
+    reason = enforce["reasons"][0]
+    if code == EXTENDER:
+        assert f"FortiExtender {FEX1} {FEX1_MAC} learned on port2" in reason and "wan-xx1" in reason
+        assert "console" in reason
+    else:
+        assert f"FortiExtender {FEX1}" in reason and f"is not learned on {switch.serial}" in reason
+
+
+@pytest.mark.parametrize("case, detail", [
+    ("no-entry", "FortiExtender WAN wan-xx1: no extension-controller extender entry names the interface"),
+    ("no-serial", "FortiExtender WAN wan-xx1: no extension-controller extender entry names the interface"),
+    ("refused", f"FortiExtender {FEX1}: the device refused the read"),
+    ("no-mac", f"FortiExtender {FEX1}: the answer names no IPv4 and MAC address"),
+    ("no-address", f"FortiExtender {FEX1}: the answer names no IPv4 and MAC address"),
+    ("no-arp", f"ARP: no single entry for FortiExtender {FEX1} {FEX1_ADDRESS} {FEX1_MAC}"),
+    ("other-mac", f"ARP: no single entry for FortiExtender {FEX1} {FEX1_ADDRESS} {FEX1_MAC}"),
+    ("arp-refused", "ARP: the device refused the read"),
+    ("arp-header", "ARP: the answer has no ARP table header"),
+])
+@pytest.mark.parametrize("impact", [False, True])
+def test_extender_that_cannot_be_located_is_unreadable_and_says_why(tmp_path, case, detail, impact):
+    switch = vpn_switch()
+    if case == "no-entry":
+        switch.extenders = switch.extenders.replace('set modem1-extension "WAN-XX1"', 'set modem1-extension "OTHER"')
+    elif case == "no-serial":
+        switch.extenders = switch.extenders.replace(f'        set id "{FEX1}"\n', "")
+    elif case == "refused":
+        switch.sys_info[FEX1] = "command parse error before 'sys-info'\nCommand fail. Return code -61\n"
+    elif case == "no-mac":
+        switch.sys_info[FEX1] = switch.sys_info[FEX1].replace(FEX1_MAC, "00:00:00:00:00:00")
+    elif case == "no-address":
+        switch.sys_info[FEX1] = switch.sys_info[FEX1].replace(FEX1_ADDRESS, "0.0.0.0")
+    elif case == "no-arp":
+        switch.arp = "\n".join(line for line in switch.arp.splitlines() if not line.startswith(FEX1_ADDRESS + " "))
+    elif case == "other-mac":
+        switch.arp = switch.arp.replace(FEX1_MAC, "00:00:5e:00:53:a3")
+    else:
+        switch.arp = "Unknown action 0\n" if case == "arp-refused" else "Address Interface\n"
+    warn, enforce, _, _ = previews(tmp_path, switch, impact)
+    refused(enforce, "port_management_path_unreadable")
+    assert detail in enforce["reasons"][0]
+    if impact:
+        assert warn["result"] == "ready", warn
+
+
+@pytest.mark.parametrize("egress, bound, serials", [
+    # the bound WAN is an egress of the route: the tunnel leaves over it alone
+    (("wan1", "WAN-XX1"), "wan1", []), (("wan1", "WAN-XX1"), "WAN-XX1", [FEX1]),
+    # bound to an interface that is no egress (a loopback): every egress of the route counts
+    (("wan1", "WAN-XX1"), "loop0", [FEX1]), (("wan1",), "loop0", [])])
+def test_only_the_wan_that_carries_the_tunnel_counts(tmp_path, egress, bound, serials):
+    switch = vpn_switch()
+    switch.phase1 = switch.phase1.replace(VPN_T1, VPN_T1.replace('"WAN-XX1"', f'"{bound}"'))
+    switch.routes[REMOTE_GW] = switch.routes[REMOTE_GW].replace(UNDERLAY_PATHS, "".join(
+        f"  * vrf default(0) 203.0.113.61, via {name}, origin 2\n" for name in egress))
+    extender_behind(switch, "port2")
+    _, enforce, _, reads = previews(tmp_path, switch)
+    assert extender_reads(reads) == [SYS_INFO + serial for serial in serials]
+    if serials:
+        refused(enforce, EXTENDER)
+    else:
+        assert enforce["result"] == "ready", enforce
+        assert "get system arp" not in reads
+
+
+def test_extender_that_is_not_on_the_path_adds_no_read(tmp_path):
+    """The session of the lab over wan1 on a FortiGate with a FortiExtender behind the port: the reads are the same as
+    without a FortiExtender."""
+    plain, switch = LabSwitch(), vpn_switch()
+    switch.sessions, switch.phase1 = plain.sessions, ""
+    extender_behind(switch, "port2")
+    macs = switch.macs
+    plain.macs = list(macs)
+    for name in ("plain", "extender"):
+        (tmp_path / name).mkdir()
+    _, expected, _, expected_reads = previews(tmp_path / "plain", plain)
+    _, enforce, _, reads = previews(tmp_path / "extender", switch)
+    assert expected["result"] == enforce["result"] == "ready", enforce
+    assert reads == expected_reads
+
+
+@pytest.mark.parametrize("attribute", ["modem2-extension", "modem1-pdn2-interface"])
+def test_every_interface_attribute_of_the_wan_extension_names_the_extender(tmp_path, attribute):
+    switch = vpn_switch()
+    switch.extenders = switch.extenders.replace('set modem1-extension "WAN-XX1"', f'set {attribute} "WAN-XX1"')
+    extender_behind(switch, "port2")
+    _, enforce, _, _ = previews(tmp_path, switch)
+    refused(enforce, EXTENDER)
+
+
+def test_poe_cycle_of_the_extender_that_carries_the_session_is_refused(tmp_path):
+    class PoweredLabSwitch(LabSwitch):
+        def check_query(self, command):
+            if command == f"{exec_fortios.SWITCH_INFO} poe detail {self.serial} {self.port}":
+                return self.powered.replace("S224EPTF00000002", self.serial).replace("Port(3)", "Port(2)")
+            return super().check_query(command)
+
+    switch = vpn_switch(PoweredLabSwitch)
+    switch.powered = cycle_capture("fg80-powered")
+    extender_behind(switch, "port2")
+    runtime = runtime_for(tmp_path, switch)
+    basis = exec_fortios.preview(runtime, "lab", "port-bounce", request(switch))
+    assert basis["result"] == "ready", basis
+    item = exec_fortios.request("poe-cycle", "lab", switch.key, "test", "restart the extender", "port-fsw-poe-1",
+                                switch.key)
+    with gate.use(enforcing(basis)):
+        refused(exec_fortios.preview(runtime, "lab", "poe-cycle", item), EXTENDER)
+    assert not switch.applied_blocks
+
+
+@pytest.mark.parametrize("case, code", [("moved", EXTENDER), ("unreadable", "port_management_path_unreadable"),
+                                        ("cut-off", "port_management_path_unreadable")])
+def test_extender_is_located_again_immediately_before_the_off_step(tmp_path, monkeypatch, case, code):
+    """The recheck before the write reads the extender entries live: a FortiExtender moved behind the port, a refused
+    read or an answer that is cut off stops the action before any write."""
+    switch = vpn_switch()
+    runtime = runtime_for(tmp_path, switch)
+    warn = exec_fortios.preview(runtime, "lab", "port-bounce", request(switch))
+    original = exec_fortios.oneshot_prepare
+
+    def prepare(access, plan):
+        if case == "moved":
+            extender_behind(switch, "port2")
+        elif case == "cut-off":
+            switch.answers[EXTENDERS] = switch.extender_section().rpartition("    next\n")[0]
+        else:
+            switch.answers[EXTENDERS] = "command parse error before 'extension-controller'\n"
+        return original(access, plan)
+
+    with gate.use(enforcing(warn)):
+        preview = exec_fortios.preview(runtime, "lab", "port-bounce", request(switch))
+        assert preview["result"] == "ready", preview
+        monkeypatch.setattr(exec_fortios, "oneshot_prepare", prepare)
+        result = exec_fortios.apply(runtime, "lab", "port-bounce", request(switch),
+                                    expected_plan_sha256=preview["plan_sha256"])
+    assert result["result"] == "rejected", result
+    assert code in result["reason_codes"]
+    assert switch.applied_blocks == []
+
+
+def test_a_cut_off_list_of_extenders_is_not_an_empty_one():
+    text = vpn_switch().extender_section().rpartition("    next\n")[0]
+
+    class Access:
+        def query_status(self, command):
+            assert command == EXTENDERS
+            return 0, text
+
+    with pytest.raises(exec_fortios._GuardUnreadable, match="extender answer is not readable"):
+        exec_fortios._live_extenders(Access())
+
+
+def test_extender_result_is_the_one_of_port_guard():
+    assert exec_fortios.EXTENDER_PATH == port_guard.EXTENDER_PATH

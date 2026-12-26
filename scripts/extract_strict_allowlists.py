@@ -112,7 +112,8 @@ def fabric_engine_tables():
     duplex_arguments, = memberships(arguments, "arguments")
     management_verbs, = memberships(function(fabric, "project"), "command")
     return {
-        "public_verbs": literal(assignments(fabric)["_PUBLIC_VERBS"]),
+        # The released parser did not know the IS-IS source address. The grammar treats it like "ip source-address".
+        "public_verbs": tuple(sorted({*literal(assignments(fabric)["_PUBLIC_VERBS"]), "ip-source-address"})),
         "management_verbs": management_verbs,
         "numeric_contexts": numeric_contexts,
         "redacted_contexts": redacted_contexts,

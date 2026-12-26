@@ -8,8 +8,8 @@ import ipaddress
 import re
 
 from netops_core.api import Rejected
-from netops_core.sftp import EXOS_POLICY_MAX_BYTES, EXOS_POLICY_NAME
 
+from ..adapter.sftp_exos import EXOS_POLICY_MAX_BYTES, EXOS_POLICY_NAME
 from . import membership
 
 POLICY = "acl-policy"

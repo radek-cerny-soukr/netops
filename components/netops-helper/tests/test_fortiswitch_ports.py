@@ -15,6 +15,7 @@ REAL = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.2_build0
 read_vlan = partial(ports.read_vlan, tables=tables, port_vlan=port_vlan, validate_slot=read_policy._validate_slot,
                     PolicyScopeError=PolicyScopeError)
 SERIAL = 'S000SSSS00000001'
+S324G = Path(__file__).parent / 'fixtures/real/fortinet/fortigate80f_8.0.3_build0253_s324g'
 FSW_802 = Path(__file__).parent / 'fixtures/real/fortinet/fortiswitch_224e_8.0.2_build0107/port-stats-port3.out'
 
 
@@ -48,6 +49,38 @@ def test_fortiswitch_108e_read_replays_measured_tables(table, query, fixture_nam
     result = tables.parse('fortinet', table, query, path.read_text())
     assert result['status'] == 'ok' and result['unparsed'] == []
     assert len(result['records']) == count
+
+
+@pytest.mark.parametrize('table', ['interface', 'interface_errors'])
+@pytest.mark.parametrize('serial,linked', [('serial5', 'port2'), ('serial6', 'port1')])
+def test_fortiswitch_324g_port_stats_without_a_collision_counter(monkeypatch, table, serial, linked):
+    text = (S324G / f'switch__port_stats_{serial}.txt').read_text()
+    device = 'S000SSSS0000000' + serial[-1]
+    auth = replace(_target('fortinet', ports.STATS), read_inventory={'managed_switches': (device,)})
+    monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
+    monkeypatch.setattr(engine, 'read_from_device', lambda auth, profile, command: (
+        0, FORTIOS_STATUS if command == 'get system status' else text))
+    result = engine.switch_read(auth, table, managed_switch=device)
+    assert result['status'] == 'ok' and result['unparsed'] == [], result['unparsed'][:3]
+    rows = {row['name' if table == 'interface' else 'port']: row for row in result['records']}
+    assert len(rows) == 29
+    if table == 'interface':
+        assert (rows[linked]['oper_status'], rows[linked]['speed']) == ('up', '1000M')
+    else:
+        assert rows[linked]['rx_octets'] > 0 and rows[linked]['rx_errors'] == 0
+
+
+@pytest.mark.parametrize('old,new', [
+    ('n/a collisions', '0 collisions'),
+    ('(collisions are not counted by this switch ASIC)', '(collisions are not counted)'),
+    ('n/a collisions, 0 jabbers', 'n/a collisions, n/a jabbers'),
+    ('n/a collisions, 0 jabbers\n', 'n/a collisions, 0 jabbers\n\n'),
+])
+def test_other_collision_shapes_stay_unparsed(old, new):
+    text = (S324G / 'switch__port_stats_serial5.txt').read_text()
+    assert old in text
+    result = tables.parse('fortinet', 'interface', ports.STATS, text.replace(old, new, 1))
+    assert result['unparsed']
 
 
 def test_real_config_membership_resolves_names_and_marks_source():

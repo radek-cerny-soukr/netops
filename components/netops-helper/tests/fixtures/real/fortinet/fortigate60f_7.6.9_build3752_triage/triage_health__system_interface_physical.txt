@@ -1,0 +1,89 @@
+== [onboard]
+	==[a]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: up
+		speed: 1000Mbps (Duplex: full)
+		FEC: none
+		FEC_cap: none
+	==[b]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[dmz]
+		mode: static
+		ip: 198.51.100.1 255.255.255.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[internal1]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[internal2]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[internal3]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[internal4]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[internal5]
+		mode: static
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none
+	==[wan1]
+		mode: dhcp
+		ip: 203.0.113.100   255.255.255.0
+		ipv6: 2001:db8:2::2/64
+		status: up
+		speed: 1000Mbps (Duplex: full)
+		FEC: none
+		FEC_cap: none
+	==[wan2]
+		mode: dhcp
+		ip: 203.0.113.254   255.255.255.0
+		ipv6: ::/0
+		status: up
+		speed: 1000Mbps (Duplex: full)
+		FEC: none
+		FEC_cap: none
+	==[modem]
+		mode: pppoe
+		ip: 0.0.0.0 0.0.0.0
+		ipv6: ::/0
+		status: down
+		speed: n/a
+		FEC: none
+		FEC_cap: none

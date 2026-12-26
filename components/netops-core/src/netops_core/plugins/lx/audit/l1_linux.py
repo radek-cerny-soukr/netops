@@ -49,9 +49,11 @@ SOURCES = {
     "timedatectl": ("timedatectl show", (0,)),
     # --all prints empty properties too (SystemNTPServers= when only fallback servers are set).
     "timesync": ("timedatectl show-timesync --all", (0,)),
-    # SELinux on Fedora does not let chronyc write to the pipe that sshd gives a command: the answer is empty, with exit
-    # status 0. The shell reads it through a pipe of its own and keeps the exit status.
-    "chrony": ("""sh -c 'out=$(chronyc -n sources); rc=$?; printf "%s\\n" "$out"; exit $rc'""", (0,)),
+    # SELinux on Fedora does not let chronyc use the pipes that sshd gives a command: the answer is empty, with exit
+    # status 0, and each inherited pipe is logged as a denial. The shell reads the answer through a pipe of its own and
+    # keeps the exit status. A warning must not become part of the answer, so standard error is not joined to it.
+    "chrony": ("sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; "
+               """printf "%s\\n" "$out"; exit $rc'""", (0,)),
     # Each line carries its file name: only files that an include of rsyslog.conf names are loaded.
     "rsyslog": ("grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d", (0, 1)),
     "journald": ("systemd-analyze cat-config systemd/journald.conf", (0,)),

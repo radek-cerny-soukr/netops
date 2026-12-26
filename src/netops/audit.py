@@ -18,15 +18,8 @@ from .access_tokens import READ_SCOPE
 from .files import MAX_MESSAGE, check_regular, read_private, sync_directory, write_private
 from .redaction import redact
 from .diagnostics import operation_error
+from .strict_json import strict_pairs
 from .syslog_parts import encode_messages, frame_message
-
-def strict_pairs(pairs):
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON object keys are unsupported")
-        result[key] = value
-    return result
 
 def invalid_constant(value):
     raise ValueError("Nonfinite JSON constants are unsupported")

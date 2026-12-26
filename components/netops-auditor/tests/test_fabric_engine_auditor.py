@@ -573,3 +573,130 @@ def test_every_failing_read_ends_in_a_snapshot_or_collect_error(monkeypatch, com
         assert command == fe.SYS_INFO
         return
     assert snapshot.metadata.identity is not None and snapshot.metadata.identity.os == "fabric_engine"
+
+
+REDISTRIBUTED = (CORE / "running-ip-redistribute.txt").read_bytes()
+APPLIED = REDISTRIBUTED[REDISTRIBUTED.index(b"end\n"):]
+
+
+def _fabric_audit(monkeypatch, running):
+    replies = _responses()
+    replies[capture.RUNNING] = running
+    replies[capture.VIST] = (LIVE / "vist-fabric-auto-sense.txt").read_bytes()
+    _fake_transport(monkeypatch, replies)
+    snapshot, _ = _collect()
+    context = platforms.AuditContext({"vist_required": False}, snapshot.metadata, True, {})
+    return cli._audit("fabric-engine", snapshot.text, TENANT, DEVICE, RULES, context=context)
+
+
+def test_redistribution_applied_after_the_end_does_not_change_the_audit(monkeypatch):
+    base = (LIVE / "running-fabric-auto-sense.conf").read_bytes()
+    assert base.count(b"end\n") == 1 and b"isis apply redistribute direct" in APPLIED
+    expected = _fabric_audit(monkeypatch, base)
+    hits, statuses = _fabric_audit(monkeypatch, base.replace(b"end\n", APPLIED))
+    assert statuses == expected[1] and {hit.rule_id for hit in hits} == {hit.rule_id for hit in expected[0]}
+    assert statuses["fabric-engine.fabric.spbm-bvid"][0] == "evaluated"
+    cut = _fabric_audit(monkeypatch, base.replace(b"end\n", APPLIED.replace(b"direct", b"dir")))[1]
+    assert {status[0] for status in cut.values()} == {"not-evaluated"}
+
+
+def test_the_isis_source_address_does_not_change_the_audit(monkeypatch):
+    base = (LIVE / "running-fabric-auto-sense.conf").read_bytes()
+    row = b"ip-source-address 203.0.113.2\n"
+    assert row in (CORE / "running-isis-source-address.txt").read_bytes()
+    expected = _fabric_audit(monkeypatch, base)[1]
+    assert expected["fabric-engine.fabric.spbm-bvid"][0] == "evaluated"
+    statuses = _fabric_audit(monkeypatch, base.replace(b"router isis\nexit\n", b"router isis\n" + row + b"exit\n", 1))[1]
+    assert statuses == expected
+
+
+VERBOSE_LAYOUT = (LIVE / "running-verbose-layout.conf").read_text()
+DEFAULT_RULES = {
+    "no boot config flags telnetd": "mgmt.telnet-enabled",
+    # Either web server line alone is enough for its rule, see the test of both.
+    "no web-server enable": None, "web-server secure-only": None, "cli timeout 900": "mgmt.idle-timeout",
+    "syslog enable": "logging.no-syslog-target", "ip routing": "l3.routing-disabled",
+}
+
+
+RULES_ON_DEFAULTS = (*filter(None, DEFAULT_RULES.values()), "mgmt.http-enabled")
+
+
+def _unverified_audit(monkeypatch, verbose, *, running=lambda text: text):
+    """The audit of a build without a measured default profile: only its own verbose read supplies the defaults."""
+    replies = _responses()
+    replies[fe.SOFTWARE] = replies[fe.SOFTWARE].replace(b"FEGNS3.9.3.1.0.GA", b"FEGNS3.9.3.1.0.PATCH")
+    normal = replies[capture.RUNNING].decode().replace("# NTP CONFIGURATION\n", "# IP CONFIGURATION\n# NTP CONFIGURATION\n")
+    replies[capture.RUNNING] = running(normal).encode()
+    replies[capture.VERBOSE] = verbose.encode()
+    _fake_transport(monkeypatch, replies)
+    snapshot, _ = _collect()
+    identity = snapshot.metadata.auxiliary["identity"]
+    assert (identity["model"], identity["build"]) not in l1.DEFAULT_BUILDS and identity["security_mode"] == "classic"
+    context = platforms.AuditContext(INTENT, snapshot.metadata, True, POLICY)
+    hits, statuses = cli._audit("fabric-engine", snapshot.text, TENANT, DEVICE, RULES, context=context)
+    return snapshot.metadata, {hit.rule_id for hit in hits}, statuses
+
+
+def test_the_layout_of_a_complete_verbose_read_gives_the_defaults_of_an_unverified_build(monkeypatch):
+    metadata, hits, statuses = _unverified_audit(monkeypatch, VERBOSE_LAYOUT)
+    assert metadata.visibility("defaults").state == "visible"
+    assert {key: metadata.tree.default(*key) for key in l1.DEFAULT_HEADINGS} == l1.VM_DEFAULTS
+    for rule in RULES_ON_DEFAULTS:
+        assert statuses["fabric-engine." + rule][0] == "evaluated", (rule, statuses["fabric-engine." + rule])
+    assert not hits & {"fabric-engine.mgmt.telnet-enabled", "fabric-engine.l3.routing-disabled"}
+    # The configuration parser, shared with Admin, still refuses the layout that only the verbose output has.
+    issues = l1.parse(VERBOSE_LAYOUT, origin="running-verbose").snapshot.issues
+    assert {issue.partition(":")[0] for issue in issues} == {"unexpected_context", "invalid_framing"}
+
+
+@pytest.mark.parametrize("line", DEFAULT_RULES)
+@pytest.mark.parametrize("change", ["missing", "another heading", "a VRF section"])
+def test_a_default_that_the_switch_does_not_print_in_its_section_is_not_assumed(monkeypatch, line, change):
+    assert VERBOSE_LAYOUT.count("\n" + line + "\n") == 1
+    verbose = VERBOSE_LAYOUT.replace("\n" + line + "\n", "\n")
+    if change != "missing":
+        heading = "# ES CONFIGURATION\n" if change == "another heading" else "# IP CONFIGURATION -  VRF\n"
+        verbose = verbose.replace("# ISIS CONFIGURATION\n", heading + line + "\n# ISIS CONFIGURATION\n")
+    metadata, hits, statuses = _unverified_audit(monkeypatch, verbose)
+    unknown = [key for key in l1.DEFAULT_HEADINGS if metadata.tree.default(*key)[0] is None]
+    assert [" ".join((verb, *suffix)) for verb, suffix in unknown] == [line.removeprefix("no ").removesuffix(" 900")]
+    if rule := DEFAULT_RULES[line]:
+        assert statuses["fabric-engine." + rule][0] == "not-evaluated" and "fabric-engine." + rule not in hits
+
+
+def test_the_web_server_without_any_printed_value_is_not_evaluated(monkeypatch):
+    verbose = VERBOSE_LAYOUT.replace("no web-server enable\nweb-server secure-only\n", "")
+    metadata, hits, statuses = _unverified_audit(monkeypatch, verbose)
+    assert metadata.visibility("defaults").state == "visible"
+    assert statuses["fabric-engine.mgmt.http-enabled"][0] == "not-evaluated"
+    assert "fabric-engine.mgmt.http-enabled" not in hits
+
+
+@pytest.mark.parametrize("cut", [
+    lambda text: text.removesuffix("end\n"), lambda text: text[:text.index("# WEB CONFIGURATION")],
+    lambda text: text.replace("config terminal\n", "", 1).replace("configure terminal\n", ""),
+])
+def test_a_verbose_read_without_its_start_or_end_stays_truncated(monkeypatch, cut):
+    metadata, _, statuses = _unverified_audit(monkeypatch, cut(VERBOSE_LAYOUT))
+    assert metadata.visibility("defaults").state == "incomplete"
+    assert {metadata.tree.default(*key)[0] for key in l1.DEFAULT_HEADINGS} == {None}
+    for rule in RULES_ON_DEFAULTS:
+        assert statuses["fabric-engine." + rule][0] == "not-evaluated"
+
+
+def test_only_lines_inside_the_configuration_are_defaults():
+    tree = l1.parse("config terminal\n# WEB CONFIGURATION\nend\n", verified=True)
+    text = "# WEB CONFIGURATION\nweb-server enable\nconfig terminal\nend\n# WEB CONFIGURATION\nweb-server enable\n"
+    assert l1.with_defaults(tree, text).defaults == {}
+
+
+def test_an_explicit_setting_wins_over_the_verbose_value(monkeypatch):
+    metadata, hits, statuses = _unverified_audit(
+        monkeypatch, VERBOSE_LAYOUT, running=lambda text: text.replace(
+            "# WEB CONFIGURATION\n", "# WEB CONFIGURATION\nweb-server enable\nno web-server secure-only\n").replace(
+            "# CLI CONFIGURATION\n", "# CLI CONFIGURATION\ncli timeout 0\n"))
+    value, line = l1.switch(metadata.tree, "management", "web-server", suffix=("enable",))
+    assert value is True and line > 0
+    assert l1.scalar(metadata.tree, "accounts", "cli", ("timeout",))[0] == 0
+    assert {"fabric-engine.mgmt.http-enabled", "fabric-engine.mgmt.idle-timeout"} <= hits

@@ -1,0 +1,62 @@
+[
+ {
+  "command": "show interface Ethernet1/47 | json",
+  "session": "show interface Ethernet1/47 | json\r\r\n{\"TABLE_interface\": {\"ROW_interface\": {\"interface\": \"Ethernet1/47\", \"state\": \"down\", \"state_rsn_desc\": \"Administratively down\", \"admin_state\": \"down\", \"share_state\": \"Dedicated\", \"eth_hw_desc\": \"100/1000/10000 Ethernet\", \"eth_hw_addr\": \"0200.5e00.0001\", \"eth_bia_addr\": \"0200.5e00.0001\", \"eth_mtu\": \"1500\", \"eth_bw\": \"10000000\", \"eth_bw_str\": \"10000000 Kbit\", \"eth_dly\": \"10\", \"eth_reliability\": \"255\", \"eth_txload\": \"1\", \"eth_rxload\": \"1\", \"encapsulation\": \"ARPA\", \"medium\": \"broadcast\", \"eth_mode\": \"access\", \"eth_duplex\": \"auto\", \"eth_speed\": \"auto-speed\", \"eth_beacon\": \"off\", \"eth_autoneg\": \"on\", \"eth_in_flowctrl\": \"off\", \"eth_out_flowctrl\": \"off\", \"eth_mdix\": \"off\", \"eth_swt_monitor\": \"off\", \"eth_ethertype\": \"0x8100\", \"eth_eee_state\": \"n/a\", \"eth_admin_fec_state\": \"auto\", \"eth_oper_fec_state\": \"off\", \"eth_link_flapped\": \"never\", \"eth_clear_counters\": \"never\", \"eth_reset_cntr\": \"0\", \"eth_load_interval1_rx\": \"0\", \"eth_inrate1_bits\": \"0\", \"eth_inrate1_pkts\": \"0\", \"eth_load_interval1_tx\": \"0\", \"eth_outrate1_bits\": \"0\", \"eth_outrate1_pkts\": \"0\", \"eth_inrate1_summary_bits\": \"0 bps\", \"eth_inrate1_summary_pkts\": \"0 pps\", \"eth_outrate1_summary_bits\": \"0 bps\", \"eth_outrate1_summary_pkts\": \"0 pps\", \"eth_load_interval2_rx\": \"0\", \"eth_inrate2_bits\": \"0\", \"eth_inrate2_pkts\": \"0\", \"eth_load_interval2_tx\": \"0\", \"eth_outrate2_bits\": \"0\", \"eth_outrate2_pkts\": \"0\", \"eth_inrate2_summary_bits\": \"0 bps\", \"eth_inrate2_summary_pkts\": \"0 pps\", \"eth_outrate2_summary_bits\": \"0 bps\", \"eth_outrate2_summary_pkts\": \"0 pps\", \"eth_inucast\": \"0\", \"eth_inmcast\": \"0\", \"eth_inbcast\": \"0\", \"eth_inpkts\": \"0\", \"eth_inbytes\": \"0\", \"eth_jumbo_inpkts\": \"0\", \"eth_storm_supp\": \"0\", \"eth_runts\": \"0\", \"eth_giants\": \"0\", \"eth_crc\": \"0\", \"eth_nobuf\": \"0\", \"eth_inerr\": \"0\", \"eth_frame\": \"0\", \"eth_overrun\": \"0\", \"eth_underrun\": \"0\", \"eth_ignored\": \"0\", \"eth_watchdog\": \"0\", \"eth_bad_eth\": \"0\", \"eth_bad_proto\": \"0\", \"eth_in_ifdown_drops\": \"0\", \"eth_dribble\": \"0\", \"eth_indiscard\": \"0\", \"eth_inpause\": \"0\", \"eth_outucast\": \"0\", \"eth_outmcast\": \"0\", \"eth_outbcast\": \"0\", \"eth_outpkts\": \"0\", \"eth_outbytes\": \"0\", \"eth_jumbo_outpkts\": \"0\", \"eth_outerr\": \"0\", \"eth_coll\": \"0\", \"eth_deferred\": \"0\", \"eth_latecoll\": \"0\", \"eth_lostcarrier\": \"0\", \"eth_nocarrier\": \"0\", \"eth_babbles\": \"0\", \"eth_outdiscard\": \"0\", \"eth_outpause\": \"0\"}}}\r\n\rhost05# ",
+  "status": 0,
+  "stdout": "{\"TABLE_interface\": {\"ROW_interface\": {\"interface\": \"Ethernet1/47\", \"state\": \"down\", \"state_rsn_desc\": \"Administratively down\", \"admin_state\": \"down\", \"share_state\": \"Dedicated\", \"eth_hw_desc\": \"100/1000/10000 Ethernet\", \"eth_hw_addr\": \"0200.5e00.0001\", \"eth_bia_addr\": \"0200.5e00.0001\", \"eth_mtu\": \"1500\", \"eth_bw\": \"10000000\", \"eth_bw_str\": \"10000000 Kbit\", \"eth_dly\": \"10\", \"eth_reliability\": \"255\", \"eth_txload\": \"1\", \"eth_rxload\": \"1\", \"encapsulation\": \"ARPA\", \"medium\": \"broadcast\", \"eth_mode\": \"access\", \"eth_duplex\": \"auto\", \"eth_speed\": \"auto-speed\", \"eth_beacon\": \"off\", \"eth_autoneg\": \"on\", \"eth_in_flowctrl\": \"off\", \"eth_out_flowctrl\": \"off\", \"eth_mdix\": \"off\", \"eth_swt_monitor\": \"off\", \"eth_ethertype\": \"0x8100\", \"eth_eee_state\": \"n/a\", \"eth_admin_fec_state\": \"auto\", \"eth_oper_fec_state\": \"off\", \"eth_link_flapped\": \"never\", \"eth_clear_counters\": \"never\", \"eth_reset_cntr\": \"0\", \"eth_load_interval1_rx\": \"0\", \"eth_inrate1_bits\": \"0\", \"eth_inrate1_pkts\": \"0\", \"eth_load_interval1_tx\": \"0\", \"eth_outrate1_bits\": \"0\", \"eth_outrate1_pkts\": \"0\", \"eth_inrate1_summary_bits\": \"0 bps\", \"eth_inrate1_summary_pkts\": \"0 pps\", \"eth_outrate1_summary_bits\": \"0 bps\", \"eth_outrate1_summary_pkts\": \"0 pps\", \"eth_load_interval2_rx\": \"0\", \"eth_inrate2_bits\": \"0\", \"eth_inrate2_pkts\": \"0\", \"eth_load_interval2_tx\": \"0\", \"eth_outrate2_bits\": \"0\", \"eth_outrate2_pkts\": \"0\", \"eth_inrate2_summary_bits\": \"0 bps\", \"eth_inrate2_summary_pkts\": \"0 pps\", \"eth_outrate2_summary_bits\": \"0 bps\", \"eth_outrate2_summary_pkts\": \"0 pps\", \"eth_inucast\": \"0\", \"eth_inmcast\": \"0\", \"eth_inbcast\": \"0\", \"eth_inpkts\": \"0\", \"eth_inbytes\": \"0\", \"eth_jumbo_inpkts\": \"0\", \"eth_storm_supp\": \"0\", \"eth_runts\": \"0\", \"eth_giants\": \"0\", \"eth_crc\": \"0\", \"eth_nobuf\": \"0\", \"eth_inerr\": \"0\", \"eth_frame\": \"0\", \"eth_overrun\": \"0\", \"eth_underrun\": \"0\", \"eth_ignored\": \"0\", \"eth_watchdog\": \"0\", \"eth_bad_eth\": \"0\", \"eth_bad_proto\": \"0\", \"eth_in_ifdown_drops\": \"0\", \"eth_dribble\": \"0\", \"eth_indiscard\": \"0\", \"eth_inpause\": \"0\", \"eth_outucast\": \"0\", \"eth_outmcast\": \"0\", \"eth_outbcast\": \"0\", \"eth_outpkts\": \"0\", \"eth_outbytes\": \"0\", \"eth_jumbo_outpkts\": \"0\", \"eth_outerr\": \"0\", \"eth_coll\": \"0\", \"eth_deferred\": \"0\", \"eth_latecoll\": \"0\", \"eth_lostcarrier\": \"0\", \"eth_nocarrier\": \"0\", \"eth_babbles\": \"0\", \"eth_outdiscard\": \"0\", \"eth_outpause\": \"0\"}}}\n"
+ },
+ {
+  "command": "show interface Ethernet1/47 status",
+  "session": "show interface Ethernet1/47 status\r\r\n\r\n--------------------------------------------------------------------------------\r\nPort          Name               Status    Vlan      Duplex  Speed   Type\r\n--------------------------------------------------------------------------------\r\nEth1/47       --                 disabled  901       auto    auto    10g        \r\n\rhost05# ",
+  "status": 0,
+  "stdout": "\n--------------------------------------------------------------------------------\nPort          Name               Status    Vlan      Duplex  Speed   Type\n--------------------------------------------------------------------------------\nEth1/47       --                 disabled  901       auto    auto    10g        \n"
+ },
+ {
+  "command": "show port-channel summary | json",
+  "session": "show port-channel summary | json\r\r\n\rhost05# ",
+  "status": 0,
+  "stdout": ""
+ },
+ {
+  "command": "show nonsense",
+  "session": "show nonsense\r\r\n              ^\r\n% Invalid command at '^' marker.\r\n\rhost05# ",
+  "status": 16,
+  "stdout": "Syntax error while parsing 'show nonsense'\n\n\nCmd exec error.\n"
+ },
+ {
+  "command": "show scheduler schedule name nic",
+  "session": "show scheduler schedule name nic\r\r\nError: entry not found\r\n\rhost05# ",
+  "status": 1,
+  "stdout": ""
+ },
+ {
+  "command": "show checkpoint summary user",
+  "session": "show checkpoint summary user\r\r\n\rhost05# ",
+  "status": 0,
+  "stdout": ""
+ },
+ {
+  "command": "show vlan id 3000",
+  "session": "show vlan id 3000\r\r\nVLAN 3000 not found in current VLAN database\r\n\r\n\r\n\rhost05# ",
+  "status": 0,
+  "stdout": "VLAN 3000 not found in current VLAN database\n\n\n"
+ },
+ {
+  "command": "show interface Ethernet1/99",
+  "session": "show interface Ethernet1/99\r\r\n                                  ^\r\nInvalid range at '^' marker.\r\n\rhost05# ",
+  "status": 16,
+  "stdout": "Syntax error while parsing 'show interface Ethernet1/99'\n\n\nCmd exec error.\n"
+ },
+ {
+  "command": "show ip arp 192.0.2.1 vrf nic",
+  "session": "show ip arp 192.0.2.1 vrf nic\r\r\n\r\nFlags: * - Adjacencies learnt on non-active FHRP router\r\n       + - Adjacencies synced via CFSoE\r\n       # - Adjacencies Throttled for Glean\r\n       CP - Added via L2RIB, Control plane Adjacencies\r\n       PS - Added via L2RIB, Peer Sync\r\n       RO - Re-Originated Peer Sync Entry\r\n       D - Static Adjacencies attached to down interface\r\nInvalid context nic\r\n\rhost05# ",
+  "status": 244,
+  "stdout": "\nFlags: * - Adjacencies learnt on non-active FHRP router\n       + - Adjacencies synced via CFSoE\n       # - Adjacencies Throttled for Glean\n       CP - Added via L2RIB, Control plane Adjacencies\n       PS - Added via L2RIB, Peer Sync\n       RO - Re-Originated Peer Sync Entry\n       D - Static Adjacencies attached to down interface\nInvalid context nic\n\nCmd exec error.\n"
+ },
+ {
+  "command": "show lldp neighbors",
+  "session": "show lldp neighbors\r\r\nCapability codes:\r\n  (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device\r\n  (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other\r\nDevice ID            Local Intf      Hold-time  Capability  Port ID  \r\nswitch02             mgmt0           120                    mgmt          \r\nTotal entries displayed: 1\r\n\rhost05# ",
+  "status": 0,
+  "stdout": "Capability codes:\n  (R) Router, (B) Bridge, (T) Telephone, (C) DOCSIS Cable Device\n  (W) WLAN Access Point, (P) Repeater, (S) Station, (O) Other\nDevice ID            Local Intf      Hold-time  Capability  Port ID  \nswitch02             mgmt0           120                    mgmt          \nTotal entries displayed: 1\n"
+ }
+]

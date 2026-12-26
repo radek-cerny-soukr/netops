@@ -164,10 +164,16 @@ def file_sha(writer, path):
 
 
 def _own_keyfile(writer, path, last_known):
+    """The keyfile as the journal recorded it. One the journal does not know (an earlier instance created the VLAN) is
+    read from the host and taken over only with content that Admin writes; a refusal does not show the content."""
     actual = file_sha(writer, path)
     data, known = last_known(path)
     if actual is not None and not known:
-        raise refuse("linux_nm_connection_foreign", "the keyfile is absent from the NetOps Admin journal")
+        data = reads.own_file(writer, path)
+        if common.sha256(data) != actual:
+            raise refuse("linux_object_changed", "the NetworkManager keyfile changed while it was read")
+        _parse_own(data, _name(path))
+        return data
     if actual != common.sha256(data):
         raise refuse("linux_dropin_changed", "the NetworkManager keyfile differs from the journal")
     return data
@@ -426,10 +432,20 @@ def _route_owners(writer, last_known, rows, destination):
         if not row.path.startswith(PREFIX) or not row.path.endswith(SUFFIX):
             continue
         name = row.path[len(PREFIX):-len(SUFFIX)]
-        if (row.uuid != _uuid(name) or not common.VLAN_NAME.fullmatch(name)
-                or last_known(row.path)[0] is None):
+        if row.uuid != _uuid(name) or not common.VLAN_NAME.fullmatch(name):
             continue
-        data = _own_keyfile(writer, row.path, last_known)
+        recorded, known = last_known(row.path)
+        if known and recorded is None:
+            continue
+        try:
+            data = _own_keyfile(writer, row.path, last_known)
+        except Rejected as error:
+            # a foreign keyfile owns no route of Admin and does not stop the routes of the own VLANs
+            if known or error.reason_codes != ["linux_nm_connection_foreign"]:
+                raise
+            continue
+        if data is None:
+            continue
         settings = _parse_own(data, name)
         for target, gateway in settings.routes:
             if target == destination:

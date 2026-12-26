@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from ft_admin_pins import pin
+from ft_admin_pins import pin, uncoded
 
 from netops_admin import audit_gate, errors, gate
 from netops_core import api, domain_schema, rules, schema
@@ -72,15 +72,19 @@ def test_plan_readback_and_reverse(tmp_path, host):
     assert runtime.verify(plan, restored.encode(), "before", host=host)["result"] == "match"
 
 
-@pytest.mark.parametrize("operation", [op(owners=["absent"]), op(changes={"comment": "source text"}),
-                                       op(owners=["netops-enroll-reserved"]), op(scope="other")])
-def test_refusals(tmp_path, host, operation):
+@pytest.mark.parametrize("operation,code", [
+    pytest.param(op(owners=["absent"]), api.OBJECT_MISSING, id="operation0"),
+    pytest.param(op(changes={"comment": "source text"}), api.OBJECT_EXISTS, id="operation1"),
+    pytest.param(op(owners=["netops-enroll-reserved"]), api.OBJECT_PROTECTED, id="operation2"),
+    pytest.param(op(scope="other"), api.OBJECT_MISSING, id="operation3"),
+])
+def test_refusals(tmp_path, host, operation, code):
     _, device = setup(tmp_path)
     raw = raw_request([operation])
     with pytest.raises(api.Rejected) as new:
         runtime.build(device, requests.parse(raw), TEXT, host=host)
     pin(new.value.reasons)
-    pin(new.value.reason_codes)
+    assert new.value.reason_codes == [code]     # unspecified_refusal in the 1.0.23 recording
 
 
 def test_protection_and_journal(tmp_path, host):
@@ -114,10 +118,10 @@ def test_mandatory_coverage(tmp_path, host):
     engine = audit_engine()
     with pytest.raises(runtime.Incomplete) as new:
         runtime.audit_snapshot(plan, TEXT, None, engine=engine)
-    pin(vars(new.value))
+    pin(uncoded(new.value, api.ANSWER_UNREADABLE))
     with pytest.raises(runtime.Incomplete) as new:
         runtime.after_audit(plan, {}, TEXT, None, engine=engine)
-    pin(vars(new.value))
+    pin(uncoded(new.value, api.ANSWER_UNREADABLE))
     key = '[null,"fortios.mgmt.example"]'
     item = dict(status=rules.NOT_EVALUATED, reason="section-missing: example")
     prior = {runtime.UNEVALUATED + key: (key, item["status"], item["reason"])}

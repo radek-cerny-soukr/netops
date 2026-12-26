@@ -183,7 +183,7 @@ def test_roaming_round_trip_and_active_impact(served):
 def test_tuning_undo_preview_can_accept_impact_when_wlan_became_active(served):
     runtime, device = served
     object.__setattr__(runtime.config, "mcp_undo", True)
-    _, tuned = apply(runtime, request("wlan-tuning", "update", WLAN, {"band-balancing": "enabled"}))
+    _, tuned = apply(runtime, request("wlan-tuning", "update", WLAN, {"load-balancing": "enabled"}))
     assert "endpoint_impact" not in tuned["plan"]
     device._set(device.wlans[WLAN], "Service", "Enabled")
     sent = list(device.sent)
@@ -195,10 +195,10 @@ def test_tuning_undo_preview_can_accept_impact_when_wlan_became_active(served):
     assert device.sent == sent
     result = call("admin_undo", dict(args, endpoint_impact=WLAN, expected_plan_sha256=approved["plan_sha256"]))
     assert result["result"] == "confirmed", result
-    assert device.values(WLAN)["Band Balancing"] == "Disabled"
+    assert device.values(WLAN)["Load Balancing"] == "Disabled"
 
 
-@pytest.mark.parametrize("table,values", [("wlan-tuning", {"band-balancing": "enabled"}),
+@pytest.mark.parametrize("table,values", [("wlan-tuning", {"load-balancing": "enabled"}),
                                           ("wlan-roaming", {"smart-roam": "enabled:1"})])
 def test_missing_service_is_rejected(served, table, values):
     _, device = served

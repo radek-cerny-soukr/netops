@@ -204,6 +204,7 @@ def test_current_description_undo_refuses_unrecorded_mtu_drift(tmp_path):
     preview = execute.preview_undo(runtime, confirmed["change_id"], "restore description")
     assert preview["result"] == "rejected"
     assert preview["reasons"] == ["the object differs from the state the undo was planned against"]
+    assert preview["reason_codes"] == ["device_state_changed"]
 
 
 @pytest.mark.parametrize("changes,operation,expected", [

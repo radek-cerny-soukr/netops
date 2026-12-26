@@ -70,6 +70,12 @@ def test_unlisted_call(tmp_path):
     assert any(ROLE in error and "xt_layer" in error for error in errors)
 
 
+@pytest.mark.parametrize("call", ['registry.layer(api.Family.EXTREME, "read")', 'layer(Family.EXTREME, "read")'])
+def test_a_direct_registry_request_counts_as_a_call(tmp_path, call):
+    assert any("xt_layer 1 > 0" in error for error in check(tmp_path, call, {}))
+    assert check(tmp_path, call.replace("EXTREME", "LINUX"), {}) == []
+
+
 def test_exceeded_limits(tmp_path):
     errors = check(tmp_path, 'xt_layer("one"), host.xt_layer("other")', {ROLE: (1, 1)})
     assert any("xt_layer" in error and "2 > 1" in error for error in errors)

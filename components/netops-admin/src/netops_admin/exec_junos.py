@@ -38,7 +38,8 @@ DRIFT_FRACTION. Before the change session the own timer must still be pending (r
 SESSION_BUDGET_SECONDS left for the session and its commit and READBACK_BUDGET_SECONDS + confirm_margin_seconds for
 what follows the commit; each line up to the change commit is sent only with COMMIT_BUDGET_SECONDS left. The change
 commit restarts the timer: its end moves by the device time between the safeguard row and the change row (both on
-the device clock), never past the answer of the session (execute._restarted_end).
+the device clock), never past the answer of the session (execute._restarted_end). The commit of the enrollment probe
+carries 2 minutes instead of N, because its expiry is what the self-test waits for.
 
 Immediate return. A failed write or readback of a normal operation is returned at once while the
 own timer is pending with SESSION_BUDGET_SECONDS left (exec_junos.REVERT_NOW_SECONDS): when no own change commit exists
@@ -80,7 +81,10 @@ from netops_core.port_protection import vlan_identifier as _vlan_identifier
 from netops_admin import (endpoint_neighbors, exec_junos_dhcp, exec_junos_filter, exec_junos_g140, exec_junos_routing, exec_junos_srx, junos,
                           junos_clear, junos_dhcp, junos_g140, oneshot, port_guard)
 from netops_admin.access import AccessError, SSHConnectionRefused, fresh_ssh_readback
-from netops_admin.errors import Rejected
+from netops_admin.errors import (
+    ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, OBJECT_EXISTS, OBJECT_IN_USE, OUTSIDE_PROFILE, PRECONDITION_FAILED,
+    Rejected, without_own_code,
+)
 from netops_admin.fortinet_execution import PromptSpec
 
 QUERY_COMMITS = "show system commit"
@@ -97,6 +101,9 @@ DEFAULT_ROUTES = ("show route 0.0.0.0/0 exact", "show route ::/0 exact")
 NEEDED_PERMISSIONS = ("configure", "view", "view-configuration")
 CONFIRM_MINUTES = junos.CONFIRM_MINUTES
 SAFEGUARD_SECONDS = CONFIRM_MINUTES * 60
+# the enrollment self-test: the empty safeguard keeps CONFIRM_MINUTES and only the commit of the probe carries this time
+ENROLLMENT_SECONDS = junos.ENROLLMENT_MINUTES * 60
+ENROLLMENT_PROBE_ONLY = True  # the empty safeguard already runs for the full countdown
 MIN_CONFIRM_MARGIN_SECONDS = 240
 COMMIT_LINE_SECONDS = 420
 LINE_SECONDS = 90
@@ -179,14 +186,26 @@ def pending_banner(answer: str) -> bool:
 def timer_seconds(device) -> float:
     """How long the own timer protects on the monotonic clock of Admin, counted from the moment before its commit was
     requested: the whole minutes from its commit row, which is written at the end of the commit, less the drift
-    allowance of the device clock (the expiry came 0-60 s after the minutes, measured)."""
-    return CONFIRM_MINUTES * 60 * (1 - DRIFT_FRACTION)
+    allowance of the device clock (the expiry came 0-60 s after the minutes, measured). In the enrollment self-test it
+    is the timer of the probe; the empty safeguard before it runs longer (_longer_safeguard)."""
+    return device.safeguard_seconds * (1 - DRIFT_FRACTION)
+
+
+def _change_minutes(lines) -> int:
+    """The minutes in the change commit of a plan: CONFIRM_MINUTES, in the enrollment probe ENROLLMENT_MINUTES."""
+    return next((int(line.split()[2]) for line in lines if _commit_line(line)), CONFIRM_MINUTES)
+
+
+def _longer_safeguard(lines) -> float:
+    """How much longer the empty safeguard runs than the timer that the change commit of these lines starts."""
+    return (CONFIRM_MINUTES - _change_minutes(lines)) * 60 * (1 - DRIFT_FRACTION)
 
 
 def hostname(access, snapshot_text: str) -> str:
     name = junos.load(snapshot_text, None).hostname
     if not name:
-        raise Rejected(["the configuration does not name the device (set system host-name)"])
+        raise Rejected(["the configuration does not name the device (set system host-name)"],
+                       reason_codes=[PRECONDITION_FAILED])
     return name
 
 
@@ -199,7 +218,7 @@ def _read(access, command: str, *, query=None) -> str:
                  QUERY_DESCRIPTIONS, QUERY_VLANS, SSH_CONNECTIONS, STP_INTERFACES, G145_HOST_NAME_READ,
                  "show interfaces terse", "show interfaces terse | no-more")
         detail = " " + command if command in fixed else ""
-        raise Rejected(["the device refused the read command" + detail])
+        raise Rejected(["the device refused the read command" + detail], reason_codes=[ANSWER_UNREADABLE])
     return text
 
 
@@ -210,7 +229,7 @@ def clock(access) -> datetime.datetime:
             "junos:seconds"]
         epoch = int(value)
     except (ValueError, KeyError, IndexError, TypeError):
-        raise Rejected(["the device does not report its UTC time"]) from None
+        raise Rejected(["the device does not report its UTC time"], reason_codes=[ANSWER_UNREADABLE]) from None
     return datetime.datetime.fromtimestamp(epoch, datetime.timezone.utc).replace(tzinfo=None, microsecond=0)
 
 
@@ -225,11 +244,12 @@ def accounts_check(access, device, snapshot_text) -> str:
         for key in managed:
             profile.guard_scope(snapshot, key)
             if key in entries and not junos.admin_management.readonly_user(entries[key]):
-                raise Rejected(["a managed Junos login user differs from its read-only scope"])
+                raise Rejected(["a managed Junos login user differs from its read-only scope"],
+                               reason_codes=[DEVICE_STATE_CHANGED])
         present = [account for account in present if account not in managed]
     if present != sorted(device.accounts):
         raise Rejected(["the switch accounts differ from the expected list (%d present, %d expected)"
-                        % (len(present), len(device.accounts))])
+                        % (len(present), len(device.accounts))], reason_codes=[DEVICE_STATE_CHANGED])
     # names, classes and login classes; the authentication lines (password hashes, keys) are left out
     lines = sorted(line for line in snapshot.lines
                    if line.startswith("set system login ") and " authentication " not in line
@@ -400,7 +420,7 @@ def batch_prechecks(access, device, plan, snapshot_text, earlier, *, undo=False,
         reasons = plan_prechecks(access, device, plan, snapshot_text, batch_baseline=baseline if earlier else None,
                                  earlier=earlier)
         if reasons:
-            raise Rejected(reasons)
+            raise Rejected(reasons, reason_codes=[PRECONDITION_FAILED])
         current = batch_step_for_read(plan, baseline, "before")
         observed = engine.observed_state(current, observe(access, current, side="before"))
         if observed != engine.check_view(current, current["predicted"]["before"]):
@@ -1001,7 +1021,7 @@ def _inheritance_matches(access, key, snapshot_text):
                   and any(pattern.match(row[len(prefix):]) for pattern in patterns))
     if seen != expected:
         raise Rejected(["the inherited VLAN statements of %s on the device (display inheritance) differ from the "
-                        "evaluation of Admin; the change is refused" % key])
+                        "evaluation of Admin; the change is refused" % key], reason_codes=[OUTSIDE_PROFILE])
 
 
 def _vlan_prechecks(access, plan, snapshot_text="", batch_baseline=None, earlier=()) -> list:
@@ -1023,9 +1043,10 @@ def _vlan_prechecks(access, plan, snapshot_text="", batch_baseline=None, earlier
         plan["prechecks"].append("VLAN ID %s and name %s are free on the switch" % (key, after["name"]))
         return []
     if tags.get(key) != live_name:
-        raise Rejected(["the switch shows VLAN ID %s as %s, not %s" % (key, tags.get(key), live_name)])
+        raise Rejected(["the switch shows VLAN ID %s as %s, not %s" % (key, tags.get(key), live_name)],
+                       reason_codes=[DEVICE_STATE_CHANGED])
     if after is not None and after["name"] != live_name and after["name"] in tags.values():
-        raise Rejected(["VLAN name %s already exists on the switch" % after["name"]])
+        raise Rejected(["VLAN name %s already exists on the switch" % after["name"]], reason_codes=[OBJECT_EXISTS])
     if op == "delete" and live_name is not None:
         detail = junos.vlan_detail(_read(access, "show vlans %s extensive" % live_name), live_name)
         vacated = {step["key"] + ".0" for step in earlier if step["table"] == "vlan-membership"
@@ -1034,7 +1055,7 @@ def _vlan_prechecks(access, plan, snapshot_text="", batch_baseline=None, earlier
         if set(detail["interfaces"]) - vacated or detail["macs"]:
             raise Rejected(["VLAN %s has %d ports and %d learned MAC addresses on the switch; the delete is refused"
                             % (before["name"], len(detail["interfaces"]), detail["macs"])],
-                           reason_codes=["port_learned_mac"] if detail["macs"] else None)
+                           reason_codes=["port_learned_mac"] if detail["macs"] else [OBJECT_IN_USE])
         plan["prechecks"].append("VLAN %s has no remaining port or learned MAC address" % live_name)
     return []
 
@@ -1061,7 +1082,7 @@ def _expiry(commit) -> str:
 
 
 def _row(commit) -> dict:
-    return {"at": commit.at, "user": commit.user, "comment": commit.comment}
+    return {"at": commit.at, "user": commit.user, "comment": commit.comment, "minutes": commit.minutes}
 
 
 def _same(commit, row) -> bool:
@@ -1152,7 +1173,7 @@ def apply_batch(access, record, plan, spec, begin_step, now):
         if number == len(lines) - 2:
             if echo != junos.BATCH_COMPARE or not any(row.startswith(("+", "-")) for row in body) \
                     or any("(more" in row.lower() for row in body):
-                raise Rejected(["the candidate comparison is empty or incomplete"])
+                raise Rejected(["the candidate comparison is empty or incomplete"], reason_codes=[ANSWER_UNREADABLE])
             failed_index = None
             requested = now()
         if number == len(lines) - 1:
@@ -1194,7 +1215,9 @@ def _owned(commits, record) -> bool:
     if item.get("verified") is not True or not commits:
         return False
     newest = commits[0]
-    if not (newest.pending and newest.confirmed and newest.minutes == CONFIRM_MINUTES and _same(newest, item.get("head"))):
+    head = item.get("head")
+    if not (newest.pending and newest.confirmed and _same(newest, head)
+            and newest.minutes == head.get("minutes", CONFIRM_MINUTES)):
         return False
     index = _label_index(commits, safeguard_label(record["change_id"]))
     return index is not None and _same(commits[index], item.get("commit"))
@@ -1209,7 +1232,8 @@ def safeguard_rearmed(access, record) -> list:
     commits = history(access)
     newest = commits[0]
     login = _login(access)
-    if not (newest.comment == junos.CHANGE_COMMENT and newest.pending and newest.minutes == CONFIRM_MINUTES
+    if not (newest.comment == junos.CHANGE_COMMENT and newest.pending
+            and newest.minutes == _change_minutes(record["plan"]["commands"])
             and (login is None or newest.user == login)):
         return ["the change commit is not a pending commit confirmed of Admin"]
     item["device_expiry"] = _expiry(newest)
@@ -1227,7 +1251,7 @@ def adopt_change_head(access, record) -> bool:
     of this operation is taken as the head also when safeguard_rearmed could not record it (its read failed once, or
     the connection failed at the exit after the commit). Only while the recorded head is still the proven safeguard
     row, and only when show system commit, read again now, has exactly one row above that row: the change comment of
-    this operation (the commit line of its plan) of the write account, a pending commit confirmed of CONFIRM_MINUTES.
+    this operation of the write account, a pending commit confirmed with the minutes of the commit line of its plan.
     Anything else (a foreign commit, more rows, none) adopts nothing: the immediate return then refuses (_owned) and
     the timer returns the change. True when the head was adopted."""
     item = record.get("safeguard") or {}
@@ -1240,9 +1264,9 @@ def adopt_change_head(access, record) -> bool:
     if len(planned) != 1 or len(commits) < 2:
         return False
     newest, login = commits[0], _login(access)
-    if not (planned[0] == 'commit confirmed %d comment "%s"' % (CONFIRM_MINUTES, newest.comment)
-            and newest.comment == junos.CHANGE_COMMENT and newest.pending and newest.confirmed
-            and newest.minutes == CONFIRM_MINUTES and (login is None or newest.user == login)):
+    if not (newest.pending and newest.confirmed and newest.comment == junos.CHANGE_COMMENT
+            and planned[0] == 'commit confirmed %d comment "%s"' % (newest.minutes, newest.comment)
+            and (login is None or newest.user == login)):
         return False
     if _label_index(commits, safeguard_label(record["change_id"])) != 1 or not _same(commits[1], item.get("commit")):
         return False
@@ -1259,7 +1283,9 @@ def _same_row(one, other) -> bool:
 def before_write(access, record, left, device):
     """None when the change may be written: the own timer is still pending (read now) and, on the monotonic clock of
     Admin, enough of it is left for the change session with its commit and, since the change commit restarts the
-    timer with the same uncertainty of its start, for the readback and the confirmation margin; else the reason."""
+    timer with the same uncertainty of its start, for the readback and the confirmation margin; else the reason.
+    The time left is counted with the timer of the change commit, the pending one is the empty safeguard."""
+    left += _longer_safeguard(record["plan"]["commands"])
     needed = max(SESSION_BUDGET_SECONDS, READBACK_BUDGET_SECONDS + device.confirm_margin_seconds + RESTART_SLACK_SECONDS)
     if left < needed:
         return "%d s of the safeguard left, %d s needed to write, read back and confirm" % (max(left, 0), needed)
@@ -1279,7 +1305,8 @@ def _commit_line(step) -> bool:
 def line_guard_for(steps, left):
     """The guard of the change session (access.line_guard): every line up to the change commit is sent only with
     COMMIT_BUDGET_SECONDS of the own timer left; the change commit restarts the timer, so the lines after it are
-    always sent (leaving the configuration mode)."""
+    always sent (leaving the configuration mode). The time left is counted as in before_write."""
+    longer = _longer_safeguard(steps)
     position = iter(list(steps))
     restarted = []
 
@@ -1287,7 +1314,7 @@ def line_guard_for(steps, left):
         step = next(position, None)
         if restarted:
             return True
-        if left() < COMMIT_BUDGET_SECONDS:
+        if left() + longer < COMMIT_BUDGET_SECONDS:
             return False
         if _commit_line(step):
             restarted.append(True)
@@ -1561,7 +1588,7 @@ def _observe_membership(access, key):
             prefix = "set interfaces %s " % key
             rows = junos.answer_rows(text)
             if prefix + junos.ACCESS_MODE not in rows:
-                raise Rejected(["the access VLAN configuration is incomplete"])
+                raise Rejected(["the access VLAN configuration is incomplete"], reason_codes=[ANSWER_UNREADABLE])
             members = [row[len(prefix + junos.MEMBERS + " "):] for row in rows
                        if row.startswith(prefix + junos.MEMBERS + " ")]
             if not members:
@@ -1590,20 +1617,21 @@ def _observe_vlan(access, plan):
     if name is None:
         return None
     if not junos.VLAN_NAME.fullmatch(name):
-        raise Rejected(["the VLAN name is not recognised"])
+        raise Rejected(["the VLAN name is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     state = {"name": name}
     prefix = "set vlans %s " % name
     text = _read(access, "show configuration vlans %s | display set" % name)
     rows = junos.answer_rows(text)
     if [row for row in rows if row.startswith(prefix + "vlan-id ")] != [prefix + "vlan-id " + plan["key"]]:
-        raise Rejected(["the VLAN configuration does not identify the expected VLAN ID"])
+        raise Rejected(["the VLAN configuration does not identify the expected VLAN ID"],
+                       reason_codes=[ANSWER_UNREADABLE])
     for field in ("description", "l3-interface"):
         path = prefix + field + " "
         values = [row[len(path):] for row in rows if row.startswith(path)]
         if values:
             value = junos.unquoted(values[0])
             if len(values) != 1 or value is None or (field == "l3-interface" and not junos.VLAN_IRB_VALUE.fullmatch(value)):
-                raise Rejected(["the VLAN %s is not readable" % field])
+                raise Rejected(["the VLAN %s is not readable" % field], reason_codes=[ANSWER_UNREADABLE])
             state[field] = value
     return state
 
@@ -1632,11 +1660,12 @@ def _check_identity(access, host_rows):
     reads of the write account alone."""
     configured = [junos.HOST_NAME.match(row) for row in host_rows]
     if len(configured) != 1 or configured[0] is None:
-        raise Rejected(["the configured host name is not readable"])
+        raise Rejected(["the configured host name is not readable"], reason_codes=[ANSWER_UNREADABLE])
     seen = CHECK_HOSTNAME.findall(access.check_query(QUERY_VERSION).replace("\r", ""))
     if seen != [configured[0].group(1)]:
         raise Rejected(["the check account does not see the device as %s (show version Hostname %s)"
-                        % (configured[0].group(1), ", ".join(seen) or "missing")])
+                        % (configured[0].group(1), ", ".join(seen) or "missing")],
+                       reason_codes=[DEVICE_STATE_CHANGED if seen else ANSWER_UNREADABLE])
 
 
 def _observe_g145(access, plan):
@@ -1647,7 +1676,8 @@ def _observe_g145(access, plan):
         text = _read(access, command % key if "%s" in command else command)
         found = [row for row in junos.answer_rows(text) if row.strip()]
         if any(not row.startswith("set system ") for row in found):
-            raise Rejected(["the %s read back is not readable" % junos.G145_NAMES[table]])
+            raise Rejected(["the %s read back is not readable" % junos.G145_NAMES[table]],
+                           reason_codes=[ANSWER_UNREADABLE])
         rows += found
     if table != junos.SYSTEM_TABLE:
         rows_of_name = [row for row in junos.answer_rows(_read(access, G145_HOST_NAME_READ)) if row.strip()]
@@ -1660,7 +1690,8 @@ def _observe_g145(access, plan):
         return None
     if entry.unsupported:
         raise Rejected(["the %s %s holds configuration outside the profile: %s"
-                        % (junos.G145_NAMES[table], key, ", ".join(entry.unsupported))])
+                        % (junos.G145_NAMES[table], key, ", ".join(entry.unsupported))],
+                       reason_codes=[OUTSIDE_PROFILE])
     return dict(entry.attributes)
 
 
@@ -2114,7 +2145,7 @@ def _admin_profile_preflight(access, device, plan, snapshot_text):
                 refuse("The login user is outside the configured Junos read-only allowlist.", "port_protected")
         return []
     except Rejected as exc:
-        if exc.reason_codes == ["unspecified_refusal"]:
+        if without_own_code(exc):
             admin_profile_read_failure(exc)
         raise
     except (AccessError, TimeoutError, ValueError, KeyError) as exc:

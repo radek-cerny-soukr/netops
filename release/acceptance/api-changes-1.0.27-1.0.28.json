@@ -1,0 +1,561 @@
+{
+ "from": "1.0.27",
+ "to": "1.0.28",
+ "changes": [
+  {
+   "tool": "triage_health",
+   "kind": "definition",
+   "reason": "The description names Fabric Engine, which triage_health now supports. Parameters and the result schema are unchanged.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "0cb9c6ecb150ae4adb118233cb458bb9e8109619cf26503a8cc109dd65e16555"
+    }
+   }
+  },
+  {
+   "tool": "triage_port",
+   "kind": "definition",
+   "reason": "The description names Fabric Engine, which triage_port now supports. Parameters and the result schema are unchanged.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "9a9b8aba0254c52db48c0c6b18137e4713c1db19fe95d9416b97be8561081d1d"
+    }
+   }
+  },
+  {
+   "tool": "triage_routing",
+   "kind": "definition",
+   "reason": "The description names Switch Engine (VR-Default) and Fabric Engine (GlobalRouter), which triage_routing now supports, and the facts it checks there. Parameters and the result schema are unchanged.",
+   "changed_keys": {
+    "/description": {
+     "sha256": "fdd8bbf16c2cacbc0146f34e54b111cadad4b0e025daaea879fc66f4a7855c81"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Helper adds eight Fabric Engine queries without parameters for its diagnostics: CPU, memory, table usage, power supplies, fans, error counters of all ports, PoE status of the switch and measured PoE power. The total and catalogue digest change.",
+   "added_keys": {
+    "/queries/fabric_engine/khi_performance_cpu": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/khi_performance_memory": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/khi_resource_scaling": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/poe_main": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/poe_power_measurement": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/port_errors_all": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/sys_info_fan": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/queries/fabric_engine/sys_info_power": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/fabric_engine/khi_performance_cpu": {
+     "sha256": "39229ebea8547c9b3c74bc0a1eceacfc9c82d59aef10aa771883c07e54a29f75"
+    },
+    "/query_metadata/fabric_engine/khi_performance_memory": {
+     "sha256": "1c7a742d871198a217857b6dae5e5a9e8f008144992653c233ab22045d2b1f40"
+    },
+    "/query_metadata/fabric_engine/khi_resource_scaling": {
+     "sha256": "7168b91e7ba8a291487fd2f8f9102d3608f4cee0ac84d6e37a76cf591f4771d7"
+    },
+    "/query_metadata/fabric_engine/poe_main": {
+     "sha256": "7ddbb94df31081f9c3650286735a237c799e35717761fa6a131c22213393f7e0"
+    },
+    "/query_metadata/fabric_engine/poe_power_measurement": {
+     "sha256": "c4229e54baa44701a8cfa136561873620a1960e51202cc0c32475d474eb6400b"
+    },
+    "/query_metadata/fabric_engine/port_errors_all": {
+     "sha256": "3292ffe5c8c2e216e851705f767414861ed0ea3d22a422edf1549535922ea801"
+    },
+    "/query_metadata/fabric_engine/sys_info_fan": {
+     "sha256": "8ce2a9172e6afee49aec91d6755bdcc0cd3653fa106dac727dbdbae40460a063"
+    },
+    "/query_metadata/fabric_engine/sys_info_power": {
+     "sha256": "67fa834947d147709df817f0eb5bf9807ea2f1bfb9ee8fca738240b7e9786602"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "92a0df88c3d3ef3296a148d9f60983ca2bf71c9ba67012016a18ba3a4b9ce256",
+     "value": "97e5490434c2a642b1becbd278fdbf1aa135a86a6fa09991552bab8bde8fb1e7"
+    },
+    "/total": {
+     "sha256": "1cfafff6d51a03662b85b93dc3417f51687034ba9a46682f5328257eff7133ed",
+     "value": 1313
+    }
+   }
+  }
+ ],
+ "behavior": [
+  {
+   "operation": "admin_enroll",
+   "aspect": "state",
+   "point": "fingerprint",
+   "families": [
+    "linux",
+    "fabric_engine",
+    "ruckus_unleashed",
+    "ruckus_zoneflex",
+    "cisco_nxos"
+   ],
+   "before": {
+    "fabric-engine-smlt.json": "2fd486b1f76e6da637322500626a1f2f04f95826f7341f8a91ad12c23fe025fd",
+    "fabric-engine-virtual-ist.json": "88add934994740fe0c264c212293679e0e7786fb94a2a1e91e7b9089c16d9db4",
+    "linux-ip-address.json": "fa010fd0f21e44aa6c4a0c2fcd3a03babc26fc153a64c029a516d6fd16541d59",
+    "linux-ntp-server.json": "b28adb9d9ce3222d24a0e561368f4f5a79cd7b4e48474764b4c9fd8657ba1201",
+    "linux-static-route.json": "94989cf3f9c620340e274053e30af7d14b9fb207040751b066a025cc0e4f1b1e",
+    "linux-syslog-host.json": "8411f803af4e679aa45e27cebada67868720d1bb4d2c18fb1dce3e043f2daaf4",
+    "linux-vlan.json": "1d0c90c42db8628df8bb03807be29e69fcf004ccbb99016ae9078649576d39b6",
+    "nxos-dhcp-relay.json": "f714fccff2b7f39638fc9cdf3bf0f6d70bda724f41cf5cdfc23096cb21d650e9",
+    "nxos-dns-domain.json": "61cfd489347582d15eb68e22a6644227d00cb781b5a26f74f07ffd165847b31d",
+    "nxos-dns-server.json": "0ff846a561d4c225d25e53a0afa995f34e251ebd5e63d924ff45cf7bf6b46ab2",
+    "nxos-interface.json": "688af51872e681f2c3e1309618249e7049a15f4533f9def4b066577c22980c38",
+    "nxos-l3-interface.json": "cfe8416876c1437b0456e3fc6a91d18afcdffcaf7de859bc825ddfc54cc08e24",
+    "nxos-ntp-server.json": "459e5049189fc851e8077ff4eb0e885d5a97f14e22bf207300fde002c8eb2767",
+    "nxos-ntp-source.json": "b08910d1de9ba9254a677fa700fa601cacd9e2d58eb72bc9068820f01b506dce",
+    "nxos-static-route.json": "b1daa5cc4f12621221d5337ba4810a065b6dd429958ec7e9ec023ae03bb6ffaa",
+    "nxos-syslog-server.json": "cda53887ba3c5840af96b479c473a651d46c470c862ef9ae1e3764b4b8863692",
+    "nxos-syslog-source.json": "5ce58afab95a2f68d0626e3f2eba7cc23f5e0c6d52377b706c8468184c1f5b91",
+    "nxos-vlan-membership.json": "7290b51dce9377486b0bdbc58a7ef5466bba64ac3ab9d3628d180161e0501d40",
+    "ruckus-wlan-tuning.json": "cef603695d1431c540fa2cadc221870e590c603bdab470b2fac14bcf183118b3",
+    "ruckus-zoneflex-management-access.json": "3b3bf59da4252275ff447a87a77f22b07b7f8e37be78f799c51db3ee5df44549",
+    "ruckus-zoneflex-ntp.json": "af3d12718cb6b728c5ac38aadcdfd5c958111db5c6f4a777fb2f44e2e2c37aae",
+    "ruckus-zoneflex-radio.json": "a668fed754876fa3bc24abcdebab4ca95135d1298d8a4676d4c6f4d706009f40",
+    "ruckus-zoneflex-snmp.json": "9008301032889e42ff097f40d51102d4b25c4dcdbd9b6a6ba0b82d17ad0bfbd2",
+    "ruckus-zoneflex-syslog.json": "4ba5e1cd7e9e0c6491a6797b4373213ac744bc0eabe223f2f79fe4eb4b197b3d",
+    "ruckus-zoneflex-wlan-vlan.json": "b97ab929d6b45a469c3e772ddc0d43b8ac2df6296a63efcecd66f36d882246c7",
+    "ruckus-zoneflex-wlan.json": "417a44d4992816cd028177563177e90e33594f5f85588e7026aa12a7c37926d8"
+   },
+   "after": {
+    "fabric-engine-smlt.json": "ed8fadfdcdfef9f09c25952ee7dbdb3bdf429816b40e2f794c454a7f9b1fce83",
+    "fabric-engine-virtual-ist.json": "960bd2079c76ed5e9bc877190d11c13698cf2c9bc8c2a0767d976b299586fd89",
+    "linux-ip-address.json": "98feddbfeb5f5fddfd6417136085253f2f6769da3e6cbeb028e78f6da47b3701",
+    "linux-ntp-server.json": "226870f590f360b0b46c7dedd46ae772f8e91099709c2e8f633abd01302b801b",
+    "linux-static-route.json": "c54f34221fbaac13bf054bea22b7241588a35f9080f362cc6c9a14e7285769ad",
+    "linux-syslog-host.json": "e91a73c582f165c6bea2720a94ebab8c131c408c2a2521580269eb7781f49b3c",
+    "linux-vlan.json": "65a3ce1ca4219f7a4e2bcb952b5aca8e5aa32938f0e89e1a08e4d7b33e7d68cc",
+    "nxos-dhcp-relay.json": "60ae39ba5321f7ef72c86778cce6c8c4b439467a04ad5a4183b2e4018532e624",
+    "nxos-dns-domain.json": "86af70fe1cc7244fe0e60cc37f272792e084400c4ed9afc3819d3954ef5543ce",
+    "nxos-dns-server.json": "b05dca6e427aaac6a3b3286073da242725e6b24b96dc597bc837368f1b36fc2f",
+    "nxos-interface.json": "04825538c85f2c87da4c73c43efb9991a3eaead6bce3f912fb0e0cc91505cbf6",
+    "nxos-l3-interface.json": "19dd917922365cee4f6e87fa7b98c74fcd5f3b2a2a8741a72281a7d235736525",
+    "nxos-ntp-server.json": "387aa8440c4baeb79ba2fb1c146dfa33f83a2688cd5c35b78a0260d35068a83c",
+    "nxos-ntp-source.json": "88b6e14289746903f88bc17b1c46b08d5f348104b0903b8722b3ca7d6508a19b",
+    "nxos-static-route.json": "0762036ad7e2e575fd9caa0d170ba4b5485496853891f6b60ba39819d599e66a",
+    "nxos-syslog-server.json": "8b4b5b6d893f3e2ec6a1b741161f12f7798c27a79fb9b097ed8948c91dd1445e",
+    "nxos-syslog-source.json": "59c3e407d7df5880be961e21bbfc4880812f15c2733a92d5a8a69b16cd36cbbf",
+    "nxos-vlan-membership.json": "116090ba8a18961ae3b53ce5cd7343eb0b5051557dd3d999e773fa79f3183429",
+    "ruckus-wlan-tuning.json": "3b12e8d67ab0108c116930b6141f96f79a5540266ad1df80d6254d7b27983bce",
+    "ruckus-zoneflex-management-access.json": "00a3efc5d4394cdac4c47cb03eb1a64cf072ec9e2647d01483f661e5dfbdcbd1",
+    "ruckus-zoneflex-ntp.json": "98bd919fd5152c1079df540f5e2b1974a8762aa164ed36b93e97d7c39babadfb",
+    "ruckus-zoneflex-radio.json": "413ba1ac9f121d2055ac101754bdb03cc6fee0177389c0c212bae3ea4aca31af",
+    "ruckus-zoneflex-snmp.json": "d17fdf75a7d329178f0ccbbfbf26ed5f347f31f2cb17ffdfad752317bb390ea5",
+    "ruckus-zoneflex-syslog.json": "3bead4d6d1f919186e44623397d16512dc90f5ada88c73529a934314f0702556",
+    "ruckus-zoneflex-wlan-vlan.json": "0c369dd54817f719692848170b2ed4de1f8531330f1c161cbfd522cc70bb75f8",
+    "ruckus-zoneflex-wlan.json": "ecd155250c933e33a131f007ca1d24254d5b71160a79646bdcbd5acd4e979fbd"
+   },
+   "reason": "The eleven NX-OS profiles describe rollback to a single checkpoint. Five Linux profiles describe the restart-safe timer, two Fabric Engine profiles describe pair recovery and seven ZoneFlex profiles describe session verification. Ruckus Unleashed wlan-tuning drops band-balancing, limits directed-threshold to 1 through 10 and records live verification on the R610. The shared enrollment binds the NX-OS, Linux and Unleashed profiles. Fabric Engine and ZoneFlex each bind their own profiles. Linux enrollment uses no profile hashes. Every imported device requires enrollment."
+  },
+  {
+   "families": [
+    "cisco_nxos"
+   ],
+   "operation": "auditor_run",
+   "aspect": "state",
+   "point": "unused-routed-port",
+   "before": {
+    "cisco-nxos.ports.unused-up": "not-evaluated"
+   },
+   "after": {
+    "cisco-nxos.ports.unused-up": "evaluated"
+   },
+   "reason": "NX-OS 9.3(x) prints no shutdown line for a routed port that is down by default. With a verified complete configuration the rule takes that default for an unused port."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "pool-health-check",
+   "before": {
+    "missing_health_check": "unspecified_refusal"
+   },
+   "after": {
+    "missing_health_check": "fortiadc_health_check_missing"
+   },
+   "reason": "A pool that names a health check absent from the FortiADC is refused with its own code. The text of the refusal is unchanged."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "wlan-tuning",
+   "before": {
+    "band-balancing": "ready",
+    "directed-threshold 0 or 11 to 128": "ready",
+    "ofdm-only with bss-minrate 2 or 5.5": "ready"
+   },
+   "after": {
+    "band-balancing": "attribute_unsupported",
+    "directed-threshold 0 or 11 to 128": "value_invalid",
+    "ofdm-only with bss-minrate 2 or 5.5": "ofdm_only_bss_minrate_conflict"
+   },
+   "reason": "The access point refuses these values, so a change with them could only be returned after the write. The preview now refuses them before the write. The preview of an ofdm-only change also names its effect on the management frame rate."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "privileged-session",
+   "before": {
+    "another session is in enable": "unspecified_refusal"
+   },
+   "after": {
+    "another session is in enable": "ruckus_privileged_session_busy"
+   },
+   "reason": "The access point admits one privileged CLI user at a time and says so. The refusal comes at once with its own code instead of a time limit after 30 seconds."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "plan-binding",
+   "before": {
+    "aaa-server, local-user": "plan_sha256 also covers the SNMP and administrator sections of show config"
+   },
+   "after": {
+    "aaa-server, local-user": "plan_sha256 covers the AAA, WLAN, user and role listings"
+   },
+   "reason": "show config takes 18 seconds on the access point. Before the write Admin still checks its administrator section for these tables. It is no longer part of their snapshot, so plan_sha256 changes."
+  },
+  {
+   "families": [
+    "ruckus_zoneflex"
+   ],
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "rollback-evidence",
+   "before": {
+    "all tables": "general text of the compensating return"
+   },
+   "after": {
+    "all tables": "rollback_evidence of the profile"
+   },
+   "reason": "The preview of a change and of its undo names the return described by the profile of the table. return_mechanism keeps the general text. The text is part of the plan, so plan_sha256 changes."
+  },
+  {
+   "families": [
+    "exos"
+   ],
+   "operation": "triage_port",
+   "aspect": "state",
+   "point": "mlag",
+   "before": {
+    "mlag_peer_without_mlag": "mlag.state partial, status unparsed, coverage.complete false",
+    "mlag_reply_read_whole": "mlag.state measured, status unparsed, coverage.complete false",
+    "incomplete_mlag_reply": "not in missing"
+   },
+   "after": {
+    "mlag_peer_without_mlag": "mlag.state not_configured, status empty, coverage.complete true",
+    "mlag_reply_read_whole": "mlag.state measured, status ok or empty, coverage.complete true, rows in normalized.records",
+    "incomplete_mlag_reply": "mlag_peer or mlag_ports in missing, verdict incomplete"
+   },
+   "reason": "A complete reply of a Switch Engine without an MLAG peer is reported as such. Peers and MLAG ports that were read whole are reported as read. A reply of show mlag peer or show mlag ports that was cut or not recognized makes the verdict incomplete."
+  },
+  {
+   "families": [
+    "exos"
+   ],
+   "operation": "network_overview",
+   "aspect": "completeness",
+   "point": "mlag-peer-cut",
+   "before": {
+    "show_mlag_peer_cut_inside_its_last_line": "read mlag_peer status ok"
+   },
+   "after": {
+    "show_mlag_peer_cut_inside_its_last_line": "read mlag_peer status incomplete, reason unparsed"
+   },
+   "reason": "A reply of show mlag peer that ends inside a line does not prove the list of peers. The peers that were read stay in the answer. A header without a peer is reported as before."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "port-check-fortiextender",
+   "before": {
+    "extender_behind_the_port": "ready",
+    "extender_not_located": "ready"
+   },
+   "after": {
+    "extender_behind_the_port": "port_management_path_extender",
+    "extender_not_located": "port_management_path_unreadable"
+   },
+   "reason": "A port bounce or PoE cycle of a FortiSwitch port in admin_gate enforce is refused when the management path of the Admin session runs over the WAN of a FortiExtender that is behind the port or cannot be located. Without a FortiExtender WAN on the path nothing changes."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe",
+    "cisco_nxos",
+    "arista_eos",
+    "exos"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "unsaved-configuration",
+   "before": {
+    "unsaved changes": ["unspecified_refusal"],
+    "unsaved changes and another firmware": ["unspecified_refusal"]
+   },
+   "after": {
+    "unsaved changes": ["unsaved_configuration"],
+    "unsaved changes and another firmware": ["unsaved_configuration", "precondition_failed"]
+   },
+   "reason": "A change refused because the running and saved configurations differ carries its own code, also in admin_apply, admin_undo and a changeset step. The text of the refusal and what is refused are unchanged."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe",
+    "cisco_nxos",
+    "arista_eos",
+    "exos"
+   ],
+   "operation": "admin_doctor",
+   "aspect": "rejection",
+   "point": "unsaved-configuration",
+   "before": {
+    "unsaved changes and another firmware": ["unsaved_configuration"]
+   },
+   "after": {
+    "unsaved changes and another firmware": ["unsaved_configuration", "precondition_failed"]
+   },
+   "reason": "The device prechecks of doctor list the codes of all their reasons. Unsaved changes alone keep the code unsaved_configuration."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "admin_preview",
+   "aspect": "state",
+   "point": "warnings",
+   "before": {
+    "profile, cfg-save unreadable": "no save mode warning"
+   },
+   "after": {
+    "profile, cfg-save unreadable": "fortios_cfg_save_unreadable"
+   },
+   "reason": "A configuration preview warns when the write account cannot read cfg-save. Admin can still write in this case."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "cfg-save",
+   "before": {
+    "profile, cfg-save manual or revert": "ready"
+   },
+   "after": {
+    "profile, cfg-save manual or revert": "fortios_cfg_save_not_automatic"
+   },
+   "reason": "A configuration change would be lost on restart. Admin checks the mode before preview and apply, including batches, schema transactions, port-bounce and objects with a secret."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "admin_undo_preview",
+   "aspect": "state",
+   "point": "warnings",
+   "before": {
+    "profile, cfg-save manual or revert": "no save mode warning",
+    "secret-remove, cfg-save manual or revert": "no warnings field",
+    "profile, cfg-save unreadable": "no save mode warning",
+    "secret-remove, cfg-save unreadable": "no warnings field"
+   },
+   "after": {
+    "profile, cfg-save manual or revert": "fortios_cfg_save_not_automatic",
+    "secret-remove, cfg-save manual or revert": "fortios_cfg_save_not_automatic",
+    "profile, cfg-save unreadable": "fortios_cfg_save_unreadable",
+    "secret-remove, cfg-save unreadable": "fortios_cfg_save_unreadable"
+   },
+   "reason": "The undo preview warns about the save mode for both profile changes and objects created with a vault secret. The field is present only with a warning. The undo is not refused and plan_sha256 does not change."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "admin_fortios_maintenance",
+   "aspect": "state",
+   "point": "warnings",
+   "before": {
+    "firmware-ap, cfg-save unreadable": "text in plan.return_note only"
+   },
+   "after": {
+    "firmware-ap, cfg-save unreadable": "fortios_cfg_save_unreadable in warnings and the text in plan.return_note"
+   },
+   "reason": "The FortiAP upgrade writes the FortiGate configuration, so its preview reports an unreadable save mode with the code of the other previews. The field is present only with a warning."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "fortios-restore",
+   "aspect": "state",
+   "point": "warnings",
+   "before": {
+    "undo, cfg-save manual or revert": "no warnings field",
+    "undo, cfg-save unreadable": "no warnings field"
+   },
+   "after": {
+    "undo, cfg-save manual or revert": "fortios_cfg_save_not_automatic",
+    "undo, cfg-save unreadable": "fortios_cfg_save_unreadable"
+   },
+   "reason": "The operator command previews the undo of a configuration restore with the same warning codes and its own text: keep cfg-save unchanged before the undo, which needs the verified state of the restore and returns the cfg-save of the pre-image. The undo is not refused for the save mode."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "triage_health",
+   "aspect": "state",
+   "point": "privileged-user-active",
+   "before": {
+    "second privileged user": "timeout of each read after 30 seconds"
+   },
+   "after": {
+    "second privileged user": "error_code privileged_user_active with an explanation in error, at once"
+   },
+   "reason": "Unleashed admits one privileged CLI user at a time. The new error code names the cause instead of a timeout."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "wifi_triage",
+   "aspect": "state",
+   "point": "privileged-user-active",
+   "before": {
+    "second privileged user": "error_code timeout after 30 seconds"
+   },
+   "after": {
+    "second privileged user": "error_code privileged_user_active with an explanation in error, at once"
+   },
+   "reason": "Unleashed admits one privileged CLI user at a time. The new error code names the cause instead of a timeout."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "network_overview",
+   "aspect": "state",
+   "point": "privileged-user-active",
+   "before": {
+    "second privileged user": "reason timeout"
+   },
+   "after": {
+    "second privileged user": "reason privileged_user_active, reachability reachable"
+   },
+   "reason": "Unleashed admits one privileged CLI user at a time. The overview has a new reason for it, which the reads that were not run carry too."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "locate_endpoint",
+   "aspect": "state",
+   "point": "privileged-user-active",
+   "before": {
+    "second privileged user": "reason timeout"
+   },
+   "after": {
+    "second privileged user": "reason privileged_user_active"
+   },
+   "reason": "Unleashed admits one privileged CLI user at a time. The missing read of the access point names the cause instead of a timeout."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "config_read",
+   "aspect": "state",
+   "point": "privileged-user-active",
+   "before": {
+    "second privileged user": "error_code timeout"
+   },
+   "after": {
+    "second privileged user": "error_code privileged_user_active with an explanation in error"
+   },
+   "reason": "Unleashed admits one privileged CLI user at a time. The new error code names the cause instead of a timeout. config_backup returns the same code."
+  },
+  {
+   "operation": "admin_preview",
+   "aspect": "rejection",
+   "point": "shared-codes",
+   "before": {
+    "check_without_its_own_code": "unspecified_refusal"
+   },
+   "after": {
+    "check_without_its_own_code": [
+     "value_invalid",
+     "attribute_unsupported",
+     "object_missing",
+     "object_exists",
+     "object_in_use",
+     "port_protected",
+     "configuration_outside_profile",
+     "action_unsupported",
+     "precondition_failed",
+     "device_answer_unreadable",
+     "device_state_changed",
+     "state_unreadable",
+     "operation_running",
+     "operation_unfinished",
+     "plan_commands",
+     "undo_not_applicable",
+     "device_blocked",
+     "admin_configuration_invalid"
+    ]
+   },
+   "reason": "A refusal by a check without a code of its own names one of the shared codes, which say what to do next. The same holds for apply, undo, recover, unblock, enroll and doctor. What is refused and the texts of the refusals are unchanged."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "fortios_diagnostics",
+   "aspect": "state",
+   "point": "packet-capture-arp",
+   "before": {
+    "ARP on the link": "state incomplete, no records"
+   },
+   "after": {
+    "ARP on the link": "state deadline_reached or count_reached, records with protocol arp"
+   },
+   "reason": "The host filter of packet_capture also passes ARP. Its requests and replies are returned as packets, so a real server that does not answer ARP is visible. Records of IPv4 packets are unchanged and have no protocol field."
+  }
+ ]
+}

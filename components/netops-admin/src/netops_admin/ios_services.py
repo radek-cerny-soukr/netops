@@ -5,7 +5,7 @@ import hashlib
 import ipaddress
 import re
 
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, VALUE_INVALID
 
 SYSTEM = "system-services"
 NTP = "ntp-server"
@@ -146,7 +146,7 @@ def _command(name, value):
 def render(table, key, before, after):
     if table in SERVERS:
         if address(key) != key:
-            raise Rejected(["server key must be a canonical IPv4 address"])
+            raise Rejected(["server key must be a canonical IPv4 address"], reason_codes=[VALUE_INVALID])
         command = f"{SERVERS[table]} {key}"
         return [command if after is not None else "no " + command]
     if table == HOST:
@@ -163,7 +163,7 @@ def render(table, key, before, after):
         if name == "name-servers":
             values = (new or "").split()
             if len(set(values)) != len(values) or any(address(value) != value for value in values):
-                raise Rejected(["name-servers needs distinct canonical IPv4 addresses"])
+                raise Rejected(["name-servers needs distinct canonical IPv4 addresses"], reason_codes=[VALUE_INVALID])
             commands.extend(_servers(old or "", new or ""))
         elif name == "logging-source" and new is None:
             commands.append("no logging source-interface " + old)

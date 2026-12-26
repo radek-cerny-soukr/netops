@@ -478,7 +478,8 @@ from netops_auditor import platforms
 from netops_core.plugins.ft.audit import fortios_audit
 from netops_core.hostkey import PREFIX as HOST_KEY_PREFIX
 from netops_core.legacy_ssh import OPENSSH_OPTIONS, PROFILES
-from netops_core.session import FortinetResult, SessionError
+from netops_core.plugins.ft.identity.dialog import FortinetResult
+from netops_core.session import SessionError
 from netops_core.ssh import SAID_CHARS
 
 CANARY_TOKEN = "CANARY-TOKEN-MUST-NOT-LEAK"

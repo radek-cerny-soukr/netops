@@ -215,7 +215,7 @@ def archive(auth, spec, rows, *, captured=None, proof=DEVICE_SCOPE, status="ok")
     planned = {key: spec[key] for key in ("id", "tool", "arguments")}
     source_scope = [sources.session_scope(item) for item in spec["sources"] if item["required"]]
     for item in source_scope:
-        if sources.needs_fortios_scope(item):
+        if sources._fortinet().needs_fortios_scope(item):
             item["data_scope"] = proof
     record = store.build_record(auth, auth.ssh_platform, kind=kind, managed_switch=serial, started_at=when,
                                 captured_at=when, status=status, step=planned, source_scope=source_scope,
@@ -423,13 +423,13 @@ def test_exos_lldp_ifname_and_edp_implicit_slot_agree(subtype, confirmed):
     observed = "2026-11-25T09:00:00Z"
     left, right = (Node(alias, "exos") for alias in ("left", "right"))
     for node, peer in ((left, "right"), (right, "left")):
-        rows, unparsed = tables.exos_lldp(
+        rows, unparsed = plugin_host.xt_layer("read.tables_exos").exos_lldp(
             f'LLDP Port 4 detected 1 neighbor\n'
             f'  Neighbor: name, age 1 second\n'
             f'    - Port ID type: {subtype}\n'
             f'      Port ID     : "4"\n'
-            f'    - System Name: "{peer}"\n'
-        )
+            f'    - System Name: "{peer}"\n',
+            tables=tables)
         assert not unparsed
         node.evidence["lldp"] = Evidence("lldp", observed, rows, [])
         node.evidence["edp"] = Evidence("edp", observed, [

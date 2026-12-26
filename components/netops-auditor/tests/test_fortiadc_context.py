@@ -370,6 +370,39 @@ def test_cli_metadata_of_another_snapshot_is_an_error(capsys, tmp_path):
     assert err == f"error: snapshot metadata {tmp_path / 'meta.json'}: snapshot metadata belongs to another snapshot\n"
 
 
+CANARY = "metadata-content-canary"
+
+
+@pytest.mark.parametrize(("content", "reason"), [
+    (None, "snapshot metadata cannot be read: No such file or directory"),
+    ("unreadable", "snapshot metadata cannot be read: Permission denied"),
+    ("directory", "snapshot metadata cannot be read: not a regular file"),
+    (b"", "snapshot metadata cannot be read: the file is not UTF-8 JSON"),
+    (b'{"version": 1, "' + CANARY.encode(), "snapshot metadata cannot be read: the file is not UTF-8 JSON"),
+    (b'{"' + CANARY.encode() + b'": "\xff"}', "snapshot metadata cannot be read: the file is not UTF-8 JSON"),
+    (json.dumps({CANARY: 1})[:-1].encode() + b', "' + CANARY.encode() + b'": 2}',
+     "snapshot metadata cannot be read: the file repeats a key within one JSON object"),
+    (json.dumps([CANARY]).encode(), "snapshot metadata must be a JSON object"),
+    (json.dumps(CANARY).encode(), "snapshot metadata must be a JSON object"),
+    (b"null", "snapshot metadata must be a JSON object"),
+], ids=["missing", "unreadable", "directory", "empty", "cut-off", "not-utf-8", "repeated-key", "list", "string", "null"])
+def test_cli_unusable_metadata_file_is_refused_without_its_content(capsys, tmp_path, content, reason):
+    path = tmp_path / "meta.json"
+    if content == "directory":
+        path.mkdir()
+    elif content == "unreadable":
+        path.write_text(CANARY)
+        path.chmod(0)
+        if os.access(path, os.R_OK):
+            pytest.skip("this account reads every file")
+    elif content is not None:
+        path.write_bytes(content)
+    code, report, err = cli_run(capsys, tmp_path, GOOD, extra=["--snapshot-meta", str(path)])
+    assert code == cli.EXIT_ERROR and report is None
+    assert err == f"error: snapshot metadata {path}: {reason}\n"
+    assert CANARY not in err
+
+
 def test_cli_second_run_does_not_reuse_the_metadata_of_the_first(capsys, tmp_path):
     first, _, _ = cli_run(capsys, tmp_path, GOOD, meta(GOOD))
     second_dir = tmp_path / "second"

@@ -27,9 +27,9 @@ def test_the_scope_rule_of_the_plugin_is_the_released_rule_of_the_role():
     queries = ("system_status", "interface", "sdwan_health", "")
     for profile, transport, query in itertools.product(profiles, transports, queries):
         item = {"profile": profile, "transport": transport, "query": query, "parameters": {}}
-        assert sources.needs_fortios_scope(item) is _released_needs_fortios_scope(item), item
-    assert sources.needs_fortios_scope({"profile": "fortinet", "transport": "ssh", "query": "interface"}) is True
-    assert sources.needs_fortios_scope({"profile": "fortinet", "transport": "ssh", "query": "system_status"}) is False
+        assert sources._fortinet().needs_fortios_scope(item) is _released_needs_fortios_scope(item), item
+    assert sources._fortinet().needs_fortios_scope({"profile": "fortinet", "transport": "ssh", "query": "interface"}) is True
+    assert sources._fortinet().needs_fortios_scope({"profile": "fortinet", "transport": "ssh", "query": "system_status"}) is False
 
 
 @pytest.mark.parametrize("reason,platform,fragment", [
@@ -67,7 +67,7 @@ def test_the_triage_parsers_of_the_host_refuse_with_the_errors_the_plugin_catche
         triage_health.ha_status("")
     with pytest.raises(api.Unparsed):
         group.ha_status("")
-    assert group.lines("a\n\nb\n") == triage_health._lines("a\n\nb\n")
+    assert group.vdom_scope("") == triage_health.vdom_scope("")
 
 
 def test_the_overview_model_of_the_role_is_the_cores_with_the_released_values():
@@ -85,7 +85,8 @@ def test_the_overview_model_of_the_role_is_the_cores_with_the_released_values():
         "not_applicable", "not_enrolled", "unknown_target", "group_unverified", "unsupported_platform",
         "policy_scope", "auth_failed", "host_key_failed", "identity_unverified", "timeout", "unreachable",
         "rate_limited", "read_limit", "source_limit", "permission_denied", "rest_unavailable", "unparsed",
-        "truncated", "output_limit", "internal_error"})
+        "truncated", "output_limit", "internal_error",
+        "privileged_user_active"})  # added in 1.0.28
     assert model.FACT_FIELDS[:3] == ("version", "model", "uptime_seconds") and len(model.FACT_FIELDS) == 15
     # The query model of the catalogues is the Core's, so `isinstance` of the Core read policy holds.
     assert catalog_model.Query is core_query.Query and catalog_model.SequenceQuery is core_query.SequenceQuery
@@ -108,6 +109,12 @@ def _plain(value):
     return value
 
 
+# The queries added since the pinned release.
+ADDED_QUERIES = {"fabric_engine": {
+    "khi_performance_cpu", "khi_performance_memory", "khi_resource_scaling", "sys_info_power", "sys_info_fan",
+    "port_errors_all", "poe_main", "poe_power_measurement"}}
+
+
 def test_the_query_catalogue_is_the_released_one_whole():
     """The catalogue of the role against an independent fingerprint of the released one: every (platform, query name)
     and every field of every query (command, sequence, slots with their `slot_contract` and `lookup_only`, optional
@@ -124,6 +131,8 @@ def test_the_query_catalogue_is_the_released_one_whole():
                for platform, catalogue in READ_QUERIES.items()}
     assert sorted(current) == sorted(pinned["queries"])
     for platform, names in pinned["queries"].items():
-        assert sorted(current[platform]) == sorted(names), platform  # no query lost, none added
+        added = ADDED_QUERIES.get(platform, set())
+        assert not added & names.keys()
+        assert set(current[platform]) == names.keys() | added, platform  # no query lost, none added unnamed
         assert {name: current[platform][name] for name in names} == names, platform
-    assert sum(map(len, current.values())) == pinned["count"] > 1000
+    assert sum(map(len, current.values())) - sum(map(len, ADDED_QUERIES.values())) == pinned["count"] > 1000

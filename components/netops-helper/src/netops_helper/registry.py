@@ -40,11 +40,14 @@ if set(MULTI_TARGET) != progress_tools.TARGET_PROGRESS:
     raise RuntimeError("the multi-target tools differ from netops_core.progress_tools")
 
 
+def _extreme() -> Any:
+    from . import plugin_host
+
+    return plugin_host.family_layer("exos", "read.topology_exos")
+
+
 def multi_target_command_cap(tool: str, platform: str) -> int:
-    if tool == "topology" and platform == "exos":
-        # The full topology plan costs 27 commands (including identity checks).
-        return 27
-    return MULTI_TARGET[tool]
+    return _extreme().command_cap(tool, platform) or MULTI_TARGET[tool]
 
 
 # Single-target configuration tools and the existing tool whose authorization they reuse.

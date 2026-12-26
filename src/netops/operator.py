@@ -10,8 +10,8 @@ import tempfile
 from .bootstrap import demote, role_environment
 from .state_key import provide as provide_state_key
 from .files import MAX_MESSAGE, STATE, TARGET_LOCK_DIR, UIDS, check_regular, read_private, write_private
-from .gateway import strict_pairs
 from .state import read_state_settings, OperatorAccessError, validate_syslog_host
+from .strict_json import strict_pairs
 
 
 
@@ -928,10 +928,11 @@ def _latest_run_id(path):
         location = Path(path)
         if not location.is_file():
             return None
-        from netops_auditor.store import BUSY_TIMEOUT_SECONDS
+        from netops_auditor.store import BUSY_TIMEOUT_SECONDS, schema_version
         connection = sqlite3.connect(location.resolve().as_uri() + "?mode=ro", uri=True, isolation_level=None,
                                      timeout=BUSY_TIMEOUT_SECONDS)
         try:
+            schema_version(connection, require_complete=False)
             row = connection.execute("SELECT max(id) FROM runs").fetchone()
         finally:
             connection.close()

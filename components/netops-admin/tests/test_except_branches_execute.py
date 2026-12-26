@@ -13,8 +13,11 @@ from netops_admin.errors import Rejected
 from netops_core.target_lock import TargetBusy, TargetLockError
 
 
-@pytest.mark.parametrize("error", [TargetBusy("target is busy"), TargetLockError("lock unavailable")])
-def test_target_lock_failure_becomes_rejection(monkeypatch, error):
+@pytest.mark.parametrize("error, code", [
+    pytest.param(TargetBusy("target is busy"), "operation_running", id="error0"),
+    pytest.param(TargetLockError("lock unavailable"), "state_unreadable", id="error1"),
+])
+def test_target_lock_failure_becomes_rejection(monkeypatch, error, code):
     @contextmanager
     def failing_lock(_fingerprint):
         raise error
@@ -25,6 +28,7 @@ def test_target_lock_failure_becomes_rejection(monkeypatch, error):
         with execute._target_lock(SimpleNamespace(host_key_fingerprint="SHA256:" + "A" * 43)):
             pytest.fail("the body must not run without the target lock")
     assert caught.value.reasons == [str(error)]
+    assert caught.value.reason_codes == [code]
 
 
 def test_plan_precheck_rejection_is_returned_unchanged(tmp_path, monkeypatch):

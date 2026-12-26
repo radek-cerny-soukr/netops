@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from functools import partial
 
-from netops_core.api import AuditSessionLost, Rejected
+from netops_core.api import ANSWER_UNREADABLE, AuditSessionLost, DEVICE_STATE_CHANGED, Rejected
 from netops_core.host import AdminHost
 
 from ..identity import fortios as core_fortios
@@ -19,6 +19,10 @@ persist = exec_fortios.persist
 ports = exec_fortios.ports
 prechecks = exec_fortios.prechecks
 FIRING_OBSERVED = exec_fortios.FIRING_OBSERVED
+REVERT_NOW_KEEPS_SAFEGUARD = exec_fortios.REVERT_NOW_KEEPS_SAFEGUARD
+REVERT_NOW_OBJECT_ONLY = exec_fortios.REVERT_NOW_OBJECT_ONLY
+REVERT_NOW_SECONDS = exec_fortios.REVERT_NOW_SECONDS
+revert_now = exec_fortios.revert_now
 
 
 def hostname(access, text):
@@ -31,17 +35,19 @@ def accounts_check(access, device, text, *, tag_key=None, host: AdminHost):
     expected = sorted([*device.accounts, device.rescue_admin["name"]]) if getattr(
         device, "rescue_admin", None) else sorted(device.accounts)
     if visible != expected:
-        raise Rejected(["schema write account sees an unexpected administrator inventory"])
+        raise Rejected(["schema write account sees an unexpected administrator inventory"],
+                       reason_codes=[DEVICE_STATE_CHANGED])
     # Bind the tags too, so a password change is visible despite redaction of the public table.
     return exec_fortios.account_fingerprints(table, _fingerprint_text(access, text, host=host),
                                             tag_key=tag_key, raw_table=raw_table)
 
 
 def _fingerprint_text(access, text, *, host: AdminHost):
-    tree = core_fortios.parse(text).section("global")
+    # the caller of the shared tree adds a section below
+    tree = fortios.own_tree(fortios.shared_tree(text).section("global"))
     profiles = core_fortios.parse(access.query("show full-configuration system accprofile")).section("system accprofile")
     if profiles is None:
-        raise Rejected(["the complete administrator profiles are not visible"])
+        raise Rejected(["the complete administrator profiles are not visible"], reason_codes=[ANSWER_UNREADABLE])
     tree.sub["system accprofile"] = profiles
     return schema_runtime._text(tree, host=host)
 

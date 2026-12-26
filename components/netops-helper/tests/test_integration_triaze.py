@@ -132,6 +132,7 @@ def test_the_wifi_triage_runs_in_the_plugin_over_the_services_of_the_role(monkey
     (name, context), = [call for call in calls if call[0] == "triage_wifi"]
     from dataclasses import fields
     services = context["services"]
+    rules = plugin_host.family_layer("fortinet", "read.wifi_events")
     assert {f.name for f in fields(services)} == {
         "health", "checked_thresholds", "valid_mac", "valid_ip", "source", "summarize", "arp_rows",
         "rest_failure_fields", "event_order", "relevant", "context_status", "observation_signal", "group_bssid",
@@ -139,11 +140,11 @@ def test_the_wifi_triage_runs_in_the_plugin_over_the_services_of_the_role(monkey
         "locate_not_correlated", "locate_detail"}
     assert (services.valid_mac, services.valid_ip, services.arp_rows, services.significant_history,
             services.compact_event, services.source, services.event_order) == (
-        triage_wifi.valid_mac, triage_wifi.valid_ip, triage_wifi.arp_rows, triage_wifi.significant_history,
-        triage_wifi.compact_event, triage_wifi._source, triage_wifi._event_order)
+        triage_wifi.valid_mac, triage_wifi.valid_ip, rules.arp_rows, rules.significant_history,
+        rules.compact_event, triage_wifi._source, rules._event_order)
     assert (services.summarize, services.checked_thresholds, services.relevant, services.group_bssid) == (
         wifi_parse.summarize, wifi_policy.thresholds, wifi_relevance.relevant, wifi_relevance.group_bssid)
-    assert services.event_lines == triage_wifi.EVENT_LINES and services.rssi_detail == triage_wifi.RSSI_DETAIL
+    assert services.event_lines == rules.EVENT_LINES and services.rssi_detail == rules.RSSI_DETAIL
     assert services.health.firmware_support is plugin_host.host().triage_health.firmware_support
     assert set(vars(services.health)) == {"firmware_support", "firmware_fields", "missing_read", "utc"}
 

@@ -1,0 +1,160 @@
+===== after new WLAN =====
+BSS Minrate = Disabled
+Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+
+===== after bss-minrate 5.5 =====
+BSS Minrate = 5.5 Mbps
+Tx. Rate of Management Frame(2.4GHz) = 5.5Mbps
+Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+
+===== after no bss-minrate =====
+BSS Minrate = Disabled
+Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+
+===== after bss-minrate 12 =====
+BSS Minrate = 12.0 Mbps
+Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
+Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
+
+===== after no bss-minrate =====
+BSS Minrate = Disabled
+Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+
+===== after bss-minrate 2 =====
+BSS Minrate = 2.0 Mbps
+Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+
+===== after no bss-minrate =====
+BSS Minrate = Disabled
+Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+
+===== WLAN tuning =====
+
+===== band-balancing =====
+
+===== no band-balancing =====
+
+===== load-balancing =====
+- Load Balancing = Disabled
++ Load Balancing = Enabled
+
+===== no load-balancing =====
+- Load Balancing = Enabled
++ Load Balancing = Disabled
+
+===== ofdm-only =====
+- Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+- OFDM-Only State = Disabled
++ Tx. Rate of Management Frame(2.4GHz) = 6.0Mbps
++ OFDM-Only State = Enabled
+
+===== no ofdm-only =====
+- Tx. Rate of Management Frame(2.4GHz) = 6.0Mbps
+- OFDM-Only State = Enabled
++ Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
++ OFDM-Only State = Disabled
+
+===== directed-threshold 64 =====
+
+===== directed-threshold 5 =====
+
+===== ofdm-only; bss-minrate 5.5 =====
+
+===== no ofdm-only; no bss-minrate =====
+
+===== ofdm-only; bss-minrate 12 =====
+- Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+- Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+- OFDM-Only State = Disabled
+- BSS Minrate = Disabled
++ Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
++ Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
++ OFDM-Only State = Enabled
++ BSS Minrate = 12.0 Mbps
+
+===== no ofdm-only; no bss-minrate =====
+- Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
+- Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
+- OFDM-Only State = Enabled
+- BSS Minrate = 12.0 Mbps
++ Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
++ Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
++ OFDM-Only State = Disabled
++ BSS Minrate = Disabled
+
+===== directed-threshold 1 =====
+- Directed MC/BC Threshold = 5
++ Directed MC/BC Threshold = 1
+
+===== directed-threshold 10 =====
+- Directed MC/BC Threshold = 1
++ Directed MC/BC Threshold = 10
+
+===== directed-threshold 0 =====
+
+===== directed-threshold 5 =====
+- Directed MC/BC Threshold = 10
++ Directed MC/BC Threshold = 5
+
+===== bss-minrate 5.5 =====
+- Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+- BSS Minrate = Disabled
++ Tx. Rate of Management Frame(2.4GHz) = 5.5Mbps
++ BSS Minrate = 5.5 Mbps
+
+===== ofdm-only =====
+- Tx. Rate of Management Frame(2.4GHz) = 5.5Mbps
+- OFDM-Only State = Disabled
+- BSS Minrate = 5.5 Mbps
++ Tx. Rate of Management Frame(2.4GHz) = 6.0Mbps
++ OFDM-Only State = Enabled
++ BSS Minrate = Disabled
+
+===== no ofdm-only; no bss-minrate =====
+- Tx. Rate of Management Frame(2.4GHz) = 6.0Mbps
+- OFDM-Only State = Enabled
++ Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
++ OFDM-Only State = Disabled
+
+===== ofdm-only; bss-minrate 12 =====
+- Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
+- Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+- OFDM-Only State = Disabled
+- BSS Minrate = Disabled
++ Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
++ Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
++ OFDM-Only State = Enabled
++ BSS Minrate = 12.0 Mbps
+
+===== no bss-minrate =====
+- Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
+- Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
+- BSS Minrate = 12.0 Mbps
++ Tx. Rate of Management Frame(2.4GHz) = 6.0Mbps
++ Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
++ BSS Minrate = Disabled
+
+===== bss-minrate 12 =====
+- Tx. Rate of Management Frame(2.4GHz) = 6.0Mbps
+- Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
+- BSS Minrate = Disabled
++ Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
++ Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
++ BSS Minrate = 12.0 Mbps
+
+===== no ofdm-only =====
+- OFDM-Only State = Enabled
++ OFDM-Only State = Disabled
+
+===== no ofdm-only; no bss-minrate =====
+- Tx. Rate of Management Frame(2.4GHz) = 12.0Mbps
+- Tx. Rate of Management Frame(5GHz)   = 12.0Mbps
+- BSS Minrate = 12.0 Mbps
++ Tx. Rate of Management Frame(2.4GHz) = 2.0Mbps
++ Tx. Rate of Management Frame(5GHz)   = 6.0Mbps
++ BSS Minrate = Disabled

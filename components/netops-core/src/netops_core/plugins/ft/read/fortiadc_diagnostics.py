@@ -789,6 +789,8 @@ def standby_status(text, *, complete=True):
 # `pcap_open_live: ...`, an invalid filter with `pcap_compile: ...`; a profile without diagnose (read-only) with
 # `Parsing error at 'sniffer'` and return code -284. Ctrl-C at an idle prompt makes the appliance print `exit` and
 # close the session, so nothing is sent after the capture.
+# The host filter also passes ARP, printed without ports (7.6.8 build0711, 2026-12-26): `arp who-has <target> tell
+# <sender>` and `arp reply <sender> is-at <MAC>`. A reply line does not name the host it was sent to.
 PACKET_CAPTURE = "packet_capture"
 CAPTURE_MAX_PACKETS = 50
 CAPTURE_MAX_SECONDS = 30
@@ -796,6 +798,11 @@ CAPTURE_VERBOSE = 4
 CAPTURE_LINE = re.compile(
     r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}) (\S+) -- "
     r"(\d{1,3}(?:\.\d{1,3}){3})(?:\.(\d{1,5}))? -> (\d{1,3}(?:\.\d{1,3}){3})(?:\.(\d{1,5}))?: (.*)"
+)
+CAPTURE_ARP = re.compile(
+    r"(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{6}) (\S+) -- arp "
+    r"(who-has (\d{1,3}(?:\.\d{1,3}){3}) +tell (\d{1,3}(?:\.\d{1,3}){3})"
+    r"|reply (\d{1,3}(?:\.\d{1,3}){3}) is-at [0-9a-f]{1,2}(?::[0-9a-f]{1,2}){5})"
 )
 CAPTURE_SUMMARY = re.compile(r"(\d+) packets (received by filter|dropped by kernel)")
 CAPTURE_DEVICE_REFUSAL = re.compile(r"(?m)^[ \t]*pcap_(?:open_live|compile): [^\r\n]*$")
@@ -874,21 +881,28 @@ def parse_capture(text, interface, selector, hosts, port, count):
     seen_packets = 0
     for line in body:
         packet = CAPTURE_LINE.fullmatch(line)
+        arp = None if packet else CAPTURE_ARP.fullmatch(line)
         summary = CAPTURE_SUMMARY.fullmatch(line.strip())
-        if packet:
+        if packet or arp:
             seen_packets += 1
             if result["received"] is not None or result["dropped"] is not None:
                 result["unrecognized"] = True
-            stamp, seen, source, source_port, destination, destination_port, detail = packet.groups()
-            source_port = int(source_port) if source_port else None
-            destination_port = int(destination_port) if destination_port else None
-            if (seen_packets > count or seen != interface or not hosts <= {source, destination}
+            if arp:
+                stamp, seen, detail, destination, source, replying = arp.groups()
+                source, source_port, destination_port = source or replying, None, None
+            else:
+                stamp, seen, source, source_port, destination, destination_port, detail = packet.groups()
+                source_port = int(source_port) if source_port else None
+                destination_port = int(destination_port) if destination_port else None
+            # An ARP reply names only its sender; the other host of the filter is the one it was sent to.
+            unnamed = len(hosts - {source, destination})
+            if (seen_packets > count or seen != interface or unnamed > (destination is None)
                     or (port is not None and port not in (source_port, destination_port))):
                 result["discarded_lines"] += 1
                 continue
             result["packets"].append(line)
             result["records"].append({
-                "time_utc": stamp, "interface": seen, "source": source,
+                "time_utc": stamp, "interface": seen, **({"protocol": "arp"} if arp else {}), "source": source,
                 "source_port": source_port, "destination": destination,
                 "destination_port": destination_port, "detail": detail,
             })

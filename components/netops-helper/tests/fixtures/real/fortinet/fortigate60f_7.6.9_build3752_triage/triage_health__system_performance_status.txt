@@ -1,0 +1,23 @@
+CPU states: 6% user 0% system 0% nice 94% idle 0% iowait 0% irq 0% softirq
+CPU0 states: 3% user 0% system 0% nice 97% idle 0% iowait 0% irq 0% softirq
+CPU1 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU2 states: 17% user 0% system 0% nice 83% idle 0% iowait 0% irq 0% softirq
+CPU3 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU4 states: 27% user 0% system 0% nice 73% idle 0% iowait 0% irq 0% softirq
+CPU5 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU6 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+CPU7 states: 0% user 0% system 0% nice 100% idle 0% iowait 0% irq 0% softirq
+Memory: 1979848k total, 1259376k used (63.6%), 476264k free (24.1%), 244208k freeable (12.3%)
+Average network usage: 10 / 9 kbps in 1 minute, 7 / 5 kbps in 10 minutes, 8 / 5 kbps in 30 minutes
+Maximal network usage: 69 / 49 kbps in 1 minute, 72 / 49 kbps in 10 minutes, 223 / 49 kbps in 30 minutes
+Average sessions: 13 sessions in 1 minute, 12 sessions in 10 minutes, 13 sessions in 30 minutes
+Maximal sessions: 16 sessions in 1 minute, 18 sessions in 10 minutes, 21 sessions in 30 minutes
+Average session setup rate: 0 sessions per second in last 1 minute, 0 sessions per second in last 10 minutes, 0 sessions per second in last 30 minutes
+Maximal session setup rate: 2 sessions per second in last 1 minute, 3 sessions per second in last 10 minutes, 4 sessions per second in last 30 minutes
+Average NPU sessions: 0 sessions in last 1 minute, 0 sessions in last 10 minutes, 0 sessions in last 30 minutes
+Maximal NPU sessions: 0 sessions in last 1 minute, 0 sessions in last 10 minutes, 0 sessions in last 30 minutes
+Average nTurbo sessions: 0 sessions in last 1 minute, 0 sessions in last 10 minutes, 0 sessions in last 30 minutes
+Maximal nTurbo sessions: 0 sessions in last 1 minute, 0 sessions in last 10 minutes, 0 sessions in last 30 minutes
+Virus caught: 0 total in 1 minute
+IPS attacks blocked: 0 total in 1 minute
+Uptime: 12 days,  0 hours,  52 minutes

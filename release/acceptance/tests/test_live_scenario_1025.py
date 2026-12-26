@@ -1738,7 +1738,7 @@ class LiveGatewayResult(unittest.TestCase):
             return next(ast.literal_eval(node.value) for node in tree.body if isinstance(node, ast.Assign)
                         and getattr(node.targets[0], "id", None) == name)
         limit = (constant("access.py", "SNAPSHOT_TIMEOUT_SECONDS") + constant("config.py", "SAFEGUARD_MAX_SECONDS")
-                 + constant("execute.py", "EXPIRY_GRACE_SECONDS") + constant("execute.py", "EXPIRY_WAIT_SLACK_SECONDS"))
+                 + constant("execute_values.py", "EXPIRY_GRACE_SECONDS") + constant("execute_values.py", "EXPIRY_WAIT_SLACK_SECONDS"))
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         gateway = device_read.LiveGateway(RC, {"url": "https://gw.invalid/mcp", "token_file": directory.name})

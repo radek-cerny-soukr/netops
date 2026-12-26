@@ -21,6 +21,7 @@ from netops_core.domain import Role
 from netops_core.host import current_host, role_callback
 from netops_core.session import SessionError
 
+from . import exec_ruckus
 from . import zoneflex_compensation as compensation
 from ..identity.tested_builds import RUCKUS_ZONEFLEX_CORE_BUILDS
 from ..plan import zoneflex_admin as profile
@@ -96,12 +97,13 @@ def _session(runtime, device, *, check=False):
 class _PausedWriter:
     """A write session that waits after a sent write of a setting with pause_after, also when its answer was lost or
     refused, so the state is never read while the AP still restarts the service. A write refused before it was sent is
-    reported to unsent(command) instead."""
+    reported to unsent(command) instead, an answer that does not confirm the write to unwritten(command, result)."""
 
-    def __init__(self, shell, sleep, unsent):
+    def __init__(self, shell, sleep, unsent, unwritten=lambda command, result: None):
         self._shell = shell
         self._sleep = sleep
         self._unsent = unsent
+        self._unwritten = unwritten
 
     def __getattr__(self, name):
         return getattr(self._shell, name)
@@ -109,7 +111,10 @@ class _PausedWriter:
     def write(self, command):
         sent = True
         try:
-            return self._shell.write(command)
+            result = self._shell.write(command)
+            if not compensation.written(result):
+                self._unwritten(command, result)
+            return result
         except SessionError as exc:
             sent = exc.code not in NOT_SENT
             if not sent:
@@ -332,10 +337,21 @@ def _executor(runtime, device, record):
                 step["state"] = compensation.PENDING
                 journal(document)
 
+    def unwritten(command, result):
+        """Journal the step the AP did not confirm and its masked answer (no ZoneFlex write carries a secret)."""
+        steps = record[TRANSACTION]["steps"]
+        returning = record[TRANSACTION]["phase"] == compensation.COMPENSATING
+        for number, step in enumerate(steps, 1):
+            if step["inverse" if returning else "write"] == command:
+                prefix = "%sstep %d of %d (%s) %s" % ("return of " if returning else "", number, len(steps),
+                                                      step["family"], "refused" if result.refusal else "not confirmed")
+                _admin().execute.step(runtime, record, "zoneflex_write_answer",
+                                      exec_ruckus.answer_detail(prefix, result.stdout))
+
     @contextmanager
     def writer():
         with _session(runtime, device) as shell:
-            yield _PausedWriter(shell, runtime.sleep, unsent)
+            yield _PausedWriter(shell, runtime.sleep, unsent, unwritten)
 
     @contextmanager
     def checker():

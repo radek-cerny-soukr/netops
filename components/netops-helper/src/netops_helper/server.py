@@ -656,7 +656,7 @@ def fortios_diagnostics(
 @mcp.tool
 @_refusals
 async def triage_health(target: str, auth_context: str = "", ctx: Context = CurrentContext(), disclosure: Disclosure = "strict") -> dict[str, Any]:
-    """Read FortiOS, IOS, IOS XE, NX-OS, Extreme Switch Engine (EXOS), Junos or Ruckus Unleashed health facts. Unleashed checks AP resources, links, roles and mesh. Reports progress per read."""
+    """Read FortiOS, IOS, IOS XE, NX-OS, Extreme Switch Engine (EXOS) and Fabric Engine, Junos or Ruckus Unleashed health facts. Unleashed checks AP resources, links, roles and mesh. Reports progress per read."""
     return await _triage(ctx, derived_visibility.call, target, engine_triage_health, _auth(target, auth_context))
 
 
@@ -680,7 +680,7 @@ def triage_flow(target: str, src: str, dst: str, port: int, proto: str, auth_con
 @_refusals
 async def triage_routing(target: str, address: str, auth_context: str = "", ctx: Context = CurrentContext(),
                          vrf: str | None = None, sla_id: int | None = None, disclosure: Disclosure = "strict") -> dict[str, Any]:
-    """Read routing facts for one enrolled IPv4 address. Cisco checks the RIB and, for an enrolled vrf, the next-hop ARP entry. Supply sla_id to report a separate IP SLA observation. Junos checks the active route and OSPF/BGP neighbors. FortiOS checks the route, policy routes, SD-WAN and ARP."""
+    """Read routing facts for one enrolled IPv4 address. Cisco checks the RIB and, for an enrolled vrf, the next-hop ARP entry. Supply sla_id to report a separate IP SLA observation. Junos checks the active route and OSPF/BGP neighbors. FortiOS checks the route, policy routes, SD-WAN and ARP. Extreme Switch Engine (VR-Default) and Fabric Engine (GlobalRouter) check the route in use, its interface, next-hop ARP and OSPF/BGP neighbors."""
     return await _triage(ctx, derived_visibility.call, target, engine_triage_routing, _auth(target, auth_context),
                          address, vrf, sla_id)
 
@@ -967,7 +967,7 @@ if hidden := tools.unpublished(packages=PACKAGES):
 @mcp.tool
 @_refusals
 def triage_port(target: str, interface: str, domain: str = "s0", auth_context: str = "", disclosure: Disclosure = "strict") -> dict[str, Any]:
-    """Read port evidence and sourced findings on Extreme Switch Engine (EXOS), Arista EOS, Junos ELS, Cisco IOS or IOS XE.
+    """Read port evidence and sourced findings on Extreme Switch Engine (EXOS) and Fabric Engine, Arista EOS, Junos ELS, Cisco IOS or IOS XE.
 
     Ports must be enrolled in interfaces.
     On Cisco, reports interface and spanning-tree observations with source lines.

@@ -8,14 +8,16 @@ from __future__ import annotations
 
 import pytest
 
-from netops_helper import configuration as role
+from netops_helper import plugin_host
 from support import configuration1_cases as cases
+
+STREAM = plugin_host.family_layer("fortinet", "disclosure.stream_redactor")
 
 
 @pytest.mark.parametrize("command,expected", cases.B1_CASES)
 def test_role_masks_backup_and_restore_passwords_by_protocol(command, expected):
     words = command.split()
-    found = role._cli_secret_positions(words, set())
+    found = STREAM._cli_secret_positions(words, set())
     assert sorted(found) == expected
     masked = ["<M>" if index in found else word for index, word in enumerate(words)]
     assert not [word for word in masked if word.startswith("Demo")]
@@ -26,5 +28,5 @@ def test_role_masks_backup_and_restore_passwords_by_protocol(command, expected):
 
 def test_tftp_backup_password_is_masked_after_the_server():
     words = ["execute", "backup", "config", "tftp", "fg.conf", "192.0.2.1", "DemoBackupPass"]
-    assert role._cli_secret_positions(words, set()) == {6}
-    assert role._cli_secret_positions(words[:-1], set()) == set()
+    assert STREAM._cli_secret_positions(words, set()) == {6}
+    assert STREAM._cli_secret_positions(words[:-1], set()) == set()

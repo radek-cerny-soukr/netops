@@ -9,6 +9,14 @@ REST_CLIENTS = "wifi_clients"
 REST_QUERIES = ("client", "managed_ap", "device_identity")
 
 
+def _fortinet():
+    return plugin_host.family_layer("fortinet", "read.sources_fortinet")
+
+
+def _extreme():
+    return plugin_host.family_layer("exos", "read.sources_extreme")
+
+
 def source(profile, query, parameters=None, *, transport="ssh", required=True):
     return {"profile": profile, "query": query, "parameters": dict(parameters or {}),
             "transport": transport, "required": required}
@@ -27,8 +35,10 @@ def switch_sources(scope, args):
                                           scope.device_types, interface, serial, vr=args.get("vr"),
                                           vrf=args.get("vrf"), address_family=args.get("address_family"),
                                           enabled_queries=enabled)
-    if profile == "fortinet" and serial is not None and table in tables.MANAGED_READERS:
-        return tables.managed_sources(table, serial, inventory)
+    fortinet, extreme = _fortinet(), _extreme()
+    managed = fortinet.managed_sources(profile, table, serial, inventory, tables=tables)
+    if managed is not None:
+        return managed
 
     result = []
 
@@ -36,12 +46,10 @@ def switch_sources(scope, args):
         if name is not None and (not optional_query or name in enabled):
             result.append(source(profile, name, values, required=required))
 
-    if profile in {"fortinet", "exos"} and table == "dhcp_binding":
+    if table == "dhcp_binding" and profile in fortinet.LEASE_PLATFORMS | extreme.LEASE_PLATFORMS:
         from .clients.capture import lease_selectors
         return [source(profile, query, selector) for selector in lease_selectors(profile, inventory, interface)]
-    if profile == "fortinet" and table == "mac_entry" and serial is None:
-        for switch in inventory.get("switches", ()):
-            add("bridge_mac_table", {"switch": switch}, optional_query=True)
+    if fortinet.add_local_mac(profile, table, serial, inventory, add):
         return result
     if table == "interface_errors":
         if profile == "cisco_nxos" and interface is not None:
@@ -55,24 +63,17 @@ def switch_sources(scope, args):
                 return result
         if profile in ("cisco_ios", "cisco_xe"):
             add("interfaces_details", required=False, optional_query=True)
-        elif profile == "exos":
-            add("ports_tx_errors", optional_query=True)
         elif profile == "arista_eos":
             add("interfaces_counters_discards", optional_query=True)
+        extreme.add_error_joins(profile, add)
 
     add(query, parameters)
     if table == "port_vlan":
-        if profile == "fortinet" and serial is not None:
-            add("interface_vlan_ids")
-        elif profile in port_vlan.CAMPUS:
+        fortinet.add_vlan_joins(profile, serial, add)
+        if profile in port_vlan.CAMPUS:
             add("interfaces", optional_query=True)
             if profile in port_vlan.IOS_VOICE_PROFILES and interface is not None:
                 add(port_vlan.SWITCHPORT, {"interface": interface}, required=False, optional_query=True)
-        elif profile == "exos":
-            add("ports", optional_query=True)
-    elif table == "interface" and profile == "exos":
-        add("ports_description", optional_query=True)
-        add("vlan_detail", optional_query=True)
     elif table == "vlan" and profile in ("cisco_ios", "cisco_xe"):
         add("interfaces_trunk", required=False, optional_query=True)
     elif table == "route" and profile in ("cisco_ios", "cisco_xe") and query == "route_lookup":
@@ -86,9 +87,8 @@ def switch_sources(scope, args):
     elif table == "mac_entry" and profile == "juniper_junos_els":
         add("vlans", required=False, optional_query=True)
 
-    if (profile == "fortinet" and table in plugin_host.capability("fortios_vdom.MEMBERSHIP_TABLES", "fortinet", services=())
-            and query in plugin_host.capability("fortios_vdom.MEMBERSHIP_READS", "fortinet", services=())):
-        add(plugin_host.capability("fortios_vdom.MEMBERSHIP_QUERY", "fortinet", services=()), required=False, optional_query=True)
+    extreme.add_table_joins(profile, table, add)
+    fortinet.add_membership(profile, table, query, add)
     return result
 
 
@@ -98,7 +98,7 @@ def step_sources(scope, tool, arguments):
     if tool == "ssh_read":
         return [source(arguments["platform"], arguments["query"], arguments.get("parameters"))]
     if tool == REST_CLIENTS and not set(arguments) - {"target"}:
-        return [source("fortinet", query, transport="https") for query in REST_QUERIES]
+        return [source(_fortinet().REST_PROFILE, query, transport="https") for query in REST_QUERIES]
     raise ValueError("unsupported planned source")
 
 
@@ -107,16 +107,7 @@ def commands(item, inventory):
     if is_read_sequence(profile, query):
         return len(render_read_sequence(profile, query, parameters, inventory)[1])
     render_read_query(profile, query, parameters, inventory)
-    if profile == "fabric_engine":
-        return 2 if query == "version" else 6
-    return 1
-
-
-def needs_fortios_scope(item):
-    """Whether a planned source needs the proved VDOM scope: the plugin's rule (`triage_plan.needs_fortios_scope`)."""
-    from . import plugin_host
-
-    return plugin_host.plugin_call("triage_plan.needs_fortios_scope", "fortios", dict(item=item))
+    return _extreme().command_count(profile, query) or 1
 
 
 def session_scope(item):
@@ -131,6 +122,7 @@ def scope_for(auth):
 
 
 def identity_query(profile):
-    if profile in normalization.IDENTITY_PROFILES or profile in {"fortinet", "fortiadc", "ruckus_unleashed"}:
+    if (profile in normalization.IDENTITY_PROFILES or profile in _fortinet().IDENTITY_PLATFORMS
+            or profile in plugin_host.ru_layer("read.history_ruckus").IDENTITY_PLATFORMS):
         return overview.IDENTITY_QUERIES.get(profile)
     return None

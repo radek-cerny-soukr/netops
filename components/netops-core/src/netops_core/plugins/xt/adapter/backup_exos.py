@@ -12,8 +12,9 @@ from netops_core import hostkey, legacy_ssh, platforms, tested
 from netops_core.domain import Role
 from netops_core.files import read_private, write_private
 from netops_core.host import current_host
-from netops_core.sftp import (DEFAULT_TIMEOUT_SECONDS, EXOS_CONFIG_FILE, EXOS_CONFIG_MAX_BYTES,
-                             SftpError, read_exos_configuration)
+from netops_core.sftp import DEFAULT_TIMEOUT_SECONDS, SftpError
+
+from .sftp_exos import EXOS_CONFIG_FILE, EXOS_CONFIG_MAX_BYTES, read_exos_configuration
 
 MAGIC = b"NETOPS-EXOS-BACKUP\x00\x01"
 REQUIRED_MODULES = {"xos-module-aaa", "xos-module-cfgmgr", "xos-module-devmgr", "xos-module-vlan"}
@@ -142,10 +143,10 @@ def sealed_configuration(source):
     return data
 
 
-def read_saved(host, port, credential, pinned, filename, legacy):
+def read_saved(host, port, credential, pinned, filename, legacy, *, session=None):
     """One saved configuration file of the switch over pinned SFTP (shared with the restore)."""
     try:
-        return read_exos_configuration(host, port, credential, pinned, filename, legacy_ssh=legacy)
+        return read_exos_configuration(host, port, credential, pinned, filename, legacy_ssh=legacy, session=session)
     except (OSError, SftpError):
         raise current_host(Role.ADMIN).backup.reject(
             "backup_transport_failed", "Switch Engine SFTP configuration transfer failed") from None

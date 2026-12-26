@@ -196,7 +196,7 @@ def test_auditor_converts_failures_inside_pinned_operations(monkeypatch, operati
 
     platform = "fortios" if operation.startswith("fortios") else "fortiadc"
 
-    def fail(resources, request):
+    def fail(*_args, **_kwargs):
         if operation == "fortiadc.attach":
             raise api.PluginError("unavailable")
         if operation.startswith("fortiadc."):
@@ -207,7 +207,17 @@ def test_auditor_converts_failures_inside_pinned_operations(monkeypatch, operati
         return tuple(dataclasses.replace(cap, handler=fail)
                      if cap.role == Role.AUDITOR and cap.operation == operation else cap for cap in caps)
 
-    _variants(monkeypatch, platform, replaced)
+    if operation.startswith("fortiadc."):
+        # The commands reach these three through the plugin's cli_role module, not through the registry.
+        layer = plugin_host.family_layer(platform, "audit.cli_role")
+        module, name = {
+            "fortiadc.load_context": (layer.checks_fortiadc, "load_context"),
+            "fortiadc.attach": (layer.checks_fortiadc, "attach"),
+            "fortiadc.present_sections": (layer.fortiadc_audit, "present_sections"),
+        }[operation]
+        monkeypatch.setattr(module, name, fail)
+    else:
+        _variants(monkeypatch, platform, replaced)
     record = SimpleNamespace(platform=platform, name="example", snapshot_meta=None)
     if operation == "fortiadc.load_context":
         record.snapshot_meta = "missing.json"
@@ -215,12 +225,16 @@ def test_auditor_converts_failures_inside_pinned_operations(monkeypatch, operati
     calls = {
         "fortios_delegated_target_allowed": lambda: collect.check_delegated_target(record, None, None),
         "fortios_unterminated_line": lambda: collect.unterminated_line("", platform),
-        "fortiadc_failure": lambda: collect.fortiadc_failure(ValueError(), False),
+        "fortiadc_failure": lambda: plugin_host.family_layer(platform, "audit.collect_role").fortiadc_failure(
+            ValueError(), False, plugin_host.plugin_call),
         "fortiadc.load_context": lambda: cli._with_context(record, {}, ""),
         "fortiadc.attach": lambda: cli._with_context(record, {}, ""),
         "fortiadc.present_sections": lambda: cli._completeness("tenant", record, None, taken),
     }
-    expected = engine.CheckError if operation in ("fortiadc.load_context", "fortiadc.present_sections") else collect.CollectError
+    expected = {
+        "fortiadc.load_context": engine.CheckError, "fortiadc.present_sections": engine.CheckError,
+        "fortiadc.attach": cli.Failure,
+    }.get(operation, collect.CollectError)
     with pytest.raises(expected, match="^unavailable$") as caught:
         calls[operation]()
     assert isinstance(caught.value.__cause__, api.PluginError)
@@ -298,12 +312,10 @@ def test_plugin_callbacks_in_management_and_engine_convert_errors(monkeypatch, e
 def test_cli_handles_failure_of_a_pinned_context_operation(monkeypatch, tmp_path, capsys):
     from netops_auditor import cli
 
-    def fail(resources, request):
+    def fail(policy, context):
         raise api.CheckError("context unavailable")
 
-    _variants(monkeypatch, "fortiadc", lambda caps: tuple(
-        dataclasses.replace(cap, handler=fail) if cap.operation == "fortiadc.attach" else cap for cap in caps
-    ))
+    monkeypatch.setattr(plugin_host.family_layer("fortiadc", "audit.cli_role").checks_fortiadc, "attach", fail)
     path = tmp_path / "export.conf"
     path.write_text("config system admin\nend\n")
     code = cli.main(["run", "--tenant", "example", "--device", "adc", "--platform", "fortiadc",

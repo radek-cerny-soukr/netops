@@ -204,5 +204,6 @@ def refused_reply(exc, **fields) -> dict:
             "firmware_support": exc.reason_details[0]["firmware_support"]}
 
 
-def doctor(platform, device, firmware, supports, operations=None) -> dict:
-    return core.doctor(platform, device, firmware, supports, operations, value=current(), commands=CLASSIFICATION)
+def doctor(platform, device, firmware, supports, operations=None, *, listed=None) -> dict:
+    return core.doctor(platform, device, firmware, supports, operations, listed=listed, value=current(),
+                       commands=CLASSIFICATION)

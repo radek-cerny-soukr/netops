@@ -22,6 +22,27 @@ ANCHORS = {
 }
 
 
+# Where each branch is now: the function with the comparison of the adapter key, and the function with the step it guards.
+RETURN, PREPARE = "return_extreme.py", "prepare_extreme.py"
+BRANCHES = {
+    777: ((RETURN, "configures"), ("execute_return.py", "_persist"), "_exos_save_mode(plan)"),
+    787: ((RETURN, "configures"), (RETURN, "record_save"), "if configures(plan):"),
+    2625: ((PREPARE, "allows_unsaved"), (PREPARE, "allows_unsaved"), "saving or request.table"),
+    2639: ((PREPARE, "configures"), ("execute_prepare.py", "_prepared"), "adapter.ports("),
+    2661: ((PREPARE, "vlan_read_refusal"), ("execute_prepare.py", "_prepared"), "isinstance(exc, (AccessError"),
+    2716: ((PREPARE, "saves"), ("execute_prepare.py", "_prepared"), "elif xt.saves(adapter_key, saving)"),
+    2834: ((PREPARE, "plan_options"), (PREPARE, "plan_options"), "exos_services.NAME"),
+    2837: ((PREPARE, "plan_options"), (PREPARE, "plan_options"), "exos_g44.TABLES"),
+    2840: ((PREPARE, "plan_options"), (PREPARE, "plan_options"), "exos_vlan_vr.VR"),
+    2911: ((PREPARE, "check_changeset_ports"), ("execute_prepare.py", "_prepared"), "changeset and not undo"),
+    3089: ((PREPARE, "restored_rule"), (PREPARE, "restored_rule"), "undo_plan and"),
+    3159: ((PREPARE, "refuse_membership"), (PREPARE, "refuse_membership"), "exos_g44.STP_BINDING"),
+    3441: (("execute_apply.py", "_apply"), ("execute_apply.py", "_apply"), "save_operation ="),
+    4593: (("change_extreme.py", "separate_save_refusal"), ("change_extreme.py", "separate_save_refusal"),
+           "exec_exos.SEPARATE_SAVE"),
+}
+
+
 # Frozen branch lines of the original dispatch, before switching to platform and table keys.
 ORIGINAL = (
     'if xe_service or (adapter is exec_exos and _exos_save_mode(plan) == EXOS_RUNNING_ONLY):',
@@ -45,32 +66,43 @@ ORIGINAL = (
 def test_adapter_selection(line, anchor, adapter_checks):
     from netops_admin import execute
 
-    source, comparisons, current = adapter_checks
+    source, comparisons = adapter_checks
     comparison = comparisons[list(ANCHORS).index(line)]
     assert anchor in source[comparison.lineno - 1]
     assert isinstance(comparison.ops[0], ast.Is)
-    branch = current[list(ANCHORS).index(line)]
-    assert (anchor if line != 787 else 'if adapter_key == "exec_exos":') in branch
+    key, step, text = BRANCHES[line]
+    assert text in ast.unparse(function(*step)) or text in function_text(*step)
+    keys = [ast.unparse(node.left) for node in ast.walk(function(*key)) if isinstance(node, ast.Compare)
+            and isinstance(node.ops[0], ast.Eq) and getattr(node.comparators[0], "value", None) == "exec_exos"]
+    assert len(keys) == 1 and keys[0].startswith("adapter_key")
     assert execute._adapter_key("exos", "ports") == comparison.comparators[0].id
-    expected = getattr(execute, comparison.comparators[0].id)
-    for platform, adapter in execute.ADAPTERS.items():
+    expected = execute._adapters()["exos"]
+    for platform, adapter in execute._adapters().items():
         assert (adapter is expected) is (platform == "exos")
+
+
+def function_text(name, function):
+    """The source of a function of the role (execute_*) or of the adapter layer of the plugin."""
+    from netops_admin import execute
+
+    package = Path(execute.__file__).parent if name.startswith("execute_") else (
+        TESTS.parent / "src/netops_core/plugins/xt/adapter")
+    source = (package / name).read_text(encoding="utf-8")
+    return ast.get_source_segment(source, next(
+        node for node in ast.parse(source).body if getattr(node, "name", None) == function))
+
+
+def function(name, function):
+    return ast.parse(function_text(name, function))
 
 
 @pytest.fixture(scope="module")
 def adapter_checks():
-    from netops_admin import execute
-
-    source = Path(execute.__file__).read_text()
-    current = [source.splitlines()[node.lineno - 1] for node in sorted(
-        (n for n in ast.walk(ast.parse(source)) if isinstance(n, ast.Compare)
-         and isinstance(n.ops[0], ast.Eq) and ast.unparse(n.left).startswith(("adapter_key", "_adapter_key("))
-         and ast.literal_eval(n.comparators[0]) == "exec_exos"), key=lambda n: n.lineno)]
-    assert len(current) == len(ANCHORS)
+    assert BRANCHES.keys() == ANCHORS.keys()
     tree = ast.parse("\n".join(re.search(r"adapter is exec_exos\b", line).group() for line in ORIGINAL))
     comparisons = [node for node in ast.walk(tree) if isinstance(node, ast.Compare)]
     assert len(comparisons) == len(ANCHORS)
-    return ORIGINAL, comparisons, current
+    return ORIGINAL, comparisons
 
 
 def test_execution_layer():
@@ -82,13 +114,13 @@ def test_execution_layer():
         importlib.import_module("netops_admin." + "exec_exos")
     assert missing.value.name == "netops_admin." + "exec_exos"
     adapter = plugin_host.xt_layer(ADAPTER)
-    assert execute.ADAPTERS["exos"] is execute.exec_exos is adapter
+    assert execute._adapters()["exos"] is execute._adapter("exos") is adapter
     assert exos_poe.exec_exos is registry.layer(api.Family.EXTREME, ADAPTER)
     acl = registry.layer(api.Family.EXTREME, "adapter.exec_exos_acl")
     assert acl.exec_exos is registry.layer(api.Family.EXTREME, ADAPTER)
     assert acl.prechecks is acl.exec_exos.prechecks
     assert acl.ports is acl.exec_exos.ports
-    assert execute.exec_exos_acl.ports(None, execute.acl.POLICY) is None
+    assert plugin_host.xt_layer("adapter.exec_exos_acl").ports(None, plugin_host.xt_layer("plan.exos_acl").POLICY) is None
 
 
 def recorded(path, table):
@@ -290,5 +322,5 @@ def test_role_error_at_both_boundaries(tmp_path, name):
     codes, converted = replay("reject", tmp_path, name)
     assert codes == {"access": ["port_usage_unreadable"], "endpoint_neighbors": ["port_lldp_neighbor"], "port_guard": ["port_neighbor_unreadable"],
                      "exec_exos_acl": ["exos_acl_unreadable"], "acl_readback": ["exos_acl_unreadable"],
-                     "exos_save": ["unspecified_refusal"]}[name]
+                     "exos_save": ["unsaved_configuration"]}[name]
     assert converted

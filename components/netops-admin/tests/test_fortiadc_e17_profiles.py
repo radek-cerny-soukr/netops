@@ -10,6 +10,7 @@ from netops_admin import plugin_host
 
 from netops_admin.config import FORTIADC_OPT_IN
 from netops_admin.errors import Rejected
+from netops_admin.profiles import load_profiles
 from test_fortiadc_admin_runtime import FakeADC, Stub, make_runtime, request, steps
 
 fortiadc_plan = plugin_host.capability("planning", "fortiadc")
@@ -49,6 +50,16 @@ def test_health_object_uses_measured_cli_fields_and_updates_interval():
     assert engine.observed_state(plan, exec_fortiadc.observe(Capture(), plan)) == plan["predicted"]["before"]
 
 
+@pytest.mark.parametrize("table", sorted(table for platform, table in load_profiles() if platform == "fortiadc"))
+def test_the_journal_fields_are_read_for_every_table(table):
+    health = "system health-check"
+    access = Capture()
+    text = exec_fortiadc.with_profiles(access, exec_fortiadc.snapshot(access), health)
+    plan = {"table": table, "key": "host01", "firmware": fortiadc_plan.load(text, None).firmware}
+    fields = plugin_host.family_layer("fortiadc", "adapter.apply_fortinet").journal_fields(True, text, plan)
+    assert fields == ({"fortiadc_health_check_pools_before": ["host02"]} if table == health else {})
+
+
 def test_new_pool_requires_health_object_before_it_is_bound():
     table = "load-balance pool"
     health = fortiadc_plan.parse_listing((FIXTURES / "health.out").read_text())
@@ -57,9 +68,26 @@ def test_new_pool_requires_health_object_before_it_is_bound():
                              changes={"health-check-ctrl": "enable", "health-check-list": check})
     assert plan["commands"][2:4] == ["set health-check-ctrl enable", "set health-check-list " + check]
     assert plan["inverse"] == ["config load-balance pool", 'delete "new-pool"', "end"]
-    with pytest.raises(Rejected, match="does not exist"):
+    with pytest.raises(Rejected, match="does not exist") as refused:
         plan_with_capture(table, key="new-pool", op="create",
                           changes={"health-check-ctrl": "enable", "health-check-list": "missing"})
+    assert refused.value.reason_codes == ["fortiadc_health_check_missing"]
+
+
+@pytest.mark.parametrize("op, key", [("create", "new-pool"), ("update", "host02")])
+def test_preview_names_the_missing_health_check_of_a_pool(tmp_path, monkeypatch, op, key):
+    device, capture = FakeADC(), Capture()
+    for channel in ("query", "check_query"):
+        original = getattr(device, channel)
+        monkeypatch.setattr(device, channel, lambda command, original=original: (
+            capture.query(command) if command in Capture.CAPTURES else original(command)))
+    refused = execute.preview(make_runtime(tmp_path, device), "adc", request(
+        table="load-balance pool", op=op, key=key,
+        changes={"health-check-ctrl": "enable", "health-check-list": "missing"}))
+    assert refused["result"] == "rejected" and "plan_sha256" not in refused
+    assert refused["reasons"] == ["the pool health check does not exist"]
+    assert refused["reason_codes"] == ["fortiadc_health_check_missing"]
+    assert device.applied_blocks == []
 
 
 def test_virtual_server_readback_uses_underlying_static_table():

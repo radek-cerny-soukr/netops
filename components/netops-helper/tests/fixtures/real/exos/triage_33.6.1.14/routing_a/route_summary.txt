@@ -1,0 +1,11 @@
+=================ROUTE SUMMARY=================
+Mask distribution: 
+       3 routes at length 24           4 routes at length 30
+
+
+Route origin distribution: 
+1    OSPFIntra     6    Direct        
+
+Total number of routes = 7 
+Total number of compressed routes = 0 
+

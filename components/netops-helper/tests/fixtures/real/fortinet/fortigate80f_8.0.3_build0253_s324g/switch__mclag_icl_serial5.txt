@@ -1,0 +1,22 @@
+Vdom: root
+Managed Switch : S000SSSS00000005	0
+_FlInK1_ICL0_
+    icl-ports            26-28
+    egress-block-ports   2
+    interface-mac        00:00:5e:00:53:04
+    local-serial-number  S000SSSS00000005
+    peer-mac             00:00:5e:00:53:06
+    peer-serial-number   S000SSSS00000006
+    Local uptime         0 days 15h:45m: 0s
+    Peer uptime          0 days 13h:44m: 0s
+    MCLAG-STP-mac        00:00:5e:00:53:01
+    keepalive interval   1
+    keepalive timeout    60
+    dormant candidate    Peer
+    split-brain          Disabled
+
+Counters
+    received keepalive packets          52706
+    transmited keepalive packets        52770
+    received keepalive drop packets     3
+    receive keepalive miss              1

@@ -11,7 +11,6 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from netops_core import formats, vault
-from netops_core import firmware_warnings, tested
 from netops_core.firmware_warnings import firmware_result
 from netops_core.terminal_text import terminal_safe
 
@@ -39,8 +38,8 @@ else:
         management, sarif,
     )
     from .disclosure import requested_mode
-    from .plugin_host import capability, lx_layer, plugin_call, ru_layer, xt_layer
-    from .engine import (NOT_EVALUATED, POLICY_NOT_CONFIGURED, CatalogError, CheckError, evaluate, is_required,
+    from .plugin_host import capability, converting, family_layer, lx_layer, ru_layer, xt_layer
+    from .engine import (NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required,
                          load_catalog_digest)
     from .findings import Finding, FingerprintError, checked_component
     from .inputs import InputError, read_regular
@@ -50,7 +49,6 @@ else:
     from .store import Store, StoreError
     from .suppressions import MOMENT_FORMAT, SuppressionError, load_for_tenant
 
-    checks_fortiadc = capability("checks_fortiadc", "fortiadc")
     # The Switch Engine (EXOS) parser of the Extreme plugin, through the registry.
     l1_exos = xt_layer("audit.l1_exos")
     # The Linux snapshot format of the Linux plugin, the same way.
@@ -248,19 +246,29 @@ def _load_rules(platform: str) -> tuple:
     return rules, "%s:%d:%s" % (platform, len(rules), digest)
 
 
+def _own(platform, name):
+    """What the plugin of the platform adds to a step of a command under this name; None when it adds nothing."""
+    return getattr(family_layer(platform, "audit.cli_role"), name, None)
+
+
+def _has(platform, name) -> bool:
+    """Whether the plugin of the platform declares this property for it."""
+    return platform in (_own(platform, name) or ())
+
+
+def _having(name) -> str:
+    """The public IDs of the platforms with this property, for a message."""
+    return ", ".join(sorted(platforms.public_id(key) for key in PLATFORMS if _has(key, name)))
+
+
 def _with_context(args, policy, digest):
     path = getattr(args, "snapshot_meta", None)
-    if args.platform != "fortiadc":
+    if not _has(args.platform, "snapshot_context"):
         if path:
-            raise Failure("--snapshot-meta applies to platform fortiadc only")
+            raise Failure("--snapshot-meta applies to platform %s only" % _having("snapshot_context"))
         return policy
-    context = None
-    if path:
-        try:
-            context = plugin_call("fortiadc.load_context", "fortiadc", dict(path=path, text_sha256=digest))
-        except checks_fortiadc.ContextError as error:
-            raise Failure("snapshot metadata %s: %s" % (path, error)) from None
-    return plugin_call("fortiadc.attach", "fortiadc", dict(policy=policy, context=context))
+    with converting(default=Failure):
+        return _own(args.platform, "context")(args.platform, path, policy, digest)
 
 
 def _audit(platform: str, text: str, tenant: str, device: str, rules, policy=None, context=None) -> tuple:
@@ -287,17 +295,15 @@ def _audit(platform: str, text: str, tenant: str, device: str, rules, policy=Non
 def _rule_status(platform, rules, states, policy, context=None) -> dict:
     required = set((policy or {}).get("required_rules", []))
     prefix = "%s.management." % platform
+    optional = _own(platform, "optional")
     result = {}
     for rule in rules:
         state, reason = states[rule.id]
         name = rule.id[len(prefix):] if rule.id.startswith(prefix) else None
-        optional_source = (rule.id == checks_fortiadc.CERTIFICATE_RULE
-                           and reason == checks_fortiadc.CERTIFICATE_UNAVAILABLE
-                           and checks_fortiadc.CERTIFICATE_WARNING_FIELD not in (policy or {}))
-        optional_policy = platform == collect.PLATFORM_FABRIC_ENGINE and reason == POLICY_NOT_CONFIGURED
         not_applicable = is_not_applicable(reason)
         result[rule.id] = {"status": state, "reason": reason,
-                           "required": (name is None or name in required) and not (optional_source or optional_policy)
+                           "required": (name is None or name in required)
+                           and not (optional is not None and optional(platform, rule.id, reason, policy))
                            and not not_applicable and is_required(rule, context)}
     return result
 
@@ -670,17 +676,13 @@ def _command_run(args) -> int:
     if args.as_json and args.sarif:
         raise Failure("--json and --sarif exclude each other")
     text, digest = _read_config(Path(args.config))
-    if (args.serial is not None) != (args.platform == collect.PLATFORM_FORTISWITCH):
-        raise Failure("platform fortiswitch needs --serial, which applies to platform fortiswitch only")
-    if args.platform == collect.PLATFORM_RUCKUS:
-        try:
-            text = l1_ruckus.parse(text).text()
-        except l1_ruckus.ParseError as error:
-            raise Failure(str(error)) from None
-        digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
-    if args.platform == collect.PLATFORM_FORTISWITCH:
-        text = _fortiswitch_offline(text, args.serial)
-        digest = hashlib.sha256(text.encode("ascii")).hexdigest()
+    if (args.serial is not None) != _has(args.platform, "needs_serial"):
+        raise Failure("platform %s needs --serial, which applies to platform %s only"
+                      % ((_having("needs_serial"),) * 2))
+    normalized = _own(args.platform, "normalized")
+    if normalized is not None:
+        with converting(default=Failure):
+            text, digest = normalized(args.platform, text, digest, args.serial)
     rules, rules_version = _load_rules(args.platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), args.device)
     policy, coverage, intent = _policy(args, args.platform, text, args.config)
@@ -704,17 +706,6 @@ def _command_run(args) -> int:
     if accepted is not None:
         sys.stderr.write("baseline: accepted %d of %d findings\n" % (accepted, len(findings)))
     return _exit_code(report)
-
-
-def _fortiswitch_offline(text, serial) -> str:
-    """The typed snapshot of one switch from its controller's configuration file (no operational state)."""
-    try:
-        snapshot = PLATFORMS["fortiswitch"].parser.offline(text, serial)
-    except formats.ParseError as error:
-        raise Failure("cannot parse configuration: %s" % error) from None
-    if snapshot.gap("switch.serial") == "switch-not-managed":
-        raise Failure("the configuration manages no switch %s (switch-not-managed); no audit was recorded" % serial)
-    return snapshot.text()
 
 
 def _moment(value) -> datetime:
@@ -774,7 +765,7 @@ def _inventory_record(path, name) -> tuple:
                 "device %s carries no auditor section, the auditor reads only the devices whose"
                 " entry names it" % record.name, field="inventory.devices[].auditor", code="required"
             )
-        # A FortiSwitch comes back with the pinned SSH target of its FortiLink controller.
+        # A switch managed by a controller comes back with the pinned SSH target of the controller.
         return inventory.resolved(devices, record)
     except inventory.InventoryError as error:
         raise Failure("inventory: %s" % error) from error
@@ -858,16 +849,13 @@ def _gathered(record, section, credential, max_response_bytes, *, exos_intent=No
         options["before_open"] = authorize
     if exos_intent:
         options["exos_intent"] = exos_intent
-    if key in collect.EXEC_PLATFORMS or key in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_LINUX,
-                                                  collect.PLATFORM_RUCKUS):
+    if key in collect.EXEC_PLATFORMS or _has(key, "inventory_platform"):
         options["inventory_platform"] = record.platform
-    if key == collect.PLATFORM_FABRIC_ENGINE:
+    if _has(key, "delegated_option"):
         options["delegated"] = delegated
-    if key == collect.PLATFORM_FORTISWITCH:
-        options["fortilink"] = section.fortilink
-        options["inventory_platform"] = record.platform
-    if key == collect.PLATFORM_FORTIADC and section.tls_fingerprint is not None:
-        options["fortiadc_tls_fingerprint"] = section.tls_fingerprint
+    own_options = _own(key, "collect_options")
+    if own_options is not None:
+        options.update(own_options(key, record, section))
     snapshot, events = collect.collect_ssh(
         record.name,
         key,
@@ -907,39 +895,37 @@ def _collected(args, record, section, credential, *, exos_intent=None, authorize
 
 def _completeness(tenant, record, section, snapshot):
     metadata = snapshot.metadata
-    # An incomplete EXOS or FortiADC read retains its captured bytes, which may end inside a quoted
+    # An incomplete read of these platforms retains its captured bytes, which may end inside a quoted
     # command; the marker is reported without parsing them, also with required sections.
-    validated_fortiadc = (snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None
-                          and (metadata.tree is not None or metadata.integrity_reason))
-    incomplete_raw = (snapshot.platform in (collect.PLATFORM_EXOS, collect.PLATFORM_FORTIADC, collect.PLATFORM_FABRIC_ENGINE,
-                                            collect.PLATFORM_LINUX)
+    incomplete_raw = (_has(snapshot.platform, "raw_when_incomplete")
                       and metadata is not None and metadata.integrity_reason)
+    own_validated = _own(snapshot.platform, "validated")
+    validated = own_validated is not None and own_validated(snapshot.platform, metadata)
+    own_present = _own(snapshot.platform, "present_sections")
     try:
+        present = None
+        if own_present is not None and not incomplete_raw:
+            with converting():
+                present = own_present(snapshot.platform, metadata)
         if incomplete_raw:
             missing = ()
-        elif snapshot.platform == collect.PLATFORM_FORTIADC and metadata is not None and metadata.tree is not None:
-            present = plugin_call("fortiadc.present_sections", snapshot.platform, dict(tree=metadata.tree))
-            missing = tuple(dict.fromkeys(name for name in section.required_sections
-                                          if " ".join(name.split()) not in present))
-        elif snapshot.platform == collect.PLATFORM_FORTISWITCH and metadata is not None:
-            # Required sections name FortiSwitch steps; an unanswered or failed step is missing.
-            missing = tuple(dict.fromkeys(name for name in section.required_sections
-                                          if metadata.visibility(name).state != platforms.VISIBLE))
-        elif (snapshot.platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS)
+        elif present is not None:
+            with converting():
+                missing = tuple(dict.fromkeys(name for name in section.required_sections if not present(name)))
+        elif (_has(snapshot.platform, "collected_sections")
               and metadata is not None and metadata.tree is not None):
-            present = metadata.tree
-            missing = tuple(dict.fromkeys(name for name in section.required_sections if present.section(name) is None))
+            tree = metadata.tree
+            missing = tuple(dict.fromkeys(name for name in section.required_sections if tree.section(name) is None))
         else:
             missing = collect.missing_sections(snapshot.text, section.required_sections, snapshot.platform)
         if metadata is not None:
             missing = tuple(name for name in missing if name not in metadata.sections
                             or metadata.visibility(name).state == platforms.INCOMPLETE)
-            if metadata.complete and snapshot.platform not in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS,
-                                                                collect.PLATFORM_FORTISWITCH):
+            if metadata.complete and not _has(snapshot.platform, "collected_sections"):
                 parser = PLATFORMS[snapshot.platform].parser
                 families = getattr(parser, "SECTIONS", ())
                 missing = tuple(name for name in missing if name not in families)
-        unterminated = (None if incomplete_raw or validated_fortiadc
+        unterminated = (None if incomplete_raw or validated
                         else collect.unterminated_line(snapshot.text, snapshot.platform))
         item = collect.completeness_finding(record.name, missing, unterminated)
         if metadata is not None and metadata.integrity_reason:
@@ -1001,26 +987,16 @@ def _collection(snapshot, record, credential) -> dict:
         "snapshot_sha256": snapshot.sha256,
         "legacy_ssh": record.legacy_ssh if record.legacy_ssh else LEGACY_NONE,
     }
-    if snapshot.platform == collect.PLATFORM_LINUX and snapshot.metadata is not None:
-        result.update(snapshot.metadata.auxiliary.get("identity", {}))
-    if snapshot.platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS) and snapshot.metadata is not None:
-        identity = (snapshot.metadata.tree.section("identity") if snapshot.platform == collect.PLATFORM_RUCKUS
-                    else snapshot.metadata.auxiliary.get("identity"))
-        result.update(identity or {})
+    identity_fields = _own(snapshot.platform, "identity_fields")
+    if identity_fields is not None:
+        result.update(identity_fields(snapshot.platform, snapshot) or {})
+    if _has(snapshot.platform, "reported_sections") and snapshot.metadata is not None:
         if "firmware_support" in snapshot.metadata.auxiliary:
             result["firmware_support"] = snapshot.metadata.auxiliary["firmware_support"]
         result["sections"] = {
             name: {"state": visible.state, "reason": visible.reason}
             for name, visible in snapshot.metadata.sections.items()
         }
-    if snapshot.platform == collect.PLATFORM_EXOS and snapshot.channel == collect.CHANNEL_SSH:
-        # the identity read of the collection (show version, show switch for the model) as
-        # the Core firmware warning observed it, like the identity of Fabric Engine and Ruckus.
-        version = firmware_warnings.observed_version(snapshot.device)
-        if version:
-            model = firmware_warnings.observed_model(snapshot.device)
-            result.update(model=model, version=version,
-                          firmware_support=tested.device_firmware("exos", version, model))
     return result
 
 
@@ -1053,7 +1029,7 @@ def _collection_report(args, delegated_catalog, authorize, disclosure_at_capture
     rules, rules_version = _load_rules(platform)
     suppression_items = suppressions_for_device(_load_suppressions(args.suppressions, args.tenant), record.name)
     loaded_policy = None
-    if platform == collect.PLATFORM_EXOS and section.channel == inventory.CHANNEL_SSH:
+    if _has(platform, "policy_before_login") and section.channel == inventory.CHANNEL_SSH:
         loaded_policy = _load_policy(args, platform)
     credential = _credential(record, section, args.vault)
     if delegated:
@@ -1065,30 +1041,29 @@ def _collection_report(args, delegated_catalog, authorize, disclosure_at_capture
     try:
         gate = _completeness(args.tenant, record, section, snapshot)
         if delegated and (gate is not None or (
-            platform == collect.PLATFORM_RUCKUS and not snapshot.metadata.complete
+            _has(platform, "delegated_complete") and not snapshot.metadata.complete
         )):
             raise Failure("delegated snapshot is incomplete")
         policy_tree = {}
-        if platform == collect.PLATFORM_FORTIADC or (
-            platform in (collect.PLATFORM_FABRIC_ENGINE, collect.PLATFORM_RUCKUS) and snapshot.metadata is not None
-        ):
+        # An incomplete snapshot without metadata is not parsed where the metadata belong to the snapshot (FortiADC).
+        if _has(platform, "tree_policy") and (
+                snapshot.metadata is not None or gate is not None and _has(platform, "snapshot_context")):
             policy_tree["tree"] = None if gate is not None else snapshot.metadata.tree
         policy, coverage, intent = _policy(args, platform, snapshot.text, snapshot.source, gate is not None,
                                            loaded=loaded_policy, **policy_tree)
         context = platforms.AuditContext(intent, snapshot.metadata, snapshot.channel != collect.CHANNEL_FILE, policy)
         if policy:
             rules_version += ":" + management.policy_digest(policy)
-        if platform == collect.PLATFORM_FORTIADC:
+        live_context = _own(platform, "live_context")
+        if live_context is not None:
             # The live context joins the policy only after its digest: rules_version equals that of run.
-            live = snapshot.metadata.audit_context if snapshot.metadata is not None else None
-            policy = plugin_call("fortiadc.attach", platform, dict(policy=policy, context=live))
+            with converting():
+                policy = live_context(platform, policy, snapshot.metadata)
         if gate is not None:
             findings, states = (gate,), {rule.id: (NOT_EVALUATED, COMPLETENESS_REASON) for rule in rules}
-            if (platform == collect.PLATFORM_EXOS and snapshot.metadata is not None
-                    and snapshot.metadata.integrity_reason == "permission-denied"):
-                # Only checks whose evidence comes entirely from independent operational reads.
-                readback_rules = [rule for rule in rules
-                                  if rule.check in ("exos_saved_configuration", "exos_poe_admin_state")]
+            own_readback = _own(platform, "readback_rules")
+            readback_rules = None if own_readback is None else own_readback(platform, snapshot.metadata, rules)
+            if readback_rules is not None:
                 hits, readback_states = _audit(platform, snapshot.text, args.tenant, record.name,
                                                readback_rules, policy, context)
                 findings += hits

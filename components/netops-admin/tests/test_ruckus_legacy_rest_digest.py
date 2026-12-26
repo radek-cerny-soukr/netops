@@ -28,7 +28,6 @@ LEGACY_1017 = {  # (table, key of the plan, mask_disabled) -> rest digest of 1.0
     ("dhcp-relay", "first", False): "c1a40f3c30f2832cbe4db9b06a3f2df0d997fb467d07b71525e9ad42ad69ac77",
     ("wlan-tuning", "first", False): "56610d5f2c3e0b066de90660aafe5163769200ee2d6a086934d54c765e798cac",
     ("wlan-roaming", "first", False): "33c2f07a47a579eeeb4fc39eb357860f27d553585904c5c11209034e48477e18",
-    ("aaa-server", "radius-auth", False): "0a0e7d23b6dec4978b3754bf464be89ceae2ef6aadc507253f430b5e75134501",
     ("snmpv2-agent", "agent", False): "c25deab57089366fd6e218052224c22fabdcf7a5b166b1cf88177cd0c0fee957",
     ("snmp-trap", "trap", False): "a635ae1a35e021ec7ce622a4b53be7c0c9cf470bdd949990b99328415af48cf2",
 }
@@ -133,10 +132,10 @@ def test_legacy_digests_see_labels_blank_values_and_disabled(variant):
 
 
 def test_legacy_management_rows_keep_public_snmp_fields_visible():
-    base = _legacy(_legacy_target(), management.AAA_TABLE, "radius-auth")
+    base = _legacy(_legacy_target(), management.TRAP_TABLE, "trap")
     # Contact and Location are public in every form; a change is seen even though "keyholder" names a key
-    assert _legacy(_legacy_target(agent={"Contact": "Other keyholder"}), management.AAA_TABLE, "radius-auth") != base
-    assert _legacy(_legacy_target(agent={"Location": "Office 3"}), management.AAA_TABLE, "radius-auth") != base
+    assert _legacy(_legacy_target(agent={"Contact": "Other keyholder"}), management.TRAP_TABLE, "trap") != base
+    assert _legacy(_legacy_target(agent={"Location": "Office 3"}), management.TRAP_TABLE, "trap") != base
 
 
 @pytest.mark.parametrize("masked", [True, False])

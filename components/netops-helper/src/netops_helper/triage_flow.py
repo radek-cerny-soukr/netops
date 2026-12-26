@@ -3,25 +3,15 @@ from __future__ import annotations
 import ipaddress
 import re
 
-from .triage_health import Unparsed, _lines
-from .triage_routing import policy_routes, route_lookup, vdom_mode
+from .triage_health import Unparsed  # noqa: F401  (the refusal of the reads that this module parses)
 
-STEPS = ("system_status", "route_dst", "route_src", "policy_lookup", "session")
-PLANNED_READS = len(STEPS)
 PROTOCOLS = {"tcp": 6, "udp": 17, "icmp": 1}
-VERDICTS = frozenset({"allowed_and_session_seen", "allowed_no_session", "denied_by_policy", "no_route", "incomplete"})
-SESSION_REPORTED = 5
-NOT_SIMULATED = (
-    "policy route and SD-WAN selection for attributes outside the kernel tuple lookup",
-    "firewall policy schedule, user or device identity, internet service and other conditions the lookup does not report",
-    "NAT of a flow without a session (the policy lookup does not report NAT)",
-    "traffic to the FortiGate itself (local-in policy) and IPv6",
-    "reverse-path filtering and asymmetric routing",
-)
-INGRESS_ASSUMPTION = "the ingress interface is the interface of the route to the source address"
-SESSION_NOTE = ("observations of the sessions the device holds for this source, destination, destination port and "
-                "protocol with any source port: not a policy lookup, and not an exhaustive or unambiguous answer for "
-                "the whole range of source ports")
+
+
+def _fortios():
+    """The flow rules of the Fortinet plugin, loaded on first use."""
+    from . import plugin_host
+    return plugin_host.family_layer("fortinet", "read.flow_parsers")
 
 
 def validate(src, dst, port, proto, source_port=None):
@@ -55,122 +45,10 @@ def validate(src, dst, port, proto, source_port=None):
     return {"src": src, "dst": dst, "port": port, "proto": proto, "source_port": source_port}
 
 
-def policy_lookup(text):
-    lines = [line.strip() for line in _lines(text) if line.strip()]
-    if not lines:
-        raise Unparsed()
-    error = [re.fullmatch(r"Error code: (err_[a-z_]+)", line) for line in lines]
-    if any(error):
-        if len([line for line in lines if line != "No authentication."]) != 1:
-            raise Unparsed()
-        return {"error": next(item.group(1) for item in error if item)}
-    keyed = {}
-    for line in lines:
-        if line == "No authentication.":
-            continue
-        if line == "No policy matched":
-            key, value = "matched", "no"
-        else:
-            found = re.fullmatch(r"(sec_default_action|firewall policy id|firewall proxy-policy id|"
-                                 r"matched policy_type|policy_action): (\S+)", line)
-            if not found:
-                found = re.fullmatch(r"(webf_profile|webf_action): (.{1,128})", line)
-            if not found:
-                raise Unparsed()
-            key, value = found.groups()
-        if key in keyed:
-            raise Unparsed()
-        keyed[key] = value
-    webfilter = {key for key in keyed if key.startswith("webf_")}
-    if webfilter:
-        if webfilter != {"webf_profile", "webf_action"} or keyed["webf_action"] != "allow":
-            raise Unparsed()
-        del keyed["webf_profile"], keyed["webf_action"]
-    for key in ("firewall policy id", "firewall proxy-policy id"):
-        if not re.fullmatch(r"0|[1-9]\d{0,9}", keyed.get(key, "x")):
-            raise Unparsed()
-    if keyed.get("matched") == "no":
-        if (set(keyed) != {"matched", "sec_default_action", "firewall policy id", "firewall proxy-policy id"}
-                or keyed["sec_default_action"] != "deny" or keyed["firewall policy id"] != "0"
-                or keyed["firewall proxy-policy id"] != "0"):
-            raise Unparsed()
-        return {"matched": False, "policy_id": None, "action": "deny", "implicit": True}
-    if (set(keyed) != {"firewall policy id", "firewall proxy-policy id", "matched policy_type", "policy_action"}
-            or keyed["firewall policy id"] == "0" or keyed["firewall proxy-policy id"] != "0"
-            or keyed["matched policy_type"] != "policy" or keyed["policy_action"] not in ("accept", "deny")):
-        raise Unparsed()
-    return {"matched": True, "policy_id": int(keyed["firewall policy id"]), "action": keyed["policy_action"],
-            "implicit": False}
-
-
-_ADDRESS = r"\d{1,3}(?:\.\d{1,3}){3}"
-_ORG_HOOK = re.compile(r"^hook=(pre|post) dir=org act=(noop|snat|dnat) (" + _ADDRESS + r"):(\d+)->(" + _ADDRESS +
-                       r"):(\d+)\((" + _ADDRESS + r"):(\d+)\)[ \t]*$", re.M)
-_SESSION_TOTAL = re.compile(r"(?m)^total session:? (\d+)[ \t]*$")
-
-
-_PROMPT_LINE = re.compile(r"[A-Za-z0-9_.+-]+(?: \([A-Za-z0-9_.+-]+\)|\((?:Primary|Secondary)\))? [#$]")
-HEAD_LINES = 3
-HEAD_WIDTH = 80
-
-
-def _empty_list(text):
-    """True when nothing but prompts, CR and blank lines surround the one measured line `total session: 0`."""
-    lines = [line.strip() for line in text.replace("\r", "").split("\n")]
-    return [line for line in lines if line and not _PROMPT_LINE.fullmatch(line)] == ["total session: 0"]
-
-
-def head(text):
-    """The first lines of an output the parser does not know, shortened and printable, for the diagnosis."""
-    lines = [line.strip() for line in text.replace("\r", "").split("\n")]
-    return ["".join(char if " " <= char <= "~" else "?" for char in line[:HEAD_WIDTH])
-            for line in [line for line in lines if line][:HEAD_LINES]]
-
-
-def sessions(text, src, dst, dport, proto, sport=None):
-    """Parse a filtered `diagnose sys session list`; the Helper repeats the tuple filter itself."""
-    numbers = re.split(r"(?m)^(?=session info:)", text.replace("\r\n", "\n"))
-    blocks = numbers[1:]
-    if not blocks:
-        if not _empty_list(text):
-            raise Unparsed()  # an empty list is only the measured one-line shape; anything else is unknown
-        return {"device_total": 0, "matching": 0, "sessions": [], "complete": True}
-    total = _SESSION_TOTAL.findall(numbers[-1])
-    if len(total) != 1:
-        raise Unparsed()
-    found = []
-    complete = True
-    for block in blocks:
-        head = re.match(r"session info: proto=(\d+) proto_state=(\d+) duration=(\d+) expire=(\d+) ", block)
-        policy = re.search(r"(?m)^misc=\S+ policy_id=(\d+) ", block)
-        hooks = _ORG_HOOK.findall(block)
-        if not head or not policy or len(hooks) != 1:
-            complete = False
-            continue
-        _, act, source, sport_seen, target, port, nat_address, nat_port = hooks[0]
-        if (head.group(1), source, target, port) != (str(PROTOCOLS[proto]), src, dst, str(dport)):
-            continue
-        if sport is not None and int(sport_seen) != sport:
-            continue
-        nat = None if act == "noop" else {"action": act, "translated": nat_address + ":" + nat_port}
-        found.append({"policy_id": int(policy.group(1)), "proto_state": head.group(2),
-                      "duration_s": int(head.group(3)), "expire_s": int(head.group(4)),
-                      "source_port": int(sport_seen), "nat": nat})
-    complete = complete and int(total[0]) == len(blocks) == len(found)
-    return {"device_total": int(total[0]), "matching": len(found), "sessions": found[:SESSION_REPORTED],
-            "complete": complete}
-
-
 def run(read, clock, flow, alias, read_sessions=None, *, policy_route_evidence=False, policy_route_match=False):
-    """The FortiOS flow triage of the plugin. `read(query, parameters)` returns the read answer; `read_sessions(interface)`
-    the session text or a reason string, `None` when the target does not enrol the session recipe. The role supplies the
-    parsers of the reads (`triage_routing`), the identity check and the firmware verdict as `FlowServices`."""
-    from .plugin_host import capability, host, read_catalogue, triage_call
-    services = capability("triage_flow.FlowServices", "fortios")(
-        read, clock, route_lookup, policy_routes, vdom_mode, read_catalogue().well_formed,
-        host().triage_health.firmware_support, read_sessions,
-        policy_route_evidence=policy_route_evidence, policy_route_match=policy_route_match)
-    return triage_call("triage_flow", dict(flow), services=services, target=alias)
+    from . import plugin_host, triage_routing
+    return _fortios().run(read, clock, flow, alias, read_sessions, policy_route_evidence=policy_route_evidence,
+                          policy_route_match=policy_route_match, plugin_host=plugin_host, routing=triage_routing)
 
 
 _SRX_POLICY = re.compile(

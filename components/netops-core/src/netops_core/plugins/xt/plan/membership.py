@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from netops_core.api import Rejected
+from netops_core.api import ANSWER_UNREADABLE, Rejected
 
 from ..audit import management_exos as _management_exos
 
@@ -46,7 +46,8 @@ def _expanded(snapshot):
         return _management_exos.exos_model(snapshot.configuration,
                                            _management_exos.port_inventory(snapshot.configuration))
     except ValueError:
-        raise Rejected(["VLAN membership cannot be evaluated from this snapshot"]) from None
+        raise Rejected(["VLAN membership cannot be evaluated from this snapshot"],
+                       reason_codes=[ANSWER_UNREADABLE]) from None
 
 
 def implicit_default(snapshot) -> set:
@@ -90,7 +91,7 @@ def lag_groups(snapshot) -> list[set]:
                 affected.append(_management_exos.ports(t[2], snapshot.inventory)
                                 | _management_exos.ports(t[group + 1], snapshot.inventory))
             except (ValueError, IndexError):
-                raise Rejected(["link aggregation cannot be evaluated"]) from None
+                raise Rejected(["link aggregation cannot be evaluated"], reason_codes=[ANSWER_UNREADABLE]) from None
     return affected
 
 
@@ -225,15 +226,15 @@ def label(text):
 def _selected(identity, port, alias):
     if PORT_NUMBER.fullmatch(identity):
         if identity != port:
-            raise Rejected(["the check account returned another port"])
+            raise Rejected(["the check account returned another port"], reason_codes=[ANSWER_UNREADABLE])
     elif alias is None or identity != alias:
         raise Rejected(["the check account membership answer names the port by another name than the"
-                        " display string the switch reports for port %s" % port])
+                        " display string the switch reports for port %s" % port], reason_codes=[ANSWER_UNREADABLE])
 
 
 def shown(text, port, alias=None):
     if "VLAN Name(s)" not in text or "Untagged" not in text:
-        raise Rejected(["the check account membership answer is not recognised"])
+        raise Rejected(["the check account membership answer is not recognised"], reason_codes=[ANSWER_UNREADABLE])
     modes = {"Tagged": set(), "Untagged": set()}
     current = None
     matched = False
@@ -246,20 +247,21 @@ def shown(text, port, alias=None):
             if not matched:
                 if not names.strip():
                     continue
-                raise Rejected(["membership answer has no selected port"])
+                raise Rejected(["membership answer has no selected port"], reason_codes=[ANSWER_UNREADABLE])
             current = mode
             names = re.split(r"[,\s]+", names)
             if not all(re.fullmatch(r"[A-Za-z][A-Za-z0-9_-]{0,31}", name) for name in names):
-                raise Rejected(["unsupported VLAN name in membership answer"])
+                raise Rejected(["unsupported VLAN name in membership answer"], reason_codes=[ANSWER_UNREADABLE])
             modes[current].update(names)
         elif identity is None and matched and line.strip():
             if not current or not re.fullmatch(r"\s+[A-Za-z][A-Za-z0-9_, -]*", line.rstrip()):
-                raise Rejected(["unsupported membership continuation"])
+                raise Rejected(["unsupported membership continuation"], reason_codes=[ANSWER_UNREADABLE])
             modes[current].update(re.split(r"[,\s]+", line.strip()))
     if modes["Untagged"] == {NO_NATIVE}:
         modes["Untagged"] = set()
     if not matched or len(modes["Untagged"]) > 1 or not (modes["Untagged"] or modes["Tagged"]):
-        raise Rejected(["the check account must report one native VLAN or tagged VLANs only"])
+        raise Rejected(["the check account must report one native VLAN or tagged VLANs only"],
+                       reason_codes=[ANSWER_UNREADABLE])
     state = {"tagged": " ".join(sorted(modes["Tagged"]))}
     if modes["Untagged"]:
         state["untagged"] = next(iter(modes["Untagged"]))

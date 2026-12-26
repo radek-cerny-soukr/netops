@@ -54,6 +54,7 @@ class FakeExos:
         self.hostname = hostname
         self.firmware = FIRMWARE
         self.vr_profile = vr_profile
+        self.dump_model = "X440G2-12p-10G4"
         # A whole dump prints the thttpd module (HTTP runs by default); this switch has HTTP turned off.
         self.thttpd = ["disable web http"]
         self._clock = datetime.datetime(2026, 9, 23, 12, 0, 0)
@@ -275,6 +276,11 @@ class FakeExos:
             if timer["profile"]:
                 lines.append("configure upm timer %s profile %s" % (name, timer["profile"]))
         return "\n".join(lines) + "\n"
+
+    def configuration(self):
+        """The whole answer of show configuration: the snapshot between the first and the last module of the model."""
+        end = "" if self.dump_model.startswith("X435") else "#\n# Module vpex configuration.\n#\n"
+        return "#\n# Module devmgr configuration.\n#\n" + self.snapshot() + end
 
     def query(self, command):
         """The write-account query of the real access: a non-zero exit status is refused before any parser."""

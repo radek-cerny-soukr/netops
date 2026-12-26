@@ -23,7 +23,7 @@ FEX = json.loads(FEX_PIN.read_text())
 
 def test_page_pin():
     assert hashlib.sha256(FEX_PIN.read_bytes()).hexdigest() == "40edc5d654f31e47bc7907cf58a7b1e368e60330edfc84243f0afd9b9f9259fb"
-    assert hashlib.sha256(PIN.read_bytes()).hexdigest() == "ed1e2a7c974418b1f2d95f45238011a161969948cbae52ad70391a8ee025214e"
+    assert hashlib.sha256(PIN.read_bytes()).hexdigest() == "fd18a25e91495c7e86d7b9c1b9e83be9c226733a83a0ccb0f2ebca23386e2193"
 
 
 @pytest.mark.parametrize("case", CASES, ids=[case["query"] for case in CASES])

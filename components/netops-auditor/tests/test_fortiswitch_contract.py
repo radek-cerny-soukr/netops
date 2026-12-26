@@ -17,10 +17,13 @@ from netops_auditor.platforms import HIDDEN, INCOMPLETE, VISIBLE
 FIXTURES = Path(__file__).parent / "fixtures" / "fortiswitch"
 F60 = FIXTURES / "fg60f-7.6.9"
 F80 = FIXTURES / "fg80f-ha-8.0.3"
+F80_324 = FIXTURES / "fg80f-ha-8.0.3-s324g"
 DERIVED = FIXTURES / "derived"
 SN108 = "S000SSSS00000002"
 SN224 = "S000SSSS00000003"
 SN224B = "S000SSSS00000004"
+SN324 = "S000SSSS00000005"
+SN324B = "S000SSSS00000006"
 R60 = ("FortiGate-60F", "7.6.9", "3752")
 R80 = ("FortiGate-80F", "8.0.3", "0253")
 CATALOG = (
@@ -37,6 +40,7 @@ SESSIONS = (
     (F60 / "good" / "ro", SN108, "$"), (F60 / "good" / "sa", SN108, "#"), (F60 / "bad" / "sa", SN108, "#"),
     (F80 / "good" / "ro", SN224, "$"), (F80 / "good" / "ro", SN224B, "$"), (F80 / "good" / "sa", SN224, "#"),
     (F80 / "bad" / "sa", SN224, "#"), (F80 / "bad" / "sa", SN224B, "#"),
+    (F80_324 / "good" / "ro", SN324, "$"), (F80_324 / "good" / "ro", SN324B, "$"),
 )
 
 
@@ -55,7 +59,7 @@ def session(directory, serial):
     The `neighbors-detail` step came after the D1 captures; its answer is derived (PROVENANCE.md):
     under an account without diagnose the session's own `neighbors-summary` refusal, otherwise the
     live answer of the same switch (``<controller>/live-ro/``) between the echo and the session's
-    prompt. HA secondary sessions keep the step unanswered.
+    prompt. HA secondary sessions keep the step unanswered. The 324G session recorded the step itself.
     """
     sections = {step.command: step.section for step in audit.ssh_steps(serial)}
     answers = {}
@@ -65,7 +69,7 @@ def session(directory, serial):
         if echo in sections:
             answers[sections[echo]] = data
     summary = answers.get(audit.D_LLDP)
-    if summary is not None and directory.parent.name != "ha-secondary":
+    if summary is not None and audit.D_LLDP_DETAIL not in answers and directory.parent.name != "ha-secondary":
         command = next(step.command for step in audit.ssh_steps(serial) if step.section == audit.D_LLDP_DETAIL)
         rest = summary.partition(b"\r\r\n")[2]
         if b"Unknown action 0" in rest:
@@ -121,13 +125,16 @@ def test_steps_are_the_fixed_allowlist():
 
 def test_proven_paths_and_switch_builds_match_the_captures():
     assert set(audit.PROVEN_PATHS) == {R60, R80} == set(audit.PROVEN_SWITCHES)
-    for directory, serial, release, switch in ((F60, SN108, R60, "FortiSwitch-108E"),
-                                               (F80, SN224, R80, "FortiSwitch-224E-POE")):
-        snapshot = l1.project(session(directory / "good" / "sa", serial), serial)
+    captured = {}
+    for directory, serial, release, switch in ((F60 / "good" / "sa", SN108, R60, "FortiSwitch-108E"),
+                                               (F80 / "good" / "sa", SN224, R80, "FortiSwitch-224E-POE"),
+                                               (F80_324 / "good" / "ro", SN324, R80, "FortiSwitch-324G"),
+                                               (F80_324 / "good" / "ro", SN324B, R80, "FortiSwitch-324G")):
+        snapshot = l1.project(session(directory, serial), serial)
         assert (snapshot.fact("controller.model"), snapshot.fact("controller.version"),
                 snapshot.fact("controller.build")) == release
         firmware = snapshot.fact("switch.firmware")
-        assert {(firmware["model"], firmware["version"], firmware["build"])} == audit.PROVEN_SWITCHES[release]
+        captured.setdefault(release, set()).add((firmware["model"], firmware["version"], firmware["build"]))
         assert firmware["model"] == switch
         assert set(audit.ssh_steps(serial)) and all(
             audit.proven(release, step.section) for step in audit.ssh_steps(serial))
@@ -136,6 +143,9 @@ def test_proven_paths_and_switch_builds_match_the_captures():
         poe_less = {l1.PORT_FIELDS[name][0] for name in l1.POE_FIELDS
                     if all(name not in port for port in snapshot.fact("ports").values())}
         assert absent | poe_less == audit.ABSENT_PORT_FIELDS[switch]
+    assert captured == audit.PROVEN_SWITCHES
+    assert {(model, f"{version} build{build}") for switches in captured.values()
+            for model, version, build in switches} == set(audit.TESTED_SWITCH_FIRMWARE)
 
 
 @pytest.mark.parametrize("directory,serial,marker", SESSIONS, ids=lambda value: str(value)[-20:])
@@ -550,6 +560,38 @@ def test_operational_tables_of_the_captures_parse_row_by_row():
     secondary = l1.steps(session(F80 / "ha-secondary" / "sa", SN224), SN224)
     assert secondary[audit.D_LLDP].visibility.reason == "unrecognized-output"
     assert secondary[audit.D_PORT_STATS].complete and secondary[audit.D_PORT_STATS].tree == {"offline": True}
+
+
+COLLISIONS = b"0 fragments, 0 undersizes, n/a collisions, 0 jabbers\r\n"
+COLLISIONS_NOTE = b"         (collisions are not counted by this switch ASIC)\r\n"
+
+
+@pytest.mark.parametrize("serial,linked,idle", ((SN324, "port2", "port1"), (SN324B, "port1", "port2")))
+def test_port_stats_without_a_collision_counter_are_complete(serial, linked, idle):
+    data = session(F80_324 / "good" / "ro", serial)[audit.D_PORT_STATS]
+    assert data.count(COLLISIONS + COLLISIONS_NOTE) == 29
+    answer = classify(audit.D_PORT_STATS, data, serial, R80)
+    assert answer.complete, answer.visibility
+    assert set(answer.tree["ports"]) == {*(f"port{number}" for number in range(1, 29)), "internal"}
+    assert answer.tree["ports"][linked]["link_up"] is True and answer.tree["ports"][idle]["link_up"] is False
+    # The note is optional.
+    without = classify(audit.D_PORT_STATS, data.replace(COLLISIONS_NOTE, b""), serial, R80)
+    assert without.complete and without.tree == answer.tree
+
+
+@pytest.mark.parametrize("old,new", (
+    (COLLISIONS, COLLISIONS.replace(b"n/a", b"0")),
+    (COLLISIONS_NOTE, COLLISIONS_NOTE * 2),
+    (COLLISIONS_NOTE, b"\r\n" + COLLISIONS_NOTE),
+    (COLLISIONS_NOTE, b"         (collisions are not counted)\r\n"),
+    (COLLISIONS, COLLISIONS.replace(b"0 jabbers", b"n/a jabbers")),
+    (COLLISIONS, COLLISIONS.replace(b"n/a", b"unknown")),
+), ids=("note-below-a-count", "note-twice", "note-after-blank", "other-note", "other-counter", "other-word"))
+def test_other_port_stats_shapes_stay_unrecognized(old, new):
+    data = session(F80_324 / "good" / "ro", SN324)[audit.D_PORT_STATS]
+    assert old in data
+    answer = classify(audit.D_PORT_STATS, data.replace(old, new, 1), SN324, R80)
+    assert answer.visibility.reason == "unrecognized-output"
 
 
 def test_managed_switch_empty_table_missing_serial_field_and_foreign_record():

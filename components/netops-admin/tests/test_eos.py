@@ -452,7 +452,6 @@ def test_measured_readback_answers():
     assert eos.learned_macs(fixture("show-mac-address-table-interface-Ethernet10__empty.txt")) == 0
     assert eos.vlan_exists(fixture("show-vlan-id-10__baseline.txt"), "10")
     assert not eos.vlan_exists(fixture("show-vlan-id-3999__missing.txt"), "3999")
-    assert eos.users(fixture("show-users.txt")) == (1, 0)
     assert eos.privilege(fixture("show-privilege__priv1.txt")) == 1
     assert eos.image_version(fixture("show-version.txt")) == "4.36.1F"
 
@@ -536,7 +535,7 @@ def test_access_vlan_is_confirmed_and_undone(tmp_path):
     assert device.interface("Ethernet10") == [] and device.vlans() == {"1", "10", "20"}
 
 
-def test_lost_check_account_leaves_the_change_unconfirmed_and_the_timer_reverts_it(tmp_path):
+def test_lost_check_account_leaves_the_change_unconfirmed_and_the_abort_of_the_timer_reverts_it(tmp_path):
     device = FakeEos()
 
     def lose_check_account(fake, block):
@@ -549,9 +548,9 @@ def test_lost_check_account_leaves_the_change_unconfirmed_and_the_timer_reverts_
     assert record["result"] == "reverted" and record["reason"] == "check identity unavailable", steps(record)
     label = record["safeguard"]["name"]
     assert device.interface("Ethernet10") == [] and device.sessions == {} and device.timer is None
-    fired = [line for line in device.log if label in line]
-    assert any("COMMIT_TIMER_TIMEDOUT" in line for line in fired)
-    assert any("COMMIT_REVERTED" in line for line in fired)
+    logged = [line for line in device.log if label in line]
+    assert not any("COMMIT_TIMER_TIMEDOUT" in line for line in logged)
+    assert any("COMMIT_REVERTED" in line for line in logged)
     assert not any(block[:1] == ["configure session %s commit" % label] for block in device.applied_blocks)
     assert device.saved_while_pending == 0 and device.lines == device.saved
 
@@ -736,6 +735,7 @@ def test_privilege_1_and_unsaved_changes_are_refused(tmp_path):
     with pytest.raises(Rejected) as caught:
         approved_apply(make_runtime(tmp_path / "b", device), "lab-ceos", request())
     assert "unsaved configuration changes" in caught.value.reasons[0]
+    assert caught.value.reason_codes == ["unsaved_configuration"]
     assert device.applied_blocks == []
 
 

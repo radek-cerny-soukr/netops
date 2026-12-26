@@ -18,8 +18,7 @@ from netops_core.transport_snmp import validate_snmp_usm
 from netops_core.validation import unprintable_character
 
 from .inventory import (CONFIG_ONLY_ADMIN_PROFILES, INVENTORY_CATEGORIES, InventoryError,
-                        configuration_access_only, fabric_engine_privileged_access, ios_management_read_only,
-                        unique_object, zoneflex_catalogue_only)
+                        configuration_access_only, ios_management_read_only, unique_object)
 from .query_catalog.cisco import IOS_XE_ADMIN_READS
 from .query_catalog.model import DEVICE_TYPES
 from netops_core.read.policy import normalize_platform
@@ -407,6 +406,7 @@ class TargetAuth:
 
     @classmethod
     def decode(cls, expected_alias: str, context: str) -> "TargetAuth":
+        from . import plugin_host
         from .read_policy import read_query_definition, validate_query_inventory
 
         try:
@@ -504,14 +504,13 @@ class TargetAuth:
             rest_token = data.get("fortios_rest_token")
             rest_pin = data.get("fortios_rest_certificate_sha256")
             if rest_token is not None or rest_pin is not None:
-                from . import plugin_host
                 family = plugin_host.capability("proxy.family", "fortios", services=())
                 rest_token = family.checked_token(rest_token)
                 rest_pin = family.checked_pin(rest_pin)
             rest_rate = _checked_rate_limit("FortiOS REST", data.get("fortios_rest_rate_limit", {
                 "requests": 30, "window_seconds": 60}))
-            if rest_token is not None and (ssh_platform != "fortinet" or (rest_pin is None and tls_ca is None)):
-                raise ValueError("FortiOS REST requires a FortiOS target and certificate pin or CA")
+            plugin_host.family_layer("fortinet", "read.enrolment_fortinet").check_rest_context(
+                rest_token, rest_pin, tls_ca, ssh_platform)
             from .wifi_policy import thresholds
             wifi_thresholds = thresholds(data.get("wifi_thresholds"))
             locate_read_limit = data.get("locate_read_limit", 40)
@@ -579,23 +578,8 @@ class TargetAuth:
             configuration_access_only(result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm)
         ):
             raise AuthenticationContextError("a configuration admin-bounded account is limited to config_access")
-        if result.ssh_platform == "fabric_engine":
-            from . import plugin_host
-
-            catalog = plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine")
-            if result.host_key is None:
-                raise AuthenticationContextError("Fabric Engine requires the enrolled SSH host public key")
-            if result.account_role == "admin-bounded" and not fabric_engine_privileged_access(
-                    result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm):
-                raise AuthenticationContextError("Fabric Engine admin-bounded enrollment is limited to fixed privileged reads")
-            if result.account_role == "read-only" and set(result.enabled_queries) & catalog.PRIVILEGED_QUERIES:
-                raise AuthenticationContextError("Fabric Engine privileged queries require an admin-bounded enrollment")
-        if result.ssh_platform == "ruckus_zoneflex":
-            if result.host_key is None or result.credential_kind != "password":
-                raise AuthenticationContextError("ZoneFlex requires the enrolled SSH public key and a vault password")
-            if result.account_role == "admin-bounded" and not zoneflex_catalogue_only(
-                    result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm):
-                raise AuthenticationContextError("ZoneFlex admin-bounded enrollment is limited to fixed reads")
+        plugin_host.xt_layer("read.enrolment_fabric_engine").check_context(result, error=AuthenticationContextError)
+        plugin_host.ru_layer("read.enrolment_zoneflex").check_context(result, error=AuthenticationContextError)
         literal_host = _canonical_ipv4(result.host)
         if literal_host is not None:
             if not result.egress.allows_address(literal_host):

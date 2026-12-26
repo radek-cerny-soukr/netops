@@ -26,8 +26,9 @@ from netops_core import firmware_warnings, hostkey, ssh, tested
 from netops_core.api import CollectError
 from netops_core.host import AuditorHost
 from netops_core.platforms import device_identity
-from netops_core.session import FORTINET_LOGIN_SECONDS, SessionError, fortinet_session
+from netops_core.transport_session import SessionError
 
+from ..identity.dialog import FORTINET_LOGIN_SECONDS, fortinet_session
 from . import fortiswitch_audit as audit
 from . import l1_fortiswitch as l1
 

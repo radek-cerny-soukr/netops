@@ -52,6 +52,13 @@ def native(tmp_path, tmp_path_factory, request, monkeypatch, enrolled):
     return runtime, fake, request.param
 
 
+def test_the_preview_names_the_way_back_of_the_native_managers(native):
+    runtime, _fake, backend = native
+    preview = execute.preview(runtime, DEVICE, request("static-route", "create", ROUTE, VIA))
+    assert preview["plan"]["network_manager"] == backend
+    assert {"networkd": "native systemd-networkd", "ifupdown2": "ifupdown2"}[backend] in preview["rollback_evidence"]
+
+
 @pytest.mark.parametrize("backend", BACKENDS)
 def test_native_check_account_without_sudo_is_enrolled(tmp_path, monkeypatch, backend):
     # measured live (Debian 13.7, sudo 1.9.16p2): the check account without any sudo entry gets "sudo: a password is

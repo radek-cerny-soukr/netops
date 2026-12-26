@@ -1,0 +1,191 @@
+{
+ "arp_vrf": {
+  "command": "show ip arp vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:11Z"
+ },
+ "bgp_summary_vrf": {
+  "command": "show ip bgp summary vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:15Z"
+ },
+ "io_resources": {
+  "command": "show io resources l3-entry-count",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:58Z"
+ },
+ "ip_interfaces_vrf": {
+  "command": "show ip interface vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:12Z"
+ },
+ "ntp": {
+  "command": "show ntp",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:56Z"
+ },
+ "ntp_servers": {
+  "command": "show ntp server",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:57Z"
+ },
+ "ntp_statistics": {
+  "command": "show ntp statistics",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:57Z"
+ },
+ "optics_basic_absent_port": {
+  "command": "show pluggable-optical-modules basic 1/49",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:08Z"
+ },
+ "ospf_interfaces_vrf": {
+  "command": "show ip ospf interface vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:13Z"
+ },
+ "ospf_neighbors_vrf": {
+  "command": "show ip ospf neighbor vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:13Z"
+ },
+ "route_table_vrf": {
+  "command": "show ip route vrf GlobalRouter",
+  "rc": 1,
+  "lines": 4,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:54:10Z"
+ },
+ "sys_power": {
+  "command": "show sys power",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:57Z"
+ },
+ "sys_power_supply": {
+  "command": "show sys power power-supply",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:58Z"
+ },
+ "sys_stats": {
+  "command": "show sys stats",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:58Z"
+ },
+ "system_software": {
+  "command": "show sys software",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:56Z"
+ },
+ "user_exec_ntp": {
+  "command": "show ntp",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:55Z"
+ },
+ "user_exec_port_state": {
+  "command": "show interfaces gigabitethernet state",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:54Z"
+ },
+ "user_exec_sys_power": {
+  "command": "show sys power",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:55Z"
+ },
+ "user_exec_vist": {
+  "command": "show virtual-ist",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "User EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:55Z"
+ },
+ "vist": {
+  "command": "show virtual-ist",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:59Z"
+ },
+ "vist_statistics": {
+  "command": "show virtual-ist stat",
+  "rc": 1,
+  "lines": 2,
+  "pages": 0,
+  "mode": "Privileged EXEC",
+  "captured_from": "physical 5320-48T-8XE, Fabric Engine release 9.3.3.0.GA",
+  "captured_at": "2026-12-24T10:53:59Z"
+ }
+}

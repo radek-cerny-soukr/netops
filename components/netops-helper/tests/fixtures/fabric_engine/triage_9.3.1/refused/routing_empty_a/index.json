@@ -1,0 +1,32 @@
+{
+ "arp_vrf": {
+  "command": "show ip arp vrf GlobalRouter",
+  "lines": 4,
+  "rc": 1
+ },
+ "bgp_summary_vrf": {
+  "command": "show ip bgp summary vrf GlobalRouter",
+  "lines": 4,
+  "rc": 1
+ },
+ "ip_interfaces_vrf": {
+  "command": "show ip interface vrf GlobalRouter",
+  "lines": 4,
+  "rc": 1
+ },
+ "ospf_interfaces_vrf": {
+  "command": "show ip ospf interface vrf GlobalRouter",
+  "lines": 4,
+  "rc": 1
+ },
+ "ospf_neighbors_vrf": {
+  "command": "show ip ospf neighbor vrf GlobalRouter",
+  "lines": 4,
+  "rc": 1
+ },
+ "route_table_vrf": {
+  "command": "show ip route vrf GlobalRouter",
+  "lines": 4,
+  "rc": 1
+ }
+}

@@ -18,6 +18,7 @@ import netops_helper.engine as engine
 from netops_core.plugins.ru.read import wifi_parse_ruckus as wifi_parse
 from netops_helper import proxy
 from netops_helper.read_policy import _validate_slot, render_read_query
+from test_wireless_path_ruckus import with_echo
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ruckus_wireless_inventory"
 AP_MAC = "00:00:5e:00:53:02"
@@ -71,7 +72,7 @@ def unleashed(monkeypatch, outputs, sent):
                 self.buffer.append(b"enable\r\nruckus#")
             else:
                 captured = fixture("show_sysinfo.out") if text == "show sysinfo" else next(script)
-                answer = captured.replace("\n", "\r\n").encode()
+                answer = with_echo(text, captured).replace("\n", "\r\n").encode()
                 self.buffer.append(answer + b"\r\nruckus#")
 
         def close(self):
@@ -235,8 +236,7 @@ def test_client_list_read_sends_only_the_enrolled_query_and_identity(wire, monke
     unleashed(monkeypatch, [fixture("show_current_active_clients_all.out")], sent)
     result = read(target("clients", "system_info"), "clients")
     assert result["ok"] is True, result
-    assert sent == [LOGIN, PASSWORD, "enable", "show current-active-clients all",
-                    LOGIN, PASSWORD, "enable", "show sysinfo"]
+    assert sent == [LOGIN, PASSWORD, "enable", "show current-active-clients all", "show sysinfo"]
     assert result["wifi"]["client_count"] == 13 and result["wifi"]["unparsed"] == []
     assert result["wifi"]["complete"] is True
     assert PASSWORD not in repr(result)
@@ -247,7 +247,7 @@ def test_client_detail_takes_a_lower_case_mac_literal(wire, monkeypatch):
     unleashed(monkeypatch, [fixture("show_current_active_clients_mac_CLIENT.out")], sent)
     result = read(target("client_detail", "system_info"), "client_detail", {"mac": CLIENT_MAC})
     assert result["ok"] is True, result
-    assert sent[3::4] == ["show current-active-clients mac " + CLIENT_MAC, "show sysinfo"]
+    assert sent[3:] == ["show current-active-clients mac " + CLIENT_MAC, "show sysinfo"]
     assert result["wifi"]["records"][0]["rx_bytes"] == 44510
     for bad in ("00:00:5E:00:53:04", "00-00-5e-00-53-04", "00:00:5e:00:53:04;reboot", "all"):
         with pytest.raises(ValueError):
@@ -293,10 +293,9 @@ def test_ap_name_and_wlan_name_are_selectable_only_after_the_target_listed_them(
     assert by_name["ok"] is True and by_name["wifi"]["records"][0]["mac"] == AP_MAC
     wlan = read(auth, "wlan", {"wlan": "ssid02"})
     assert wlan["ok"] is True and wlan["wifi"]["records"][0]["vlan_id"] == 30
-    assert sent.count("enable") == 8
+    assert sent.count("enable") == 4  # one login for each call
     assert [line for line in sent if line.startswith("show ")] == [
-        "show ap all", "show sysinfo", "show wlan all", "show sysinfo",
-        "show ap devname host01", "show sysinfo", "show wlan name ssid02", "show sysinfo"]
+        "show ap all", "show sysinfo", "show wlan all", "show ap devname host01", "show wlan name ssid02"]
     with pytest.raises(Exception):
         read(auth, "wlan", {"wlan": "ssid99"})
     # An enrolled name that the device does not know is a refusal, not a guess.

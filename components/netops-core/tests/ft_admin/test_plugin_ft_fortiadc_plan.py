@@ -1,7 +1,7 @@
 """Compare the FortiADC plugin with the Admin planner on recorded CLI responses."""
 import pytest
 
-from ft_admin_pins import pin
+from ft_admin_pins import pin, uncoded
 
 from netops_admin import engine, errors
 from netops_admin.fortinet_execution import exec_fortiadc
@@ -24,11 +24,11 @@ def test_member_plan_and_refusal(monkeypatch, op):
     def build():
         return engine.build_plan("fortiadc", snapshot, req)
 
-    monkeypatch.setitem(engine.ADAPTERS, "fortiadc", plugin)
+    monkeypatch.setitem(engine._adapters(), "fortiadc", plugin)
     if op == "delete":
         with pytest.raises(errors.Rejected) as after:
             build()
-        pin(vars(after.value))
+        pin(uncoded(after.value, api.PRECONDITION_FAILED))
     else:
         plan = build()
         pin(plan)
@@ -41,7 +41,7 @@ def test_health_check_plan(monkeypatch):
     access = Capture()
     snapshot = exec_fortiadc.with_profiles(access, exec_fortiadc.snapshot(access), table).encode()
     req = request(table=table, key=key, changes={"interval": 10})
-    monkeypatch.setitem(engine.ADAPTERS, "fortiadc", plugin)
+    monkeypatch.setitem(engine._adapters(), "fortiadc", plugin)
     plan = engine.build_plan("fortiadc", snapshot, req)
     # Check the added build, then compare the remaining fields to the original 1.0.23 pin.
     versions = plan["firmware_support"]["tested_versions"]
@@ -56,18 +56,18 @@ def test_snapshot_refusal(category):
     with pytest.raises(api.SnapshotRejected) as after:
         plugin.load(text, None)
     assert after.value.category == category
-    pin(vars(after.value))
+    pin(uncoded(after.value, api.ANSWER_UNREADABLE))
 
 
-@pytest.mark.parametrize("operation", [
-    lambda adapter: adapter.management.canonical_access("ssh ssh"),
-    lambda adapter: adapter.rollout.require_impact({"key": "service"}),
-    lambda adapter: adapter.fortiadc.parse_vs_stat(""),
+@pytest.mark.parametrize("operation,code", [
+    pytest.param(lambda adapter: adapter.management.canonical_access("ssh ssh"), api.VALUE_INVALID, id="<lambda>0"),
+    pytest.param(lambda adapter: adapter.rollout.require_impact({"key": "service"}), None, id="<lambda>1"),
+    pytest.param(lambda adapter: adapter.fortiadc.parse_vs_stat(""), api.ANSWER_UNREADABLE, id="<lambda>2"),
 ])
-def test_profile_and_runtime_refusals(operation):
+def test_profile_and_runtime_refusals(operation, code):
     with pytest.raises(api.Rejected) as after:
         operation(plugin)
-    pin(vars(after.value))
+    pin(vars(after.value) if code is None else uncoded(after.value, code))
 
 
 @pytest.mark.parametrize("capture", ["standalone", "secondary", "primary-not-sync"])

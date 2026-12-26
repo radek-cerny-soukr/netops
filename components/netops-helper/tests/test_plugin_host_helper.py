@@ -40,8 +40,7 @@ def test_host_is_complete_bound_to_the_helper_modules_and_assembled_once():
     assert host.configuration.store is configuration.store
     # The production adapter: the role's parser behind the errors the plugin catches.
     assert host.triage_health.identity.__wrapped__ is triage_health.identity
-    assert host.triage_health.lines.__wrapped__ is triage_health._lines
-    assert host.triage_health.REASONS is triage_health.REASONS
+    assert host.triage_health.missing_read.__wrapped__ is triage_health.missing_read
     assert host.overview.MAX_DETAILS == overview_model.MAX_DETAILS
     assert plugin_host.host() is host and plugin_host.registry() is plugin_host.registry()
 

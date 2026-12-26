@@ -1,0 +1,5 @@
+ADVISORY: Rollback operation started...
+Modifying running configuration from another VSH terminal in parallel
+is not recommended, as this may lead to Rollback failure.
+
+ERROR: Invalid Argument received

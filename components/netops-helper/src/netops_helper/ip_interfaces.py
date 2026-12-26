@@ -17,6 +17,8 @@ from netops_core.read.ip_interfaces import (  # noqa: F401  (the same code of th
 )
 from netops_core.read.ip_interfaces import address as _address
 
+from . import plugin_host
+
 # The catalogue output each profile reads for the table.
 QUERIES = {'cisco_ios': 'ip_interfaces', 'cisco_xe': 'ip_interfaces', 'cisco_nxos': 'ip_interfaces',
            'arista_eos': 'ip_interfaces', 'exos': 'ipconfig', 'juniper_junos': 'interfaces',
@@ -103,21 +105,9 @@ def eos(table, text):
 
 
 def exos(table, text):
-    """EXOS `show ipconfig`: settings, the routed VLANs (flag E = enabled, U = up) and the flag legend."""
     from . import tables as t
 
-    def handle(raw, value):
-        if (re.fullmatch(r'[A-Za-z][A-Za-z0-9()/-]*(?: [A-Za-z0-9()/-]+)* +: .*|IRDP:|Flags: .*|\(\w+\) .*', value)
-                or re.fullmatch(r'(?:Advertisement Address|Minimum Interval): .*', value)
-                or re.fullmatch(r'Interface\s+IP Address\s+Flags\s+nSIA', value)):
-            return []
-        m = re.fullmatch(r'(\S+)\s+(\d+\.\d+\.\d+\.\d+)\s+/(\d+)\s+([A-Za-z-]{8,})\s+\d+', value)
-        if not m:
-            return None
-        row = {'interface': name(m[1]), 'admin_status': 'up' if 'E' in m[4] else 'down',
-               'oper_status': 'up' if 'U' in m[4] else 'down'}
-        return address(row, m[2] + '/' + m[3])
-    return t.scan(text, handle)
+    return plugin_host.xt_layer('read.ip_interfaces_exos').exos(table, text, tables=t, address=address, name=name)
 
 
 JUNOS_FAMILIES = r'inet6?|iso|mpls|eth-switch|tnp|multiservice|vpls|ccc|bridge|aenet'
@@ -165,10 +155,7 @@ def junos(table, text):
 
 
 def fortinet(table, text):
-    """FortiOS `get system interface` (the rule is `fortios_routes.fortinet` of the plugin)."""
-    from . import plugin_host
-
-    return plugin_host.plugin_call('fortios_routes.fortinet', 'fortinet', dict(table=table, text=text))
+    return plugin_host.family_layer('fortinet', 'read.ip_interfaces_fortinet').fortinet(table, text, plugin_host=plugin_host)
 
 
 PARSERS = {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, 'arista_eos': eos, 'exos': exos,
@@ -188,6 +175,14 @@ JOINS = {'linux': ('routes', 'route', gateways), 'cisco_ios': ('route_table', 'r
          'cisco_nxos': ('route_table', 'route', masks), 'exos': ('vlan_summary', 'vlan', tags)}
 
 
+# Platforms with additional reads that a layer of their plugin names.
+PLUGIN_LAYERS = {'linux': 'read.ip_interfaces_linux'}
+
+
+def _family(profile):
+    return plugin_host.family_layer(profile, PLUGIN_LAYERS[profile]) if profile in PLUGIN_LAYERS else None
+
+
 def join_query(profile, enabled_queries):
     """The query of the second read when it will run (for the rate cost), else None."""
     query = JOINS.get(profile, (None,))[0]
@@ -205,8 +200,8 @@ def link_addresses(rows, links):
 
 def join_queries(profile, enabled_queries):
     """All enrolled auxiliary queries, also used to charge the proxy read budget."""
-    if profile == 'linux':
-        return tuple(query for query in ('links', 'routes') if query in enabled_queries)
+    if (family := _family(profile)) is not None:
+        return family.join_queries(enabled_queries)
     query = join_query(profile, enabled_queries)
     return (query,) if query else ()
 
@@ -217,7 +212,8 @@ def join(profile, result, enabled_queries, read):
 
     if profile not in JOINS or not result['records']:
         return result
-    joins = [('links', 'interface', link_addresses), JOINS[profile]] if profile == 'linux' else [JOINS[profile]]
+    family = _family(profile)
+    joins = [(*family.LINKS, link_addresses), JOINS[profile]] if family is not None else [JOINS[profile]]
     for query, table, fill in joins:
         if query not in enabled_queries:
             result['warnings'].append(query + '_join_not_enabled')
@@ -226,7 +222,7 @@ def join(profile, result, enabled_queries, read):
         result['sources'].extend(other['sources'])
         # Keep recognized gateways even when other routes cannot be parsed.
         # Only unknown defaults can affect the gateway join.
-        partial_routes = profile == 'linux' and query == 'routes' and other['status'] == 'unparsed'
+        partial_routes = family is not None and query == family.PARTIAL_QUERY and other['status'] == 'unparsed'
         if other['status'] in ('ok', 'empty') or partial_routes:
             fill(result['records'], other['records'])
             if partial_routes:

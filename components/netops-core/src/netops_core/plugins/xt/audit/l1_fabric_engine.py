@@ -196,19 +196,30 @@ def scalar(tree, section, verb, prefix=(), *, path=()):
 
 
 def with_defaults(tree, verbose):
-    # Use values from the same device. Keep their source separate from normal input line numbers.
-    settings = {}
-    for section, verb, suffix in (("management", "boot config", ("flags", "telnetd")),
-                                  ("management", "web-server", ("enable",)),
-                                  ("management", "web-server", ("secure-only",)),
-                                  ("logging", "syslog", ("enable",)), ("routing", "ip routing", ())):
-        value, _ = switch(verbose, section, verb, suffix=suffix)
-        if value is not None and DEFAULT_HEADINGS[(verb, suffix)] in verbose.complete_headings:
-            settings[(verb, suffix)] = (value, 0)
-    value, _ = scalar(verbose, "accounts", "cli", ("timeout",))
-    if value is not None and "CLI" in verbose.complete_headings:
-        settings[("cli", ("timeout",))] = (value, 0)
-    return replace(tree, defaults=tree.defaults | settings)
+    """Add the known values that the verbose configuration of the same device prints, or return None if it is cut.
+
+    That reply repeats "interface vlan" inside the interface, lists ports without an "exit" between them and leaves the
+    configuration mode for one command, so the configuration parser refuses it as a whole. Only the commands of
+    DEFAULT_HEADINGS are read here, each under its own heading. One that is not printed there stays without a value.
+    """
+    switches = {" ".join((verb, *suffix)): (verb, suffix) for verb, suffix in DEFAULT_HEADINGS if verb != "cli"}
+    opened, heading, settings = False, None, {}
+    for line in map(str.strip, verbose.split("\n")):
+        command = " ".join(line.casefold().split())
+        if command in {"config terminal", "configure terminal"}:
+            opened = True
+        elif opened and command == "end":
+            return replace(tree, defaults=tree.defaults | settings)
+        elif match := HEADING.fullmatch(line):
+            # "IP CONFIGURATION -  GlobalRouter" is the global section, "IP CONFIGURATION -  VRF" is not.
+            heading = (match[1] or "").upper() if match[2].strip(" -").casefold() in {"", "globalrouter"} else None
+        elif opened:
+            timeout = re.fullmatch(r"cli timeout ([0-9]{1,9})", command)
+            key = ("cli", ("timeout",)) if timeout else switches.get(command.removeprefix("no "))
+            if key and DEFAULT_HEADINGS[key] == heading:
+                # Line 0 keeps this source apart from the line numbers of the normal configuration.
+                settings[key] = (int(timeout[1]) if timeout else not command.startswith("no "), 0)
+    return None
 
 
 def selector_covers(selector, port):

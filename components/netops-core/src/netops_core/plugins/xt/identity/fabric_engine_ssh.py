@@ -7,9 +7,9 @@ import threading
 import time
 from dataclasses import dataclass, field
 
-from netops_core import firmware_warnings, hostkey, platforms, prompt, session, ssh
+from netops_core import hostkey, platforms, prompt, session, ssh
 
-from . import fabric_engine
+from . import fabric_engine, firmware_extreme
 
 _PROMPT = re.compile(prompt.FABRIC_ENGINE_PROMPT.encode("ascii"))
 _LOGIN = re.compile(rb"(?m)^" + _PROMPT.pattern + rb"\Z")
@@ -113,14 +113,22 @@ class FabricEngineSession:
         self._prompt_raw = raw.rstrip(b" \t")
         self.prompt = parse_prompt(raw)
 
-    def _expect_step(self, patterns, deadline, budget):
-        remaining = deadline - time.monotonic()
-        if remaining <= 0:
-            raise session.SessionError("Fabric Engine SSH reached its command timeout", code="timeout")
-        if budget <= 0:
-            raise session.SessionError("Fabric Engine SSH exceeded its capture limit", code="output_limit")
-        return self._terminal.expect(patterns, remaining, quiet_seconds=_QUIET,
-                                     capture_max_bytes=budget, idle_timeout_seconds=self._idle)
+    def _expect_step(self, patterns, deadline, budget, settled=(0,)):
+        """Wait for one of the patterns. Those whose index is in settled must also be followed by a quiet terminal."""
+        quiet = None
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise session.SessionError("Fabric Engine SSH reached its command timeout", code="timeout")
+            if budget <= 0:
+                raise session.SessionError("Fabric Engine SSH exceeded its capture limit", code="output_limit")
+            kind, data = self._terminal.expect(patterns, remaining, quiet_seconds=quiet,
+                                               capture_max_bytes=budget, idle_timeout_seconds=self._idle)
+            if quiet is not None or kind not in settled:
+                return kind, data
+            # Offer the same bytes again and require the quiet period after them.
+            self._terminal._pending = data + self._terminal._pending
+            quiet = _QUIET
 
     def _read_command(self, command, *, enabling):
         prior = self._prompt_raw
@@ -138,7 +146,8 @@ class FabricEngineSession:
         after_page = False
         self._terminal.send(command.decode("ascii"))
         while True:
-            kind, data = self._expect_step(patterns, deadline, budget)
+            # The second prompt proves the end of the reply, so a prompt needs no quiet period. The pager has no such proof.
+            kind, data = self._expect_step(patterns, deadline, budget, settled=(1, 2))
             budget -= len(data)
             if after_page:
                 data = _ERASE.sub(b"", data, count=1)
@@ -147,14 +156,16 @@ class FabricEngineSession:
                                            code="enable_auth_required")
             match = patterns[kind].search(data)
             before = data[:match.start()]
-            if kind == 0 and proposed is not None and not before.strip() and match[0] == proposed:
+            # A trailing space of the prompt can arrive after the prompt itself.
+            found = match[0].rstrip(b" \t")
+            if kind == 0 and proposed is not None and not before.strip() and found == proposed.rstrip(b" \t"):
                 self._accept(match[0])
                 return _body(chunks, command, prior), pages
             if proposed is not None:
                 chunks.append(proposed)
                 if kind == 0:
                     prior_body, newline, line = before.rstrip(b"\r\n").rpartition(b"\n")
-                    if line == match[0]:
+                    if line.rstrip(b" \t") == found:
                         chunks.append(prior_body + newline)
                         self._accept(match[0])
                         return _body(chunks, command, prior), pages
@@ -169,7 +180,7 @@ class FabricEngineSession:
                 pages += 1
             else:
                 # A configuration or log line can look like the prompt. Confirm it
-                # by waiting for a second, identical prompt after empty input.
+                # at once by a second, identical prompt after empty input.
                 if proposed is None:
                     self._terminal.send("")
                 proposed = match[0]
@@ -205,7 +216,7 @@ class FabricEngineSession:
         if self._firmware_target and command in (fabric_engine.SYS_INFO, fabric_engine.SOFTWARE):
             self._firmware_answers[command] = result.stdout if result.rc == 0 else None
             if self._firmware_answers.keys() >= {fabric_engine.SYS_INFO, fabric_engine.SOFTWARE}:
-                firmware_warnings.observe_fabric_engine(self._firmware_target, fabric_engine.identity(
+                firmware_extreme.observe_fabric_engine(self._firmware_target, fabric_engine.identity(
                     self._firmware_answers[fabric_engine.SYS_INFO],
                     self._firmware_answers[fabric_engine.SOFTWARE],
                 ))

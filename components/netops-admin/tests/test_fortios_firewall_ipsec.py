@@ -8,7 +8,7 @@ import json
 import pytest
 
 from fake_fortios import FakeFortiOS
-from netops_admin import access, admin_accounts, engine, enrollment, execute
+from netops_admin import access, admin_accounts, engine, enrollment, execute, plugin_host
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_core.plugins.ft.identity.fortinet_cli import Reply
@@ -146,7 +146,7 @@ def wired(tmp_path, monkeypatch):
              for alias, login in (("rw", fake.credential), ("ro", fake.check_credential))}
     monkeypatch.setattr(access.vault, "load", lambda *_args, **_kw: SimpleNamespace(credential=creds.__getitem__))
     monkeypatch.setattr(access.session, "fortinet_session", wire.open)
-    monkeypatch.setattr(access.fortinet_cli, "dialog", wire.dialog)
+    monkeypatch.setattr(plugin_host.native("admin.fortinet_cli"), "dialog", wire.dialog)
 
     def certify(firmware):
         device = runtime.config.devices["lab"]

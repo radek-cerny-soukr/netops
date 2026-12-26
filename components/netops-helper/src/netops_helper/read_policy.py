@@ -8,21 +8,17 @@ from string import Formatter
 from typing import Mapping
 
 from netops_core.platforms import HELPER_CATALOGS
-from netops_core.port_protection import FABRIC_ENGINE_PORT
 from netops_core.read import policy as _policy, query as _query
 from netops_core.read.policy import (LOG_SEVERITIES, LOOKUP_KINDS, MAX_SHOWN_PLATFORM,
                                      canonical_address as _canonical_address, check_log_range, normalize_platform)
 
-from . import plugin_host
+from . import family_cisco_policy as _cisco, family_eos_policy as _eos, family_junos_policy as _junos, plugin_host
+from .family_cisco_slots import _CISCO_CANONICALIZERS
+from .family_eos_slots import _EOS_ETHERNET, _EOS_INTERFACE, _EOS_PHYSICAL, _EOS_PHYSICAL_OR_PC
+from .family_junos_slots import _JUNOS_INTERFACE, _JUNOS_LACP, _JUNOS_LINE, _JUNOS_LOGICAL
 from .query_catalog import READ_QUERIES
-from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
-from .query_catalog.arista import LOGGING_STATUS_COMMAND as EOS_LOGGING_STATUS_COMMAND
-from .query_catalog.cisco import (IOS_XE_PROBE_QUERIES, NXOS_OPERATIONAL_QUERIES, NXOS_LOG_HISTORY, XE_LOG_COMMAND,
-                                 XE_LOG_HISTORY, nxos_log_window, xe_log_window)
-from .query_catalog.junos import CONFIG_COMMANDS, FILTER_BINDING_COMMAND, LOG_HISTORY_COMMAND, LOG_HISTORY_QUERY, log_time, log_window
 from .query_catalog.model import DEVICE_TYPES, LITERAL, Query, SequenceQuery, Slot
 from .query_catalog.table_sources import CANDIDATES
-from .normalization import normalize_mac
 
 
 PLATFORM_MAP = HELPER_CATALOGS
@@ -33,46 +29,15 @@ SAFE_INTERFACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}")
 SAFE_SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
 SAFE_SWITCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 
-_EOS_ETHERNET = r"Ethernet[0-9]{1,5}(?:/[0-9]{1,5}){0,2}"
-_EOS_PHYSICAL = (
-    rf"(?:{_EOS_ETHERNET}|"
-    r"Management[0-9]{1,5}(?:/[0-9]{1,5})?)"
-)
-_EOS_PC = r"Port-Channel[0-9]{1,5}"
-_EOS_LOOP = r"Loopback[0-9]{1,5}"
-_EOS_VLAN = r"Vlan[0-9]{1,5}"
-_EOS_INTERFACE = rf"(?:{_EOS_PHYSICAL}|{_EOS_PC}|{_EOS_LOOP}|{_EOS_VLAN})"
-_EOS_PHYSICAL_OR_PC = rf"(?:{_EOS_PHYSICAL}|{_EOS_PC})"
-
-_JUNOS_LINE = r"(?:(?:et|fe|ge|xe)-[0-9]{1,2}/[0-9]{1,2}/[0-9]{1,2})"
-_JUNOS_BASE = (
-    rf"(?:{_JUNOS_LINE}|ae[0-9]{{1,4}}|reth[0-9]{{1,4}}|lo0|irb|"
-    r"em[0-9]{1,2}|fxp[0-9]{1,2}|me[0-9]{1,2}|vme)"
-)
-_JUNOS_INTERFACE = rf"{_JUNOS_BASE}(?:\.[0-9]{{1,5}})?"
-_JUNOS_LOGICAL = rf"{_JUNOS_BASE}\.[0-9]{{1,5}}"
-_JUNOS_LACP = (
-    rf"(?:ae[0-9]{{1,4}}|(?:et|fe|ge|xe)-[0-9]{{1,2}}/"
-    r"[0-9]{1,2}/[0-9]{1,2})"
-)
-
 _ft = plugin_host.read_catalogue()
+_xt = plugin_host.xt_layer("read.read_policy_extreme")
+_lx = plugin_host.lx_layer("read.read_policy_linux")
+_ru = plugin_host.ru_layer("read.read_policy_ruckus")
+_DNS_NAME_KINDS = frozenset({"diagnostic_dns_name"}) | _eos.DNS_NAME_KINDS | _junos.DNS_NAME_KINDS
+_DNS_NAME_PLATFORMS = _ft.platforms | _eos.DNS_NAME_PLATFORMS | _xt.DNS_NAME_PLATFORMS | _junos.DNS_NAME_PLATFORMS
+_LOG_WINDOW_LIMITS = {**_eos.LOG_WINDOW_LIMITS, **_cisco.LOG_WINDOW_LIMITS}
+_LOG_RANGE_QUERIES = _eos.LOG_RANGE_QUERIES | _xt.LOG_RANGE_QUERIES
 _canonical_fortios_interface = _ft.interfaces["fortios_interface"]
-_CISCO_IOS_RESERVED = frozenset({
-    "all", "brief", "module", "vlan", "accounting", "capabilities",
-    "counters", "debounce", "description", "etherchannel", "flowcontrol",
-    "link", "private-vlan", "pruning", "stats", "status", "switchport",
-    "transceiver", "trunk",
-})
-_CISCO_NXOS_RESERVED = frozenset({
-    "all", "module", "non-zero", "aggregate-counters", "bbcredit", "brief",
-    "cable-diagnostics-tdr", "capabilities", "chassis-info", "controller",
-    "counters", "dampening", "debounce", "description", "detail-counters",
-    "fcoe", "fec", "flowcontrol", "hardware-mappings", "mac-address",
-    "priority-flow-control", "private-vlan", "pruning", "queuing-drop",
-    "quick", "snmp-ifindex", "status", "storm-control", "switchport",
-    "transceiver", "trunk", "untagged-cos", "vlan",
-})
 
 
 def _canonical_decimal(value: str, minimum: int, maximum: int) -> int | None:
@@ -84,255 +49,7 @@ def _canonical_decimal(value: str, minimum: int, maximum: int) -> int | None:
     return number
 
 
-def _canonical_cisco_ethernet(value: str) -> str | None:
-    match = re.fullmatch(r"(Ethernet|Et)([0-9]+)/([0-9]+)", value)
-    if not match:
-        return None
-    slot = _canonical_decimal(match[2], 0, 15)
-    port = _canonical_decimal(match[3], 0, 15)
-    if slot is None or port is None:
-        return None
-    return f"Ethernet{slot}/{port}"
-
-
-def _canonical_cisco_ios_interface(value: str, physical_only: bool, *, allow_vlan: bool = True,
-                                   port_channel_max: int = 48) -> str | None:
-    if value.casefold() in _CISCO_IOS_RESERVED:
-        return None
-    ethernet = _canonical_cisco_ethernet(value)
-    if ethernet is not None:
-        return ethernet
-    match = re.fullmatch(
-        r"(FastEthernet|Fa|GigabitEthernet|Gi|TenGigabitEthernet|Te)([0-9]+)/([0-9]+)(?:/([0-9]+))?",
-        value,
-    )
-    if match:
-        prefix = {"Fa": "FastEthernet", "Gi": "GigabitEthernet", "Te": "TenGigabitEthernet"}.get(match[1], match[1])
-        # IOS names use slot/port or stack-or-slot/module/port.
-        first = _canonical_decimal(match[2], 0, 8)
-        if match[4] is None:
-            port = _canonical_decimal(match[3], 0, 99)
-            if first is not None and port is not None:
-                return f"{prefix}{first}/{port}"
-            return None
-        module = _canonical_decimal(match[3], 0, 8)
-        port = _canonical_decimal(match[4], 0, 99)
-        if first is not None and module is not None and port is not None:
-            return f"{prefix}{first}/{module}/{port}"
-        return None
-    if physical_only:
-        return None
-    match = re.fullmatch(r"(Port-channel|Po)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, port_channel_max)
-        return None if number is None else f"Port-channel{number}"
-    if not allow_vlan:
-        return None
-    match = re.fullmatch(r"(Vlan|Vl)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, 4094)
-        return None if number is None else f"vlan {number}"
-    return None
-
-
-def _canonical_cisco_xe_physical(value: str) -> str | None:
-    ethernet = _canonical_cisco_ethernet(value)
-    if ethernet is not None:
-        return ethernet
-    match = re.fullmatch(
-        r"(GigabitEthernet|Gi|TwoGigabitEthernet|Tw|"
-        r"FiveGigabitEthernet|Fi|TenGigabitEthernet|Te|"
-        r"TwentyFiveGigE|Twe|FortyGigabitEthernet|Fo|"
-        r"HundredGigE|Hu)([0-9]+)/([0-9]+)(?:/([0-9]+))?",
-        value,
-    )
-    if not match:
-        return None
-    prefix, member_text, slot_text, port_text = match.groups()
-    canonical_prefix = {
-        "Gi": "GigabitEthernet",
-        "Tw": "TwoGigabitEthernet",
-        "Fi": "FiveGigabitEthernet",
-        "Te": "TenGigabitEthernet",
-        "Twe": "TwentyFiveGigE",
-        "Fo": "FortyGigabitEthernet",
-        "Hu": "HundredGigE",
-    }.get(prefix, prefix)
-    member = _canonical_decimal(member_text, 0, 8)
-    slot = _canonical_decimal(slot_text, 0, 1)
-    if port_text is None:
-        if (
-            canonical_prefix == "GigabitEthernet"
-            and member == 0
-            and slot == 0
-        ):
-            return "GigabitEthernet0/0"
-        return None
-    port = _canonical_decimal(port_text, 1, 48)
-    if (
-        member is None
-        or not 1 <= member <= 8
-        or slot is None
-        or port is None
-    ):
-        return None
-    allowed = False
-    if canonical_prefix == "GigabitEthernet":
-        allowed = slot in {0, 1}
-    elif canonical_prefix == "TwoGigabitEthernet":
-        allowed = slot == 0 and port <= 36
-    elif canonical_prefix == "FiveGigabitEthernet":
-        allowed = slot == 0
-    elif canonical_prefix == "TenGigabitEthernet":
-        allowed = slot in {0, 1} and (port <= 24 or port >= 37)
-    elif canonical_prefix in {"TwentyFiveGigE", "FortyGigabitEthernet"}:
-        allowed = slot == 1 and port <= 2
-    elif canonical_prefix == "HundredGigE":
-        allowed = slot in {0, 1}
-    if not allowed:
-        return None
-    return f"{canonical_prefix}{member}/{slot}/{port}"
-
-
-def _canonical_cisco_xe_interface(
-    value: str,
-    physical_only: bool,
-    *,
-    switchport_only: bool = False,
-) -> str | None:
-    if value.casefold() in _CISCO_IOS_RESERVED:
-        return None
-    physical = _canonical_cisco_xe_physical(value)
-    if physical is not None or physical_only:
-        return physical
-    match = re.fullmatch(r"(Port-channel|Po)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, 128)
-        return None if number is None else f"Port-channel{number}"
-    if switchport_only:
-        return None
-    match = re.fullmatch(r"(Vlan|Vl)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 1, 4094)
-        return None if number is None else f"vlan {number}"
-    match = re.fullmatch(r"(Loopback|Tunnel)([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[2], 0, 2_147_483_647)
-        return None if number is None else f"{match[1]}{number}"
-    return None
-
-
-def _canonical_cisco_nxos_interface(
-    value: str,
-    errors_only: bool,
-    *,
-    allow_ethernet_subinterface: bool = False,
-) -> str | None:
-    if value.casefold() in _CISCO_NXOS_RESERVED:
-        return None
-    match = re.fullmatch(
-        r"Ethernet([0-9]{1,3})/([0-9]{1,3})"
-        r"(?:/([0-9]{1,3}))?(?:\.([0-9]{1,4}))?",
-        value,
-    )
-    if match:
-        components = [
-            _canonical_decimal(match[1], 1, 999),
-            _canonical_decimal(match[2], 1, 999),
-        ]
-        if match[3] is not None:
-            components.append(_canonical_decimal(match[3], 1, 999))
-        subinterface = (
-            None
-            if match[4] is None
-            else _canonical_decimal(match[4], 1, 4094)
-        )
-        if any(component is None for component in components):
-            return None
-        if match[4] is not None and subinterface is None:
-            return None
-        if errors_only and subinterface is not None and not allow_ethernet_subinterface:
-            return None
-        rendered = "Ethernet" + "/".join(
-            str(component) for component in components
-        )
-        return (
-            rendered
-            if subinterface is None
-            else f"{rendered}.{subinterface}"
-        )
-    match = re.fullmatch(r"Loopback([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[1], 0, 1023)
-        return None if number is None else f"Loopback{number}"
-    if errors_only:
-        return None
-    if value == "mgmt0":
-        return value
-    match = re.fullmatch(
-        r"Port-channel([0-9]+)(?:\.([0-9]+))?",
-        value,
-    )
-    if match:
-        number = _canonical_decimal(match[1], 1, 4096)
-        subinterface = (
-            None
-            if match[2] is None
-            else _canonical_decimal(match[2], 1, 4094)
-        )
-        if number is None or (
-            match[2] is not None and subinterface is None
-        ):
-            return None
-        rendered = f"Port-channel{number}"
-        return (
-            rendered
-            if subinterface is None
-            else f"{rendered}.{subinterface}"
-        )
-    match = re.fullmatch(r"Vlan([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[1], 1, 4094)
-        return None if number is None else f"Vlan{number}"
-    match = re.fullmatch(r"Tunnel([0-9]+)", value)
-    if match:
-        number = _canonical_decimal(match[1], 0, 9999)
-        return None if number is None else f"Tunnel{number}"
-    return None
-
-
-_VENDOR_INTERFACE_CANONICALIZERS = {
-    **_ft.interfaces,
-    "cisco_ios_interface": lambda value: _canonical_cisco_ios_interface(
-        value, False,
-    ),
-    "cisco_ios_physical_interface": lambda value: _canonical_cisco_ios_interface(
-        value, True,
-    ),
-    "cisco_ios_switchport": lambda value: _canonical_cisco_ios_interface(
-        value, False, allow_vlan=False, port_channel_max=64,
-    ),
-    "cisco_xe_interface": lambda value: _canonical_cisco_xe_interface(
-        value, False,
-    ),
-    "cisco_xe_switchport": lambda value: _canonical_cisco_xe_interface(value, False, switchport_only=True),
-    "cisco_xe_physical_interface": lambda value: _canonical_cisco_xe_interface(
-        value, True,
-    ),
-    "cisco_nxos_interface": lambda value: _canonical_cisco_nxos_interface(
-        value, False,
-    ),
-    "cisco_nxos_errors_interface": lambda value: _canonical_cisco_nxos_interface(
-        value, True, allow_ethernet_subinterface=True,
-    ),
-    "cisco_nxos_non_subinterface": lambda value: _canonical_cisco_nxos_interface(
-        value, True,
-    ),
-    "cisco_nxos_ethernet": lambda value: _canonical_cisco_nxos_interface(value, True)
-    if value.startswith("Ethernet") else None,
-    "cisco_nxos_port_channel": lambda value: _canonical_cisco_nxos_interface(value, False)
-    if re.fullmatch(r"Port-channel[0-9]{1,4}", value) else None,
-}
+_VENDOR_INTERFACE_CANONICALIZERS = {**_ft.interfaces, **_CISCO_CANONICALIZERS}
 
 
 # The short and the full IOS name of one port are the same enrolled port (router ports r3): both sides are
@@ -493,13 +210,6 @@ _FORBIDDEN_SHOW_SECOND = re.compile(
     r"log(?:ging|s)?|debug(?:ging)?|support|capture|bash|shell)",
     re.IGNORECASE,
 )
-# EXOS permits only these reviewed show log templates, with typed source and time/severity slots.
-_EXOS_LOG_COMMANDS = frozenset({
-    "show log messages memory-buffer",
-    "show log messages memory-buffer severity warning",
-    "show log configuration",
-    plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY_COMMAND,
-})
 # IOS and IOS XE display the device buffer. NX-OS accepts a bounded count.
 # Client-side NX-OS filters do not change the CLI template.
 _NETWORK_LOG_COMMANDS = {
@@ -513,18 +223,6 @@ _NETWORK_LOG_COMMANDS = {
         "show logging time-range {begin_date} {begin_time} {end_date} {end_time} threshold {severity}",
     }),
 }
-# Junos has no line-count argument: the fixed `last 200` pipe is part of the template, in front of the paging suffix.
-_JUNOS_LOG_COMMANDS = frozenset({
-    "show log messages | last 200",
-    "show log interactive-commands | last 200",
-})
-_JUNOS_VLAN_KEYWORDS = frozenset({
-    "all", "brief", "detail", "extensive", "instance", "interface", "logical-system",
-    "object-summary", "operational", "satellite", "vlan-groups",
-})
-_JUNOS_FILTER_KEYWORDS = ("regex", "version")
-_JUNOS_PLATFORMS = frozenset({"juniper_junos", "juniper_junos_els"})
-_JUNOS_SUFFIX = " | no-more"
 _QUERY_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _SLOT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _SHELL_METACHARACTERS = frozenset({
@@ -603,41 +301,16 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
             canonical_prefix(value, LOOKUP_KINDS[kind])
             return value
         return _canonical_address(value, "ipv4_address" if kind == "ipv4_lookup" else "ipv6_address")
-    if kind in {"fabric_engine_vlan", "fabric_engine_mlt", "fabric_engine_syslog_host"}:
-        maximum = {"fabric_engine_vlan": 4059, "fabric_engine_mlt": 512, "fabric_engine_syslog_host": 10}[kind]
-        if len(value) <= 4 and _canonical_decimal(value, 1, maximum) is not None:
-            return value
-        raise ValueError(f"invalid typed {kind} value")
-    if kind in {"fabric_engine_port", "fabric_engine_vrf", "fabric_engine_account"}:
-        pattern = {
-            "fabric_engine_port": FABRIC_ENGINE_PORT,
-            "fabric_engine_vrf": r"[A-Za-z0-9][A-Za-z0-9_.-]{0,15}",
-            "fabric_engine_account": r"[A-Za-z0-9][A-Za-z0-9_.-]{0,19}",
-        }[kind]
-        if re.fullmatch(pattern, value) and value.casefold() != "all":
-            return value
-        raise ValueError(f"invalid typed {kind} value")
+    validated = _xt.validate_slot(value, kind)
+    if validated is not None:
+        return validated
     if kind == "etherchannel_group_id":
         if len(value) <= 3 and _canonical_decimal(value, 1, 128) is not None:
             return value
         raise ValueError("invalid typed etherchannel_group_id value")
-    if kind in {"vlan_id", "vpc_id", "mac_literal", "ip_literal", "vrf", "vr", "routing_instance", "route_map"}:
-        if not value or len(value) > 128 or not value.isascii() or re.search(r"[\s|;\"'`$&<>\\]", value):
-            raise ValueError(f"invalid typed {kind} value")
-        if kind in ("vlan_id", "vpc_id"):
-            if _canonical_decimal(value, 1, 4094 if kind == "vlan_id" else 4096) is not None:
-                return value
-        elif kind == "mac_literal":
-            return normalize_mac(value)
-        elif kind == "ip_literal":
-            if "%" not in value and ("/" not in value or lookup_only and re.search(r"/[0-9]{1,3}$", value)):
-                try:
-                    return str(ipaddress.ip_network(value, strict=False) if "/" in value else ipaddress.ip_address(value))
-                except ValueError:
-                    pass
-        elif re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}", value):
-            return value
-        raise ValueError(f"invalid typed {kind} value")
+    validated = _cisco.validate_slot(value, kind, lookup_only=lookup_only)
+    if validated is not None:
+        return validated
     validated = _ft.validate_slot(value, kind, fortiadc_log_recipes=_ft.adc_log_recipes)
     if validated is not None:
         return validated
@@ -649,17 +322,13 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         if value in {"read", "compare"}:
             return value
         raise ValueError("invalid configuration permission")
-    if kind in {"diagnostic_dns_name", "eos_dns_name", "junos_dns_name"}:
+    if kind in _DNS_NAME_KINDS:
         if len(value) <= 253 and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", value):
             return value
         raise ValueError("invalid diagnostic DNS name")
-    if kind == "junos_log_time":
-        log_time(value)
-        return value
-    if kind == "junos_log_severity":
-        if re.fullmatch(r"[0-7]", value):
-            return value
-        raise ValueError("log severity must be one digit from 0 to 7")
+    validated = _junos.validate_slot(value, kind)
+    if validated is not None:
+        return validated
     if kind in {"ipv4_neighbor", "ipv6_neighbor"}:
         return _canonical_address(value, kind.replace("neighbor", "address"))
     if kind in {"address", "ipv4_address", "ipv6_address"}:
@@ -672,27 +341,13 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         raise ValueError(f"invalid typed {kind} value")
     if kind == "acl_policy" and value.casefold() in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}:
         raise ValueError("reserved policy selector")
-    if kind == "nxos_acl_name" and value and any(
-        keyword.startswith(value.casefold()) for keyword in
-        ("all", "brief", "capture", "expanded", "private", "stats-detail", "summary")
-    ):
-        raise ValueError("reserved NX-OS ACL selector")
-    if kind == "ruckus_wlan_name" and value.casefold() == "all":
-        raise ValueError("reserved WLAN selector")
-    if kind == "junos_vlan_name" and any(word.startswith(value.casefold()) for word in _JUNOS_VLAN_KEYWORDS):
-        raise ValueError("reserved Junos VLAN selector")
-    if kind == "junos_firewall_filter" and any(word.startswith(value.casefold()) for word in _JUNOS_FILTER_KEYWORDS):
-        raise ValueError("reserved Junos firewall filter selector")
+    for rules in (_cisco, _ru, _junos, _eos):
+        rules.refuse_reserved(value, kind)
     if kind == "vlan_name" and value.casefold() in {
         "all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports",
         "virtual-router", "statistics",
     }:
         raise ValueError("reserved VLAN selector")
-    if kind == "eos_lacp_interface" and re.fullmatch(_EOS_PC, value):
-        raise ValueError(
-            "lacp_peer_interface needs a member Ethernet interface; "
-            "a Port-Channel is not a member of a port channel"
-        )
     pattern = _TOKEN_PATTERNS.get(kind)
     if pattern is not None and pattern.fullmatch(value):
         return value
@@ -716,18 +371,11 @@ def validate_query_inventory(
     if platform is None:
         return
     normalized = normalize_platform(platform)
-    _ft.validate_recipes(normalized, inventory, _ft.adc_log_recipes)
-    dns_platforms = _JUNOS_PLATFORMS | {"fortiadc", "fortinet", "arista_eos", "exos"}
-    if inventory.get("diagnostic_names") and normalized not in dns_platforms:
+    recipe_interfaces = _ft.validate_recipes(normalized, inventory, _ft.adc_log_recipes)
+    if inventory.get("diagnostic_names") and normalized not in _DNS_NAME_PLATFORMS:
         raise ValueError("enrolled diagnostic DNS names exist only on FortiADC, FortiOS, EOS, Extreme Switch Engine (EXOS) and Junos")
     _ft.validate_fortiadc_only(normalized, inventory)
-    if normalized == "fabric_engine" and any(
-        value.casefold() == "globalrouter" for value in inventory.get("vrfs", ())
-    ):
-        raise ValueError(
-            "Fabric Engine refuses GlobalRouter by name; enroll named VRFs only and read the global "
-            "routing table with the query without vrf"
-        )
+    _xt.validate_inventory(normalized, inventory)
     interface_kinds = {
         slot.kind
         for query_name in query_names
@@ -737,8 +385,8 @@ def validate_query_inventory(
     if not interface_kinds:
         return
     for value in inventory.get("interfaces", ()):
-        if normalized == "fortinet" and value == "any" and "sniffer" in inventory.get("diagnostic_recipes", ()):
-            continue  # the FortiOS sniffer interface any, enrolled like an interface (firewall resources FP-06, verification)
+        if value in recipe_interfaces:
+            continue
         for kind in interface_kinds:
             try:
                 _validate_slot(value, kind)
@@ -751,13 +399,6 @@ def validate_query_inventory(
             )
 
 
-_FABRIC_ENGINE_COMMANDS = frozenset(
-    command for query in plugin_host.xt_layer("read.query_catalog.catalog_fabric_engine").QUERIES.values()
-    for command in (query.command, *(query.command.removesuffix(" {" + slot + "}")
-                                      for slot in query.optional_slots))
-)
-
-
 def _validate_query_command(platform: str, command: object) -> None:
     if not isinstance(command, str) or not command:
         raise RuntimeError("query command must be a non-empty string")
@@ -766,118 +407,27 @@ def _validate_query_command(platform: str, command: object) -> None:
     if any(ord(character) < 32 or ord(character) == 127 for character in command):
         raise RuntimeError("query command contains a control character")
 
-    if platform == "ruckus_zoneflex":
-        if command not in plugin_host.ru_layer("read.read_policy_ruckus")._ZONEFLEX_COMMANDS:
-            raise RuntimeError("ZoneFlex query is outside the reviewed read commands")
+    if any(rules.fixed_command(platform, command) for rules in (_ru, _xt, _eos, _lx)):
         return
-    if platform == "fabric_engine":
-        if command not in _FABRIC_ENGINE_COMMANDS:
-            raise RuntimeError("Fabric Engine query is outside the reviewed ACLI templates")
+    inspected = _junos.inspected_command(platform, command)
+    if inspected is None:
         return
-    if platform == "arista_eos" and command == EOS_LOGGING_STATUS_COMMAND:
-        # Fixed, slotless EOS CLI filter over operational logging headers.
-        return
-    if platform == "linux":
-        # Exact membership; the fixed shell text of system_support is one whole reviewed command.
-        if command not in plugin_host.lx_layer("read.read_policy_linux")._LINUX_COMMANDS:
-            raise RuntimeError("Linux query is outside the reviewed templates")
-        return
-    inspected = command
-    if platform in _JUNOS_PLATFORMS:
-        if command in (FILTER_BINDING_COMMAND, LOG_HISTORY_COMMAND, *CONFIG_COMMANDS.values()):
-            return
-        if command.count(_JUNOS_SUFFIX) != 1 or not command.endswith(_JUNOS_SUFFIX):
-            raise RuntimeError("Junos query must have one fixed paging suffix")
-        inspected = command.removesuffix(_JUNOS_SUFFIX)
-        if inspected in _JUNOS_LOG_COMMANDS:
-            return
-        if "|" in inspected:
-            raise RuntimeError("Junos query contains an extra pipe")
     if _SHELL_METACHARACTERS.intersection(inspected):
         raise RuntimeError("query command contains a shell metacharacter")
 
     if _ft.validate_command(platform, inspected):
         return
 
-    # The NX-OS exception lists the bootflash directory and capacity only.
-    if (platform == "cisco_nxos" and inspected == "dir bootflash:"
-            or platform in {"cisco_ios", "cisco_xe"} and inspected == "show file systems"):
-        return
-
-    if platform == "exos" and inspected == "nslookup {name}":
-        return
-    if platform == "exos" and inspected in {
-        "ping count 5 vr {vr} {address}",
-        "ping count 5 vr {vr} {address} from {source}",
-        "traceroute vr {vr} {address}",
-        "traceroute vr {vr} {address} from {source}",
-    }:
-        return
-    # Fixed EOS probes use typed, enrolled parameters and a bounded ping count.
-    if platform == "arista_eos" and inspected in {
-        "ping vrf {vrf} {address} source {source} repeat 5",
-        "ping {name} repeat 1",
-        "traceroute vrf {vrf} {address}",
-        "traceroute vrf {vrf} {address} source {source}",
-    }:
-        return
-    if platform in {"cisco_ios", "cisco_xe"} and inspected in {
-        'ping {address} repeat 5 timeout 1',
-        'ping {address} source {source} repeat 5 timeout 1',
-        'ping vrf {vrf} {address} repeat 5 timeout 1',
-        'ping vrf {vrf} {address} source {source} repeat 5 timeout 1',
-        'ping ipv6 {address} repeat 5 timeout 1',
-        'ping ipv6 {address} source {source} repeat 5 timeout 1',
-        'traceroute {address} numeric timeout 1 probe 1 ttl 1 5',
-        'traceroute {address} source {source} numeric timeout 1 probe 1 ttl 1 5',
-        'traceroute vrf {vrf} {address} numeric timeout 1 probe 1 ttl 1 5',
-        'traceroute vrf {vrf} {address} source {source} numeric timeout 1 probe 1 ttl 1 5',
-    }:
-        return
-    if platform == "cisco_xe" and inspected in {
-        "ping vrf {vrf} ipv6 {address} repeat 5 timeout 1",
-        "ping vrf {vrf} ipv6 {address} source {source} repeat 5 timeout 1",
-        "traceroute ipv6 {address} numeric timeout 1 probe 1 ttl 1 5",
-        "traceroute ipv6 {address} source {source} numeric timeout 1 probe 1 ttl 1 5",
-        "traceroute vrf {vrf} ipv6 {address} numeric timeout 1 probe 1 ttl 1 5",
-        "traceroute vrf {vrf} ipv6 {address} source {source} numeric timeout 1 probe 1 ttl 1 5",
-    }:
-        return
-    # nxos probes: exact NX-OS probes; no arbitrary CLI suffix or packet count.
-    if platform == "cisco_nxos" and inspected in {
-        "ping {address} vrf {vrf} count 5",
-        "ping {address} vrf {vrf} source {source} count 5",
-        "traceroute {address} vrf {vrf}",
-        "traceroute {address} source {source} vrf {vrf}",
-        "ping6 {address} vrf {vrf} count 5",
-        "ping6 {address} vrf {vrf} source {source} count 5",
-        "traceroute6 {address} vrf {vrf}",
-        "traceroute6 {address} source {source} vrf {vrf}",
-    }:
-        return
-    # Fixed Junos probes (junos routing): typed enrolled IPv4/instance slots, bounded count, hops and wait.
-    if platform in _JUNOS_PLATFORMS and inspected in {
-        "ping {address} count 5 source {source}",
-        "ping {address} count 5 source {source} routing-instance {instance}",
-        "traceroute {address} no-resolve ttl 30 wait 1",
-        "traceroute {address} no-resolve routing-instance {instance} ttl 30 wait 1",
-    }:
-        return
-    # wireless path: the Unleashed CLI ping is bounded by the device (three echo requests); one enrolled IPv4 slot.
-    if platform == "ruckus_unleashed" and inspected == "ping {address}":
-        return
-    # This fixed Ruckus configuration display redacts secret values before returning the configuration.
-    if platform == "ruckus_unleashed" and inspected == "show config":
+    if any(rules.reviewed_command(platform, inspected) for rules in (_cisco, _xt, _eos, _junos, _ru)):
         return
     words = inspected.split(" ")
     if len(words) < 2 or words[0] != "show":
         raise RuntimeError("network query must use the exact show prefix")
-    if platform == "exos" and inspected in _EXOS_LOG_COMMANDS:
+    if _xt.reviewed_show(platform, inspected):
         return
     if inspected in _NETWORK_LOG_COMMANDS.get(platform, ()):
         return
-    # Only session metadata: no configuration text, selectors, suffixes or abbreviations.
-    if platform == "cisco_nxos" and inspected == "show configuration session summary":
+    if _cisco.reviewed_show(platform, inspected):
         return
     if _FORBIDDEN_SHOW_SECOND.fullmatch(words[1]) or (
         len(words) >= 3
@@ -910,40 +460,30 @@ def _validate_query_catalogs(
                 raise RuntimeError("query description must be non-empty and canonical")
             if type(query.high_volume) is not bool:
                 raise RuntimeError("query high_volume must be a boolean")
-            prompt_allowed = (platform in {"fortiadc", "fortinet", "cisco_ios"}
-                              or platform == "cisco_xe" and query == IOS_XE_PROBE_QUERIES.get(name))
+            prompt_allowed = platform in _ft.platforms or _cisco.prompt_allowed(platform, name, query)
             if type(query.pty) is not bool or (query.pty and not prompt_allowed):
                 raise RuntimeError("query pty is reserved for reviewed prompt-read platforms")
             if type(query.empty_allowed) is not bool:
                 raise RuntimeError("query empty_allowed must be a boolean")
             if query.group is not None and query.group not in DEVICE_TYPES:
                 raise RuntimeError("query group must be a device type or absent")
-            if platform == "ruckus_zoneflex" and query.slots:
-                raise RuntimeError("ZoneFlex reads take no caller parameters")
+            _ru.validate_query(platform, query)
             if len(query.slots) > 16:
                 raise RuntimeError("query declares too many parameters")
             if not isinstance(query.optional_slots, frozenset) or not query.optional_slots <= set(query.slots):
                 raise RuntimeError("query optional parameters must be declared parameters")
             sequence = isinstance(query, SequenceQuery)
-            if sequence and (platform not in {"fortinet", "fortiadc"} or query.pty):
+            if sequence and (platform not in _ft.platforms or query.pty):
                 raise RuntimeError("command sequences are reserved for reviewed Fortinet queries")
             filter_only = query.filter_slots
-            # The Junos messages history is filtered locally by its required interval slots as well.
-            junos_history = not sequence and platform in _JUNOS_PLATFORMS and query.command == LOG_HISTORY_COMMAND
-            xe_history = (not sequence and platform in {"cisco_ios", "cisco_xe"} and name == XE_LOG_HISTORY
-                          and query.command == XE_LOG_COMMAND)
-            nxos_history = (not sequence and platform == "cisco_nxos" and name == NXOS_LOG_HISTORY
-                            and query == NXOS_OPERATIONAL_QUERIES[NXOS_LOG_HISTORY])
-            if not (junos_history or xe_history) and not filter_only <= query.optional_slots:
+            required_filters = not sequence and (_junos.required_log_filters(platform, query)
+                                                 or _cisco.required_log_filters(platform, name, query))
+            if not required_filters and not filter_only <= query.optional_slots:
                 raise RuntimeError("output filter parameters must be optional")
             if not sequence and filter_only and not (
-                platform == "arista_eos" and name in EOS_LOG_WINDOW_QUERIES and filter_only == {"interface"}
-                and query.slots["interface"] == Slot("interfaces", "eos_interface")
-            ) and not (
-                platform == "exos" and name == plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY
-                and filter_only == {"interface"}
-                and query.slots["interface"] == Slot("interfaces", "extreme_physical_port")
-            ) and not (junos_history or xe_history or nxos_history):
+                _eos.log_interface_filter(platform, name, query) or _xt.log_interface_filter(platform, name, query)
+                or required_filters or _cisco.reviewed_log_filters(platform, name, query)
+            ):
                 raise RuntimeError("single-command output filters are reserved for reviewed log queries")
             for slot_name, slot in query.slots.items():
                 if (
@@ -1003,15 +543,13 @@ LOG_WINDOW_KINDS = frozenset({
 
 def _valid_log_window_value(value: str, kind: str) -> bool:
     """Validate typed log source, severity, minutes, date or time selectors."""
-    if kind in {"eos_log_minutes", "nxos_log_count"}:
-        limit = 1000 if kind == "nxos_log_count" else 9999
-        return len(value) <= 4 and _canonical_decimal(value, 1, limit) is not None
+    if kind in _LOG_WINDOW_LIMITS:
+        return len(value) <= 4 and _canonical_decimal(value, 1, _LOG_WINDOW_LIMITS[kind]) is not None
     if kind == "log_severity":
         return value in LOG_SEVERITIES
-    if kind == "exos_log_severity":
-        return value in plugin_host.xt_layer("read.query_catalog.extreme").LOG_SEVERITIES
-    if kind == "exos_log_source":
-        return value in plugin_host.xt_layer("read.query_catalog.extreme").LOG_SOURCES
+    valid = _xt.valid_log_value(value, kind)
+    if valid is not None:
+        return valid
     pattern = r"20[0-9]{2}-[01][0-9]-[0-3][0-9]" if kind == "log_date" else r"[0-2][0-9]:[0-5][0-9]:[0-5][0-9]"
     if not re.fullmatch(pattern, value):
         return False
@@ -1048,25 +586,13 @@ def render_read_query(
     if isinstance(query, SequenceQuery):
         raise ValueError("query is a command sequence; use render_read_sequence")
     rendered = _render_slots(query, parameters, inventory)
-    if normalized == "fortinet" and query_name in _ft.bgp_prefix_queries:
-        rendered["prefix"] = _ft.render_bgp_prefix(parameters["prefix"], canonical_prefix)
-    if normalized in {"cisco_ios", "cisco_xe"} and query_name in {"mac_table_address", "c9800_client_detail"}:
-        # Catalyst IOS and IOS XE use the H.H.H form for MAC lookups.
-        compact = rendered["mac"].replace(":", "")
-        rendered["mac"] = ".".join(compact[start:start + 4] for start in (0, 4, 8))
-    if (normalized, query_name) in {("arista_eos", "log_messages_range"),
-                                    ("exos", plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY)}:
+    prefix = _ft.render_bgp_prefix((parameters or {}).get("prefix"), canonical_prefix, platform=normalized, query_name=query_name)
+    if prefix is not None:
+        rendered["prefix"] = prefix
+    if (normalized, query_name) in _LOG_RANGE_QUERIES:
         check_log_range(rendered)
-    if normalized == "cisco_nxos" and query_name == NXOS_LOG_HISTORY:
-        nxos_log_window(rendered)
-    if normalized == "exos" and query_name == plugin_host.xt_layer("read.query_catalog.extreme").LOG_HISTORY:
-        for name in ("begin_date", "end_date"):
-            year, month, day = rendered[name].split("-")
-            rendered[name] = f"{month}/{day}/{year}"
-    if normalized in _JUNOS_PLATFORMS and query_name == LOG_HISTORY_QUERY:
-        log_window(rendered)
-    if normalized in {"cisco_ios", "cisco_xe"} and query_name == XE_LOG_HISTORY:
-        xe_log_window(rendered)
+    for rules in (_cisco, _xt, _junos):
+        rules.render(normalized, query_name, rendered)
     command = query.command
     for name in query.optional_slots - query.filter_slots:
         if name not in rendered:
@@ -1098,7 +624,7 @@ def _render_slots(
         if slot.inventory not in (None, LITERAL) and not enrolled_interface(
                 supplied_value, slot.kind, inventory.get(slot.inventory, ())):
             raise ValueError(f"{name} is not enrolled in target inventory")
-        rendered[name] = value.replace(".", " unit ", 1) if slot.kind == "junos_filter_interface" else value
+        rendered[name] = _junos.rendered_slot(value, slot.kind)
     return rendered
 
 

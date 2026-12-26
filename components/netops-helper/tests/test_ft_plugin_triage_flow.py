@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from release_pins import check_release
+from release_pins import check_release, without_added_builds
 
 from netops_core.api import CapabilityKind, PluginResources
 from netops_core.domain import Role
@@ -101,7 +101,7 @@ def test_flow_parity(request, case, verdict):
         flow.update(src="192.0.2.11", dst="203.0.113.53", proto="udp", port=53, source_port=40640)
     result, calls = execute(True, case, flow)
     assert (result, calls) == execute(False, case, flow)
-    check_release(request.node.name, (result, calls))
+    check_release(request.node.name, without_added_builds((result, calls)))
     assert result["verdict"] == verdict
     if case == "kernel":
         assert result["chain"]["egress"]["policy_route_lookup"]["state"] == "selected"
