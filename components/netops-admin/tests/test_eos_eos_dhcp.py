@@ -9,9 +9,10 @@ from fake_eos import FIRMWARE, FakeEos
 from test_eos import make_runtime, request, steps
 from test_eos_eos_access_control import raw as acl_fixture
 
-from netops_admin import eos_dhcp as dhcp, execute
+from netops_admin import execute
 from netops_admin.access import AccessError
 from netops_admin.engine import build_plan, verify
+from netops_core.plugins.ar.plan import eos_dhcp as dhcp
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_dhcp"
 INTERFACE = "Vlan3950"

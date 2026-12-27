@@ -5,10 +5,10 @@ import re
 from string import Formatter
 import sys
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2] / "netops-core"
 sys.path.insert(0, str(ROOT / "src"))
 
-from netops_helper.query_catalog.junos import COMMON_QUERIES, ELS_QUERIES  # noqa: E402
+from netops_core.plugins.ju.read.query_catalog.junos import COMMON_QUERIES, ELS_QUERIES  # noqa: E402
 
 
 # Exact volume rationale: device-wide interface and neighbor tables, per-L3-

@@ -26,7 +26,7 @@ import sys
 
 import pytest
 
-from netops_core import legacy as core_legacy
+from netops_core import api, legacy as core_legacy
 from netops_core.api import Capability, CapabilityKind as Kind, Family, MissingOperation, OperationContext, \
     PluginResources
 from netops_core.domain import Operation, Role
@@ -234,9 +234,12 @@ def test_members_and_request_kinds_are_the_contracts(declared, admin_legacy):
     kinds = {kind for os in SYSTEMS for cap in declared[os] for kind in cap.handler.target}
     assert set(bindings.REQUEST_KINDS) == kinds
     assert {kind for kind, runtime in bindings.REQUEST_KINDS.items() if runtime} == RUNTIME_KINDS
-    for name in bindings.REQUEST_KINDS:
+    for name, contract in {"Plan": api.Plan, "Preview": api.Preview, "Apply": api.Apply, "Undo": api.Undo}.items():
+        assert getattr(admin_legacy, name) is contract
+    assert issubclass(admin_legacy.Disclosure, api.AdminDisclosure)
+    for name in ("Disclosure", "Grammar", "Pair"):
         value = getattr(admin_legacy, name)
-        assert isinstance(value, type) and value.__module__ == "netops_admin.legacy", name
+        assert isinstance(value, type) and value.__module__ == admin_legacy.__name__, name
 
 
 def literal_module(function):

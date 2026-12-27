@@ -6,9 +6,12 @@ import pytest
 
 from enrollment_helpers import certify
 from fake_junos import FakeJunos
-from netops_admin import junos, junos_cycle
+from netops_admin import plugin_host
 from oneshot_endpoint_replay import capture, identity, ready, refused, replace_endpoint_on_recheck, replay
 from test_junos_junos_port_maintenance import NAME, PORT, cycle_request, make_runtime
+
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
 
 @pytest.mark.parametrize("action", [junos_cycle.BOUNCE, junos_cycle.POE])

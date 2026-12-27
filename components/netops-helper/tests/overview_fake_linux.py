@@ -7,6 +7,9 @@ runs a second, silently diverging copy of the adapter.
 from netops_helper import normalization
 from netops_helper.overview import model
 
+NOT_APPLICABLE = tuple(field for field in model.FACT_FIELDS
+                       if field not in ("version", "interfaces", "firmware_support"))
+
 
 def plan(scope):
     return (
@@ -29,5 +32,4 @@ def assemble(scope, reads):
             if state == "DOWN" and "UP" in flags.strip().strip("<>").split(","):
                 entries.append({"name": interface, "read_ids": ["links"]})
         fields["interfaces"] = {"scope": "device", "admin_up_down": entries, "with_errors": None}
-    return model.DeviceFacts(fields, [model.missing(field, "not_applicable") for field in model.FACT_FIELDS
-                                      if field not in ("version", "interfaces", "firmware_support")])
+    return model.DeviceFacts(fields, [model.missing(field, "not_applicable") for field in NOT_APPLICABLE])

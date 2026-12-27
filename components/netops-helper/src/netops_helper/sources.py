@@ -1,6 +1,9 @@
 """Concrete catalogue inputs shared by planned reads and stored snapshots."""
 from __future__ import annotations
 
+from netops_core.api import Family
+from netops_core.registry import layer
+
 from . import normalization, plugin_host
 from .overview import model as overview
 from .read_policy import is_read_sequence, render_read_query, render_read_sequence
@@ -63,8 +66,8 @@ def switch_sources(scope, args):
                 return result
         if profile in ("cisco_ios", "cisco_xe"):
             add("interfaces_details", required=False, optional_query=True)
-        elif profile == "arista_eos":
-            add("interfaces_counters_discards", optional_query=True)
+        else:
+            layer(Family.ARISTA, "read.htab").switch_sources(profile, add)
         extreme.add_error_joins(profile, add)
 
     add(query, parameters)
@@ -84,8 +87,8 @@ def switch_sources(scope, args):
         else:
             for join in ip_interfaces.join_queries(profile, enabled):
                 add(join, required=False)
-    elif table == "mac_entry" and profile == "juniper_junos_els":
-        add("vlans", required=False, optional_query=True)
+    elif table == "mac_entry":
+        layer(Family.JUNIPER, "read.htab").switch_sources(profile, add)
 
     extreme.add_table_joins(profile, table, add)
     fortinet.add_membership(profile, table, query, add)
@@ -108,6 +111,10 @@ def commands(item, inventory):
         return len(render_read_sequence(profile, query, parameters, inventory)[1])
     render_read_query(profile, query, parameters, inventory)
     return _extreme().command_count(profile, query) or 1
+
+
+def identity_included(platform):
+    return _extreme().identity_included(platform)
 
 
 def session_scope(item):

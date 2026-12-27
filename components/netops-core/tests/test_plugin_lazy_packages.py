@@ -33,14 +33,21 @@ def test_a_layer_of_the_extreme_plugin_does_not_load_the_fortinet_plugin(name):
 
 
 def test_the_native_families_load_no_layer_of_the_other_plugins():
-    body = ("from netops_core import plugins, registry\n"
-            "from netops_core.api import Family\n"
-            "assert registry.native_families() == {Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS}\n"
-            "assert [p.FAMILY for p in plugins.PACKAGES] == [\n"
-            "    Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS]\n")
-    prefixes = "('netops_core.plugins.xt.', 'netops_core.plugins.lx.', 'netops_core.plugins.ru.')"
-    assert loaded_plugins(body + f"assert not any(n.startswith({prefixes}) for n in sys.modules)\n") == (
-        "['ft', 'lx', 'ru', 'xt']")
+    body = """
+from netops_core import plugins, registry
+from netops_core.api import Family
+order = (Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER)
+assert registry.native_families() == set(order)
+assert tuple(p.FAMILY for p in plugins.PACKAGES) == order
+assert not plugins._ROLES and "PLUGINS" not in vars(plugins)
+assert not any(n.startswith("netops_core.plugins.") and n.count(".") > 2 for n in sys.modules)
+"""
+    assert loaded_plugins(body) == "['ar', 'ft', 'ju', 'lx', 'ru', 'xt']"
+
+
+def test_package_names_match_the_lazy_package_order():
+    assert plugins.PACKAGE_NAMES == tuple(package.FAMILY.value for package in plugins.PACKAGES)
+    assert plugins.PACKAGE_NAMES == tuple(package.__name__.rsplit(".", 1)[1] for package in plugins.PACKAGES)
 
 
 def test_the_registry_reads_a_replaced_tuple(monkeypatch):

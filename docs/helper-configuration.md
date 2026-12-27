@@ -1253,7 +1253,9 @@ insufficient coverage, unparsed data, a pagination indicator other than
 `reason: read_incomplete`; for configuration-sourced VLANs, coverage may omit
 `oper_status` alone. A missing, ambiguous or unusable observation gives
 `incomplete` with `observation_missing_or_ambiguous`, except that an acceptable
-LAG read with no matching row gives `fail` with `lag_absent`. Any incomplete
+LAG read with no matching row gives `fail` with `lag_absent`. On Junos the LAG
+table lists only LACP, so an aggregate without a row stays `incomplete` with
+`observation_missing_or_ambiguous`: it can be a static one. Any incomplete
 check makes the run `incomplete` (exit `2`); otherwise any failed check gives
 `fail` (exit `1`) and all passing checks give `pass` (exit `0`). The run is
 also `incomplete` with `reason` `invalid_inventory`, `invalid_plan_name`,

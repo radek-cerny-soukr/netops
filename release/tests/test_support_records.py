@@ -19,17 +19,22 @@ from release import support_matrix as matrix  # noqa: E402
 
 DEVICE = dict(os="fortios", model="FortiGate-80F", version="8.0.3", build="0253")
 SCOPE = dict(permissions="read-only", vdom="root", ha="standalone", access="direct")
+LOCAL = dict(digest="sha256:" + "a" * 64, digest_kind="config", architecture="amd64", os="linux", index_digest=None)
+PUBLISHED = dict(LOCAL, digest="sha256:" + "b" * 64, digest_kind="manifest",
+                 architecture="arm64", index_digest="sha256:" + "c" * 64)
 
 
-def sample(kind="read", **changes):
+def sample(kind="read", *, origin="device", release=None, **changes):
     admin = kind in ("preview", "write", "readback", "return")
-    row = dict(id="sample-" + kind, origin="device", date="2026-12-14", release=matrix.current_release(ROOT),
+    row = dict(id="sample-" + kind, origin=origin, date="2026-12-14", release=release or matrix.current_release(ROOT),
                commit="abcdef1", digest=None, run="example-1", kind=kind, result="success",
                limits=None, cause=None, device=DEVICE.copy(), controller=None,
                role="Admin" if admin else "Helper",
                function="vpn ipsec phase2-interface" if admin else "ssh_read",
                operation="update" if admin else "physical_interfaces",
                scope=dict(SCOPE, permissions="admin" if admin else "read-only"))
+    if origin == "device" and matrix._release_key(row["release"]) >= (1, 0, 29):
+        row.update(LOCAL, commit="d" * 40)
     row.update(changes)
     return row
 
@@ -65,7 +70,7 @@ class SupportRecordsTest(unittest.TestCase):
                         self.assertTrue(target.is_file(), path)
 
     def test_auditor_catalogs_include_native_and_adapted_rules(self):
-        for name in ("fortios", "fortiadc", "fortiswitch", "exos"):
+        for name in ("fortios", "fortiadc", "fortiswitch", "exos", "arista-eos", "juniper-junos"):
             with self.subTest(catalog=name):
                 self.assertTrue(self.s.audit_rules(name))
 
@@ -85,6 +90,104 @@ class SupportRecordsTest(unittest.TestCase):
 
     def evaluate(self, *rows, decisions=()):
         return self.s.evaluate([self.publish(r) for r in rows], decisions, self.root)
+
+    def test_image_identity_required_from_29(self):
+        old = sample(release="1.0.28", commit="d" * 40)
+        self.assertEqual(json.loads(self.s.receipt(old)), old)
+        with patch.object(self.s, "CURRENT", "1.0.28"):
+            self.assertEqual(self.evaluate(dict(old, commit=None))[0][old["id"]], self.s.UNKNOWN)
+        for version in ("1.0.29", "1.0.100"):
+            with self.subTest(version=version), self.assertRaises(ValueError):
+                self.evaluate(dict(old, release=version))
+        with self.assertRaises(ValueError):
+            self.s.receipt(dict(old, **LOCAL))
+
+    def test_image_identity_canonical_receipts(self):
+        for image in (LOCAL, PUBLISHED):
+            with self.subTest(image=image), patch.object(self.s, "CURRENT", "1.0.29"):
+                row = sample(release="1.0.29", **image)
+                published = self.publish(row)
+                expected = (json.dumps(row, sort_keys=True, indent=2) + "\n").encode()
+                self.assertEqual((self.root / published["link"]).read_bytes(), expected)
+                self.assertEqual(published["sha256"], sha256(expected).hexdigest())
+                states, _ = self.s.evaluate([published], [], self.root)
+                self.assertEqual(states[row["id"]], self.s.SUPPORTED)
+                swapped = dict(published, **(PUBLISHED if image == LOCAL else LOCAL))
+                with self.assertRaisesRegex(ValueError, "fingerprint mismatch"):
+                    self.s.verify_receipt(swapped, self.root)
+
+    def test_image_identity_rejects_ambiguous_measurements(self):
+        row = sample(release="1.0.29", **PUBLISHED)
+        for field in (*PUBLISHED, "commit", "run"):
+            with self.subTest(missing=field), self.assertRaises(ValueError):
+                self.s.receipt({k: v for k, v in row.items() if k != field})
+        for change in (dict(digest=None), dict(digest="latest"), dict(digest="sha256:" + "A" * 64),
+                       dict(digest=row["index_digest"]), dict(digest_kind="index"), dict(digest_kind="config"),
+                       dict(index_digest=None), dict(index_digest="sha256:abcd"), dict(index_digest=12),
+                       dict(os="windows"), dict(architecture="x86_64"), dict(architecture=None),
+                       dict(commit=None), dict(commit="abcdef1"), dict(run=None), dict(run="  "),
+                       dict(extra="unexpected")):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                self.s.receipt(dict(row, **change))
+        with self.assertRaises(ValueError):
+            self.s.receipt(sample(release="1.0.29", digest=None))
+
+    def test_image_identity_must_agree_across_a_run(self):
+        write = sample("write", release="1.0.29", **PUBLISHED)
+        back = sample("readback", release="1.0.29", **PUBLISHED)
+        with patch.object(self.s, "CURRENT", "1.0.29"):
+            self.assertEqual(self.evaluate(write, back)[0][write["id"]], self.s.SUPPORTED)
+            for change in (dict(digest="sha256:" + "e" * 64), dict(index_digest="sha256:" + "f" * 64),
+                           dict(digest=back["index_digest"], index_digest=back["digest"]),
+                           dict(architecture="amd64"), dict(commit="a" * 40), LOCAL):
+                other = dict(back, **change)
+                with self.subTest(change=change), self.assertRaisesRegex(ValueError, "inconsistent image"):
+                    self.evaluate(write, other)
+            separate = sample("readback", release="1.0.29", run="other", **LOCAL)
+            self.assertEqual(self.evaluate(write, separate)[0][write["id"]], self.s.UNKNOWN)
+            with self.assertRaisesRegex(ValueError, "inconsistent image"):
+                self.evaluate(write, sample(release="1.0.29", **LOCAL))
+
+    def test_image_digest_binds_platform_and_commit_across_runs(self):
+        for image in (LOCAL, PUBLISHED):
+            first = sample(release="1.0.29", **image)
+            other = dict(first, id="other", run="other")
+            self.evaluate(first, other)
+            arch = "arm64" if first["architecture"] == "amd64" else "amd64"
+            for change in (dict(architecture=arch), dict(commit="a" * 40)):
+                with self.subTest(kind=image["digest_kind"], change=change), self.assertRaisesRegex(
+                        ValueError, "inconsistent image identity"):
+                    self.evaluate(first, dict(other, **change))
+            with self.assertRaisesRegex(ValueError, "unsupported image platform"):
+                self.evaluate(first, dict(other, os="windows"))
+
+    def test_image_identity_cannot_relabel_a_digest(self):
+        first = sample(release="1.0.29", **PUBLISHED)
+        other = dict(first, id="other", run="other", architecture="amd64", digest="sha256:" + "e" * 64)
+        self.evaluate(first, other)  # Two platform manifests can share an index.
+        for change in (dict(digest=first["index_digest"], index_digest=first["digest"]),
+                       dict(LOCAL, digest=first["digest"]), dict(LOCAL, digest=first["index_digest"])):
+            swapped = dict(other, **change)
+            for rows in ((first, swapped), (swapped, first)):
+                with self.subTest(change=change, first=rows[0]["id"]), self.assertRaisesRegex(ValueError, "digest kind"):
+                    self.evaluate(*rows)
+
+    def test_image_identity_excludes_non_device_receipts(self):
+        for kind in ("archive", "synthetic"):
+            row = sample(kind, origin=kind, release="1.0.29")
+            with self.subTest(kind=kind), patch.object(self.s, "CURRENT", "1.0.29"):
+                self.assertEqual(self.evaluate(row)[0][row["id"]], self.s.UNKNOWN)
+                with self.assertRaises(ValueError):
+                    self.s.receipt(dict(row, **LOCAL))
+
+    def test_image_identity_preserves_pre_29_receipts(self):
+        rows = [r for r in self.s.load()["measurements"] if matrix._release_key(r["release"]) < (1, 0, 29)]
+        self.assertEqual(len(rows), 887)
+        snapshot = sha256()
+        for row in sorted(rows, key=lambda r: r["link"]):
+            self.s.verify_receipt(row, self.s.HERE)
+            snapshot.update((self.s.HERE / row["link"]).read_bytes())
+        self.assertEqual(snapshot.hexdigest(), "29e838555d41b11f974470f33db0aa527bc99de779b6efa42b067c5fa3e071ac")
 
     def test_import_and_schema_two_round_trip(self):
         public = matrix.load_evidence()
@@ -208,9 +311,11 @@ class SupportRecordsTest(unittest.TestCase):
         (self.root / path).write_text((ROOT / path).read_text(encoding="utf-8")
                                       + '\nVERIFIED_FIRMWARE["fortios"] += ("new build",)\n', encoding="utf-8")
         # Core reads the connection evidence of the native plugins from their declarations (podpora-api).
-        for declared in (ROOT / path.parent).glob("plugins/*/identity/tested_builds.py"):
+        for declared in (ROOT / path.parent).glob("plugins/*/identity/*.py"):
+            if declared.name not in ("tested_builds.py", "ksys.py"):
+                continue
             copy = self.root / declared.relative_to(ROOT)
-            copy.parent.mkdir(parents=True)
+            copy.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(declared, copy)
         records = runpy.run_path(str(release / "support_records.py"))
         frozen = self.s.load()["core_firmware"]
@@ -276,7 +381,6 @@ class SupportRecordsTest(unittest.TestCase):
             (sample(device=dict(DEVICE, build=None)), self.s.UNKNOWN),
             (sample(device=dict(DEVICE, model=None)), self.s.UNKNOWN),
             (sample(scope=dict(SCOPE, vdom=None)), self.s.UNKNOWN),
-            (sample(commit=None), self.s.UNKNOWN),
         ):
             with self.subTest(row=row):
                 states, additions = self.evaluate(row)
@@ -411,7 +515,8 @@ class SupportRecordsTest(unittest.TestCase):
 
     def test_identity_conflicts_and_expiry(self):
         positive = sample()
-        negative = sample(id="negative", result="unavailable", cause="syntax", device=dict(DEVICE, model="FGT80F"))
+        changes = dict(id="negative", result="unavailable", cause="syntax", device=dict(DEVICE, model="FGT80F"))
+        negative = sample(**changes)
         for order in ((positive, negative), (negative, positive)):
             with self.assertRaisesRegex(ValueError, "conflict"):
                 self.evaluate(*order)
@@ -419,7 +524,7 @@ class SupportRecordsTest(unittest.TestCase):
                        dict(scope=dict(SCOPE, ha="primary")), dict(scope=dict(SCOPE, permissions="admin")),
                        dict(scope=dict(SCOPE, vdom="global")), dict(release="1.0.20"),
                        dict(invalidated="parser changed")):
-            states, _ = self.evaluate(positive, dict(negative, **change))
+            states, _ = self.evaluate(positive, sample(**(changes | change)))
             self.assertEqual(states["sample-read"], self.s.SUPPORTED)
             if "invalidated" in change:
                 self.assertEqual(states["negative"], self.s.UNKNOWN)
@@ -462,9 +567,14 @@ class SupportRecordsTest(unittest.TestCase):
                        dict(run="different"), dict(release="1.0.21"), dict(result="failed"),
                        dict(kind="preview"), dict(invalidated="command changed")):
             with self.subTest(change=change):
-                altered = dict(back, **change)
-                self.assertEqual(self.evaluate(write, altered)[0][write["id"]], self.s.UNKNOWN)
-                for rows in ((write, altered, undo), (write, back, dict(undo, **change))):
+                altered = sample(**(dict(kind="readback", id=back["id"]) | change))
+                returned = sample(**(dict(kind="return", id=undo["id"]) | change))
+                if "commit" in change and "digest_kind" in write:
+                    with self.assertRaises(ValueError):
+                        self.evaluate(write, altered)
+                else:
+                    self.assertEqual(self.evaluate(write, altered)[0][write["id"]], self.s.UNKNOWN)
+                for rows in ((write, altered, undo), (write, back, returned)):
                     with self.assertRaises(ValueError):
                         self.evaluate(*rows, decisions=[decision])
         with self.assertRaises(ValueError):

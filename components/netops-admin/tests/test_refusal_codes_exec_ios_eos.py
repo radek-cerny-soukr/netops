@@ -2,8 +2,13 @@
 from types import SimpleNamespace
 
 import pytest
-from netops_admin import eos, eos_acl, exec_eos, exec_ios, ios, ios_save
+from netops_admin import exec_ios, ios, ios_save, plugin_host
 from netops_admin.errors import SHARED_CODES, Rejected
+from netops_core.host import role_callback
+from netops_core.plugins.ar.adapter import exec_eos as exec_eos_module
+from netops_core.plugins.ar.plan import eos, eos_acl
+
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 REPLACED = [None, ["unspecified_refusal"], *([code] for code in SHARED_CODES)]
 KEPT = [["port_uplink"], ["state_unreadable"]]  # state_unreadable as the own code of a check (a plain text)
@@ -40,15 +45,15 @@ def ios_batch(monkeypatch, codes):
 
 
 def eos_cycle(monkeypatch, codes):
-    monkeypatch.setattr(exec_eos, "_cycle_management_precheck", raising(codes))
+    monkeypatch.setattr(exec_eos_module, "_cycle_management_precheck", role_callback(raising(codes)))
     return codes_of(lambda: exec_eos._cycle_prechecks(None, None, {"key": "Ethernet1"}, "", "connected"))
 
 
 def eos_attachment(monkeypatch, codes):
     monkeypatch.setattr(eos, "load", lambda *_arguments: None)
-    monkeypatch.setattr(exec_eos, "_acl_check_account", lambda *_arguments: None)
-    monkeypatch.setattr(exec_eos, "_observe_acl", lambda *_arguments: ("state", None, None))
-    monkeypatch.setattr(exec_eos, "_acl_management_interfaces", raising(codes))
+    monkeypatch.setattr(exec_eos_module, "_acl_check_account", lambda *_arguments: None)
+    monkeypatch.setattr(exec_eos_module, "_observe_acl", lambda *_arguments: ("state", None, None))
+    monkeypatch.setattr(exec_eos_module, "_acl_management_interfaces", role_callback(raising(codes)))
     plan = {"table": eos_acl.BINDING, "key": "Ethernet1:ipv4:in", "firmware": None, "predicted": {"before": "state"}}
     return codes_of(lambda: exec_eos._acl_plan_prechecks(None, None, plan, ""))
 

@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from .domain import Operation, Role, RoleKeys, Variant, _require_text
+
+if TYPE_CHECKING:
+    from .registry import AuditContext, Request
 
 
 class Family(StrEnum):
@@ -84,6 +87,73 @@ class OperationContext[HostT]:
     @property
     def role(self) -> Role:
         return self.operation.role
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Slots:
+    """Request the slot contract of a bound query."""
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ReadDisclosure:
+    query: str
+    text: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RuleRequest:
+    """The rule engine chooses the argument before dispatch."""
+
+    tree: object
+    argument: AuditContext | dict | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AuditDisclosure:
+    finding: Mapping[str, object]
+    field: str
+    value: str
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class AdminDisclosure:
+    document: object
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Plan:
+    snapshot: bytes
+    request: Request
+    options: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Preview:
+    request: Request
+    allow_lab: bool = False
+    runtime: object = field(default=None, kw_only=True, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Apply:
+    request: Request
+    expected_plan_sha256: str | None = None
+    allow_lab: bool = False
+    runtime: object = field(default=None, kw_only=True, repr=False, compare=False)
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class Undo:
+    """Return a journaled change through the operation that recorded it."""
+
+    change_id: str
+    reason: str
+    apply: bool = False
+    expected_plan_sha256: str | None = None
+    endpoint_impact: str | None = None
+    issue: bool = False
+    allow_lab: bool = False
+    runtime: object = field(default=None, kw_only=True, repr=False, compare=False)
 
 
 def _require_names(field: str, names: tuple[str, ...]) -> None:

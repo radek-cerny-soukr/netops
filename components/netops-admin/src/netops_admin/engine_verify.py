@@ -6,7 +6,7 @@ import hashlib
 
 import netops_admin
 from netops_admin import (
-    cisco_routing, family_cisco_verify, family_eos_verify, family_junos_verify, family_ruckus, plugin_host,
+    cisco_routing, family_cisco_verify, family_ruckus, plugin_host,
 )
 from netops_admin.engine_values import EXOS_AAA_REST
 from netops_admin.errors import (
@@ -26,6 +26,7 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
     if verdict is not None:
         return verdict
     require_current_plan(plan)
+    family_eos_verify = plugin_host.family_layer("eos", "adapter.family_eos_verify")
     family_eos_verify.require_verifiable(plan)
     family_cisco_verify.require_verifiable(plan)
     if not fortinet.compares_secrets(plan):
@@ -58,6 +59,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
                        reason_codes=[ACTION_UNSUPPORTED])
     if expect not in ("before", "after"):
         raise Rejected(["expect must be before or after"], reason_codes=[VALUE_INVALID])
+    family_junos_verify = plugin_host.family_layer("junos", "adapter.family_junos_verify")
     verdict = family_junos_verify.verify_batch(plan, snapshot_raw, expect)
     if verdict is not None:
         return verdict
@@ -138,6 +140,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
             and entry is not None and list(entries)[-1] != plan["key"]):
         differences.append("new object is not placed after all existing objects")
     differences.extend(family_junos_verify.differences(plan, profile, snapshot, expect))
+    family_eos_verify = plugin_host.family_layer("eos", "adapter.family_eos_verify")
     differences.extend(family_eos_verify.differences(plan, snapshot, expect))
     differences.extend(family_cisco_verify.nat_vfr_differences(plan, snapshot, key, expect))
     object_matches = not differences

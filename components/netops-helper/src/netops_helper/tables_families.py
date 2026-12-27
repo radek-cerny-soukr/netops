@@ -4,6 +4,8 @@ from __future__ import annotations
 import ipaddress
 import re
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.read import tables as k
 from . import plugin_host, tables as role
 
@@ -15,6 +17,8 @@ DHCP_REFUSAL = 'dhcp_binding requires a local IOS, IOS XE or NX-OS switch'
 _extreme = plugin_host.family_layer('exos', 'read.tables_hooks_extreme')
 _linux = plugin_host.family_layer('linux', 'read.tables_hooks_linux')
 FAMILY_AF_TABLES = ('route', 'bgp_peer', 'ospf_neighbor', 'neighbor_l3')
+_ar = layer(Family.ARISTA, 'read.htab')
+_ju = layer(Family.JUNIPER, 'read.htab')
 
 
 class OtherFamilies:
@@ -56,8 +60,8 @@ class OtherFamilies:
         profile, table, family = ask.profile, ask.table, ask.address_family
         both = family in ('ipv4', 'ipv6')
         return bool(
-            profile.startswith('juniper_junos') and table in ('ospf_neighbor', 'bgp_peer') and both
-            or profile == 'arista_eos' and table in FAMILY_AF_TABLES and both
+            _ju.address_family_served(ask)
+            or _ar.address_family_served(ask, FAMILY_AF_TABLES)
             or profile in IOS and table == 'neighbor_l3' and both
             or _extreme.address_family_served(ask, routing_query=role.exos_routing_query)
             or profile == 'cisco_nxos' and table in FAMILY_AF_TABLES and both
@@ -94,12 +98,9 @@ class OtherFamilies:
         selected = _extreme.port_tables(s, ask)
         if selected is not None:
             return selected
-        if profile == 'arista_eos' and (table in s.eos_ports.FIELDS or table == 'mac_entry'):
-            if ip is not None or managed_switch is not None:
-                raise ValueError('filter does not apply to this table')
-            selected = s.eos_ports.request(table, vlan_id, mac, interface, ask.enabled_queries)
-            if selected is not None:
-                return selected
+        selected = _ar.port_tables(s.eos_ports, ask)
+        if selected is not None:
+            return selected
         if profile in s.ios_ports.PROFILES and table in s.ios_ports.TABLES:
             if ip is not None or managed_switch is not None:
                 raise ValueError('filter does not apply to this table')
@@ -160,32 +161,24 @@ class OtherFamilies:
 
     def routing_query(self, s, ask, query, filters):
         profile, table, family = ask.profile, ask.table, ask.address_family
-        if family and profile.startswith('juniper_junos'):
-            if table == 'ospf_neighbor' and family == 'ipv6':
-                query = 'ospfv3_neighbors'
-            if table == 'bgp_peer':
-                filters['address_family'] = family
-            return (query,)
+        selected = _ju.routing_query(ask, query, filters)
+        if selected is not None:
+            return selected
         selected = _extreme.routing_query(s, ask)
         if selected is not None:
             return selected
-        if family == 'ipv6' and profile == 'arista_eos':
-            return ({'route': 'ipv6_route_lookup' if ask.ip else 'ipv6_route_table', 'neighbor_l3': 'ipv6_neighbors',
-                     'bgp_peer': 'ipv6_bgp_summary', 'ospf_neighbor': 'ospfv3_neighbors'}[table],)
+        selected = _ar.routing_query(ask)
+        if selected is not None:
+            return selected
         if family == 'ipv6' and table != 'neighbor_l3':
             return ({'route': 'ipv6_route_lookup' if ask.ip else 'ipv6_route_table',
                      'bgp_peer': 'bgp_ipv6_summary', 'ospf_neighbor': 'ospfv3_neighbors'}[table],)
         return None
 
     def query_override(self, s, ask, query, filters):
-        profile, table = ask.profile, ask.table
-        if profile == 'juniper_junos' and (profile, table) in s.PRIVATE_BINDINGS:
-            matches = [name for name in s.PRIVATE_BINDINGS[profile, table] if name in (ask.enabled_queries or ())]
-            query = matches[0] if len(matches) == 1 else None
-            if query == 'non_els_srx_mac' and 'vlan_id' in filters:
-                # The documented source prints VLAN names only.
-                raise ValueError('vlan_id filter does not apply to this source: the Junos non-ELS SRX/EX MAC table reports VLAN names, not ids')
-            return (query,)
+        selected = _ju.query_override(s.PRIVATE_BINDINGS, ask, filters)
+        if selected is not None:
+            return selected
         return _linux.query_override(s, ask)
 
     def vr_query(self, s, ask, query, parameters):
@@ -218,7 +211,7 @@ class OtherFamilies:
         if profile == 'cisco_nxos' and query in s.NXOS_SCOPED_TABLES and ctx.state == 'empty':
             # These commands display a header even when no rows match.
             ctx.state = 'unparsed'
-        if blank_lookup:
+        if not _ar.parse_state(ctx) and blank_lookup:
             # A blank capture, or one holding only the prompt framing, is not the recognized
             # "% Network not in table" answer: no route is shown.
             ctx.state = 'unparsed'
@@ -314,7 +307,8 @@ class OtherFamilies:
 
     def partial_rows(self, s, ctx):
         profile, table = ctx.profile, ctx.table
-        return bool(profile in ('arista_eos', 'cisco_nxos', 'cisco_xe') and table == 'stp_port_counters'
+        return bool(_ar.partial_rows(ctx)
+                    or profile in ('cisco_nxos', 'cisco_xe') and table == 'stp_port_counters'
                     or profile == 'cisco_xe' and table == 'stp_topology')
 
     def optional(self, s, ctx, optional):

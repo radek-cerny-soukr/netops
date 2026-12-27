@@ -1,20 +1,22 @@
 """The intent check of a planned read: declared checks against normalized switch table results.
 
 Pure function. The family decisions are parameters of the caller: which selector a LAG read of a platform carries
-(`lag_selector`) and when a VLAN read counts as complete although its coverage is not (`complete_vlan`)."""
+(`lag_selector`), whether that read lists LACP alone (`lacp_only`) and when a VLAN read counts as complete although its
+coverage is not (`complete_vlan`)."""
 from __future__ import annotations
 
 import math
 
 
 def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, membership, lag_flags, max_bytes, max_limit,
-                 lag_selector, complete_vlan):
+                 lag_selector, lacp_only, complete_vlan):
     """Compare declared checks against normalized switch_read results for one invocation.
 
     steps(total) returns the progress reporter, normalize_port(value) the port record (ValueError for a name it
     refuses), membership(record, vlan_id) the VLAN membership of a port record and lag_flags the (letter, state)
     pairs of the aggregate member states. lag_selector(platform, name) is the interface a LAG read of the platform
-    names (None for the whole table) and complete_vlan(payload, coverage, complete) the completeness of a VLAN read.
+    names (None for the whole table), lacp_only(platform) whether its LAG table omits static aggregates and
+    complete_vlan(payload, coverage, complete) the completeness of a VLAN read.
     """
     def port_key(value):
         try:
@@ -71,7 +73,7 @@ def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, member
                             active = sorted(port for port, member in zip(ports, members) if member["state"] == "bundled")
                             check.update(actual=active, status="pass" if active == sorted(
                                 {port_key(member) for member in expected["active_members"]}) else "fail")
-                elif kind == "lag" and not matches:
+                elif kind == "lag" and not matches and not lacp_only(platform):
                     check.update(actual=None, status="fail", reason="lag_absent")
                 elif kind == "vlan" and len(matches) == 1:
                     carried = membership(matches[0], expected["vlan_id"])

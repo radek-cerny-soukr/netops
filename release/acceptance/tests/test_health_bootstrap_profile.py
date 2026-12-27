@@ -14,7 +14,7 @@ import collect_health_bootstrap_trace as collector
 CID = "a" * 64
 SHIM = [90, 900]
 INIT = [100, 1000]
-HEALTH = ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health"]
+HEALTH = ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health", "--probe"]
 
 
 def process(pid, birth, uid, argv, parent):
@@ -140,6 +140,17 @@ class HealthBootstrapProfileControls(unittest.TestCase):
         trace["samples"][17]["exited"] = [[200, 10100]]
         self.assertTrue(assess_trace(trace)["passed"])
 
+    def test_trace_cannot_mix_released_and_current_health_commands(self):
+        trace = fixture()
+        insert(trace, 10, 13, root_health(argv=["runc", "init"]))
+        insert(trace, 13, 17, process(200, 10100, 51000, HEALTH[:-1], SHIM), exited=True)
+        trace["predicate_sha256"] = "05bc52295a54a7182391b1201d6d9ddcd4376a215f72e24c7472eaf6087728eb"
+        self.assertTrue(assess_trace(trace)["passed"])
+        insert(trace, 20, 23, root_health(201, 10200), exited=True)
+        self.reject(trace)
+        del trace["predicate_sha256"]
+        self.reject(trace)
+
     def test_gid_transition_and_legitimate_pid_reuse_keep_distinct_identities(self):
         trace = fixture()
         row = root_health()
@@ -225,7 +236,8 @@ class HealthBootstrapProfileControls(unittest.TestCase):
         self.reject(trace)
 
     def test_wrong_parent_command_or_container_shim(self):
-        for parent, argv in (([91, 900], HEALTH), (SHIM, HEALTH + ["extra"]), (SHIM, ["sh", "-c", "netops health"])):
+        for parent, argv in (([91, 900], HEALTH), (SHIM, HEALTH + ["extra"]), (SHIM, ["sh", "-c", "netops health"]),
+                             (SHIM, ["/bin/sh", "-c", "/usr/local/bin/netops health || exit 1"])):
             trace = fixture()
             row = root_health(argv=argv)
             row["parent"] = parent

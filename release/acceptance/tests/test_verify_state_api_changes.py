@@ -592,5 +592,141 @@ class ApiChanges(unittest.TestCase):
             self.assertIn("<masked>", data)
 
 
+class SourceApi(unittest.TestCase):
+    """Run the offline comparison with on-disk, paginated verifier captures."""
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        spec = importlib.util.spec_from_file_location("source_api", VERIFY.with_name("compare_source_api.py"))
+        self.source = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.source)
+        # Share the real verifier's registry probe across comparisons of this checkout.
+        self.enterContext(mock.patch.object(self.source, "load_verify", return_value=report_cli))
+        self.declaration = self.root / "review.json"
+        self.declare([])
+
+    def declare(self, changes):
+        self.declaration.write_text(json.dumps({"from": "1.0.26", "to": "1.0.27", "changes": changes}))
+
+    def compare(self, before, after, code):
+        paths = [self.root / name for name in ("before.json", "after.json")]
+        for path, capture in zip(paths, (before, after)):
+            path.write_text(json.dumps(capture))
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            rc = self.source.main(["--captures", *map(str, paths), "--from-version", "1.0.26",
+                                   "--to-version", "1.0.27", "--declaration", str(self.declaration)])
+        self.assertEqual(rc, code, out.getvalue())
+        return json.loads(out.getvalue())
+
+    def test_source_enumerates_the_server_tables_and_all_catalogue_pages(self):
+        tables, pages, default = self.source.public_contract(self.source.SourceTree(self.source.ROOT, None))
+        self.assertIn("interface", tables)
+        self.assertIn("system_support", tables)
+        self.assertNotIn("unknown_table", tables)
+        self.assertGreater(len(pages), 1)
+        capture = {"calls": {"read_query_catalog": default, "read_query_catalog_pages": pages}}
+        self.assertEqual(report_cli.catalog_problems(capture), [])
+
+    def test_same_version_source_comparison_requires_parity_before_the_version_bump(self):
+        result = self.source.compare(self.source.ROOT, None)
+        self.assertEqual(result["from_version"], result["to_version"])
+        self.assertIsNone(result["declaration"])
+        self.assertEqual(result["definitions"]["result"], "PASS", result)
+        self.assertEqual(result["responses"]["result"], "PASS", result)
+
+    def test_source_versions_must_match_each_tree(self):
+        # Compare the working tree with itself, including in an unpacked source archive.
+        version = self.source.SourceTree(self.source.ROOT, None).version()
+        self.enterContext(mock.patch.object(self.source, "PREDECESSOR", None))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(self.source.main(["--from-version", version, "--to-version", version]), 0)
+        for flag in ("--from-version", "--to-version"):
+            error = io.StringIO()
+            with self.subTest(flag=flag), contextlib.redirect_stderr(error), contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaises(SystemExit) as refused:
+                    self.source.main([flag, "0.0.0"])
+                self.assertEqual(refused.exception.code, 2)
+                self.assertIn(f"{flag} 0.0.0 does not match source version {version}", error.getvalue())
+
+    def test_source_legacy_pair_uses_the_shipped_declaration(self):
+        # The release enums are small enough to exercise the exact digest even in a shallow checkout.
+        old = ["interface", "vlan", "mac_entry", "neighbor_l3", "lldp_neighbor", "route", "ospf_neighbor",
+               "bgp_peer", "lag", "stp_port", "aggregate", "port_vlan", "ip_interface", "interface_errors"]
+        calls = mcp()["calls"]
+        contracts = [(tables, calls["read_query_catalog_pages"], calls["read_query_catalog"])
+                     for tables in (old, old + ["cdp_neighbor"])]
+        with mock.patch.object(self.source.SourceTree, "version", side_effect=["1.0.7", "1.0.8"]), \
+                mock.patch.object(self.source, "public_contract", side_effect=contracts):
+            result = self.source.compare(self.source.ROOT, None, from_version="1.0.7", to_version="1.0.8")
+        self.assertEqual(result["declaration"], "api-changes-1.0.7-1.0.8.json")
+        self.assertEqual(result["definitions"]["result"], "PASS", result)
+        self.assertEqual(result["responses"]["result"], "PASS", result)
+
+    def test_table_addition_needs_the_exact_reviewed_enum(self):
+        def capture(tables):
+            return mcp(with_tool("switch_read", **{"inputSchema.properties.table": {"type": "string", "enum": tables}}))
+
+        old = ["interface", "route"]
+        new = old + ["system_support"]
+        before, after = capture(old), capture(new)
+        result = self.compare(before, after, 1)
+        self.assertIn("undeclared: ['switch_read definition changed_keys /inputSchema/properties/table/enum']",
+                      result["definitions"]["detail"])
+        self.declare([{"tool": "switch_read", "kind": "definition", "reason": "Add the Linux table.",
+                       "changed_keys": keys(inputSchema__properties__table__enum=new)}])
+        self.compare(before, after, 0)
+        result = self.compare(before, capture(old + ["unknown_table"]), 1)
+        self.assertIn("different value: ['switch_read definition", result["definitions"]["detail"])
+        self.assertIn("stale declaration: ['switch_read definition", self.compare(after, after, 1)["definitions"]["detail"])
+
+    def test_non_switch_input_on_a_continuation_page(self):
+        def capture(kind):
+            data = mcp(with_tool("ssh_read", **{"inputSchema.properties.target.type": kind}))
+            calls = data["calls"]
+            result = calls["tools/list"]["reply"]["result"]
+            tail = result["tools"][2:]
+            result.update(tools=result["tools"][:2], nextCursor="next")
+            calls["tools/list_pages"] = [{"reply": {"result": {"tools": tail}}}]
+            return data
+
+        before, after = capture("string"), capture("integer")
+        self.assertIn("ssh_read definition changed_keys /inputSchema/properties/target/type",
+                      self.compare(before, after, 1)["definitions"]["detail"])
+        self.declare([{"tool": "ssh_read", "kind": "definition", "reason": "Change the argument type.",
+                       "changed_keys": keys(inputSchema__properties__target__type="integer")}])
+        self.compare(before, after, 0)
+        del before["calls"]["tools/list_pages"]
+        self.assertIn("next page was not captured", self.compare(before, after, 1)["definitions"]["detail"])
+
+    def test_missing_input_schema_on_both_sides_is_not_parity(self):
+        data = mcp(with_tool("admin_status", inputSchema=None))
+        self.assertIn("admin_status", self.compare(data, data, 1)["definitions"]["detail"])
+
+    def test_missing_last_catalogue_page_on_either_side_fails(self):
+        missing = mcp()
+        missing["calls"]["read_query_catalog_pages"].pop()
+        for before, after in ((missing, mcp()), (mcp(), missing)):
+            self.assertIn("last page announces", self.compare(before, after, 1)["responses"]["detail"])
+
+    def test_explicit_declaration_must_exist_parse_and_match_the_pair(self):
+        self.declaration.unlink()
+        data = mcp()
+        for raw, message in (
+            (None, "missing API change declaration"),
+            ("{", "declaration is not JSON: Expecting property name enclosed in double quotes: line 1 column 2 (char 1)"),
+            ('{"from":"1.0.7","to":"1.0.8","changes":[]}', "declaration is for 1.0.7 -> 1.0.8, not 1.0.26 -> 1.0.27"),
+        ):
+            with self.subTest(raw=raw):
+                if raw:
+                    self.declaration.write_text(raw)
+                result = self.compare(data, data, 1)
+                for check in ("definitions", "responses"):
+                    self.assertEqual(result[check]["result"], "FAIL")
+                    self.assertEqual(result[check]["detail"].partition("; declaration: ")[2], message)
+
+
 if __name__ == "__main__":
     unittest.main()

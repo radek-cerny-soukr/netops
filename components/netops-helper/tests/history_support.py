@@ -155,8 +155,8 @@ def history(tmp_path, monkeypatch):
         answer = answers[command]
         if callable(answer):
             answer = answer()
-        rc, text = answer
-        return ssh.Result(rc, text.encode(), "", "", "")
+        rc, text, *stderr = answer
+        return ssh.Result(rc, text.encode(), "", "", "", "".join(stderr).encode())
 
     fortinet = {"get system status": FORTIOS_STATUS,
                 f"diagnose switch-controller switch-info port-stats {SERIAL}": PORT_STATS,

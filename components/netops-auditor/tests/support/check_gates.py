@@ -129,6 +129,8 @@ SNAPSHOT_FACT_PATHS = frozenset((
     "logging.remote_log", "l2.storm_control_broadcast", "l2.storm_control_policies", "lldp.profiles", "nac.policies",
     "fortilink.vlans", "ops.stp_flags", "ops.stp_ports", "ops.port_link", "ops.lldp", "ops.lldp_neighbors",
 ))
+# Linux fixtures list these systemd units as evidence of scheduled APT updates.
+APT_TIMER_UNITS = frozenset(("apt-daily.timer", "apt-daily-upgrade.timer"))
 
 # A dotted number followed by `-` and a letter or digit (`33.7.1.6-patch1-32`) or by `.` and a digit is a
 # version string, not an address; an address at the end of a sentence (`192.0.2.1.`) is still read.
@@ -195,7 +197,7 @@ def _catalog_paths(root: Path):
     audit = root.parent / "netops-core/src/netops_core/plugins/ft/audit"
     plugins = root.parent / "netops-core/src/netops_core/plugins"
     return sorted([*directory.glob("*.json"), audit / "fortios.json", *(audit / "catalog").glob("*.json"),
-                   *(path for family in ("xt", "lx", "ru")
+                   *(path for family in ("xt", "lx", "ru", "ar", "ju")
                      for path in (plugins / family / "audit/catalog").glob("*.json"))])
 
 
@@ -317,11 +319,13 @@ def _text_errors(relative: str, text: str) -> list:
                     "%s:%d holds an address outside the RFC 5737 documentation ranges: %s"
                     % (relative, number, candidate)
                 )
-        for match in DOMAIN_PATTERN.finditer(line):
+        # JSON encodes newlines as \n, so the n can become part of the next unit name.
+        domain_line = re.sub(r"(?<!\\)\\n", " ", line) if relative.endswith(".json") else line
+        for match in DOMAIN_PATTERN.finditer(domain_line):
             candidate = match.group(1)
-            if line[match.start() - 1:match.start()] == "@" and candidate.lower() in ALGORITHM_NAMESPACES:
+            if domain_line[match.start() - 1:match.start()] == "@" and candidate.lower() in ALGORITHM_NAMESPACES:
                 continue
-            if candidate in SNAPSHOT_FACT_PATHS:
+            if candidate in SNAPSHOT_FACT_PATHS or candidate in APT_TIMER_UNITS:
                 continue
             if _suspect_domain(candidate):
                 errors.append(

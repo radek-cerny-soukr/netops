@@ -66,7 +66,10 @@ def test_captures_through_proxy_and_engine(tmp_path, monkeypatch, scenario, capt
     assert len(result['unparsed']) == expected['unparsed_count']
     for actual, manual in zip(result['records'], expected['records'], strict=True):
         assert {key: actual[key] for key in manual} == manual
-        assert set(actual) == set(tables.FIELDS[capture['table']])
+        fields = set(tables.FIELDS[capture['table']])
+        if capture['table'] == 'route':
+            fields |= {'metric', 'linkdown', 'dead'}  # Only Linux routes report these for every path.
+        assert set(actual) == fields
     assert calls == ['uname -a', capture['command']]
 
 

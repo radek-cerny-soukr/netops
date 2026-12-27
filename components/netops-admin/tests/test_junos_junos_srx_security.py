@@ -16,10 +16,14 @@ from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos
 from test_junos import NAME, make_runtime as _make_runtime, steps
 
-from netops_admin import exec_junos, execute, junos, junos_srx
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_junos_srx = plugin_host.family_layer("junos", "adapter.exec_junos_srx")
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_srx = plugin_host.family_layer("junos", "plan.junos_srx")
 
 make_runtime = partial(_make_runtime, simulate_unmeasured_profiles=True)
 
@@ -427,7 +431,7 @@ def test_check_account_that_cannot_answer_is_unreadable_not_ok(tmp_path):
 def test_srx_tables_are_listed_by_the_doctor_and_reason_codes_are_declared():
     assert set(junos_srx.TABLES) == {"security-zone", "address-book-address", "address-book-set", "security-policy",
                                      "nat-source-rule", "nat-destination-pool", "nat-destination-rule", "ipsec-vpn"}
-    assert exec_junos.exec_junos_srx.capability is not None
+    assert exec_junos_srx.capability is not None
 
 
 @pytest.mark.parametrize('table,ruleset,kind,match,action', [

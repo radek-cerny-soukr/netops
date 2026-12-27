@@ -11,10 +11,14 @@ from enrollment_helpers import certify
 from fake_junos import FakeJunos, fixture_junos_port_maintenance
 from test_junos import NAME, make_runtime, request
 
-from netops_admin import engine, exec_junos, exec_junos_srx, execute, junos, readiness
+from netops_admin import engine, execute, plugin_host, readiness
 from netops_admin.access import AccessError, DeviceAccess
 from netops_admin.errors import Rejected
-from netops_core import ssh
+from netops_core import api, registry, ssh
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+exec_junos_srx = plugin_host.family_layer("junos", "adapter.exec_junos_srx")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junos_admin_profiles"
 PUBLIC_PREFIX = bytes.fromhex("0000000b") + b"ssh-ed25519" + bytes.fromhex("00000020")
@@ -661,7 +665,7 @@ def test_doctor_handles_a_value_error_from_running_version(tmp_path, monkeypatch
 
     fake = Switch()
     runtime = configured_runtime(tmp_path, fake)
-    monkeypatch.setattr(junos, "running_version", unreadable)
+    monkeypatch.setattr(registry.layer(api.Family.JUNIPER, "plan.junos"), "running_version", unreadable)
     assert readiness.doctor(runtime, NAME)["firmware_preflight"] == {"space_check": "unverified"}
 
 

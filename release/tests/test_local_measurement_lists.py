@@ -36,6 +36,8 @@ AUDIT = fortinet_audit_resources().relative_to(COMPONENTS).as_posix()
 FT = "netops-core/src/netops_core/plugins/ft"
 XT = "netops-core/src/netops_core/plugins/xt"
 RU = "netops-core/src/netops_core/plugins/ru"
+AR = "netops-core/src/netops_core/plugins/ar"
+JU = "netops-core/src/netops_core/plugins/ju"
 TESTED = COMPONENTS / "netops-core/src/netops_core/tested.py"
 RECORDS = ROOT / "release/support-records.json"
 
@@ -52,11 +54,11 @@ XT_BUILDS = f"{XT}/identity/tested_builds.py"
 INVENTORY = {
     XT_BUILDS: ("SE_VM", "SE_X440", "SE_UNIVERSAL", "FE_VM", "FE_VERIFIED", "CONNECTION"),
     XT + "/adapter/backup_exos.py": ('TESTED_BUILDS',),
-    "netops-admin/src/netops_admin/backup_junos.py": ('TESTED',),
+    f"{JU}/adapter/backup_junos.py": ('TESTED',),
     "netops-admin/src/netops_admin/backup_nxos.py": ('TESTED',),
     "netops-admin/src/netops_admin/backup_xe.py": ('TESTED',),
-    "netops-admin/src/netops_admin/eos_clear.py": ('FIRMWARE',),
-    "netops-admin/src/netops_admin/eos_maintenance.py": ('TESTED_VERSIONS',),
+    f"{AR}/adapter/eos_clear.py": ('FIRMWARE',),
+    f"{AR}/adapter/eos_maintenance.py": ('TESTED_VERSIONS',),
     f"{XT}/plan/exos.py": ('PORT_ACTION_FIRMWARE', 'CLEAR_FIRMWARE', 'L3_FIRMWARE'),
     XT + "/adapter/exos_maintenance.py": ('VERSIONS',),
     XT + "/adapter/exos_save.py": ('VERSIONS',),
@@ -69,7 +71,7 @@ INVENTORY = {
     f"{FT}/plan/fortios_scoped_actions.py": ('FIRMWARE',),
     f"{FT}/plan/fortios_write_scope.py": ('EXACT_VERSIONS',),
     "netops-admin/src/netops_admin/ios.py": ('WIRELESS_FIRMWARE', 'CLEAR_FIRMWARE'),
-    "netops-admin/src/netops_admin/junos_clear.py": ('FIRMWARE',),
+    f"{JU}/adapter/junos_clear.py": ('FIRMWARE',),
     "netops-admin/src/netops_admin/live_admin_builds.py": ('BUILDS',),
     f"{FT}/identity/tested_builds.py": ('CONNECTION', '_FORTIADC_LIVE', '_IPSEC_LIVE', 'FUNCTIONS'),
     "netops-admin/src/netops_admin/nxos_clear.py": ('FIRMWARE',),
@@ -77,20 +79,20 @@ INVENTORY = {
     f"{AUDIT}/disclosure_role.py": ('FORTI_FIRMWARE',),
     f"{AUDIT}/fortiswitch_audit.py": ('TESTED_SWITCH_FIRMWARE',),
     f"{RU}/audit/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
-    "netops-helper/src/netops_helper/config_arista_eos_adapter.py": ('TESTED',),
+    f"{AR}/read/config_arista_eos_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_ios_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_nxos_adapter.py": ('TESTED',),
     "netops-helper/src/netops_helper/config_cisco_xe_adapter.py": ('TESTED',),
     f"{XT}/disclosure/config_exos_adapter.py": ('BACKUP_IDENTITIES',),
     f"{FT}/disclosure/config_fortiadc.py": ('SUPPORTED', 'TESTED'),
     f"{FT}/disclosure/config_fortios.py": ('_BUILDS',),
-    "netops-helper/src/netops_helper/config_junos_adapter.py": ('TESTED',),
+    f"{JU}/read/config_junos_adapter.py": ('TESTED',),
     f"{RU}/read/ssh_ruckus.py": ('TESTED_RUCKUS',),
     f"{FT}/read/fortios_diagnostics.py": ('IDENTITIES', 'TUPLE_IDENTITIES', 'RANGE_TUPLE_IDENTITIES', 'PREFIX_RANGE_IDENTITIES', 'TIMESTAMP_IDENTITIES', 'G09_IDENTITIES', 'RECIPE_IDENTITIES', 'IPV6_TARGET_IDENTITIES', 'NAME_TARGET_IDENTITIES', 'SOURCE_IDENTITIES', 'G10_IDENTITIES'),
     f"{FT}/read/fortios_monitoring.py": ('_UNAVAILABLE_FORMS',),
     "netops-helper/src/netops_helper/overview/cisco.py": ('IOS_TESTED', 'XE_TESTED', 'NXOS_TESTED'),
     f"{FT}/read/overview/fortinet.py": ('TESTED',),
-    "netops-helper/src/netops_helper/query_catalog/junos.py": ('TESTED_JUNOS_PLATFORM',),
+    f"{JU}/read/query_catalog/junos.py": ('TESTED_JUNOS_PLATFORM',),
     f"{FT}/read/_vpn_health.py": ('IDENTITIES',),
     "netops-helper/src/netops_helper/triage_health.py": ('XE_HEALTH_QUERIES', 'C9800_HA_QUERIES'),
     f"{XT}/read/triage_health_exos.py": ('EXOS_HEALTH_TESTED',),
@@ -141,10 +143,10 @@ EXCEPTIONS = {
 # "exact": the list names every measured build of these platforms and nothing else, so a removed item is found.
 # "within": the list is a narrower scope of them (a sub-range the role documents); each identity is measured there.
 SCOPES = {
-    ("netops-admin/src/netops_admin/backup_junos.py", "TESTED"): ("exact", ('vjunos-switch',)),
-    ("netops-admin/src/netops_admin/junos_clear.py", "FIRMWARE"): ("exact", ('vjunos-switch',)),
-    ("netops-helper/src/netops_helper/config_junos_adapter.py", "TESTED"): ("exact", ('vjunos-switch',)),
-    ("netops-helper/src/netops_helper/query_catalog/junos.py", "TESTED_JUNOS_PLATFORM"): ("exact", ('vjunos-switch',)),
+    (f"{JU}/adapter/backup_junos.py", "TESTED"): ("exact", ('vjunos-switch',)),
+    (f"{JU}/adapter/junos_clear.py", "FIRMWARE"): ("exact", ('vjunos-switch',)),
+    (f"{JU}/read/config_junos_adapter.py", "TESTED"): ("exact", ('vjunos-switch',)),
+    (f"{JU}/read/query_catalog/junos.py", "TESTED_JUNOS_PLATFORM"): ("exact", ('vjunos-switch',)),
     ("netops-admin/src/netops_admin/backup_nxos.py", "TESTED"): ("exact", ('nexus-9000v',)),
     ("netops-admin/src/netops_admin/nxos_clear.py", "FIRMWARE"): ("exact", ('nexus-9000v',)),
     ("netops-helper/src/netops_helper/config_cisco_nxos_adapter.py", "TESTED"): ("exact", ('nexus-9000v',)),
@@ -328,6 +330,8 @@ def catalogue(*, include_pending=False):
     for node in ast.parse(TESTED.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign):
             core += identities(node.value)
+    for plugin in (AR, JU):
+        core += identities(declaration(COMPONENTS / plugin / "identity/ksys.py", "CONNECTION"))
     return Catalogue({key: (platform["name"], [build for build in platform.get("builds", ())
                                              if include_pending or (key, build) not in pending])
                       for key, platform in records["platforms"].items()}, core)

@@ -9,7 +9,7 @@ import json
 
 import pytest
 
-from netops_admin import eos_bgp
+from netops_core.plugins.ar.plan import eos_bgp
 from test_eos_eos_dynamic_routing import MeasuredBgpEos, raw
 
 UNDEFINED = "bgp-neighbor-undefined-inbound-map.json"

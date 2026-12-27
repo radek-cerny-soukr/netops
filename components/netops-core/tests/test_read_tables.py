@@ -32,6 +32,7 @@ def services(*families, **more):
                                                            "warnings": []},
         source_record=lambda query, text, state: {"query": query, "state": state},
         refusal_hint=lambda profile, text, command=None: None, confirmed_bgp_disabled=lambda *args: False,
+        confirmed_not_configured=lambda *args: False,
         optional_fields=lambda profile, table: set(),
     )
     values.update(more)

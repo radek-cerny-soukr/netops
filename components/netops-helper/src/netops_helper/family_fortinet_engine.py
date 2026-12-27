@@ -67,12 +67,13 @@ def _reader_services(auth):
             if (budget := _engine._OVERVIEW_BUDGET.get()) is not None:
                 if getattr(budget, "cancel_io", False):
                     options["cancelled"] = budget.cancelled.is_set
-                budget.sessions += 1
             with core_session.fortinet_session(
                 device, _engine.DeviceCredential(auth), connect_timeout_seconds=_engine._read_timeout(_engine._SSH_LOGIN_TIMEOUT_SECONDS),
                 capture_max_bytes=_engine._SSH_CAPTURE_MAX_BYTES if capture_max_bytes is None else capture_max_bytes,
                 **options,
             ) as cli:
+                if budget is not None:
+                    budget.sessions += 1
                 yield cli
 
     return dict(resolve=resolve, open_session=open_session, shell=_engine._FortiosDiagnosticShell)
@@ -342,10 +343,22 @@ def fortios_wifi_get(auth: TargetAuth, endpoint: str, budget_seconds: float | No
     from . import plugin_host
     planned = _engine._PLANNED_SOURCES.get() is not None
     budget = _engine._active_read_budget() if planned else None
-    return plugin_host.plugin_call("wifi_reads.wifi_get", "fortinet", dict(
-        endpoint=endpoint, budget_seconds=budget_seconds, planned=planned,
-        cancelled=None if budget is None else budget.cancelled, digest_text=_engine.digest_text),
-        services=_wifi_services(auth))
+    counter = None if budget is None else _engine._PLANNED_COMMANDS.get()
+    reached: list[str] = []
+    try:
+        return plugin_host.plugin_call("wifi_reads.wifi_get", "fortinet", dict(
+            endpoint=endpoint, budget_seconds=budget_seconds, planned=planned,
+            cancelled=None if budget is None else budget.cancelled, digest_text=_engine.digest_text,
+            reached=None if counter is None else reached.append),
+            services=_wifi_services(auth))
+    except BaseException:
+        # The planned step charged this GET and its connection before the call (`planned.rest_clients`).
+        if counter is not None:
+            if "sent" not in reached:
+                counter.unsent()
+            if "open" not in reached:
+                budget.sessions -= 1
+        raise
 
 
 def _wifi_rest_result(auth, reads, before_read=None):
@@ -353,9 +366,20 @@ def _wifi_rest_result(auth, reads, before_read=None):
     shared budget and returns the seconds left of its deadline; it may raise to stop."""
     from . import plugin_host
     from .proxy_sanitize import sanitize_object
+
+    def read(endpoint, **options):
+        try:
+            return _engine.fortios_wifi_get(auth, endpoint, **options)
+        except _engine.AuditPreflightError:
+            # The GET was refused before its body, which would take the charge of the planned step back.
+            if (_engine._PLANNED_SOURCES.get() is not None and (budget := _engine._active_read_budget()) is not None
+                    and (counter := _engine._PLANNED_COMMANDS.get()) is not None):
+                counter.unsent()
+                budget.sessions -= 1
+            raise
+
     return plugin_host.plugin_call("wifi_reads.rest_result", "fortinet", dict(
-        auth=auth, reads=reads, before_read=before_read,
-        read=lambda endpoint, **options: _engine.fortios_wifi_get(auth, endpoint, **options),
+        auth=auth, reads=reads, before_read=before_read, read=read,
         now=lambda: _engine._triage_now(), sanitize_object=sanitize_object, egress_denied=EgressScopeError))
 
 

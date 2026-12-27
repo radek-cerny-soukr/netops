@@ -35,6 +35,8 @@ GONE = {
 
 
 def family(name):
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_cli")
     layers = {"ft": lambda: plugin_host.family_layer("fortios", "adapter.cli_fortinet"),
               "xt": lambda: plugin_host.xt_layer("adapter.cli_extreme"),
               "lx": lambda: plugin_host.lx_layer("adapter.cli_linux"),
@@ -86,8 +88,10 @@ def test_the_command_line_finds_the_family_with_a_cycle_module(platform, command
 @pytest.mark.parametrize("platform", ("eos", "fortios", "junos", "nxos", "ios", "iosxe", "exos", "linux"))
 @pytest.mark.parametrize("action", ("port-bounce", "poe-cycle"))
 def test_mcp_routes_a_cycle_to_the_module_of_the_platform(platform, action):
-    from netops_admin import eos_cycle, exec_nxos, ios_cycle, junos_cycle
+    from netops_admin import exec_nxos, ios_cycle
     from netops_admin.fortinet_execution import exec_fortios
+    eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
+    junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
     modules = {"eos": eos_cycle, "fortios": exec_fortios, "junos": junos_cycle, "nxos": exec_nxos,
                "ios": ios_cycle, "iosxe": ios_cycle}

@@ -21,8 +21,16 @@ def add_table_joins(platform, table, add):
         add("vlan_detail", optional_query=True)
 
 
+def identity_included(platform):
+    """True for a platform whose every read confirms the identity in its own session (see `command_count`)."""
+    return platform == "fabric_engine"
+
+
 def command_count(platform, query):
-    """The commands of one read, or None for a platform whose read is a single command."""
+    """The commands of one read, or None for a platform whose read is a single command.
+
+    A Fabric Engine read is one session: the system information, `enable`, the boot flags, the account, the query,
+    the software and `logout`. The pager continues a command, it sends no new one, and no command is repeated."""
     if platform == "fabric_engine":
-        return 2 if query == "version" else 6
+        return 3 if query == "version" else 7
     return None

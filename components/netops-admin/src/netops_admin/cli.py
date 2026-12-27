@@ -3,26 +3,29 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 from netops_admin import plugin_host
-from netops_admin import (__version__, changeset, family_cisco_cli, family_eos_cli, family_junos_cli, gate, ios,
-                          public_output)
+from netops_admin import __version__, changeset, family_cisco_cli, gate, ios, public_output
 from netops_admin.execute import run_maintenance
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import ACTION_UNSUPPORTED, ADMIN_CONFIGURATION_INVALID, OBJECT_MISSING, Rejected, VALUE_INVALID, shown
 from netops_admin.jsontext import loads
 from netops_admin.profiles import PLATFORMS
+from netops_admin.access import hostkey, session, ssh
 from netops_core.firmware_warnings import firmware_result
 from netops_core.inputs import InputError, read_regular
 from netops_admin.request import parse_request
 
 fortios_maintenance = plugin_host.exports("fortios_maintenance")
-# The parts of the plugin families, through the registry; Cisco, EOS and Junos have theirs in the role.
+# Cisco keeps its command-line adapter in the role.
 cli_extreme = plugin_host.xt_layer("adapter.cli_extreme")
 cli_fortinet = plugin_host.family_layer("fortios", "adapter.cli_fortinet")
 cli_linux = plugin_host.lx_layer("adapter.cli_linux")
 cli_ruckus = plugin_host.ru_layer("adapter.cli_ruckus")
+family_eos_cli = plugin_host.family_layer("eos", "adapter.family_eos_cli")
+family_junos_cli = plugin_host.family_layer("junos", "adapter.family_junos_cli")
 CYCLE_FAMILIES = (family_eos_cli, cli_fortinet, family_junos_cli, family_cisco_cli)
 
 MAX_FILE_BYTES = 16 * 1024 * 1024 + 1
@@ -113,6 +116,11 @@ def build_runtime(config, *, require_export=True):
     return execute.Runtime(config, factory, notifier=notifier, require_export=require_export)
 
 
+def _cycle_adapter(platform, module):
+    """Bind the selected module to the Admin host for request, preview and apply."""
+    return plugin_host.family_layer(platform, "adapter." + module.__name__.rpartition(".")[2])
+
+
 def _operate(args, finish, *, require_export=True) -> int:
     from netops_admin import execute
     from netops_admin.config import load_config
@@ -184,8 +192,9 @@ def _operate(args, finish, *, require_export=True) -> int:
                                          for r in settled) else 0
     target = runtime.config.devices.get(args.device) if args.command in execute.CYCLE_KINDS else None
     if target is not None and any(family.cycles(target.platform, args.command) for family in CYCLE_FAMILIES):
-        if target.platform == "junos":
-            from netops_admin import junos_cycle as cycle_adapter
+        junos_cycle = plugin_host.family_layer("junos", "adapter.acli").cli__operate(target.platform)
+        if junos_cycle is not None:
+            cycle_adapter = _cycle_adapter(target.platform, junos_cycle)
         elif cli_fortinet.cycles(target.platform, args.command):
             from netops_admin.fortinet_execution import exec_fortios as cycle_adapter
         elif target.platform == "nxos":
@@ -193,7 +202,8 @@ def _operate(args, finish, *, require_export=True) -> int:
         elif target.platform in ios.PLATFORMS:
             from netops_admin import ios_cycle as cycle_adapter
         else:
-            from netops_admin import eos_cycle as cycle_adapter
+            module = plugin_host.family_layer("eos", "adapter.acli").cli__operate()
+            cycle_adapter = _cycle_adapter(target.platform, module)
         cycle = cycle_adapter.request(args.command, args.device, args.port, args.reason, args.user_request,
                                   args.request_id, args.endpoint_impact)
         if args.preview:
@@ -749,10 +759,9 @@ def _main(argv=None, *, require_export=True) -> int:
             _emit(backup.run(args.host, args.port, args.login, args.tls_sha256, args.directory, args.keep, args.confirm,
                              device=args.device, device_address=device_address, ssh_identity=ssh_identity))
             return 0
-        if args.command == "backup-eos":
-            from netops_admin import backup_eos
-            _emit(backup_eos.run(args.host, args.port, args.login, args.ssh_host_key, args.directory, args.keep,
-                                 args.confirm))
+        result = plugin_host.family_layer("eos", "adapter.acli").cli__main(args)
+        if result is not None:
+            _emit(result)
             return 0
         if args.command == "backup-nxos":
             from netops_admin import backup_nxos
@@ -771,9 +780,7 @@ def _main(argv=None, *, require_export=True) -> int:
             _emit(result)
             return 0 if result["result"] == "confirmed" else EXIT_NOT_CONFIRMED
         if args.command == "backup-unseal":
-            if args.platform == "eos":
-                from netops_admin import backup_eos as backup
-            elif args.platform == "xe":
+            if args.platform == "xe":
                 from netops_admin import backup_xe as backup
             elif args.platform == "nxos":
                 from netops_admin import backup_nxos as backup
@@ -797,20 +804,13 @@ def _main(argv=None, *, require_export=True) -> int:
         if args.command == cli_extreme.BACKUP_COMMAND:
             _emit(cli_extreme.backup(args))
             return 0
-        if args.command == "backup-junos":
-            from netops_admin import backup_junos
-            _emit(backup_junos.run(args.host, args.port, args.login, args.ssh_sha256, args.directory, args.keep,
-                                   args.confirm, rescue=args.rescue))
-            return 0
-        if args.command == "backup-junos-unseal":
-            from netops_admin import backup_junos
-            _emit(backup_junos.unseal(args.input, args.output))
-            return 0
-        if args.command == "restore-junos":
-            from netops_admin import backup_junos
-            result = backup_junos.restore(args.host, args.port, args.login, args.ssh_sha256, args.input, args.minutes,
-                                          args.confirm)
+        junos = plugin_host.family_layer("junos", "adapter.acli")
+        result = junos.cli__main(args, scan=hostkey.scan, run_command=ssh.run_command,
+                                 open_session=session.Session, monotonic=time.monotonic)
+        if result is not None:
             _emit(result)
+            if args.command != junos.RESTORE_COMMAND:
+                return 0
             return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED, "refused": EXIT_REJECTED,
                     "unknown": EXIT_UNKNOWN, "revert-failed": EXIT_UNKNOWN}.get(result["result"], EXIT_NOT_CONFIRMED)
         if args.command == cli_fortinet.MAINTENANCE_COMMAND:

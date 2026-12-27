@@ -31,6 +31,7 @@ from netops_core import api
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.host import AuditorHost, ConvertingObject, bind_group, converting_errors, operation_context
+from netops_core.platforms import AUDITOR_CATALOGS
 from netops_core.registry import Registry
 from netops_core.rules import CheckError
 
@@ -111,11 +112,33 @@ def family_layer(platform: str, name: str) -> ModuleType | None:
         family = role_family(platform, Role.AUDITOR)
     except KeyError:
         raise _refused(platform) from None
-    return None if family is None else layer(family, name)
+    if family is None:
+        return None
+    if family in (api.Family.ARISTA, api.Family.JUNIPER):
+        # These plugins share collect_exec and have no CLI extensions.
+        if name in ("audit.collect_role", "audit.cli_role"):
+            return None
+        if name == "audit.disclosure_role":
+            name = "audit.uaudit"
+    return layer(family, name)
 
 
 def _refused(platform: object) -> Exception:
     return CollectError("unsupported platform: %r" % (platform,))
+
+
+def _operation_os(view: Registry, platform: str, device: object) -> str:
+    """Keep the inventory OS. A catalog alone selects its first OS in manifest order."""
+    if not isinstance(platform, str):
+        raise _refused(platform)
+    os = view.aliases.get(platform, platform)
+    if os not in view.systems and (systems := AUDITOR_CATALOGS.get(platform)):
+        os = getattr(device, "os", None) or systems[0]
+        if os not in systems:
+            raise _refused(platform)
+    if os not in view.systems:
+        raise _refused(platform)
+    return os
 
 
 def _role_error(error: api.PluginError, default=CollectError) -> Exception | None:
@@ -141,10 +164,7 @@ def plugin_call(name: str, platform: str, request: object = None, *, static: boo
     once with `request` in the context of this host. Static lookups bypass adapted rule assembly.
     Generic plugin errors default to CheckError for calls made through `rule_engine`."""
     view = native_registry() if static else registry()
-    os = view.aliases.get(platform, platform) if isinstance(platform, str) else None
-    if os not in view.systems:
-        raise _refused(platform)
-    operation = Operation(Role.AUDITOR, os, name)
+    operation = Operation(Role.AUDITOR, _operation_os(view, platform, device), name)
     try:
         selected = view.select(operation, model=model, version=version, build=build)
     except api.OperationError:

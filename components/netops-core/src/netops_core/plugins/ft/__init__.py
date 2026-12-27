@@ -6,6 +6,7 @@ current operation context and cannot be overridden by request fields.
 """
 
 from collections.abc import Mapping
+from contextlib import suppress
 from functools import partial
 from importlib.resources import files
 import json
@@ -14,7 +15,7 @@ from types import ModuleType
 from netops_core import __version__, domain_schema, platforms
 from netops_core.api import Capability, CapabilityKind as Kind, Family, OperatingSystem, PluginV1, TestedIdentity
 from netops_core.domain import Role, RoleKeys
-from netops_core.rules import Catalog, RuleEngine
+from netops_core.rules import Catalog, CatalogError, RuleEngine
 
 # Declaration field: this package is the native plugin of its family (read by the registry).
 FAMILY = Family.FORTINET
@@ -306,7 +307,11 @@ def _audit(os, engine):
 
     role = Role.AUDITOR
     yield _value(role, Kind.RULE, "rule_engine", engine)
-    for rule in engine.load_catalog(os):
+    # Keep the engine, parsers and collectors available even if discovery cannot read this catalog.
+    rules = ()
+    with suppress(CatalogError, OSError):
+        rules = engine.load_catalog(os)
+    for rule in rules:
         yield _value(role, Kind.RULE, rule.id, rule)
     call = partial(_call, role, Kind.PARSER)
     yield call("sarif.device_properties", sarif.device_properties)

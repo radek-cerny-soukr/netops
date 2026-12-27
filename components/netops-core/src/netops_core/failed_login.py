@@ -74,18 +74,6 @@ _OPENSSH = (
     _SSHD_ACCEPTED,
 )
 _NXOS = (_PAM_ILLEGAL_USER, _PAM_AUTHENTICATION_FAILURE)
-# Junos sshd accepts every name for PAM: its lines are the same for an existing and a missing account.
-_JUNOS = (
-    LinePattern("junos-sshd-pam-auth-error", "failed", re.compile(
-        _SSHD + r"error: PAM: Authentication error for (?P<name>\S+)\s+from\s")),
-    LinePattern("junos-sshd-login-failed", "failed", re.compile(
-        r"\bSSHD_LOGIN_FAILED: Login failed for user '(?P<name>[^']*)'\s+from host\s")),
-    LinePattern("junos-sshd-failed", "failed", re.compile(
-        _SSHD + r"Failed \S+ for (?P<name>\S+)\s+from\s")),
-    LinePattern("junos-sshd-closed-authenticating-user", "failed", re.compile(
-        _SSHD + r"Connection closed by authenticating user (?P<name>\S+)\s+\S+\s+port\s")),
-    _SSHD_ACCEPTED,
-)
 IOS_NAME_LENGTH = 15
 
 
@@ -106,12 +94,9 @@ _CISCO_XE = _cisco(None)
 
 CATALOG = {
     "linux": _OPENSSH,
-    "arista_eos": _OPENSSH,
     "cisco_nxos": _NXOS,
     "cisco_ios": _CISCO_IOS,
     "cisco_xe": _CISCO_XE,
-    "juniper_junos": _JUNOS,
-    "juniper_junos_els": _JUNOS,
 }
 
 
@@ -140,26 +125,6 @@ def _unquote(name: str) -> str:
 
 
 _USERNAME = re.compile(r"username\s+(\S+)")
-_JUNOS_SET = re.compile(r'set\s+system\s+login\s+user\s+("(?:[^"\\]|\\.)*"|\S+)')
-_JUNOS_USER = re.compile(r'user\s+("(?:[^"\\]|\\.)*"|[^\s{]+)\s*\{')
-
-
-def _junos_accounts(lines):
-    path = []
-    for line in lines:
-        words = line.split("##", 1)[0].strip()
-        found = _JUNOS_SET.match(words)
-        if found:
-            yield _unquote(found.group(1))
-            continue
-        if words.endswith("{"):
-            if path[-2:] == ["system", "login"]:
-                user = _JUNOS_USER.fullmatch(words)
-                if user:
-                    yield _unquote(user.group(1))
-            path.append(words[:-1].strip())
-        elif words.startswith("}") and path:
-            path.pop()
 
 
 def _prefixed(pattern):
@@ -175,9 +140,6 @@ _ACCOUNTS = {
     "cisco_ios": _prefixed(_USERNAME),
     "cisco_xe": _prefixed(_USERNAME),
     "cisco_nxos": _prefixed(_USERNAME),
-    "arista_eos": _prefixed(_USERNAME),
-    "juniper_junos": _junos_accounts,
-    "juniper_junos_els": _junos_accounts,
 }
 
 

@@ -42,9 +42,10 @@ class InitAuditChoice(unittest.TestCase):
                 self.assertEqual(audit["mode"], "local")
                 self.assertEqual(output.count(init.WARNING), 1)
                 self.assertIn(
-                    f"Audit budget: {budget} bytes. Local audit reserves half for read token records "
-                    "and the rest for all other records. A segment rotates when a write would exceed "
-                    "16 MiB or half the group's budget, whichever is smaller. Each write removes "
+                    f"Audit budget: {budget} bytes. Local audit reserves half for the read token "
+                    "and all delegated Auditor profiles together. Other records share the rest. "
+                    "A segment rotates when a write would exceed 16 MiB or half the group's budget, "
+                    "whichever is smaller. Each write removes "
                     "rotated segments in that group older than seven days, then the oldest remaining "
                     "rotated segments as needed to stay within budget. Measure workload before choosing capacity.",
                     output.splitlines(),

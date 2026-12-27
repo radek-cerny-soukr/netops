@@ -893,6 +893,8 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
           data_scope: Callable[[dict[str, Any]], object] | None = None) -> None:
     """Authorize the exact sources of a stored step under the currently enrolled policy."""
     from types import SimpleNamespace
+    from netops_core.api import Family
+    from netops_core.registry import layer
     from netops_helper import plugin_host, sources
     from netops_helper.proxy import Proxy
 
@@ -941,8 +943,8 @@ def admit(record: dict[str, Any], auth: Any, authorized_steps: dict[str, dict[st
                 if membership is not None:
                     required.add(_canonical(sources.session_scope(membership)))
             verified.add(key)
-        if record["rows"] and (auth.ssh_platform, arguments.get("table")) == ("juniper_junos_els", "mac_entry"):
-            required.update(key for key, item in expected.items() if item["query"] == "vlans")
+        required.update(layer(Family.JUNIPER, "read.hcfg").admit(
+            record["rows"], auth.ssh_platform, arguments, expected))
         # A failed attempt without rows releases only its time and status: the sources it did run are authorized
         # above, and a read that stopped early naturally lacks the later required sources.
         if not required <= verified and (record["rows"] or record["status"] != "failed"):

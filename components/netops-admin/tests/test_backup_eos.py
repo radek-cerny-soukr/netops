@@ -7,8 +7,10 @@ import stat
 
 import pytest
 
-from netops_admin import backup, backup_eos, cli
-from netops_core import hostkey, ssh
+from netops_admin import backup, cli, plugin_host
+from netops_core import ssh
+
+backup_eos = plugin_host.family_layer("eos", "adapter.backup_eos")
 
 REAL = Path(__file__).resolve().parents[2] / 'netops-helper/tests/fixtures/real/arista_eos'
 EOS_CONFIG = REAL / 'eos_config_ceos_4.36.1F'
@@ -48,8 +50,8 @@ def wire(monkeypatch):
 
     monkeypatch.setenv('NETOPS_BACKUP_PASSWORD', 'capability-fixture-password')
     monkeypatch.setenv('NETOPS_BACKUP_KEY', KEY)
-    monkeypatch.setattr(hostkey, 'scan', pin)
-    monkeypatch.setattr(ssh, 'run_command', read)
+    monkeypatch.setattr(plugin_host.host().backup, 'scan', pin)
+    monkeypatch.setattr(plugin_host.host().backup, 'run_command', read)
     return replies, events
 
 

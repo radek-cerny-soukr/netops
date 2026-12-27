@@ -7,7 +7,7 @@ import pytest
 from fake_eos import FakeEos
 from fake_exos import FakeExos
 from fake_junos import FakeJunos
-from netops_admin import eos_cycle, execute, mcp_server, profiles
+from netops_admin import execute, mcp_server, plugin_host, profiles
 from netops_admin.errors import Rejected
 from test_eos import make_runtime as eos_runtime
 from test_eos_eos_port_maintenance import PORT as EOS_PORT
@@ -19,6 +19,8 @@ from test_ios_xe_port_maintenance import Switch as XeSwitch
 from test_junos import NAME as JUNOS_NAME, make_runtime as junos_runtime
 from test_junos_junos_port_maintenance import PORT as JUNOS_PORT
 from test_mcp_server import call
+
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 
 
 PLATFORMS = ("eos", "ios", "iosxe", "exos", "junos")
@@ -224,7 +226,7 @@ def test_new_action_is_blocked_until_port_is_manually_restored(tmp_path, monkeyp
     with pytest.raises(Rejected) as err:
         execute.preview_unblock(runtime, wanted["device"])
     assert err.value.reason_codes == ["unblock_state_unverified"]
-    from netops_admin import exec_eos
+    exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
     device.apply(shown["oneshot"]["steps"][-1]["commands"], exec_eos.prompt_spec(device.hostname))
     free = execute.preview_unblock(runtime, wanted["device"], issue=True)
     assert free["observed"] == "after"

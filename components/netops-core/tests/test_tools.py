@@ -9,12 +9,22 @@ from netops_core import config, tools
 
 
 def test_publication_requires_implementation_and_current_capture_scope():
-    package = SimpleNamespace(TOOLS={"history_changes": list, "config_backup": dict})
+    def backup(auth, arguments):
+        raise AssertionError("Publication must not run a backup")
+
+    def changes(plan, arguments, cancelled, deadline):
+        raise AssertionError("Publication must not read history")
+
+    def capture_plan(scope, arguments):
+        raise AssertionError("Publication must not run the planner")
+
+    package = SimpleNamespace(TOOLS={"history_changes": changes, "config_backup": backup})
     packages = dict.fromkeys(("history_capture", "history_changes", "config_backup"), package)
     assert tools.published(packages) == {"config_backup"}
-    package.PLANNERS = {"history_capture": tuple}
-    assert tools.planner("history_changes", packages) is tuple
-    assert tools.implementation("history_changes", packages) is list
+    assert tools.implementation("config_backup", packages) is backup
+    package.PLANNERS = {"history_capture": capture_plan}
+    assert tools.planner("history_changes", packages) is capture_plan
+    assert tools.implementation("history_changes", packages) is changes
     assert tools.published(packages) == {"history_changes", "config_backup"}
     assert tools.unpublished(packages) == tools.NEW_TOOLS - {"history_changes", "config_backup"}
 

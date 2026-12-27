@@ -182,7 +182,9 @@ page, and offset/next_offset identify query positions in platform/name order.
 
 For example, {"platform":"fortios","query_prefix":"system_","limit":10} lists
 matching FortiOS queries. Platform aliases use the existing Helper mapping;
-FortiOS is reported under fortinet. An empty filter matches all queries.
+FortiOS is reported under fortinet. `query_prefix` accepts up to 64 lowercase
+ASCII letters, digits and underscores (`^[a-z0-9_]*$`). Omit it or use an
+empty string to match all query names.
 Limit is a strict integer from 1 to 100. Pages also stop before their serialized
 data exceeds 48,000 bytes, so fewer than limit entries may be returned.
 A single oversized entry fails explicitly. No entry is split or silently lost.
@@ -1383,7 +1385,7 @@ table response; no identity fields are inferred from unrelated output.
 | neighbor_l3 | ip, mac, interface, vlan_id, vrf, type |
 | cdp_neighbor | local_port, neighbor (full Device ID), neighbor_port, management_ip, platform, capabilities (CDP text) |
 | lldp_neighbor | local_port, neighbor, neighbor_port, management_ip, capabilities; optional `management_ips` for multiple Cisco management addresses |
-| route | prefix, next_hop, interface, protocol, vrf, weight (Linux multipath next hop with a printed weight) |
+| route | prefix, next_hop, interface, protocol, vrf. Linux also returns metric (non-negative integer or null), linkdown and dead (booleans), and weight when printed for a multipath next hop. |
 | ospf_neighbor | neighbor_id, address, interface, state, role, vrf |
 | bgp_peer | neighbor, remote_as, state, prefixes, vrf |
 | lag | name, protocol, status, members (`[{port, state}]`) |
@@ -1663,7 +1665,8 @@ NX-OS, EOS, Junos and Switch Engine; `routing_table` on FortiOS; `routes` on Lin
 protocol that is not configured (`% BGP not active`, `% BGP inactive`, `! IPv6 routing not enabled`, Junos `BGP is not running`,
 `Spanning-tree is not enabled at global level` and `warning: lacp subsystem not running - not needed by configuration.`) is
 `not_applicable`, a valid response with `ok: true` and MCP `isError: false`. Triage tools retain it as missing evidence and an `incomplete` verdict when the protocol is required; it does not mean a healthy protocol. On NX-OS a feature that is off answers
-`Syntax error while parsing`, which is `unsupported`. IOS and IOS XE answer a command outside the account's view and a
+`Syntax error while parsing`, which is `unsupported`; a whole-table read of BGP, OSPF, OSPFv3 or DHCP snooping whose entire
+reply is this refusal of its own command with exit status 16 is `not_applicable`. IOS and IOS XE answer a command outside the account's view and a
 command the image does not have (on a router image `interface`, `vlan`, `mac_entry` and `lag`) with the same
 `Line has invalid autocommand "..."` or `% Invalid input` line, so such a read stays `permission_denied` and carries
 `hint`: `The command was refused by the account or does not exist on this image (for example a router image without switching commands)`.
@@ -2063,7 +2066,16 @@ with the printed gateway, device and protocol. Multipath produces one record per
 expanded next hop with its printed `weight`, including headers with `nhid` and
 next hops with `via inet6`. An ID without expanded paths, a malformed path and
 unknown route forms such as blackhole appear in `unparsed`. The route table
-preserves decoded next hops and leaves absent fields null. In `ip_interface`,
+preserves decoded next hops. Each path inherits the header's `metric` (`null`
+when omitted, `0` for an explicit zero). Each of `linkdown` and `dead` is true
+if printed on the route or on that specific next hop, and false otherwise.
+For example, with `default metric 2 linkdown` and two next hops, only the
+first marked `dead`, their `[metric, linkdown, dead]` values are
+`[2, true, true]` and `[2, true, false]`. These flags report the kernel output.
+The tool does no reachability probe. Longest-prefix lookups and gateway joins
+use the same selection rules as before.
+
+In `ip_interface`,
 an unparsed line beginning with `default` adds `routes_partial`. If any such
 line lacks a `dev` value, including a multipath header with unreadable hops,
 IPv4 gateways become null and coverage for those rows is incomplete. If all

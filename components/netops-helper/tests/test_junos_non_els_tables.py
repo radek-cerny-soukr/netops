@@ -6,7 +6,8 @@ from pathlib import Path
 import pytest
 
 from conftest import _target
-from netops_helper import engine, junos_non_els, server, tables
+from netops_core.plugins.ju.read import junos_non_els
+from netops_helper import engine, server, tables
 from netops_helper.auth import PolicyScopeError
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.read_policy import public_query_catalog, public_query_metadata

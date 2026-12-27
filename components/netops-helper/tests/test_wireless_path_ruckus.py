@@ -165,8 +165,10 @@ def test_ping_renders_only_an_enrolled_ipv4_and_returns_the_parsed_totals(wire, 
     assert result["ok"] is True, result
     assert sent == ["ping 198.51.100.1", "show sysinfo"]
     assert result["wifi"]["reachable"] is True and result["wifi"]["complete"] is True
-    for bad in ("198.51.100.2", "ruckuswireless.com", "198.51.100.1 -s 65000", "2001:db8::1"):
-        with pytest.raises(Exception):
+    with pytest.raises(ValueError, match="^address is not enrolled in target inventory$"):
+        engine.ssh_read(auth, "ruckus_unleashed", "ping", {"address": "198.51.100.2"}, 0, 48_000)
+    for bad in ("host.example.com", "198.51.100.1 -s 65000", "2001:db8::1"):
+        with pytest.raises(ValueError, match="^invalid typed ipv4_address value$"):
             engine.ssh_read(auth, "ruckus_unleashed", "ping", {"address": bad}, 0, 48_000)
     assert sent == ["ping 198.51.100.1", "show sysinfo"]
 

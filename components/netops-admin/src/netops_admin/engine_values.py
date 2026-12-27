@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import re
 
-from netops_admin import family_cisco_state, family_eos_state, family_junos_state, plugin_host
+from netops_admin import family_cisco_state, plugin_host
 
 
 FORTINET = ("fortios", "fortiadc")
 
 # (platform, table): fields whose change has no live measurement (unmeasured_fields)
-UNMEASURED_FIELDS = {**family_eos_state.UNMEASURED_FIELDS, **family_junos_state.UNMEASURED_FIELDS}
+UNMEASURED_FIELDS = {**plugin_host.family_layer("eos", "adapter.family_eos_state").UNMEASURED_FIELDS,
+                     **plugin_host.family_layer("junos", "adapter.family_junos_state").UNMEASURED_FIELDS}
 # (platform, table): (name, key test) of the keys whose change has no live measurement (unmeasured_key)
-UNMEASURED_KEYS = {**family_junos_state.UNMEASURED_KEYS}
+UNMEASURED_KEYS = {**plugin_host.family_layer("junos", "adapter.family_junos_state").UNMEASURED_KEYS}
 REFERENCE_TEXT_ATTRIBUTES = {"vlan-membership": ("untagged",)}
 
 # the save mode of an ExtremeXOS change, bound when the plan has it (execute.EXOS_SAVE_MODE)
@@ -20,7 +21,8 @@ EXOS_SAVE_MODE = "exos_save_mode"
 EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
 
 BATCH_UNSUPPORTED = "profile batches are available on %s, %s, %s, %s, %s and %s" % (
-    family_cisco_state.BATCH_NXOS, family_eos_state.BATCH_SYSTEM, family_junos_state.BATCH_SYSTEM,
+    family_cisco_state.BATCH_NXOS, plugin_host.family_layer("eos", "adapter.family_eos_state").BATCH_SYSTEM,
+    plugin_host.family_layer("junos", "adapter.family_junos_state").BATCH_SYSTEM,
     plugin_host.family_layer("fortios", "plan.state_fortinet").BATCH_SYSTEM, *family_cisco_state.BATCH_IOS)
 
 PLAN_FIELDS = frozenset((

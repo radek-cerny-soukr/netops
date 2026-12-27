@@ -45,6 +45,8 @@ def test_review_reproductions_are_bounded_and_report_unparsed():
 
 
 def parser_patterns():
+    from netops_core.plugins.ar import read as ar_read
+    from netops_core.plugins.ju import read as ju_read
     from netops_core.plugins.ft import read as ft_read
 
     directory = Path(tables.__file__).parent
@@ -57,6 +59,10 @@ def parser_patterns():
     listed = ({directory / name for name in ('tables.py', 'normalization.py', 'wifi_parse.py',
                                              'page_metadata.py', 'ip_interfaces.py',
                                              'fhrp.py', 'log_cisco.py')} |
+              {Path(read.__file__).parent / name for read in (ar_read, ju_read)
+               for name in ('hcfg.py', 'hdiag.py', 'hport.py', 'htab.py')} |
+              {Path(ar_read.__file__).parent / name for name in
+               ('switch_mlag_eos.py', 'switch_mlag_eos_interfaces.py')} |
               {extreme / name for name in ('log_exos.py', 'switch_mlag_exos.py')} |
               {plugin / name for name in ('wifi_rest.py', 'fortiextender.py', 'triage_slb.py', 'triage_vpn.py',
                                           'switch_managed.py', 'switch_mclag.py')})
@@ -164,6 +170,7 @@ def test_refusal_classification_of_400kb_blank_lines_is_linear():
 
 
 def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():
+    from netops_core.plugins.ar.read import hport
     from netops_core.plugins.ft.read import triage_health
     from netops_helper import normalization
     from support.classification_fixtures import real_captures
@@ -176,7 +183,7 @@ def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():
             r'|This user does not have permissions for this command|error:\s*permission denied'
             r'|Line has invalid autocommand|Error:\s*(?:Permission denied|You do not have))')),
         (normalization._IOS_INVALID_INPUT, re.compile(r'(?mi)^\s*%\s*Invalid input')),
-        (normalization._EOS_UNAVAILABLE, re.compile(
+        (hport._EOS_UNAVAILABLE, re.compile(
             r'(?mi)^\s*%\s*Unavailable command(?: \(not supported on this hardware platform\))?'
             r'(?: at line [0-9]+)?\s*?$')),
         (normalization._UNSUPPORTED, re.compile(

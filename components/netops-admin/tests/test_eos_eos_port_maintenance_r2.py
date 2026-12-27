@@ -12,9 +12,11 @@ from fake_fortios import DeviceRefused
 from test_eos import make_runtime, request, steps
 from test_eos_eos_port_maintenance import PORT, bounce, codes, poe_cycle, round_trip, runtime_for
 
-from netops_admin import engine, eos_cycle, execute, notify
+from netops_admin import engine, execute, notify, plugin_host
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
+
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 
 
 TARGET = "lab-ceos"

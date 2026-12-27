@@ -1,4 +1,4 @@
-"""Admin bindings for native Extreme, Linux and Ruckus and the adapted families through the Core registry.
+"""Admin bindings for native Extreme, Linux, Ruckus, Arista, Juniper and adapted Cisco through the Core registry.
 
 Every case runs the released Admin entry point behind the registry handler with the fake transports and captured
 fixtures of the existing Admin tests. Spies wrap the real entry points and record each call with its positional and
@@ -48,9 +48,10 @@ ADMIN = Role.ADMIN
 NATIVE = ("fortios-firewall-address", "fortiadc-pool-member")
 ADAPTED_CASES = {name: case for name, case in every_table.CASES.items() if name not in NATIVE}
 # Declared by a plugin, not by the adapter (FortiOS and FortiADC have their own tests)
-NATIVE_OS = ("exos", "fabric_engine", "linux", "ruckus_unleashed", "ruckus_zoneflex")
-# The adapted OS whose Admin platform plans profile batches (engine.BATCH_PLATFORMS without the native FortiOS)
-BATCH_OS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos")
+NATIVE_OS = ("exos", "fabric_engine", "linux", "ruckus_unleashed", "ruckus_zoneflex", "arista_eos", "juniper_junos")
+# All five non-Fortinet batch bindings remain selectable. Only Cisco uses the adapter.
+ADAPTED_BATCH_OS = ("cisco_ios", "cisco_xe", "cisco_nxos")
+BATCH_OS = (*ADAPTED_BATCH_OS, "arista_eos", "juniper_junos")
 
 
 @pytest.fixture(scope="module")
@@ -119,7 +120,7 @@ def passed(calls, function, *args, **kwargs):
 
 
 def invoke(view, operation, target, runtime, call):
-    if operation.os in ("exos", "fabric_engine"):
+    if operation.os in ("exos", "fabric_engine", "arista_eos", "juniper_junos"):
         # Bind the actual functions after the spies have been installed.
         plugin_host.host.cache_clear()
         assert plugin_host.registry().select(operation).handler is view.select(operation).handler
@@ -152,20 +153,21 @@ def test_every_declared_admin_binding_has_exactly_one_handler_and_startup_binds_
     # 854 profile operations of 1.0.23, two ZoneFlex families of 1.0.27, the profile batch on five OS, one disclosure
     # per Admin OS and three grammars
     native = {op for op in view.operations if op.os in NATIVE_OS}
-    assert len(native) == 139 + 34 + 25 and not native.intersection(op for op, _ in handlers)
+    assert len(native) == 139 + 34 + 25 + 96 + 127 and not native.intersection(op for op, _ in handlers)
     assert handlers.keys() == expected.keys() and len(expected) + len(native) == 854 + 2 + 5 + 10 + 3
     assert {op for op, _ in expected if op.name == "batch:update"} == {
-        Operation(ADMIN, os, "batch:update") for os in BATCH_OS}
+        Operation(ADMIN, os, "batch:update") for os in ADAPTED_BATCH_OS}
     assert len({id(handler) for handler in handlers.values()}) == len(handlers)
     for (operation, _), handler in handlers.items():
         assert handler.operation == operation and handler.kind is expected[operation, "default"]
     adapted = {op for op in view.operations if any(op.os == s.name for p in view.plugins if p.id.adapted
                                                    for s in p.systems)}
+    assert len(adapted) == 453
     assert adapted == {op for op, _ in expected}
     for op in adapted:
         handler = view.select(op).handler
         assert isinstance(handler, legacy._Binding) and handler.operation == op
-    assert {p.id for p in view.plugins if p.id.adapted} == {f for f in Family if f.adapted}
+    assert {p.id for p in view.plugins if p.id.adapted} == {f for f in Family if f.adapted} == {Family.CISCO}
 
 
 def test_a_missing_or_extra_binding_fails_the_start(monkeypatch):
@@ -188,7 +190,7 @@ def test_a_missing_or_extra_binding_fails_the_start(monkeypatch):
             Registry(ADMIN, partial, catalogs=catalog)
     extra = dict(handlers)
     extra[Operation(ADMIN, "juniper_junos_els", "vlan:create"), "default"] = handlers[
-        Operation(ADMIN, "juniper_junos", "vlan:create"), "default"]
+        Operation(ADMIN, "cisco_nxos", "vlan:create"), "default"]
     with pytest.raises(ValueError, match="unexpected"):
         Registry(ADMIN, extra, catalogs=catalog)
     # A grammar without its Admin source stops startup.

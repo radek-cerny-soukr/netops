@@ -5,8 +5,8 @@ Reach the functions of the other parts and every name the tests replace as netop
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_cisco_undo, family_eos_undo, family_junos_undo, family_ruckus, plugin_host
-from netops_admin import engine, eos_save
+from netops_admin import family_cisco_undo, family_ruckus, plugin_host
+from netops_admin import engine
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
 from netops_admin.errors import ATTRIBUTE_UNSUPPORTED, BudgetExhausted, Rejected, STATE_UNREADABLE
 from netops_admin.execute_values import (
@@ -29,6 +29,9 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     undo_extreme = plugin_host.xt_layer("adapter.undo_extreme")
     undo_fortinet = plugin_host.family_layer("fortios", "adapter.undo_fortinet")
     undo_ruckus = plugin_host.ru_layer("adapter.undo_ruckus")
+    family_eos_undo = plugin_host.family_layer("eos", "adapter.family_eos_undo")
+    family_junos_undo = plugin_host.family_layer("junos", "adapter.family_junos_undo")
+    eos = plugin_host.family_layer("eos", "adapter.aback")
     IRREVERSIBLE_KINDS = netops_admin.execute._irreversible_kinds()
 
     undo_extreme.refuse_unreversible(record)
@@ -36,14 +39,14 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     family_eos_undo.refuse_unreversible(record)
     if record is not None and record.get("kind") in CYCLE_KINDS:
         raise Rejected([NO_UNDO if record["kind"] == "poe-cycle" else NO_UNDO_BOUNCE], reason_codes=["undo_not_applicable"])
-    if record is not None and record.get("kind") in (*family_eos_undo.SAVE_KINDS, *family_cisco_undo.save_kinds()):
-        raise Rejected([eos_save.NO_UNDO], reason_codes=["undo_not_applicable"])
+    eos.execute_undo__undo_request(record, save_kinds=plugin_host._service(family_cisco_undo.save_kinds))
     if record is not None and record.get("kind") == SECRET_REMOVE:
         raise Rejected(["the removal of an object with a secret is irreversible: the object and its secret do not"
                         " return"], reason_codes=["undo_not_applicable"])
     family_junos_undo.refuse_reboot(record)
     undo_fortinet.refuse_unreversible(record)
-    family_junos_undo.refuse_failover(record)
+    junos_values = plugin_host.family_layer("junos", "adapter.aback")
+    family_junos_undo.refuse_failover(record, failover_kind=junos_values.execute_values__JUNOS_FAILOVER_KIND)
     if record is not None and record.get("kind") in IRREVERSIBLE_KINDS:
         family_cisco_undo.refuse_checkpoint(record)
         operation = "save" if undo_extreme.irreversible_save(record) else "clear"
@@ -64,7 +67,9 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
         request, identity = undo_fortinet.batch_undo_request(plugin_host.host(), record, plan, reason,
                                                              plugin_host._service(_profile_undo))
         return request, identity or ANY_STATE
-    if (family_cisco_undo.account_password(plan) or family_eos_undo.account_password(plan)) and plan["op"] != "create":
+    from netops_admin.cisco_accounts import FIELD as account_field
+    if eos.execute_undo__undo_request(plan, account_password=plugin_host._service(family_cisco_undo.account_password),
+                                      account_field=account_field):
         raise Rejected(["restoring a prior local account password requires a new approved vault slot"],
                        reason_codes=["undo_not_applicable"])
     request, expected = _profile_undo(record, plan, reason, endpoint_impact=endpoint_impact)
@@ -79,6 +84,7 @@ def _profile_undo(record, plan, reason, *, endpoint_impact=None):
     undo_extreme = plugin_host.xt_layer("adapter.undo_extreme")
     undo_fortinet = plugin_host.family_layer("fortios", "adapter.undo_fortinet")
     undo_ruckus = plugin_host.ru_layer("adapter.undo_ruckus")
+    family_junos_undo = plugin_host.family_layer("junos", "adapter.family_junos_undo")
 
     if plan["firmware"] is None:
         raise Rejected(["the plan of the operation names no firmware"], reason_codes=[STATE_UNREADABLE])

@@ -9,6 +9,7 @@ import ipaddress
 import re
 
 from .. import plugin_host
+from ..history.lag_members import decode_member, lacp_only
 from ..history.store import parse_utc
 from ..normalization import normalize_port
 
@@ -160,11 +161,13 @@ def _native(row):
     return value if type(value) is int and 1 <= value <= 4094 else None
 
 
-def _allowed(row):
+def _allowed(row, *, managed):
     if row.get("mode") not in {"access", "trunk", "hybrid"}:
         return None
     tagged = _vlans(row.get("tagged_vlans"))
-    untagged = _vlans(row.get("untagged_vlans", []))
+    # Only managed switches report additional untagged VLANs. Older snapshots lost that list.
+    untagged = row.get("untagged_vlans")
+    untagged = [] if untagged is None and not managed else _vlans(untagged)
     if tagged is None or untagged is None:
         return None
     native = _native(row)
@@ -179,14 +182,18 @@ def _lag(node, rows, port):
         members = row.get("members")
         if not isinstance(members, list):
             return None
-        member_ports = [_port(node, member.get("port")) if isinstance(member, dict) else None
-                        for member in members]
-        if None in member_ports:
-            return None
-        if _port(node, row.get("name")) == port or port in member_ports:
+        belongs = _port(node, row.get("name")) == port
+        for value in members:
+            member = decode_member(value)
+            if member is None or (name := _port(node, member["port"])) is None:
+                return None
+            if name == port:
+                belongs = True
+        if belongs:
             memberships.append(row.get("protocol"))
     if not memberships:
-        return "none"
+        # A table of LACP alone does not show that the port is in no static aggregate.
+        return None if lacp_only(node.platform) else "none"
     if len(memberships) != 1 or not isinstance(memberships[0], str):
         return None
     protocol = memberships[0].casefold()
@@ -204,7 +211,7 @@ def _check_value(node, endpoint, source, check, indexes):
     if check == "vlan_native":
         return _native(row)
     if check == "vlan_allowed":
-        return _allowed(row)
+        return _allowed(row, managed=node.serial is not None)
     if check == "speed":
         return _speed(row.get("speed"), node.platform)
     value = row.get(check)

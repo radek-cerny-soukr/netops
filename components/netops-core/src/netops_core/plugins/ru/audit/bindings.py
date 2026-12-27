@@ -1,5 +1,6 @@
 """Auditor declarations in rule catalogue order. Unleashed and ZoneFlex share one catalogue and its checks."""
 
+from contextlib import suppress
 from functools import cache, partial
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from netops_core import domain_schema
 from netops_core.api import Capability, CapabilityKind as Kind
 from netops_core.domain import Role
 from netops_core.platforms import MANIFEST
-from netops_core.rules import Catalog, RuleEngine
+from netops_core.rules import Catalog, CatalogError, RuleEngine
 
 
 @cache
@@ -51,5 +52,9 @@ def auditor(os):
     """The Auditor capabilities of one OS: `disclosure`, then the rules of the shared catalogue."""
     key = MANIFEST[os].auditor
     yield Capability(Role.AUDITOR, Kind.DISCLOSURE, "disclosure", handler=partial(_disclosure, key))
-    for rule_id in _rules(key):
+    # Only discovery is optional. The Auditor still loads requested catalogs and validates the full set.
+    rules = ()
+    with suppress(CatalogError, OSError):
+        rules = _rules(key)
+    for rule_id in rules:
         yield Capability(Role.AUDITOR, Kind.RULE, rule_id, handler=partial(_rule, key, rule_id))

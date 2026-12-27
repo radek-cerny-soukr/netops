@@ -4,24 +4,90 @@ from functools import partial
 from importlib import import_module
 from types import MappingProxyType, SimpleNamespace
 
-ADAPTERS = MappingProxyType({
-    "fortinet": "fortinet", "exos": "exos", "fabric_engine": "fabric_engine",
-    "cisco_ios": "cisco", "cisco_xe": "cisco", "cisco_nxos": "cisco",
-    "arista_eos": "eos", "juniper_junos": "junos", "juniper_junos_els": "junos",
-    "fortiadc": "fortiadc", "ruckus_unleashed": "ruckus", "linux": "linux",
-})
+from netops_core.api import Family
+from netops_core.registry import layer
 
-_LOADERS = {
-    "fortinet": lambda: import_module(".fortinet", __package__),
-    "exos": lambda: _extreme("read.overview.overview_exos"),
-    "fabric_engine": lambda: _xt_layer("read.overview.overview_fabric_engine"),
-    "cisco": lambda: import_module(".cisco", __package__),
-    "eos": lambda: import_module(".eos", __package__),
-    "junos": lambda: import_module(".junos", __package__),
-    "fortiadc": lambda: import_module(".fortiadc", __package__),
-    "ruckus": lambda: _ru_layer("read.overview.overview_ruckus"),
-    "linux": lambda: _linux("read.overview.overview_linux"),
-}
+from .. import deferred
+
+
+def _adapter(rules, key, services):
+    try:
+        module = rules._LOADERS[key]()
+    except ModuleNotFoundError as error:
+        if error.name != f"{rules.__package__}.overview.{key}":
+            raise
+        return None
+    return SimpleNamespace(plan=module.plan, assemble=partial(module.assemble, **services(rules)))
+
+
+def _ar_services(_ar):
+    from .. import normalization
+
+    def tabular(profile, text):
+        from .. import port_errors
+        return port_errors.tabular(profile, text)
+
+    def load_tables():
+        from .. import tables
+        return tables.cisco, tables.port, tables.STATUS_UP
+
+    health = SimpleNamespace(_TOP_CPU=_ar._TOP_CPU, _TOP_MEM=_ar._TOP_MEM, eos_cpu=_ar.eos_cpu,
+                             eos_environment=_ar.eos_environment)
+    return dict(parse_identity=normalization.parse_identity, normalize_port=normalization.normalize_port,
+                load_tables=load_tables, tabular=tabular, triage_health=health)
+
+
+def _ju_services(_ju):
+    from .. import normalization, optics, triage_port
+
+    def interfaces(text):
+        from .. import tables  # noqa: F401  (bind the table parsers before using them)
+        return layer(Family.JUNIPER, "read.htab").junos_interfaces(text)
+
+    def cluster_status(text):
+        return layer(Family.JUNIPER, "read.htab").junos_cluster_status(text)
+
+    identity = SimpleNamespace(parse_identity=normalization.parse_identity, IdentityError=normalization.IdentityError,
+                               supplement_identity=normalization.supplement_identity)
+    health = SimpleNamespace(Unparsed=_ju.Unparsed, _junos_routing_engine=_ju._junos_routing_engine,
+                             _junos_environment=_ju._junos_environment)
+    return dict(normalization=identity, triage_health=health, _number=optics._number,
+                tables=SimpleNamespace(junos_interfaces=interfaces, junos_cluster_status=cluster_status),
+                port_errors=SimpleNamespace(junos=triage_port._port_errors))
+
+
+@deferred.once
+def _adapters():
+    """Build the platform map and its loaders together on first access."""
+    _ar = layer(Family.ARISTA, "read.hdiag")
+    _ju = layer(Family.JUNIPER, "read.hdiag")
+
+    adapters = MappingProxyType({
+        "fortinet": "fortinet", "exos": "exos", "fabric_engine": "fabric_engine",
+        "cisco_ios": "cisco", "cisco_xe": "cisco", "cisco_nxos": "cisco",
+        **_ar.ADAPTERS, **_ju.ADAPTERS,
+        "fortiadc": "fortiadc", "ruckus_unleashed": "ruckus", "linux": "linux",
+    })
+    loaders = {
+        "fortinet": lambda: import_module(".fortinet", __package__),
+        "exos": lambda: _extreme("read.overview.overview_exos"),
+        "fabric_engine": lambda: _xt_layer("read.overview.overview_fabric_engine"),
+        "cisco": lambda: import_module(".cisco", __package__),
+        **{key: partial(_adapter, _ar, key, _ar_services) for key in _ar._LOADERS},
+        **{key: partial(_adapter, _ju, key, _ju_services) for key in _ju._LOADERS},
+        "fortiadc": lambda: import_module(".fortiadc", __package__),
+        "ruckus": lambda: _ru_layer("read.overview.overview_ruckus"),
+        "linux": lambda: _linux("read.overview.overview_linux"),
+    }
+    return adapters, loaders
+
+
+def __getattr__(name):
+    if name == "ADAPTERS":
+        return _adapters()[0]
+    if name == "_LOADERS":
+        return _adapters()[1]
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _xt_layer(name):
@@ -68,16 +134,18 @@ def _linux(name):
 
     module = plugin_host.lx_layer(name)
     return SimpleNamespace(plan=lambda scope: module.plan(scope, catalog=query_catalog.READ_QUERIES),
-                           assemble=partial(module.assemble, normalization=normalization, load_tables=_tables))
+                           assemble=partial(module.assemble, normalization=normalization, load_tables=_tables),
+                           NOT_APPLICABLE=module.NOT_APPLICABLE)
 
 
 def adapter(platform):
-    module = ADAPTERS.get(platform)
+    adapters, loaders = _adapters()
+    module = adapters.get(platform)
     if module is None:
         return None
     name = f"{__name__}.{module}"
     try:
-        return _LOADERS[module]()
+        return loaders[module]()
     except ModuleNotFoundError as error:
         if error.name != name:
             raise

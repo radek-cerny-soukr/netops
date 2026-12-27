@@ -21,7 +21,10 @@ from legacy_cycle import legacy_cycle
 
 from fake_eos import FakeEos
 from fake_exos import FakeExos
-from netops_admin import eos_cycle, exec_eos, exec_ios, execute, plugin_host
+from netops_admin import exec_ios, execute, plugin_host
+
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 import test_eos_eos_port_maintenance as eos_maintenance
 import test_exos_port_admin_poe as exos_admin
@@ -139,7 +142,7 @@ def test_eos_recover_after_a_raised_timer_commit_never_confirms(legacy_cycle, tm
     runtime = eos_maintenance.runtime_for(tmp_path, device, safeguard_seconds=240)
     change = (eos_maintenance.bounce if action == eos_cycle.BOUNCE else eos_maintenance.poe_cycle)()
     plan = eos_cycle.preview(runtime, "lab-ceos", action, change)
-    write = eos_cycle._guarded_write
+    write = eos_cycle._target._guarded_write
 
     def committed_then_raised(access, lines, spec, left):
         answer = write(access, lines, spec, left)
@@ -147,12 +150,15 @@ def test_eos_recover_after_a_raised_timer_commit_never_confirms(legacy_cycle, tm
             raise RuntimeError("the session to the switch dropped after the commit")
         return answer
 
-    monkeypatch.setattr(eos_cycle, "_guarded_write", committed_then_raised)
+    monkeypatch.setattr(eos_cycle._target, "_guarded_write", committed_then_raised)
     restore_run = _interrupt_after_unverified(monkeypatch)
-    with pytest.raises(Interrupted):
+    with monkeypatch.context() as bindings, pytest.raises(Interrupted):
+        services = plugin_host.host().execute
+        bindings.setattr(services, "settle_after_expiry", plugin_host._service(execute._settle_after_expiry))
+        bindings.setattr(services, "finish", plugin_host._service(execute._finish))
         eos_cycle.apply(runtime, "lab-ceos", action, change, expected_plan_sha256=plan["plan_sha256"])
     restore_run()
-    monkeypatch.setattr(eos_cycle, "_guarded_write", write)
+    monkeypatch.setattr(eos_cycle._target, "_guarded_write", write)
     record, = runtime.store.running("lab-ceos")
     assert "confirm_unverified" in steps(record)
     blocks = len(device.applied_blocks)

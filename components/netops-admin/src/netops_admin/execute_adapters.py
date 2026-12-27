@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from functools import cache
 
 import netops_admin
-from netops_admin import engine, family_cisco_dispatch, family_eos_dispatch, family_junos_dispatch, family_ruckus
+from netops_admin import engine, family_cisco_dispatch, family_ruckus
 from netops_admin import plugin_host
 from netops_admin.slots import SECRET_REMOVE
 from netops_admin.errors import ACTION_UNSUPPORTED, Rejected, shown
@@ -23,9 +23,15 @@ from netops_admin.execute_values import (
 def _adapters():
     fortinet = plugin_host.family_layer("fortios", "adapter.dispatch_fortinet")
     ruckus = plugin_host.ru_layer("adapter.dispatch_ruckus")
+    family_eos_dispatch = plugin_host.family_layer("arista_eos", "adapter.family_eos_dispatch")
+    family_junos_dispatch = plugin_host.family_layer("juniper_junos", "adapter.family_junos_dispatch")
+
+    def execution(dispatch, name):
+        return {platform: plugin_host.family_layer(platform, name) for platform in dispatch.adapters()}
 
     return plugin_host.Adapters(
-        {**family_eos_dispatch.adapters(), **family_cisco_dispatch.adapters(), **family_junos_dispatch.adapters(),
+        {**execution(family_eos_dispatch, "adapter.exec_eos"), **family_cisco_dispatch.adapters(),
+         **execution(family_junos_dispatch, "adapter.exec_junos"),
          ruckus.PLATFORM: family_ruckus.execution(), **fortinet.platform_adapters(_ft_adapters())},
         exos=lambda: plugin_host.xt_layer("adapter.exec_exos"),
     )
@@ -135,6 +141,8 @@ def _ft_adapters():
 @cache
 def _other_clear_kinds():
     extreme = plugin_host.family_layer("exos", "adapter.dispatch_extreme")
+    family_junos_dispatch = plugin_host.family_layer("juniper_junos", "adapter.family_junos_dispatch")
+    family_eos_dispatch = plugin_host.family_layer("arista_eos", "adapter.family_eos_dispatch")
 
     return {**dict.fromkeys(extreme.CLEAR_PLATFORMS, CLEAR_KIND), **family_junos_dispatch.clear_kinds(),
             **family_cisco_dispatch.nxos_clear_kinds(), **family_eos_dispatch.clear_kinds(),
@@ -152,6 +160,7 @@ def _clear_kinds():
 @cache
 def _save_kinds():
     extreme = plugin_host.family_layer("exos", "adapter.dispatch_extreme")
+    family_eos_dispatch = plugin_host.family_layer("arista_eos", "adapter.family_eos_dispatch")
 
     return {**family_eos_dispatch.save_kinds(), **extreme.save_kinds(), **family_cisco_dispatch.save_kinds()}
 
@@ -161,6 +170,7 @@ def _irreversible_kinds():
     meta = plugin_host.exports("meta")
     OTHER_CLEAR_KINDS = _other_clear_kinds()
     SAVE_KINDS = _save_kinds()
+    family_junos_dispatch = plugin_host.family_layer("juniper_junos", "adapter.family_junos_dispatch")
 
     # secret-remove is here only for undo_not_applicable; its execution and recover are secret_object's
     return (*OTHER_CLEAR_KINDS.values(), *meta.IRREVERSIBLE_KINDS, *SAVE_KINDS.values(),

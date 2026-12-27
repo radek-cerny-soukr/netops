@@ -39,7 +39,8 @@ from netops_helper import audit as helper_audit, config_cisco_ios, config_cisco_
 from netops_helper.config_buffers import ContentBuilder
 from netops_helper import config_cisco_nxos_adapter as adapter, config_cisco_ios_adapter
 from netops_core.plugins.xt.disclosure import config_exos_adapter
-from netops_helper import config_arista_eos_adapter, config_cisco_xe_adapter
+from netops_core.plugins.ar.read import config_arista_eos_adapter
+from netops_helper import config_cisco_xe_adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
 from netops_helper.config_indented import NXOS_MARKER, NxosStreamRedactor

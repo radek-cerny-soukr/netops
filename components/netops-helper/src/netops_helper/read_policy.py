@@ -7,15 +7,15 @@ import re
 from string import Formatter
 from typing import Mapping
 
+from netops_core.api import Family
 from netops_core.platforms import HELPER_CATALOGS
+from netops_core.registry import layer
 from netops_core.read import policy as _policy, query as _query
 from netops_core.read.policy import (LOG_SEVERITIES, LOOKUP_KINDS, MAX_SHOWN_PLATFORM,
                                      canonical_address as _canonical_address, check_log_range, normalize_platform)
 
-from . import family_cisco_policy as _cisco, family_eos_policy as _eos, family_junos_policy as _junos, plugin_host
+from . import family_cisco_policy as _cisco, plugin_host
 from .family_cisco_slots import _CISCO_CANONICALIZERS
-from .family_eos_slots import _EOS_ETHERNET, _EOS_INTERFACE, _EOS_PHYSICAL, _EOS_PHYSICAL_OR_PC
-from .family_junos_slots import _JUNOS_INTERFACE, _JUNOS_LACP, _JUNOS_LINE, _JUNOS_LOGICAL
 from .query_catalog import READ_QUERIES
 from .query_catalog.model import DEVICE_TYPES, LITERAL, Query, SequenceQuery, Slot
 from .query_catalog.table_sources import CANDIDATES
@@ -33,10 +33,12 @@ _ft = plugin_host.read_catalogue()
 _xt = plugin_host.xt_layer("read.read_policy_extreme")
 _lx = plugin_host.lx_layer("read.read_policy_linux")
 _ru = plugin_host.ru_layer("read.read_policy_ruckus")
-_DNS_NAME_KINDS = frozenset({"diagnostic_dns_name"}) | _eos.DNS_NAME_KINDS | _junos.DNS_NAME_KINDS
-_DNS_NAME_PLATFORMS = _ft.platforms | _eos.DNS_NAME_PLATFORMS | _xt.DNS_NAME_PLATFORMS | _junos.DNS_NAME_PLATFORMS
-_LOG_WINDOW_LIMITS = {**_eos.LOG_WINDOW_LIMITS, **_cisco.LOG_WINDOW_LIMITS}
-_LOG_RANGE_QUERIES = _eos.LOG_RANGE_QUERIES | _xt.LOG_RANGE_QUERIES
+_ar = layer(Family.ARISTA, "read.hproxy")
+_ju = layer(Family.JUNIPER, "read.hproxy")
+_DNS_NAME_KINDS = frozenset({"diagnostic_dns_name"}) | _ar._DNS_NAME_KINDS | _ju._DNS_NAME_KINDS
+_DNS_NAME_PLATFORMS = _ft.platforms | _ar._DNS_NAME_PLATFORMS | _xt.DNS_NAME_PLATFORMS | _ju._DNS_NAME_PLATFORMS
+_LOG_WINDOW_LIMITS = {**_ar._LOG_WINDOW_LIMITS, **_cisco.LOG_WINDOW_LIMITS}
+_LOG_RANGE_QUERIES = _ar._LOG_RANGE_QUERIES | _xt.LOG_RANGE_QUERIES
 _canonical_fortios_interface = _ft.interfaces["fortios_interface"]
 
 
@@ -79,7 +81,7 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "service": SAFE_SERVICE,
     "switch": SAFE_SWITCH,
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
-    "junos_vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
+    **_ju._VLAN_PATTERNS,
     "c9800_ap_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
     "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
     "wifi_mac_literal": re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"),
@@ -87,26 +89,14 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
         r"[1-9][0-9]{0,2}(?:(?::[1-9][0-9]{0,2}){1,2}|"
         r"/[1-9][0-9]{0,2})?"
     ),
-    "eos_interface": re.compile(_EOS_INTERFACE),
-    "eos_physical_interface": re.compile(_EOS_PHYSICAL),
-    "eos_lldp_interface": re.compile(_EOS_PHYSICAL),
-    "eos_lacp_interface": re.compile(_EOS_ETHERNET),
-    "eos_stp_interface": re.compile(_EOS_PHYSICAL_OR_PC),
-    "eos_switchport_interface": re.compile(_EOS_PHYSICAL_OR_PC),
-    "eos_ospf_interface": re.compile(_EOS_INTERFACE),
-    "junos_interface": re.compile(_JUNOS_INTERFACE),
-    "junos_physical_interface": re.compile(_JUNOS_LINE),
-    "junos_logical_interface": re.compile(_JUNOS_LOGICAL),
-    "junos_filter_interface": re.compile(_JUNOS_LOGICAL),
-    "junos_firewall_filter": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}"),
-    "junos_security_zone": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,62}"),
-    "junos_lacp_interface": re.compile(_JUNOS_LACP),
+    **_ar._TOKEN_PATTERNS,
+    **_ju._TOKEN_PATTERNS,
 }
 
 _KIND_INVENTORY = {
     "acl_policy": None, "nxos_acl_name": None, "nxos_image_name": None, "diagnostic_dns_name": None,
-    "eos_dns_name": "diagnostic_names", "junos_dns_name": "diagnostic_names",
-    "junos_log_time": LITERAL, "junos_log_severity": LITERAL,
+    **_ar._DNS_INVENTORY, **_ju._DNS_INVENTORY,
+    **_ju._LOG_INVENTORY,
     "fabric_engine_port": "interfaces", "fabric_engine_vrf": "vrfs",
     "fabric_engine_vlan": None, "fabric_engine_mlt": None,
     "fabric_engine_account": None, "fabric_engine_syslog_host": None,
@@ -117,7 +107,7 @@ _KIND_INVENTORY = {
     "service": "services",
     "switch": "switches",
     "vlan_name": "vlans",
-    "junos_vlan_name": "vlans",
+    **_ju._VLAN_INVENTORY,
     "managed_switch_serial": "managed_switches",
     "managed_switch_port": "managed_switch_ports",
     "managed_switch_trunk": "managed_switch_trunks",
@@ -128,7 +118,7 @@ _KIND_INVENTORY = {
     "fortios_wtp_id": "wtp_ids",
     "ruckus_wlan_name": "wlan_names",
     "wifi_log_lines": LITERAL,
-    "eos_log_minutes": None, "nxos_log_count": None, "log_severity": None, "log_date": None, "log_time": None,
+    **_ar._LOG_INVENTORY, "nxos_log_count": None, "log_severity": None, "log_date": None, "log_time": None,
     "exos_log_source": None, "exos_log_severity": None,
     "wifi_mac_literal": LITERAL,
     "flow_port": "flow_ports",
@@ -154,13 +144,10 @@ _KIND_INVENTORY = {
     **{
         kind: "interfaces"
         for kind in _TOKEN_PATTERNS
-        if kind.startswith(("extreme_", "eos_")) or kind in {
-            "junos_interface", "junos_physical_interface", "junos_logical_interface",
-            "junos_filter_interface", "junos_lacp_interface",
-        }
+        if kind.startswith("extreme_")
     },
-    "junos_firewall_filter": "firewall_filters",
-    "junos_security_zone": "security_zones",
+    **_ar._KIND_INVENTORY,
+    **_ju._KIND_INVENTORY,
     **{kind: "interfaces" for kind in _VENDOR_INTERFACE_CANONICALIZERS},
 }
 _INVENTORY_KINDS = {
@@ -181,8 +168,7 @@ _INVENTORY_KINDS = {
     "wtp_ids": "fortios_wtp_id",
     "wlan_names": "ruckus_wlan_name",
     "flow_ports": "flow_port",
-    "firewall_filters": "junos_firewall_filter",
-    "security_zones": "junos_security_zone",
+    **_ju._INVENTORY_KINDS,
     "ip_protocols": "ip_protocol",
     "policy_types": "fortios_policy_type",
     "nat_pools": "fortios_nat_pool",
@@ -216,12 +202,7 @@ _NETWORK_LOG_COMMANDS = {
     "cisco_ios": frozenset({"show logging"}),
     "cisco_xe": frozenset({"show logging"}),
     "cisco_nxos": frozenset({"show logging last 200", "show logging last {count}", "show logging info"}),
-    "arista_eos": frozenset({
-        "show logging 200",
-        # eos health: only typed slots (bounded minutes, calendar date/time, severity keyword) reach the device.
-        "show logging last {minutes} minutes threshold {severity}",
-        "show logging time-range {begin_date} {begin_time} {end_date} {end_time} threshold {severity}",
-    }),
+    **_ar._NETWORK_LOG_COMMANDS,
 }
 _QUERY_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
 _SLOT_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -326,7 +307,7 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         if len(value) <= 253 and re.fullmatch(r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?", value):
             return value
         raise ValueError("invalid diagnostic DNS name")
-    validated = _junos.validate_slot(value, kind)
+    validated = _ju._validate_slot(value, kind)
     if validated is not None:
         return validated
     if kind in {"ipv4_neighbor", "ipv6_neighbor"}:
@@ -341,8 +322,8 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         raise ValueError(f"invalid typed {kind} value")
     if kind == "acl_policy" and value.casefold() in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}:
         raise ValueError("reserved policy selector")
-    for rules in (_cisco, _ru, _junos, _eos):
-        rules.refuse_reserved(value, kind)
+    for refuse_reserved in (_cisco.refuse_reserved, _ru.refuse_reserved, _ju.refuse_reserved, _ar._validate_slot):
+        refuse_reserved(value, kind)
     if kind == "vlan_name" and value.casefold() in {
         "all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports",
         "virtual-router", "statistics",
@@ -407,9 +388,10 @@ def _validate_query_command(platform: str, command: object) -> None:
     if any(ord(character) < 32 or ord(character) == 127 for character in command):
         raise RuntimeError("query command contains a control character")
 
-    if any(rules.fixed_command(platform, command) for rules in (_ru, _xt, _eos, _lx)):
+    if any(check(platform, command) for check in (
+            _ru.fixed_command, _xt.fixed_command, _ar._validate_query_command, _lx.fixed_command)):
         return
-    inspected = _junos.inspected_command(platform, command)
+    inspected = _ju._validate_query_command(platform, command)
     if inspected is None:
         return
     if _SHELL_METACHARACTERS.intersection(inspected):
@@ -418,7 +400,7 @@ def _validate_query_command(platform: str, command: object) -> None:
     if _ft.validate_command(platform, inspected):
         return
 
-    if any(rules.reviewed_command(platform, inspected) for rules in (_cisco, _xt, _eos, _junos, _ru)):
+    if any(rules.reviewed_command(platform, inspected) for rules in (_cisco, _xt, _ar, _ju, _ru)):
         return
     words = inspected.split(" ")
     if len(words) < 2 or words[0] != "show":
@@ -476,12 +458,12 @@ def _validate_query_catalogs(
             if sequence and (platform not in _ft.platforms or query.pty):
                 raise RuntimeError("command sequences are reserved for reviewed Fortinet queries")
             filter_only = query.filter_slots
-            required_filters = not sequence and (_junos.required_log_filters(platform, query)
+            required_filters = not sequence and (_ju._validate_query_catalogs(platform, query)
                                                  or _cisco.required_log_filters(platform, name, query))
             if not required_filters and not filter_only <= query.optional_slots:
                 raise RuntimeError("output filter parameters must be optional")
             if not sequence and filter_only and not (
-                _eos.log_interface_filter(platform, name, query) or _xt.log_interface_filter(platform, name, query)
+                _ar._validate_query_catalogs(platform, name, query) or _xt.log_interface_filter(platform, name, query)
                 or required_filters or _cisco.reviewed_log_filters(platform, name, query)
             ):
                 raise RuntimeError("single-command output filters are reserved for reviewed log queries")
@@ -537,7 +519,7 @@ _validate_query_catalogs(READ_QUERIES)
 
 
 LOG_WINDOW_KINDS = frozenset({
-    "eos_log_minutes", "nxos_log_count", "log_severity", "log_date", "log_time", "exos_log_source", "exos_log_severity",
+    *_ar.LOG_WINDOW_KINDS, "nxos_log_count", "log_severity", "log_date", "log_time", "exos_log_source", "exos_log_severity",
 })
 
 
@@ -591,8 +573,8 @@ def render_read_query(
         rendered["prefix"] = prefix
     if (normalized, query_name) in _LOG_RANGE_QUERIES:
         check_log_range(rendered)
-    for rules in (_cisco, _xt, _junos):
-        rules.render(normalized, query_name, rendered)
+    for render in (_cisco.render, _xt.render, _ju.render_read_query):
+        render(normalized, query_name, rendered)
     command = query.command
     for name in query.optional_slots - query.filter_slots:
         if name not in rendered:
@@ -624,7 +606,7 @@ def _render_slots(
         if slot.inventory not in (None, LITERAL) and not enrolled_interface(
                 supplied_value, slot.kind, inventory.get(slot.inventory, ())):
             raise ValueError(f"{name} is not enrolled in target inventory")
-        rendered[name] = _junos.rendered_slot(value, slot.kind)
+        rendered[name] = _ju._render_slots(value, slot.kind)
     return rendered
 
 

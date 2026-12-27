@@ -11,9 +11,10 @@ import pytest
 from fake_eos import FakeEos
 from test_eos import make_runtime, request, steps
 
-from netops_admin import eos_routing, execute
+from netops_admin import execute
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core.plugins.ar.plan import eos_routing
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_dynamic_routing"
 TARGET = "lab-ceos"
@@ -481,7 +482,7 @@ class MeasuredBgpEos(MeasuredRoutingEos):
 
 @pytest.mark.parametrize("existing_router", (False, True))
 def test_bgp_peer_route_maps_and_exact_return(tmp_path, existing_router):
-    from netops_admin import eos_bgp
+    from netops_core.plugins.ar.plan import eos_bgp
 
     cli = MeasuredBgpEos()
     if existing_router:
@@ -503,7 +504,7 @@ def test_bgp_peer_route_maps_and_exact_return(tmp_path, existing_router):
 
 
 def test_bgp_creation_undo_refuses_to_remove_new_router_settings(tmp_path):
-    from netops_admin import eos_bgp
+    from netops_core.plugins.ar.plan import eos_bgp
 
     cli = MeasuredBgpEos()
     runtime = make_runtime(tmp_path, cli)
@@ -516,7 +517,7 @@ def test_bgp_creation_undo_refuses_to_remove_new_router_settings(tmp_path):
 
 @pytest.mark.parametrize("no_router", ("bgp-without-router.json", "bgp-inactive.json"))
 def test_bgp_neighbor_without_route_maps_under_a_new_process_is_confirmed_and_undone(tmp_path, no_router):
-    from netops_admin import eos_bgp
+    from netops_core.plugins.ar.plan import eos_bgp
 
     cli = MeasuredBgpEos()
     cli.no_router = no_router
@@ -536,13 +537,13 @@ def test_bgp_neighbor_without_route_maps_under_a_new_process_is_confirmed_and_un
     ("bgp-inactive.json", None),
 ))
 def test_bgp_measured_neighbor_answers(name, state):
-    from netops_admin import eos_bgp
+    from netops_core.plugins.ar.plan import eos_bgp
 
     assert eos_bgp.observe(json.loads(raw(name)), MeasuredBgpEos.KEY) == state
 
 
 def test_bgp_refuses_other_errors_and_a_map_without_its_definition():
-    from netops_admin import eos_bgp
+    from netops_core.plugins.ar.plan import eos_bgp
 
     with pytest.raises(KeyError):
         eos_bgp.observe({"errors": ["Unexpected error"]}, MeasuredBgpEos.KEY)
@@ -553,7 +554,7 @@ def test_bgp_refuses_other_errors_and_a_map_without_its_definition():
 
 
 def test_bgp_refuses_unverified_route_map():
-    from netops_admin import eos_bgp
+    from netops_core.plugins.ar.plan import eos_bgp
 
     data = json.loads(raw("duo-bgp-neighbor.json"))
     data["vrfs"]["default"]["peerList"][0]["routeMapInboundDefined"] = False

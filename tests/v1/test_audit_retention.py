@@ -12,7 +12,7 @@ from fastmcp import FastMCP
 import httpx
 from starlette.responses import JSONResponse
 
-from netops import audit as audit_module, gateway
+from netops import audit as audit_module, auditor_delegation, gateway
 from netops.audit import Audit, AuditUnavailable
 from netops.files import MAX_MESSAGE, write_private
 from state_key_support import gateway_token
@@ -21,6 +21,7 @@ from test_audit_file_order import StateDirectory
 
 OWNER = "owner-" + "O" * 43
 READER = "read-" + "R" * 43
+DELEGATE = "delegate-" + "D" * 43
 SETTINGS = {"mode": "local", "budget_bytes": 4 * MAX_MESSAGE, "segment_bytes": MAX_MESSAGE}
 
 
@@ -165,6 +166,113 @@ class AuditRetention(unittest.IsolatedAsyncioTestCase):
             return await client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "ping",
                                                    "params": {"pad": "p" * size}})
 
+    def delegated_boundary(self, audit=None, app=None):
+        key = auditor_delegation.digest(DELEGATE.encode())
+        self.grants = {key: auditor_delegation.Grant("collector", "branch", True)}
+        self.enterContext(patch.object(auditor_delegation, "grants", self.grants.items))
+        return gateway.AuditBoundary(app or JSONResponse({"result": "sample"}), audit or self.audit)
+
+    @staticmethod
+    def rows(path):
+        return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+    async def test_delegated_rotation_preserves_protected_segments(self):
+        def protected():
+            return {p.name: hashlib.sha256(p.read_bytes()).digest() for p in self.directory.glob("*.jsonl")
+                    if not audit_module.READ_SEGMENT.fullmatch(p.name)}
+
+        self.segment("1000.jsonl", MAX_MESSAGE, self.audit.retention_seconds + 60)
+        self.segment("current.jsonl", MAX_MESSAGE)
+        before = protected()
+        oldest = self.segment("2000-read.jsonl", MAX_MESSAGE, 60)
+        self.segment("current-read.jsonl", MAX_MESSAGE)
+        response = await self.request(self.delegated_boundary(), token=DELEGATE)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(protected(), before)
+        self.assertFalse(oldest.exists())
+        self.assertEqual(len(list(self.directory.glob("*-read.jsonl"))), 2)
+        self.assertEqual([row["direction"] for row in self.rows(self.audit.read_current)],
+                         ["request", "response", "connection_end"])
+
+    async def test_delegated_identity_and_admission_refusal_between_owner_requests(self):
+        boundary = self.delegated_boundary()
+        for token in (OWNER, DELEGATE, READER):
+            self.assertEqual((await self.request(boundary, token=token)).status_code, 200)
+        with patch.object(boundary, "delegated_slots", asyncio.Semaphore(0)):
+            refused = await self.request(boundary, token=DELEGATE)
+            self.assertEqual((refused.status_code, refused.json()["error"]), (503, "server_busy"))
+            await self.audit.record("operator", {}, "after-refusal")
+            self.assertEqual((await self.request(boundary)).status_code, 200)
+        owners = self.rows(self.audit.current)
+        chain = ["request", "response", "connection_end"]
+        self.assertEqual([row["direction"] for row in owners], chain + ["operator"] + chain)
+        self.assertTrue(all("caller_kind" not in row and "auditor_caller" not in row for row in owners))
+        shared = self.rows(self.audit.read_current)
+        self.assertEqual([row["direction"] for row in shared], chain * 2 + ["rejection"])
+        self.assertFalse(shared[-1]["payload"]["body_read"])
+        for row in (shared[0], shared[-1]):
+            self.assertEqual((row["auditor_caller"], row["auditor_profile"]), ("collector", "branch"))
+        self.assertTrue(all("caller_kind" not in row for row in shared[:3] + shared[-1:]))
+        self.assertTrue(all(row["caller_kind"] == "read" and "auditor_caller" not in row for row in shared[3:6]))
+
+    async def test_cancelled_delegated_admission_restores_operator_budget(self):
+        boundary = self.delegated_boundary()
+        with patch.object(boundary.delegated_large_requests, "acquire", side_effect=asyncio.CancelledError):
+            with self.assertRaises(asyncio.CancelledError):
+                await self.padded(boundary, DELEGATE, audit_module.SMALL_AUDIT_MESSAGE)
+        await self.audit.record("operator", {}, "after")
+        self.assertEqual([row["direction"] for row in self.rows(self.audit.current)], ["operator"])
+        self.assertEqual([row["direction"] for row in self.rows(self.audit.read_current)],
+                         ["admission_cancelled", "connection_end"])
+
+    async def test_changed_delegation_withholds_audited_response(self):
+        boundary = self.delegated_boundary()
+        record = self.audit.record
+
+        async def revoke_after_response(direction, *args, **kwargs):
+            result = await record(direction, *args, **kwargs)
+            if direction == "response":
+                self.grants.clear()
+            return result
+
+        with patch.object(self.audit, "record", revoke_after_response):
+            response = await self.request(boundary, "ping", DELEGATE)
+        self.assertEqual((response.status_code, response.json()["error"]), (401, "token_rotated"))
+        self.assertNotIn("sample", response.text)
+        self.assertFalse(self.audit.current.exists())
+        rows = self.rows(self.audit.read_current)
+        self.assertEqual([row["direction"] for row in rows],
+                         ["request", "response", "connection_end", "response_withheld"])
+        self.assertEqual(rows[1]["payload"], {"result": "sample"})
+
+    async def test_delegated_response_fails_closed_at_shared_queue_limit(self):
+        audit = Audit(self.directory, {**SETTINGS, "mode": "syslog"})
+
+        async def app(scope, receive, send):
+            # Fill the read share after the request was audited, before its result is committed.
+            remaining = audit.budget // 2 - audit_module.queued_bytes(self.directory)
+            self.segment("1000-" + "0" * 32 + "-read.queue", remaining)
+            await JSONResponse({"result": "sample"})(scope, receive, send)
+
+        boundary = self.delegated_boundary(audit, app)
+        response = await self.request(boundary, "ping", DELEGATE)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"], "audit_unavailable")
+        self.assertTrue(response.json()["operation_may_have_completed"])
+        self.assertNotIn("sample", response.text)
+        self.assertEqual(audit_module.queued_bytes(self.directory), audit.budget // 2)
+        self.assertEqual(len(list(self.directory.glob("*-read.queue"))), 2)
+        await audit.record("operator", {}, "admin")
+        self.assertTrue(audit.write_failed)
+        self.assertEqual(len(audit_module.queue_names(self.directory)), 3)
+        self.assertEqual((await self.request(boundary, token=READER)).status_code, 503)
+        self.assertEqual((await self.request(boundary, token=DELEGATE)).status_code, 503)
+        self.assertEqual(len(audit_module.queue_names(self.directory)), 3)
+        self.segment("2000-" + "1" * 32 + ".queue", audit.budget - audit_module.queued_bytes(self.directory))
+        with self.assertRaises(AuditUnavailable):
+            await audit.record("operator", {}, "full")
+        self.assertEqual(audit_module.queued_bytes(self.directory), audit.budget)
+
     async def test_full_protected_history_keeps_read_service_and_admin_history(self):
         async def app(scope, receive, send):
             await send({"type": "http.response.start", "status": 200, "headers": []})
@@ -217,12 +325,9 @@ class AuditRetention(unittest.IsolatedAsyncioTestCase):
         audit = Audit(self.directory, {**SETTINGS, "mode": "syslog"})
         name = "1000-" + "0" * 32 + "-read.queue"
         queued = self.segment(name, 2 * MAX_MESSAGE)
-        context = audit_module.READ_CALLER.set(True)
-        try:
-            with self.assertRaises(AuditUnavailable):
-                await audit.record("request", {}, "read")
-        finally:
-            audit_module.READ_CALLER.reset(context)
+        boundary = gateway.AuditBoundary(JSONResponse({"result": "sample"}), audit)
+        response = await self.request(boundary, token=READER)
+        self.assertEqual((response.status_code, response.json()["error"]), (503, "audit_unavailable"))
         # A refused audit write is visible in /healthz, not a silent denial.
         self.assertTrue(audit.write_failed)
         health = await asyncio.to_thread(gateway.AuditBoundary(None, audit).health_snapshot)

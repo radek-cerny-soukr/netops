@@ -15,7 +15,7 @@ from conftest import _target
 import test_proxy_contracts as contracts
 from netops_helper import engine, tables
 from netops_helper.auth import TargetAuth
-from netops_helper.query_catalog.arista import QUERIES
+from netops_core.plugins.ar.read.query_catalog.arista import QUERIES
 from netops_helper.read_policy import render_read_query
 
 REAL = Path(__file__).parent / 'fixtures/real/arista_eos/eos_ports_ceos_4.36.1F'

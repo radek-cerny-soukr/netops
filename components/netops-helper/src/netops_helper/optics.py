@@ -5,6 +5,9 @@ import math
 import re
 from typing import Any
 
+from netops_core.api import Family
+from netops_core.registry import layer
+
 from . import plugin_host
 
 # The platform whose DOM and temperature parsers are a layer of its plugin.
@@ -274,8 +277,9 @@ def nxos_transceiver(text: str, interface: str) -> dict[str, Any]:
 
 
 def payload(platform: str, query: str, text: str, parameters: dict[str, str] | None) -> dict[str, Any]:
-    if platform.startswith("juniper_junos") and query == "interface_optics":
-        return {"optics": junos_transceiver(text, (parameters or {}).get("interface", ""))}
+    if result := layer(Family.JUNIPER, "read.hport").payload(
+            platform, query, text, parameters, _empty=_empty, _NUMBER=_NUMBER, _number=_number):
+        return result
     if platform == "cisco_nxos" and query == "interface_transceiver":
         return {"optics": nxos_transceiver(text, str((parameters or {}).get("interface", "")))}
     if platform in ("cisco_ios", "cisco_xe") and query == "interface_transceiver":
@@ -287,41 +291,3 @@ def payload(platform: str, query: str, text: str, parameters: dict[str, str] | N
     if query == "temperature":
         return {"environment": environment(text)}
     return {}
-
-
-_JUNOS_DOM = {
-    'Laser bias current': ('tx_bias_current', 'mA'),
-    'Laser output power': ('tx_power', 'dBm'),
-    'Module temperature': ('temperature', 'degrees C'),
-    'Module voltage': ('voltage', 'V'),
-    'Receiver signal average optical power': ('rx_power', 'dBm'),
-    'Laser rx power': ('rx_power', 'dBm'),
-}
-
-
-def junos_transceiver(text: str, interface: str) -> dict[str, Any]:
-    """Read module-wide DOM values in the units printed by Junos."""
-    if not text.strip():
-        return _empty('empty', interface)
-    if re.findall(r'(?m)^Physical interface:\s*(\S+)\s*$', text) != [interface]:
-        return _empty('unparsed', interface)
-    readings = {}
-    alarms = []
-    for line in text.splitlines():
-        label, colon, value = line.strip().partition(':')
-        label = label.rstrip()
-        if re.fullmatch(r'Lane \d+.*', label):
-            break   # lane-specific values are not module-wide values
-        if not colon:
-            continue
-        if label.endswith((' alarm', ' warning')) and value.strip().lower() == 'on':
-            alarms.append(label)
-        if label not in _JUNOS_DOM:
-            continue
-        field, unit = _JUNOS_DOM[label]
-        measurement = re.search(rf'(?<!\S)({_NUMBER})\s+{re.escape(unit)}(?:\s|$)', value)
-        if measurement and (number := _number(measurement[1])) is not None:
-            readings[field] = {'value': number, 'unit': 'C' if unit == 'degrees C' else unit}
-    missing = sorted({field for field, _ in _JUNOS_DOM.values()} - readings.keys())
-    return {'state': 'partial' if missing else 'measured', 'interface': interface,
-            'readings': readings, 'missing_fields': missing, 'alarms': alarms}

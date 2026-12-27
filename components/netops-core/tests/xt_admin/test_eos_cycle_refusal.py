@@ -13,7 +13,8 @@ def test_eos_cycle_refusal_on_cleanup_access_error(tmp_path):
 def check_refusal(path):
     from fake_eos import FakeEos
     from legacy_cycle import legacy_cycle
-    from netops_admin import eos_cycle, exec_eos, gate
+    from netops_admin import gate
+    from netops_core.plugins.ar.adapter import eos_cycle, exec_eos
     from netops_admin.access import AccessError
     from test_eos import make_runtime, steps
     from test_eos_eos_port_maintenance_r2 import PORT, apply, bounce, preview

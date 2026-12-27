@@ -123,7 +123,8 @@ def _run(plans, data):
         return progress[0]
 
     result = planned.check_intent("p", plans, read_switch, steps=steps, normalize_port=_normalize_port,
-                                  membership=_membership, lag_flags=LAG_FLAGS, max_bytes=48_000, max_limit=500)
+                                  membership=_membership, lag_flags=LAG_FLAGS, max_bytes=48_000, max_limit=500,
+                                  lacp_only=lambda platform: False)
     return result, reads, progress[0]
 
 
@@ -151,7 +152,8 @@ def test_check_intent_requests_are_bounded_and_deduplicated():
 
     plans = [("sw1", "cisco_ios", {"lag": [{"name": "Po1", "active_members": ["Gi0/1"]}] * 2})]
     result = planned.check_intent("q", plans, read_switch, steps=_Steps, normalize_port=_normalize_port,
-                                  membership=_membership, lag_flags=LAG_FLAGS, max_bytes=1000, max_limit=7)
+                                  membership=_membership, lag_flags=LAG_FLAGS, max_bytes=1000, max_limit=7,
+                                  lacp_only=lambda platform: False)
     assert seen == [{"target": "sw1", "table": "lag", "max_bytes": 1000, "limit": 7}]
     assert result["status"] == "pass"
     assert [check["status"] for check in result["checks"]] == ["pass", "pass"]

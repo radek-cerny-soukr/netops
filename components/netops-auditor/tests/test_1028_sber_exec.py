@@ -9,7 +9,7 @@ from netops_auditor import collect, platforms
 from netops_core import ssh_collection
 from test_multiplatform_collect import Transport, exec_collect, payload, session
 
-SOURCE = Path(collect.__file__).parent
+PACKAGES = {"family_eos": "netops_core.plugins.ar.audit", "family_junos": "netops_core.plugins.ju.audit"}
 MOVED = {
     "l1_cli": ("RUNNING", "SNMP_USERS"),
     "collect_exec": ("EXEC_PLATFORMS", "_frame", "_run_auxiliary", "_session_full", "_documented_end",
@@ -28,7 +28,8 @@ JUNOS = "show configuration | display set | no-more"
 
 
 def _tree(name):
-    return ast.parse((SOURCE / (name + ".py")).read_text(encoding="utf-8"))
+    module = importlib.import_module(f"{PACKAGES.get(name, 'netops_auditor')}.{name}")
+    return ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
 
 
 def _defined(name):

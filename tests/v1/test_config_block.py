@@ -374,22 +374,30 @@ class ConfigurationBlock(TestCase):
     def test_section_contract_and_snapshot_scope_block(self):
         from netops_helper import proxy
         auth = enrolled()
-        with mock.patch.object(engine, 'read_from_device') as wire:
-            for section, include in (('all',False),('system interface\nshow',False),('router unknown',False),
-                                     ('system interface',True),('all',1)):
-                with self.assertRaises(ValueError):
-                    engine.config_read(auth,'fortios',section,include_all=include)
+        gateway = proxy.Proxy()
+        target = {'target': 'fixture', 'platform': 'fortios'}
+        with mock.patch.object(engine, 'read_from_device',
+                               side_effect=reading(fixture('up', A), fixture('up', A))) as wire:
+            for section, include in (('all', False), ('system interface\nshow', False), ('router unknown', False),
+                                     ('system interface', True), ('all', 1)):
+                with self.subTest(section=section, include_all=include):
+                    with self.assertRaises(ValueError) as error:
+                        engine.config_read(auth, 'fortios', section, include_all=include)
+                    self.assertEqual(str(error.exception), 'invalid configuration section')
+            for args, field in (
+                    (target, 'section'),
+                    (dict(target, section='all'), 'include_all'),
+                    (dict(target, section='system interface', include_all=1), 'include_all'),
+            ):
+                with self.assertRaises(proxy.ToolArgumentsError) as error:
+                    gateway._validate_tool_arguments('config_read', args)
+                self.assertEqual(error.exception.data['field'], field)
             wire.assert_not_called()
-        gateway=proxy.Proxy()
-        for args in ({'target':'fixture','platform':'fortios'},
-                     {'target':'fixture','platform':'fortios','section':'all'},
-                     {'target':'fixture','platform':'fortios','section':'system interface','include_all':1}):
-            with self.assertRaises(Exception):
-                gateway._validate_tool_arguments('config_read',args)
-        with mock.patch.object(engine,'read_from_device',side_effect=reading(fixture('up',A))):
-            a=engine.config_read(auth,'fortios','system interface')
-        with mock.patch.object(engine,'read_from_device',side_effect=reading(fixture('up',A))) as wire:
-            b=engine.config_read(auth,'fortios','all',include_all=True)
+            section = gateway._validate_tool_arguments('config_read', dict(target, section='system interface'))
+            whole = gateway._validate_tool_arguments('config_read', dict(target, section='all', include_all=True))
+            a = engine.config_read(auth, section['platform'], section['section'])
+            b = engine.config_read(auth, whole['platform'], whole['section'], include_all=whole['include_all'])
+            self.assertEqual(wire.call_count, 4)
         self.assertEqual(a['section'],'system interface')
         self.assertEqual(a['firmware']['version'],'7.6.7')
         self.assertEqual(a['firmware']['build'],'3658')
@@ -507,8 +515,6 @@ class ConfigurationBlock(TestCase):
         self.assertNotIn(A,text)
         self.assertNotIn(B,diff)
 
-if __name__ == '__main__':
-    unittest.main()
 
 class StreamingConfigurationBlock(TestCase):
     def setUp(self):
@@ -642,3 +648,7 @@ class ConfigurationCapacityPolicyBlock(TestCase):
                 with self.assertRaises(ValueError):
                     engine.config_read(auth,'fortios','system interface')
             self.assertEqual(before,set(configuration._SNAPSHOTS))
+
+
+if __name__ == "__main__":
+    unittest.main()

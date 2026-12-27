@@ -13,8 +13,11 @@ import pytest
 from fake_eos import FakeEos, eos_port_maintenance
 from test_eos import make_runtime, request, steps
 
-from netops_admin import eos, eos_cycle, execute
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
+
+eos = plugin_host.family_layer("eos", "plan.eos")
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 
 PORT = "Ethernet12"
 

@@ -11,7 +11,7 @@ import pytest
 
 from conftest import _target
 from netops_helper import engine
-from netops_helper.query_catalog.arista import QUERIES
+from netops_core.plugins.ar.read.query_catalog.arista import QUERIES
 
 FIXTURES = Path(__file__).parent / 'fixtures/real/arista_eos'
 REAL = FIXTURES / 'drobne493_ceos_4.36.1F'

@@ -17,8 +17,9 @@ def write_document(p):
 
     The steps of one vendor are in its plugin or in its family_* file. Each is called for every platform and decides by
     itself; the order of the calls is the order of the refusals and of the fields."""
-    from netops_admin import family_cisco_build_document as cisco, family_eos_build_document as eos
-    from netops_admin import family_junos_build_document as junos
+    from netops_admin import family_cisco_build_document as cisco
+    eos = plugin_host.family_layer("eos", "adapter.family_eos_build_document")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_build_document")
     extreme = plugin_host.family_layer("exos", "plan.build_document_extreme")
     fortinet = plugin_host.family_layer("fortios", "plan.build_document_fortinet")
     ruckus = plugin_host.ru_layer("plan.build_document_ruckus")
@@ -29,8 +30,11 @@ def write_document(p):
     fortinet.check_commands(p)
     extreme.check_commands(p)
     own_prechecks = junos.prechecks(p) or cisco.prechecks(p) or extreme.prechecks(p)
-    if not (own_prechecks or p.junos_link_change or p.cisco_routing_state or p.cisco_port_change or p.cisco_identity_change):
-        undo_flag = p.undo and p.platform in (*eos.UNDO_PRECHECKS, *fortinet.UNDO_PRECHECKS, *ruckus.UNDO_PRECHECKS)
+    adapter_prechecks, port_table, default_route = plugin_host.family_layer(
+        "junos", "plan.aplan").engine_build_document__write_document(p, own_prechecks)
+    needs_undo, append_impact = plugin_host.family_layer("eos", "plan.aplan").engine_build_document__write_document(p)
+    if adapter_prechecks:
+        undo_flag = needs_undo(fortinet.UNDO_PRECHECKS, ruckus.UNDO_PRECHECKS)
         p.reasons.extend(p.adapter.prechecks(p.snapshot, p.profile, p.op, p.key, p.after,
                                              **({"undo": True} if undo_flag else {}), **ruckus.precheck_options(p)))
         ruckus.check_impact(p)
@@ -78,10 +82,10 @@ def write_document(p):
     junos.add_state_schema(p, document)
     if getattr(p.request, "endpoint_impact", None) is not None:
         port_change = p.platform in p.IMPACT_PLATFORMS and (
-            (p.profile.table in ("interface", "vlan-membership") and not junos.membership(p))
+            port_table()
             or cisco.impact_table(p) or junos.impact_table(p) or eos.impact_table(p))
         cisco.check_snmp_impact(p)
-        if (not (port_change or cisco.takes_impact(p) or junos.default_route(p) or ruckus.takes_impact(p)
+        if (not (port_change or cisco.takes_impact(p) or default_route() or ruckus.takes_impact(p)
                  or fortinet.takes_impact(p, fortios=fortios))
                 and p.platform not in extreme.IMPACT_PLATFORMS):
             raise Rejected(["endpoint_impact is not supported for this platform, table or object"],
@@ -91,11 +95,7 @@ def write_document(p):
                 or ruckus.impact_note(p))
         if note is not None:
             document["prechecks"].append(note)
-        elif p.eos_bgp_state or p.exos_bgp_peer:
-            document["prechecks"].append("Explicit impact accepted for the BGP neighbor %s and its routes" % p.key)
-        elif p.eos_service_state or p.nxos_service or p.ios_service_state or p.phase2:
-            document["prechecks"].append("Explicit service impact accepted for %s" % p.key)
-        else:
+        elif not append_impact(document):
             warning = ("the management service may be interrupted" if extreme.interrupts_management(p)
                        else "connected clients, phones and APs may lose traffic")
             document["prechecks"].append("Explicit endpoint impact accepted for %s: %s" % (p.key, warning))

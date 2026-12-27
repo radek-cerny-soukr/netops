@@ -5,7 +5,7 @@ Reach the functions of the other parts and every name the tests replace as netop
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_cisco_dispatch, family_cisco_return, family_junos_return, plugin_host
+from netops_admin import family_cisco_dispatch, family_cisco_return, plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import BLOCKING_REASONS
@@ -132,6 +132,9 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
     from netops_admin.fortinet_execution import exec_fortios
     fortinet = plugin_host.family_layer("fortios", "adapter.return_fortinet")
 
+    # Timed cycles pass the caught plugin error as data, outside the raising boundary.
+    if failure is not None and plan.get("platform") in ("eos", "junos"):
+        failure = plugin_host.to_role(failure)
     if isinstance(failure, SSHConnectionRefused):
         failure = failure.rejection()
     if isinstance(failure, Rejected) and failure.reason_codes == [SSHConnectionRefused.default_code]:
@@ -153,6 +156,7 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
         # own timer left (due is its end on the monotonic clock of Admin) the timer is awaited first, so the return
         # never runs together with the timed return of the device
         budget = getattr(adapter, "REVERT_NOW_SECONDS", None)
+        family_junos_return = plugin_host.family_layer("junos", "adapter.family_junos_return")
         if family_junos_return.adopts_change_head(runtime, adapter, budget, due):
             _adopt_change_head(runtime, adapter, access, record, due - budget)
         if budget is not None and due - runtime.monotonic() < budget:

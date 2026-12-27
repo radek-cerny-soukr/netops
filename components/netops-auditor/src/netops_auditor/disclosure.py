@@ -52,12 +52,10 @@ DISCLOSURE_ROLE = {platform: family_layer(platform, "audit.disclosure_role") for
 
 # The class of every evidence field a catalog declares, for the platforms without a plugin.
 _ROLE_CLASSES: dict[str, dict[str, str]] = {
-    "arista-eos": dict.fromkeys(("count", "expected_vlan", "level", "reason", "vlan"), FACTS),
     "cisco-ios": dict.fromkeys(
         ("count", "expected", "level", "protocol", "seconds", "state", "storage_type", "version", "vlan"), FACTS),
     "cisco-nxos": dict.fromkeys(
         ("count", "expected", "level", "minutes", "port", "privacy", "protocols", "state", "vlan"), FACTS),
-    "juniper-junos": dict.fromkeys(("count", "state"), FACTS),
 }
 
 # The class of every evidence field a catalog declares, per platform.

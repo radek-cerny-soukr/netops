@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from netops_admin import family_cisco_state as cisco, family_eos_state as eos, family_junos_state as junos, plugin_host
+from netops_admin import family_cisco_state as cisco, plugin_host
 from netops_admin.engine_values import EXOS_AAA_REST, EXOS_SAVE_MODE
 from netops_admin.slots import SECRET_REMOVE
 from netops_core import tested
@@ -39,6 +39,8 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     bound = {"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
              "commands": plan["commands"], "inverse": plan["inverse"],
              "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]}
+    eos = plugin_host.family_layer("eos", "adapter.family_eos_state")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_state")
     junos.bind_profile(plan, bound)
     cisco.bind_members(plan, bound)
     ruckus.bind_digest(plan, bound)

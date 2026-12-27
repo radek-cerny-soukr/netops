@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from fake_eos import FakeEos
-from netops_admin import exec_eos, execute
+from netops_admin import execute
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core.plugins.ar.adapter import exec_eos
 from test_eos import make_runtime, request
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_system_services"

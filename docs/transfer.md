@@ -2,8 +2,8 @@
 
 During the transition to a modular monolith, each release requires a **clean installation**. In-place upgrades and backward compatibility for MCP, the API, configuration and stored state are not guaranteed. To [transfer data](#prepare-and-stop-the-source), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
 
-Export from **NetOps 1.0.27** and import the schema 1 file into an empty
-**NetOps 1.0.28** installation. NetOps 1.0.28 refuses earlier state volumes.
+Export from **NetOps 1.0.28** and import the schema 1 file into an empty
+**NetOps 1.0.29** installation. NetOps 1.0.29 refuses earlier state volumes.
 Keep the verified release files for both versions.
 
 The export carries the server name and port, audit settings, instance CA
@@ -13,7 +13,7 @@ The new instance issues a fresh server certificate under the same CA. Clients
 can keep their CA, endpoint and tokens. Helper generates a new pseudonym root.
 
 Security modes, exceptions, accepted firmware versions and the Admin approval
-mode stay on the source. After transferring to NetOps 1.0.28, generate a new
+mode stay on the source. After transferring to NetOps 1.0.29, generate a new
 preview for each pending FortiOS change and review it before approval.
 
 **Anyone with both the export and the source `netops-key/state.key` can read
@@ -22,15 +22,15 @@ derived from the source state key by HKDF-SHA256 with a fresh salt and the
 purpose `netops-export-v1`. The export does not contain `state.key`. Keep the
 two files separate and use different transfer channels or media.
 
-## Transfer from 1.0.27 to 1.0.28
+## Transfer from 1.0.28 to 1.0.29
 
-NetOps 1.0.28 is a clean installation as well: an in-place upgrade of a 1.0.27
+NetOps 1.0.29 is a clean installation as well: an in-place upgrade of a 1.0.28
 state volume is not supported and not tested. Transfer the data instead:
 
-1. Stop NetOps 1.0.27 with its state intact and export it as described in
+1. Stop NetOps 1.0.28 with its state intact and export it as described in
    [Prepare and stop the source](#prepare-and-stop-the-source) and
    [Export and copy the files](#export-and-copy-the-files).
-2. Prepare an empty 1.0.28 installation and run the import with `--check`, then
+2. Prepare an empty 1.0.29 installation and run the import with `--check`, then
    without it, before the first start as described in
    [Import before the first start](#import-before-the-first-start).
 3. Read the import summary. It lists the Admin devices that wait for enrollment.
@@ -45,7 +45,7 @@ release: an accepted alias becomes its canonical ID, for example `extreme_exos`
 becomes `exos` and `voss` becomes `fabric_engine`. A value that is neither a
 platform ID nor an alias of one, including an empty value, refuses the whole
 import before anything is written; the refusal names the role, the record and
-the field. The 1.0.27 schema allows no missing or empty platform value. These
+the field. The 1.0.28 schema allows no missing or empty platform value. These
 fields are mapped:
 
 | Role | Field | Canonical ID |
@@ -69,38 +69,16 @@ device, then run `netops admin enroll` with the option printed by the import.
 Admin refuses its changes with `enrollment_required` until the enrollment
 succeeds.
 
-Between 1.0.27 and 1.0.28 the fingerprints of 26 Admin profiles changed.
-Eleven Cisco NX-OS profiles now describe rollback to one checkpoint file.
-They are `nxos-dhcp-relay`, `nxos-dns-domain`, `nxos-dns-server`,
-`nxos-interface`, `nxos-l3-interface`, `nxos-ntp-server`, `nxos-ntp-source`,
-`nxos-static-route`, `nxos-syslog-server`, `nxos-syslog-source` and
-`nxos-vlan-membership`.
-
-The descriptions of
-`linux-ip-address`, `linux-ntp-server`, `linux-static-route`,
-`linux-syslog-host`, `linux-vlan`, `fabric-engine-virtual-ist`,
-`fabric-engine-smlt`, `ruckus-zoneflex-management-access`,
-`ruckus-zoneflex-ntp`, `ruckus-zoneflex-radio`, `ruckus-zoneflex-snmp`,
-`ruckus-zoneflex-syslog`, `ruckus-zoneflex-wlan` and
-`ruckus-zoneflex-wlan-vlan` changed. The fingerprint of
-`ruckus-wlan-tuning` changed with its settings and live verification on the R610.
-`band-balancing` is no longer
-offered and `directed-threshold` accepts 1 to 10. Admin refuses to undo a
-`wlan-tuning` change confirmed by an earlier release. The import summary does not
-list these changes. No enrollment is transferred, so every imported Admin device
-needs a new enrollment as described above, with or without these changes.
-
-The shared enrollment fingerprint includes the NX-OS, Linux and Unleashed
-profiles. It changes for Cisco IOS, IOS XE and NX-OS, Arista EOS, Junos,
-Extreme Switch Engine, FortiOS (including the FortiSwitch one-shot scope),
-FortiADC and Ruckus Unleashed. Fabric Engine and Ruckus ZoneFlex each bind
-their own profiles, which also changed. Linux enrollment uses no profile
-hashes. It still needs to be repeated after import.
+Between 1.0.28 and 1.0.29 none of the 461 Admin profiles changed. The 101
+Arista EOS and Juniper Junos profiles only moved to another directory of the
+source and keep their fingerprints. A new enrollment is still required, because
+no enrollment is transferred: this applies to every imported Admin device,
+including Fabric Engine, Ruckus ZoneFlex and Linux.
 
 ## Prepare and stop the source
 
-1. For a transfer to NetOps 1.0.28, export from NetOps 1.0.27 only. From an older
-   version, first move to 1.0.27:
+1. For a transfer to NetOps 1.0.29, export from NetOps 1.0.28 only. From an older
+   version, first move to 1.0.28:
 
    - **1.0.20 or earlier** — First configure a clean 1.0.22 instance from your
      original inputs, then [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade).
@@ -111,10 +89,11 @@ hashes. It still needs to be repeated after import.
    - **1.0.24** — [Transfer to 1.0.25](../release/notes-1.0.25.md#upgrade) first.
    - **1.0.25** — [Transfer to 1.0.26](../release/notes-1.0.26.md#upgrade) first.
    - **1.0.26** — [Transfer to 1.0.27](../release/notes-1.0.27.md#upgrade) first.
-   - **1.0.27** — Once you reach this version, stop it and export as described below.
+   - **1.0.27** — [Transfer to 1.0.28](../release/notes-1.0.28.md#upgrade) first.
+   - **1.0.28** — Once you reach this version, stop it and export as described below.
 
-2. The export commands below run on the 1.0.27 source and the import commands on
-   the 1.0.28 target. Use the original Compose project name if the source uses
+2. The export commands below run on the 1.0.28 source and the import commands on
+   the 1.0.29 target. Use the original Compose project name if the source uses
    an explicit one. Start the source with `docker compose up -d --wait` if
    needed. Record the output of `docker compose exec netops netops mode show`
    and, if Admin is configured,
@@ -128,6 +107,8 @@ hashes. It still needs to be repeated after import.
    ```
 
    Then back up the state volume, and separately the directory `netops-key/`.
+   With rootful Docker the key file belongs to root. Copy it as described in
+   [Back up the state key](quickstart-1.0.md#back-up-the-state-key).
 5. Check readiness:
 
    ```sh
@@ -168,6 +149,17 @@ detect copying errors. Import authenticates the file.
   0700 for the directory and 0600 for the file. Keep this copy outside both
   the new state volume and the new `netops-key/`.
 
+With rootful Docker the key file belongs to root. Copy it through the container,
+from the source directory:
+
+```sh
+mkdir -m 700 "$HOME/source-key" &&
+(umask 077; docker compose run --rm -T --entrypoint cat netops \
+  /etc/netops-key/state.key < /dev/null > "$HOME/source-key/state.key")
+```
+
+Then move this directory to the target host over a private channel.
+
 ### Transfer the configuration backup keys separately
 
 The export excludes both [configuration backup keys](backup-format.md) and
@@ -189,7 +181,7 @@ transfer. The new instance's `state.key` cannot open these backups.
 
 ## Import before the first start
 
-Prepare a new directory with the verified 1.0.28 `compose.yaml`, pinned image
+Prepare a new directory with the verified 1.0.29 `compose.yaml`, pinned image
 and private `.env` as in the [quickstart](quickstart-1.0.md). Match the source
 server name and external port. Import preserves both. Make any supported
 configuration changes separately after the transfer.

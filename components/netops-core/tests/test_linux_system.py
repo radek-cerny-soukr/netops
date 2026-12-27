@@ -7,6 +7,7 @@ networkctl.
 
 import json
 from pathlib import Path
+import shlex
 import subprocess
 
 import pytest
@@ -18,6 +19,9 @@ DEBIAN_12 = 'NAME="Debian GNU/Linux"\nVERSION_ID="12"\nVERSION="12 (bookworm)"\n
 ABSENT, PRESENT = (1, ""), (0, "")
 NO_PACKAGE, NO_DPKG = (1, ""), (127, "")
 ACTIVE, STOPPED, MISSING = (0, "active"), (3, "inactive"), (4, "inactive")
+SYSTEMCTL_CALLS = ["systemctl is-active NetworkManager", "systemctl is-active systemd-networkd",
+                   "systemctl is-active networking"]
+NETWORKCTL_CALL = "networkctl list --json=short"
 
 
 def ubuntu(version, main, name):
@@ -81,22 +85,47 @@ def read(tmp_path, units, files=None, tools="dpkg"):
 
     def tool(name, body):
         path = bin_dir / name
-        path.write_text('#!/bin/sh\necho "%s $*" >> %s\n%s\n' % (name, log, body))
+        path.write_text('#!/bin/sh\necho "%s $*" >> %s\n%s\n' % (name, shlex.quote(str(log)), body))
         path.chmod(0o755)
     cases = "".join("%s) echo %s; exit %d;; " % (unit, text, rc)
                     for unit, (rc, text) in zip(system.UNITS, units, strict=True))
     tool("systemctl", 'case "$2" in %s esac' % cases)
-    (tmp_path / "list.json").write_text((networkctl(files) if files is not None else "") + "\n")
-    tool("networkctl", "cat %s; exit %d" % (tmp_path / "list.json", 1 if files is None else 0))
+    # The networkctl fixture is a single line. Keep cat local so PATH needs no system directories.
+    cat = bin_dir / "cat"
+    cat.write_text('#!/bin/sh\nIFS= read -r line < "$1" && printf "%s\\n" "$line"\n')
+    cat.chmod(0o755)
+    listing = tmp_path / "list.json"
+    listing.write_text((networkctl(files) if files is not None else "") + "\n")
+    tool("networkctl", "cat %s || exit 1; exit %d" % (shlex.quote(str(listing)), 1 if files is None else 0))
     tool("netplan", "exit 0")
     if "dpkg" in tools:
         tool("dpkg-query", "exit 1")
     if "ifreload" in tools:
         tool("ifreload", "exit 0")
-    script = system.MANAGER_READ.replace("/usr/sbin/ifreload", str(bin_dir / "ifreload"))
+    script = system.MANAGER_READ.replace("/usr/sbin/ifreload", shlex.quote(str(bin_dir / "ifreload")))
     done = subprocess.run(["/bin/sh", "-c", script], capture_output=True, text=True, timeout=30,
-                          env={"PATH": "%s:/usr/bin:/bin" % bin_dir})
+                          env={"PATH": str(bin_dir)})
     return done.returncode, done.stdout, log.read_text().splitlines()
+
+
+def assert_manager(tmp_path, units, files, tools, expected):
+    rc, out, calls = read(tmp_path, units, files, tools)
+    assert rc == 0
+    # netplan status would start systemd-networkd on Proxmox VE. Only ask networkctl when networkd runs.
+    assert calls == SYSTEMCTL_CALLS + ([NETWORKCTL_CALL] if units[1] == ACTIVE else [])
+    assert system.manager(system.manager_states(rc, out)) == expected
+
+
+@pytest.mark.parametrize("directory", ["plain", "two words", "café", "two cafés"])
+@pytest.mark.parametrize(("units", "files", "tools", "expected"), [
+    ((MISSING, STOPPED, ACTIVE), None, "ifreload", "ifupdown"),
+    ((MISSING, STOPPED, ACTIVE), None, "dpkg ifreload", "ifupdown2"),
+    ((MISSING, ACTIVE, MISSING), NATIVE, "dpkg", "networkd"),
+])
+def test_network_manager_is_independent_of_host_and_path(tmp_path, directory, units, files, tools, expected):
+    path = tmp_path / directory
+    path.mkdir()
+    assert_manager(path, units, files, tools, expected)
 
 
 @pytest.mark.parametrize("name", HOSTS)
@@ -113,11 +142,7 @@ def test_measured_hosts_are_identified(name):
 @pytest.mark.parametrize("name", HOSTS)
 def test_measured_hosts_have_their_network_manager(tmp_path, name):
     _results, units, files, tools, _system, expected = HOSTS[name]
-    rc, out, calls = read(tmp_path, units, files, tools)
-    assert rc == 0 and system.manager(system.manager_states(rc, out)) == expected
-    # the status command of netplan would start systemd-networkd on Proxmox VE; networkctl fails without networkd
-    assert not any(call.startswith("netplan") for call in calls)
-    assert any(call.startswith("networkctl") for call in calls) == (units[1] == ACTIVE)
+    assert_manager(tmp_path, units, files, tools, expected)
 
 
 @pytest.mark.parametrize("package", [True, False])
@@ -184,6 +209,23 @@ def test_the_two_versions_of_os_release_agree(release, build):
     assert found.build == build and (found.problem is None) == (build is not None)
 
 
+@pytest.mark.parametrize("name", ["debian-13.7", "rpios13", "proxmox-ve-9.3.1"])
+@pytest.mark.parametrize(("version", "consistent"), [
+    ("13 (trixie)", True), (None, True), ("trixie", True), ("14 (trixie)", False), ("130", False),
+])
+def test_debian_version_agrees_with_the_base_before_identifying_the_variant(name, version, consistent):
+    results, _units, _files, _tools, expected, _manager = HOSTS[name]
+    release = 'ID=debian\nVERSION_ID="13"\n'
+    if version is not None:
+        release += f'VERSION="{version}"\n'
+    found = system.identify({**results, "os_release": (0, release)})
+    if consistent:
+        assert (found.build, found.major, found.base, found.problem) == (*expected, None)
+    else:
+        assert found.problem and "VERSION" in found.problem and "VERSION_ID" in found.problem
+        assert found == system.System(problem=found.problem)
+
+
 def test_raspberry_pi_os_and_debian_of_one_version_differ():
     debian, raspberry = (system.identify(answers(DEBIAN_13, (0, "13.7\n"), rpi=rpi)) for rpi in (ABSENT, PRESENT))
     assert debian.version == raspberry.version == "13.7" and debian.build != raspberry.build
@@ -201,21 +243,23 @@ def test_raspberry_pi_os_and_debian_of_one_version_differ():
     ((MISSING, STOPPED, ACTIVE), None, "ifreload", "ifupdown"),
 ])
 def test_an_ambiguous_network_has_no_manager(tmp_path, units, files, tools, expected):
-    rc, out, _calls = read(tmp_path, units, files, tools)
-    assert rc == 0 and system.manager(system.manager_states(rc, out)) == expected
+    assert_manager(tmp_path, units, files, tools, expected)
 
 
-@pytest.mark.parametrize("units", [
-    ((3, "activating"), ACTIVE, MISSING), (MISSING, (1, ""), MISSING), (MISSING, ACTIVE, (0, "reloading"))])
-def test_any_other_service_answer_is_a_failed_read(tmp_path, units):
-    rc, out, _calls = read(tmp_path, units, generated("eth0"))
+@pytest.mark.parametrize(("units", "count"), [
+    (((3, "activating"), ACTIVE, MISSING), 1), ((MISSING, (1, ""), MISSING), 2),
+    ((MISSING, ACTIVE, (0, "reloading")), 3)])
+def test_any_other_service_answer_is_a_failed_read(tmp_path, units, count):
+    rc, out, calls = read(tmp_path, units, generated("eth0"))
+    assert calls == SYSTEMCTL_CALLS[:count]
     assert rc == 4
     with pytest.raises(ValueError):
         system.manager_states(rc, out)
 
 
 def test_a_failed_networkctl_is_a_failed_read(tmp_path):
-    rc, out, _calls = read(tmp_path, (MISSING, ACTIVE, MISSING), None)
+    rc, out, calls = read(tmp_path, (MISSING, ACTIVE, MISSING), None)
+    assert calls == SYSTEMCTL_CALLS + [NETWORKCTL_CALL]
     assert rc == 4
     with pytest.raises(ValueError):
         system.manager_states(rc, out)

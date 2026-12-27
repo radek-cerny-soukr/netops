@@ -4,6 +4,7 @@ from contextlib import ExitStack, contextmanager, nullcontext
 import errno
 from logging import getLogger
 import re
+import time
 from secrets import token_hex
 from socket import SOCK_STREAM, getaddrinfo
 
@@ -14,8 +15,7 @@ from netops_core.session_steps import (
     LINGER_MAX_SECONDS, PASSWORD_FRAGMENT_BYTES, _answer, _line_seconds,
     _linger_disconnect, _login_anchor, _where,
 )
-from netops_admin import (family_cisco_device_access, family_eos_device_access, family_junos_device_access,
-                          plugin_host)
+from netops_admin import family_cisco_device_access, plugin_host
 from netops_core import hostkey, prompt, session, ssh, vault
 from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected
 from netops_core.validation import unprintable_character
@@ -25,6 +25,10 @@ _extreme_access = plugin_host.family_layer("exos", "adapter.device_access_extrem
 _fabric_engine_shell = plugin_host.xt_layer("adapter.shell_fabric_engine")
 _linux_access = plugin_host.family_layer("linux", "adapter.device_access_linux")
 _ruckus_access = plugin_host.family_layer("ruckus", "adapter.device_access_ruckus")
+family_eos_device_access = plugin_host.family_layer("eos", "adapter.family_eos_device_access")
+family_junos_device_access = plugin_host.family_layer("junos", "adapter.family_junos_device_access")
+_eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
+_junos_accounts = plugin_host.family_layer("junos", "adapter.aacct")
 COLLECT_LAYERS = _extreme_access.COLLECT_LAYERS
 # The families whose snapshot is not collected by Core (ssh_collection) and not read in a held session.
 _SNAPSHOT_FAMILIES = (family_eos_device_access, family_cisco_device_access, family_junos_device_access, _ruckus_access)
@@ -69,13 +73,49 @@ CLIENT_REFUSED = re.compile(
 _LOGGER = getLogger(__name__)
 
 
+def _password_credential(name, *, login):
+    import os
+
+    return vault.Credential(name, "password", os.environ.get("NETOPS_BACKUP_PASSWORD", ""), login=login)
+
+
+@contextmanager
+def _locked_directory(directory):
+    import fcntl
+    import os
+
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(fd)
+
+
+def backup_services():
+    """Host callbacks for local backup storage and the pinned SSH session."""
+    import datetime
+    import os
+    from . import backup
+
+    return dict(
+        checked_pin=hostkey.checked_pin, scan=hostkey.scan, run_command=ssh.run_command,
+        password_credential=_password_credential, locked_directory=_locked_directory,
+        candidates=lambda directory: directory.iterdir(), modified_ns=lambda candidate: candidate.lstat().st_mtime_ns,
+        remove=lambda candidate: candidate.unlink(), now_utc=lambda: datetime.datetime.now(datetime.timezone.utc),
+        read_private=lambda path, maximum: backup.read_private(path, maximum, owner=os.getuid()))
+
+
 class AccessError(Exception):
     def __init__(self, message, accepted_lines=0):
         super().__init__(message)
         self.accepted_lines = accepted_lines
 
 
-class SSHConnectionRefused(transport_access.SSHConnectionRefused, AccessError):
+TransportSSHConnectionRefused = transport_access.SSHConnectionRefused
+
+
+class SSHConnectionRefused(TransportSSHConnectionRefused, AccessError):
     def rejection(self):
         return plugin_host.to_role(super().rejection())
 
@@ -267,7 +307,7 @@ class DeviceAccess(_fortinet_access.SessionState):
             self._ssh_stack = ExitStack()
             self._ssh_connections, self._held = {}, {}
             self._ssh_reopen, self._check_read = set(), set()
-            self._ssh_replacements_left = family_junos_device_access.JUNOS_SSH_REPLACEMENTS
+            self._ssh_replacements_left = _junos_accounts.access__DeviceAccess_operation()
             try:
                 yield self
             finally:
@@ -297,14 +337,14 @@ class DeviceAccess(_fortinet_access.SessionState):
         if connection is not None:
             if connection.target is None or connection.connected:
                 return connection
-            if self.device.platform in family_junos_device_access.REPLACED_SSH_PLATFORMS:
-                if not family_junos_device_access.replace_ssh_connection(self):
-                    return connection
-            elif key in self._ssh_reopen:
-                # Some servers close a working transport after its last channel.
-                self._ssh_connections[key] = None
-                return None
-            else:
+            replacement = _junos_accounts.access__DeviceAccess_ssh_connection(plugin_host.as_api(self))
+            if replacement is False:
+                return connection
+            if replacement is None:
+                if key in self._ssh_reopen:
+                    # Some servers close a working transport after its last channel.
+                    self._ssh_connections[key] = None
+                    return None
                 self._ssh_reopen.add(key)
         connection = self._ssh_stack.enter_context(ssh.command_session(persist_seconds=SHARED_SSH_IDLE_SECONDS))
         self._ssh_connections[key] = connection
@@ -591,7 +631,8 @@ class DeviceAccess(_fortinet_access.SessionState):
 
         The stderr of the exec call is not part of the answer: the SSH client of the runtime image writes its own
         warnings there (for example that the key exchange is not post-quantum, ref admin-exos-184 N01), and EXOS
-        answers on stdout. The cleaned stderr is kept in ``last_stderr`` for diagnosis only.
+        answers on stdout. The cleaned stderr is kept in ``last_stderr`` for diagnostics and for callers that
+        require an empty stderr, such as the Junos check of an empty BGP group.
         """
         return self._query(self.credential, command, any_status=True, with_status=True)
 
@@ -617,9 +658,10 @@ class DeviceAccess(_fortinet_access.SessionState):
         return self._query(self.check_credential, command, any_status=True,
                            address=self.device.check_address or self.device.address)
 
-    def check_query_status(self, command: str) -> tuple:
+    def check_query_status(self, command: str, *, suppress_login_banner: bool = False) -> tuple:
+        options = {"suppress_login_banner": True} if suppress_login_banner else {}
         return self._query(self.check_credential, command, any_status=True, with_status=True,
-                           address=self.device.check_address or self.device.address)
+                           address=self.device.check_address or self.device.address, **options)
 
     def cisco_password_query(self, login, password, command):
         return family_cisco_device_access.cisco_password_query(self, login, password, command)
@@ -635,11 +677,12 @@ class DeviceAccess(_fortinet_access.SessionState):
                                                capture_max_bytes=capture_max_bytes)
 
     def _query(self, credential, command: str, any_status: bool = False, address=None,
-               with_stderr: bool = False, with_status: bool = False, raw: bool = False):
+               with_stderr: bool = False, with_status: bool = False, raw: bool = False, *,
+               suppress_login_banner: bool = False):
         address = address or self.device.address
         if self.device.platform in _ruckus_access.INTERACTIVE_READ_PLATFORMS:
             return self._ruckus_query(credential, address, command, with_status)
-        limit = family_junos_device_access.query_seconds(self.device.platform, command, QUERY_TIMEOUT_SECONDS)
+        limit = _junos_accounts.access__DeviceAccess_query("limit", self.device.platform, command, QUERY_TIMEOUT_SECONDS)
         limit = family_cisco_device_access.query_seconds(self.device.platform, command, limit)
         limit = limit if self.read_seconds is None else min(limit, self.read_seconds)
         limit = self._read_limit(limit)
@@ -648,6 +691,7 @@ class DeviceAccess(_fortinet_access.SessionState):
             listing = self._listing_without_own(credential, address, command, limit)
             if listing is None:
                 self._leave_other_sessions((address, credential.login))
+        banner_options = {"suppress_login_banner": True} if suppress_login_banner else {}
         try:
             if self._session_family is not None:
                 result = self._session_family.query_read(self, credential, address, command, limit, any_status)
@@ -663,26 +707,26 @@ class DeviceAccess(_fortinet_access.SessionState):
                 key = self._host_key(address)
                 result = ssh.run_command(
                     address, self.device.port, None, credential, key, command,
-                    legacy_ssh=self.device.legacy_ssh, timeout_seconds=self._read_limit(limit), **options,
+                    legacy_ssh=self.device.legacy_ssh, timeout_seconds=self._read_limit(limit),
+                    **options, **banner_options,
                 )
                 if (connection is not None
-                        and self.device.platform not in family_junos_device_access.REPLACED_SSH_PLATFORMS):
+                        and _junos_accounts.access__DeviceAccess_query("reopen", self.device.platform)):
                     self._ssh_reopen.add((address, credential.login))
         except (ssh.SshError, session.SessionError) as exc:
             if isinstance(exc, ssh.SshError) and self.device.platform in SHARED_SSH_PLATFORMS:
                 if exc.connection_refused:
                     raise SSHConnectionRefused() from None
                 if (exc.channel_refused and connection is not None
-                        and self.device.platform not in family_junos_device_access.REPLACED_SSH_PLATFORMS
+                        and _junos_accounts.access__DeviceAccess_query("reopen", self.device.platform)
                         and (address, credential.login) in self._ssh_reopen):
                     # The SSH server rejected opening the channel, before it could receive the command.
                     connection.close()
                     self._ssh_connections[address, credential.login] = None
                     return self._query(credential, command, any_status, address=address, with_stderr=with_stderr,
-                                       with_status=with_status, raw=raw)
+                                       with_status=with_status, raw=raw, **banner_options)
             detail = str(exc)
-            if self.device.platform in family_junos_device_access.REDACTED_PLATFORMS:
-                detail = family_junos_device_access.public_error(detail)
+            detail = _junos_accounts.access__DeviceAccess_query("error", self.device.platform, detail)
             raise AccessError("query failed: %s" % detail) from None
         raw_stderr = getattr(result, "stderr", b"") or b""
         if self._session_family is not None:
@@ -694,8 +738,8 @@ class DeviceAccess(_fortinet_access.SessionState):
             error_text = prompt.cleaned(raw_stderr.decode("utf-8", "replace"), self.device.platform)
             if result.rc != 255:
                 firmware_warnings.observe_cli(self.device.name, self.device.platform, command, result.rc, text)
-        if self.device.platform in family_junos_device_access.REDACTED_PLATFORMS:
-            text, error_text = family_junos_device_access.public_answer(command, text, error_text)
+        text, error_text = _junos_accounts.access__DeviceAccess_query(
+            "answer", self.device.platform, command, text, error_text)
         self.last_stderr = error_text
         if not with_stderr:
             return (result.rc, text) if with_status else text
@@ -781,7 +825,7 @@ class DeviceAccess(_fortinet_access.SessionState):
     @contextmanager
     def _reading_session(self, spec, check):
         """The logged-in session of with_interactive_reader()."""
-        if self.device.platform not in family_eos_device_access.OWN_READER_PLATFORMS and self._lends_held(spec, check):
+        if _eos_accounts.access__DeviceAccess_reading_session(self.device.platform) and self._lends_held(spec, check):
             with self._held_shell(*self._account(check)) as shell:
                 yield shell
             return
@@ -838,7 +882,8 @@ class DeviceAccess(_fortinet_access.SessionState):
 
     def eos_stage_restore(self, label, configuration, spec):
         return family_eos_device_access.eos_stage_restore(
-            self, label, configuration, spec, error=AccessError, transfer_seconds=SNAPSHOT_TIMEOUT_SECONDS)
+            self, label, configuration, spec, error=AccessError, transfer_seconds=SNAPSHOT_TIMEOUT_SECONDS,
+            monotonic=time.monotonic)
 
     def secret_value(self, name: str) -> str:
         """The value of one vault entry that is not a login credential (a Ruckus WLAN passphrase reference). Only

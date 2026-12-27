@@ -6,10 +6,13 @@ import json
 import pytest
 
 from fake_eos import FakeEos
-from netops_admin import access, eos, exec_eos, execute
+from netops_admin import access, execute, plugin_host
 from netops_admin.errors import Rejected
 from test_held_sessions import Lab
 from test_junos_ssh_connections import series, wire
+
+eos = plugin_host.family_layer("eos", "plan.eos")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 CONFIGURATION = "show running-config"
 BODY = "\n".join(FakeEos().lines).partition("\n")[2] + "\n"

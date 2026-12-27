@@ -6,7 +6,7 @@ The modules that import execute are imported on the first call."""
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import cisco_capture_profiles, engine, eos_identity
+from netops_admin import cisco_capture_profiles, engine, plugin_host
 from netops_admin.errors import ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, Rejected
 from netops_admin.execute_values import PLAN_CHANGED
 
@@ -129,16 +129,14 @@ def new_login(cisco_identity_change, runtime, access, device, plan, spec, after_
         return None
 
     def fresh(reader):
-        remote_eos = False
-        if device.platform == "eos":
-            remote_eos = eos_identity.verify_remote_logins(reader, plan, after_text)
-            if not remote_eos:
-                eos_identity.fresh_logins(reader)
-        else:
+        acs = plugin_host.family_layer("eos", "adapter.acs")
+        check_subject = acs.family_cisco_change__new_login(plugin_host.as_api(reader), device, plan, after_text)
+        if check_subject is NotImplemented:
             engine.cisco_management_auth.fresh_logins(reader, device.platform, plan, spec)
+            check_subject = True
         if cisco_identity_change:
             cisco_accounts.fresh_check(reader, device.platform)
-            if not remote_eos:
+            if check_subject:
                 cisco_accounts.fresh_subject(reader, spec, plan, after_text)
 
     def logins():

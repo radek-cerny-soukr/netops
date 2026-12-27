@@ -7,10 +7,17 @@ from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Mapping
 
+from netops_core import api
+
 
 # Device types are a per-target inventory attribute. A template with a group is
 # usable only on targets declaring that type; no group means any device type.
 DEVICE_TYPES = ("switch", "router", "firewall")
+
+
+@dataclass(frozen=True, slots=True)
+class Slots(api.Slots):
+    """Return the slot contract of the bound query."""
 
 
 @dataclass(frozen=True, slots=True)

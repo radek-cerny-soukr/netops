@@ -18,7 +18,7 @@ A unit is never built from several calls. Only the default VRF/VR is read (on Fo
 | `counters` | `interface_errors`, every port including zeros | `port` | RX/TX errors, CRC, discards; `rx_octets`, `tx_octets` and `link_speed_bps` where the parser has them |
 | `mac` | `mac_entry` (FortiGate: enrolled software switches) | `mac`, `vlan_id` | set of ports |
 | `arp4`, `nd6` | `neighbor_l3`, IPv6 with `address_family` | scope (VRF or VDOM label, otherwise `default`), `ip` | MAC, interface |
-| `route4`, `route6` | `route` without `ip` (whole table), IPv6 with `address_family` | scope, `prefix` | set of (next hop, interface) |
+| `route4`, `route6` | `route` without `ip` (whole table), IPv6 with `address_family` | scope, `prefix` | set of (next_hop, interface), extended to (next_hop, interface, metric, linkdown, dead) for Linux `route4` |
 | `bgp4`, `bgp6`, `ospf4`, `ospf6` | `bgp_peer`, `ospf_neighbor`, IPv6 with `address_family` | scope, neighbor | state |
 | `lldp` | `lldp_neighbor` | local port, neighbor | neighbor port, management IP |
 | `lag`, `port_vlan` | `lag`, `port_vlan` | LAG name or port | protocol and members, or mode and VLANs |
@@ -85,7 +85,8 @@ prefix never starts:
 Each such unit is stored as a failed attempt and listed in `pending` by its exact target, kind and serial. A unit
 that alone needs more than the cap is `source_limit` in `missing` (required) and is never pending. A FortiGate or
 FortiADC keeps one SSH session for the whole target. On other platforms every command is its own SSH session, and
-the identity check is one of these commands.
+the identity check is one of these commands. A Fabric Engine read is one session of at most seven commands, `enable`
+and `logout` included, so one call holds two kinds of such a switch.
 
 Before a unit is read, an *intent* record (status `failed`, reason `in_progress`) is stored; the record of the
 finished read carries the snapshot ID derived from the intent. When the read or the final write fails, or the
@@ -102,17 +103,49 @@ Every attempt is stored with its status:
 
 | Status | Meaning |
 |---|---|
-| `ok`, `empty` | complete table; an answer that the capability is absent or not configured counts as `empty` |
+| `ok`, `empty` | complete table; an answer that the capability is absent or not configured counts as `empty` ([exact replies](#a-function-that-is-not-configured)) |
 | `partial` | rows were read, but some lines stayed unparsed, the output was clipped, a join or name the kind stores did not resolve (FortiLink VLAN names, a Junos ELS MAC table without its VLAN join), a key field or a value the kind compares was not measured (except a value the source never prints, such as the management address in the FortiGate and FortiLink LLDP summaries: it stays `null` in every snapshot of that source), redaction changed a key, or counter coverage is incomplete |
 | `failed` | no usable read, or the unit did not start |
 
 Rows are normalized and redacted before they are written. `reads[]` of a unit records the status, the duration
 (`duration_ms`), the SSH sessions opened (`sessions`) and the device commands sent (`commands`; stored as `reads`).
+A command and its session are left out only with a proof that the command did not leave, for example a refused
+connection of a FortiGate session or REST read. Without that proof both count: a read that the deadline stopped, and a
+failed SSH command whose client shares its error output with the device. The cap of 16 counts reservations.
 `source_scope` is the list of sources the engine actually executed for the step, recorded at the call boundary:
 each catalogue query with its exact parameters and transport, and for FortiOS its proven output scope (VDOM mode,
 VDOM and data scope). It is never assembled afterwards. The response lists per device the units (`snapshot_id`, `status`, `row_count`,
 `reads`) and the `missing` kinds. It also has `pending` and `retention` (files expired, pruned and deleted, and the
-bytes used against the budget). The rows themselves are not returned.
+bytes used against the budget). With storage receipts, `retention.ok` is true if all cleanups succeeded and
+the final usage measurement succeeded. A cleanup failure sets it to false even when sizes are available.
+If the measurement fails, `ok` is false and both `used_bytes` and `budget_bytes` are `null`. Without receipts
+the counts are zero, both sizes are `null` and `ok` is absent. The rows themselves are not returned.
+
+### A function that is not configured
+
+Such an answer counts as `empty` only when it is the whole reply to the very command of the read, with the exit status
+below, and stderr holds no error. Another warning, more text, an error (also on stderr), another exit status or a clipped
+reply leaves the unit `partial` or `failed`. On stderr only the notices of the OpenSSH client are accepted, and with exit
+status 0 also the license greeting of IOSv and the notice of IOS XE that it closed the connection. The missing license
+warning of Junos without `BGP is not running` is not such an answer either.
+
+| Platform | Kinds | Whole reply | Exit status |
+|---|---|---|---|
+| IOS, IOS XE | `bgp4` | `% BGP not active` | 0 |
+| EOS | `bgp4`, `bgp6` | the repeated command (`> show ip bgp summary`) and `% BGP inactive at line 1` | 1 (0 is accepted) |
+| EOS | `bgp4` | `BGP is disabled for VRF default` | 0 |
+| NX-OS | `bgp4`, `bgp6`, `ospf4`, `ospf6`, `dhcp_binding`, `dhcp` | `Syntax error while parsing '<command>'` and `Cmd exec error.` (the feature is off) | 16 |
+| Junos | `bgp4`, `bgp6` | `BGP is not running`, also after the missing license warning | 0 |
+| Junos | `ospf4`, `ospf6` | `OSPF instance is not running` | 0 |
+| Junos | `lag` | `warning: lacp subsystem not running - not needed by configuration.` | 0 |
+
+The Junos `lag` kind reads LACP. An `empty` snapshot says that no LACP aggregate runs, and a `removed` row that LACP no
+longer runs on it; a static aggregate appears in neither. `history_changes` therefore lists
+`not_compared: ["static_aggregates"]` in the `coverage` of every Junos `lag` unit. The `lag` reads of the other platforms
+list static aggregates too.
+
+EOS `route6` with `! IPv6 routing not enabled` stays `partial`: the same reply says how many routes the device holds
+without listing them (`Displaying 0 of 3 IPv6 routing table entries`), so it does not prove an empty table.
 
 ## `history_changes`
 
@@ -150,7 +183,10 @@ For every unit in the window (`since_at`, `as_of`]:
   `first_observed` has `precision: window`, no trend is made and the response lists the unit in `incomplete`.
 - `scope_changed`: B, E or a complete snapshot between them were read through different sources: another
   catalogue query, other parameters (a FortiLink serial, a switch), another transport or another proven FortiOS
-  output scope. An empty table may lack the joins of its rows.
+  output scope. An empty table may lack the joins of its rows. For FortiLink `port_vlan`, mixing older
+  snapshots that lack `untagged_vlans` with snapshots that measure it also gives `scope_changed`, even when
+  only an intermediate snapshot is old. An explicit empty list is measured. Two old snapshots can still
+  be compared with each other.
 - Every stored snapshot is re-authorized when read. A step that the policy no longer allows, a removed FortiLink
   serial and a VDOM that is no longer enrolled give `policy_scope`. Rows that contain a current secret give
   `redaction_changed`. A damaged file gives `store_unreadable`. A request over the read budget gives
@@ -171,6 +207,20 @@ a named kind that the target does not serve is in `unknown` with its reason (`un
 Changes are sorted by target, kind (table order above), serial and key. Their keys are `target`, `kind`,
 `managed_switch`, `key`, `change`, `before`, `after`, `first_observed`, `base_snapshot_id` and `end_snapshot_id`.
 For `counters`, a change compares only the error counters. Bytes always move and belong to the trend.
+
+**Linux IPv4 routes.** Each prefix in a scope has a sorted set of paths. Reordering paths has no effect.
+For example, changing only the metric produces one `changed` prefix with
+`before: [["192.0.2.1", "eth0", 1, false, false]]` and
+`after: [["192.0.2.1", "eth0", 2, false, false]]`. An omitted metric is stored as `null`, distinct from
+zero. The two flags describe the printed path state. The next-hop weight is outside the comparison.
+
+- If either endpoint predates these fields, the entire window uses only next hop and interface.
+  The unit's `coverage` includes `not_compared: ["metric", "linkdown", "dead"]`, even if B and E are
+  the same older snapshot. A change of next hop or interface remains visible.
+- If only intermediate snapshots lack the fields, B and E still use all five values. Changes are dated
+  to the whole window (`first_observed.precision` is `window`). All intermediate scopes are still checked.
+- A complete empty table can be compared normally. A snapshot mixing old and new paths, missing part
+  of the three fields or containing invalid field types or a negative metric gives `scope_changed`.
 
 **Trend** (kind `counters`): between adjacent complete snapshots every port seen in either sample gets a point with
 `delta` and `rate_per_second` of the error counters and of `rx_octets` and `tx_octets`, and, with the same
@@ -244,7 +294,47 @@ volume; the readable ones can stay.
 
 Inside the image, `netops capture` and `netops check-intent` run as gateway UID 51000. Give that user separate copies of the CA and token files (`--ca`, `--token-file`) with mode 0600 in a private directory owned by 51000 with mode 0700. Allow traversal of parent directories, read access to any inventory and write access to the capture lock directory. On upgrade, capture can take ownership of an empty, singly linked, regular root:root lock (0600) directly under the private gateway directory. Supply its exact path with `--lock-file`. Prepare other locks for UID 51000 yourself.
 
-For `--kind config`, each JSON unit reports `status` as `ok`, `incomplete` (a backup was retained with limited visibility) or `failed`. A backup counts only when the reply names the requested target, `ok: true` and a `cfg_` snapshot ID; otherwise the unit fails with `invalid_response` or `unconfirmed_write`. A backup that another run holds (`capture_busy`) is tried once more after the wait the Helper names (0 to 120 seconds; any other wait is `invalid_response`).
+For `--kind config`, omit `--target` to select the distinct names in `helper_status.target_aliases` in sorted order.
+The result includes `invalid_target_count`. A nonzero count adds `invalid_targets` to `issues`. The client still
+processes valid targets, but cannot verify group membership for the excluded entries, even with a group filter.
+A malformed or missing alias list, conflicting lists or an invalid count stop the run with `invalid_response`
+before any backup. Explicit `--target` names bypass `helper_status`.
+
+The client checks `target_scope` for each candidate. Repeat `--inventory-group` to include targets in any of
+the named groups. Each target is backed up at most once. The result lists groups with no match in the scopes
+the client could inspect under `unmatched_inventory_groups` and adds that reason to `issues`. Other targets in
+the inventory might belong to those groups. An unavailable or malformed scope is a failed unit.
+
+The `target_scope` reply must include `ssh_platform`. A missing field fails the unit with `invalid_response`.
+A target with `ssh_platform: null` still counts toward group matches. After filtering, the client calls
+`config_backup` only for targets with an SSH platform and both `read` and `compare` in `read_inventory.config_access`.
+
+Automatic selection lists each selected target missing a platform or either right in `skipped` with its name
+and `reason` set to `policy_scope`. These skips alone leave successful backups at exit 0. If policy excludes
+every match, the run returns exit 1 with `no_authorized_targets` in `issues`. An empty inventory without a
+group filter gives the same result.
+For an explicit `--target`, either exclusion produces a failed unit with reason `policy_scope` and adds
+`policy_scope` to `issues`. The run is incomplete (exit 2) even for a single such target. An additional
+unmatched group is still reported and leaves that exit code unchanged.
+If policy excludes one target, another fails for a different reason and no backup is confirmed, the run exits
+with code 1. In this case automatic selection omits `no_authorized_targets`.
+
+For `--kind config`, each JSON unit reports `ok`, `incomplete` (stored with limited visibility) or `failed`.
+The receipt must match the requested target and platform (`fortinet` maps to `fortios`). A stored backup requires
+`ok: true` and, when present, `history_retained: true`. Strict disclosure omits `history_retained`. A missing,
+malformed or repeated snapshot ID (`cfg_` followed by 32 lowercase hexadecimal digits) gives `unconfirmed_write`.
+
+A failure must report `ok: false`, with no archive fields and with `history_retained` absent or false. Conflicting
+codes, a success marked busy or a failure with evidence of a write give `invalid_response`. The client continues
+with the next target. A failed unit can keep a well-formed ID from a matching receipt for investigation. That
+ID cannot confirm another backup in the run. Check the target's configuration history and look up any reported
+ID before trying again.
+
+Only an unambiguous `capture_busy` failure in `error_code` or the older `reason` field allows one backup retry.
+For an MCP error (`isError: true`), the service must also confirm the refusal as described below.
+The client waits 30 seconds if `retry_after_seconds` is absent. If supplied, it must be a whole number from
+0 through 120. An invalid delay on either attempt stops retries for that target. The client reports
+`effect_unknown` if the receipt is marked `isError: true` and `invalid_response` otherwise.
 
 `netops capture` calls the public endpoint. Two runs of the same kind never overlap: each run holds an exclusive
 lock (`--lock-file`, default `$XDG_RUNTIME_DIR/netops-capture-<kind>-<uid>.lock`, else in the temporary
@@ -275,48 +365,104 @@ docker compose run --rm netops capture --kind state --endpoint https://netops.ex
   --ca <ca> --token-file <token> --lock-file /var/lib/netops/gateway/capture-netops-state.lock
 ```
 
-`--kind state` follows every page of the selection. A unit counts only with a stored `ok`/`empty` snapshot; a
-`required` missing unit and an unverified group selection make the run incomplete. Units pending with
-`read_limit`, `timeout` or `rate_limited` (wait at most 120 seconds) are continued by their exact target, kind and
-serial in rounds: a unit pending again (for example `rate_limited` after a `read_limit` continuation) goes to the
-next round, at most 64 continuation calls and 600 seconds of waiting per run (`retry_limit` beyond); units already
-captured keep their result.
+`--kind state` follows the authorized selection until `remaining` reaches zero. An empty selection takes one
+call. Each page uses the same filters. A short page can still have a successor. For example, 257 targets at
+four per page take 65 pages. Names must increase strictly past the previous cursor. While targets remain,
+the page must contain at least one device and `next_after` must be its last name. The final cursor is null.
+
+The Helper reads the inventory again for each page. The client checks that `returned` counts every device
+on the page, including failed devices and those with no units. On the first page, `matched` must equal
+`returned + remaining`. On later pages it must be at least that sum, since it includes matches at or before
+the cursor. If the number of matches up to the cursor differs from the number already seen, or the number
+after it differs from the previous `remaining`, the client reports `selection_changed` and keeps going.
+The run is incomplete even if every returned unit succeeds. A target added behind the cursor may be missed
+until the next run. Changes that preserve both counts are invisible to this check.
+
+A page is `partial` when targets remain, the selection is unverified, units are pending or a device is incomplete.
+Pagination alone leaves no issue once the last page arrives. A complete device cannot have failed, partial,
+pending or required missing units. Unavailable optional defaults are neutral.
+
+After paging, the client continues units pending with `read_limit`, `timeout` or `rate_limited` (wait at most
+120 seconds) by exact target, kind and serial. Each continuation has its own single-target counts and no next
+page. If the target no longer matches, a complete reply with zero matches leaves the unit failed with its
+original reason. Other continuations still run. A unit still pending goes to the next round.
+The separate budget of 64 continuation calls and 600 seconds
+of waiting per run applies only to pending units (`retry_limit` when exhausted). Successful continuations leave
+unrelated failures, required missing units and unverified selections in the result.
 
 The JSON result of a state run has these members:
 
 - `units`: one entry per unit with `target`, `kind`, `managed_switch` (FortiLink), `status` (`ok`, `empty`,
-  `partial` or `failed`), `snapshot_id`, `reason` and `trend`. `trend: true` means a complete (`ok` or `empty`)
-  snapshot that `history_changes` can use as a sample. A `partial` unit has a stored snapshot that is not a trend
-  sample. A `failed` unit may still name the snapshot ID of its failed attempt. A unit reported as stored without a
-  snapshot ID is `failed` with `unconfirmed_write`.
+  `partial` or `failed`), `snapshot_id`, `reason` and `trend`. Only an `ok` or `empty` sample with a unique
+  confirmed ID and explicit `truncated: false` gets `trend: true`. Each receipt needs a boolean `truncated` and
+  a nonnegative integer `row_count`, zero for `empty`. A truncated sample keeps its ID and reports `partial`,
+  reason `truncated` and `trend: false`. If the Helper supplied a reason such as `unparsed`, `incomplete`,
+  `unmeasured_key` or `redacted_key`, the unit keeps it in `helper_reason`.
+  A missing ID on a stored unit gives `failed` with `unconfirmed_write`.
+  A failed attempt can still have an ID. The CLI flag describes the receipt. `history_changes` computes trends
+  from stored history.
 - `targets`: targets that did not complete although no listed unit says why: `partial` or `failed` with the Helper's
   reason, `no_units`, or `target_missing` for an explicit `--target` that no page returned.
-- `issues`: `group_unverified`, `page_limit`, and the reason a run stopped early: `page_refused` (the gateway or the
-  Helper reported that the call did not run or failed), `effect_unknown` (the call may have stored snapshots: the
-  connection was lost after the request was sent, the gateway answered with an error without
-  `operation_may_have_completed: false`, or the reply could not be read) or `invalid_response` (the reply does not
+- `unknown_inventory_groups` lists requested groups for which the Helper reported no members. The client combines
+  names from all pages and continuations, lists each once and adds `unknown_inventory_groups` to `issues`. A name
+  outside the request invalidates the reply. The separate `group_unverified` issue concerns device types.
+- `issues`: `unknown_inventory_groups`, `group_unverified`, `selection_changed`, and the reason a run
+  stopped early: `page_refused` (the capture did not start), `effect_unknown` (the call may have stored snapshots)
+  or `invalid_response` (the reply does not
   match the request: a target outside the selection or the cursor, a kind or managed switch that was not requested,
   a kind named in `--kinds` that a target neither stored nor reported as pending or missing (a target with status
-  `failed` may omit kinds), the same unit listed twice in one reply, a malformed or repeated snapshot ID, a cursor that does not follow the page, a negative or non-integer wait, or a
-  member of the wrong type).
+  `failed` may omit kinds), the same unit listed twice in one reply, a malformed or repeated snapshot ID,
+  inconsistent counts or statuses, a missing or unexpected cursor, a cursor that fails to advance, a negative
+  or non-integer wait, or a member of the wrong type). The client discards the entire invalid page.
 - `position`: `pages` confirmed, `next_after` (the cursor after the last confirmed page) and `complete` (every page
-  of the selection was confirmed).
+  of the selection was confirmed). After the last page, `next_after` is null and `complete` is true even if
+  a unit still needs a continuation.
 
-A run never repeats a call blindly. It repeats a call once only when the gateway reported that the call did not run
-and allowed an automatic retry (`server_busy`). After any other failed call, the run keeps the units of the
-confirmed pages, does not continue pending units and ends. Snapshots of a call with an unknown effect, if any, appear
-in `history_changes`; the next timer run captures the selection again.
+### Refusals and uncertain results
+
+When the service confirms that a capture did not start, the CLI adds a `refusal` object. For example, a
+configuration backup refused by the rate limiter has this unit in `units`.
+
+```json
+{"target":"edge","kind":"config","status":"failed","reason":"page_refused",
+ "refusal":{"status":"refused","reason":"rate_limited"}}
+```
+
+For state capture, `refusal` appears at the top level alongside `issues` containing `page_refused`. The client
+keeps confirmed pages and stops further calls, including continuations. For configuration capture it records the
+refusal on the affected unit and continues with the next target. A refused scope lookup keeps
+`target_scope_unavailable`, and an exhausted backup lock retry keeps `capture_busy`. A refusal during initialization
+or automatic inventory lookup appears at the top level alongside `gateway_unavailable`. The exit status still
+depends on the whole run.
+
+The CLI uses only fixed reasons. They identify admission failures such as `server_busy`, `role_busy`,
+`audit_unavailable` and `invalid_params`, policy or inventory failures such as `unknown_alias` and `policy_scope`,
+or a backup prerequisite such as `fortiadc_backup_key_missing`. A `server_busy` HTTP 503 permits one repeat only
+with `operation_may_have_completed: false`, `automatic_retry: true` and a wait of at most 120 seconds (default 1).
+The separate `capture_busy` retry and the state pending-unit limits above still apply. A whole-call
+`rate_limited` or `role_busy` refusal adds no retry.
+
+In 1.0.29 the service can attach optional MCP result metadata
+`_meta["netops/capture_refusal"] = {"tool":"config_backup","reason":"rate_limited"}` to an error for
+`config_backup`, `history_capture`, `helper_status` or `target_scope`. Existing clients can ignore it. The CLI
+checks the requested tool, reason and any backup receipt together. A lost connection after sending, a timeout,
+a token rotation during delivery, an unreadable reply, an error after starting, or an unrecognized tool error
+(including an older service's unmarked `isError`) leaves the capture at `effect_unknown`. Neither exception text
+nor a failed status proves refusal. The client never repeats an uncertain capture. Check configuration history
+or `history_changes` for snapshots before trying again.
 
 Exit status (both kinds):
 
 | Exit | `status` | Meaning |
 |---|---|---|
-| 0 | `complete` | every unit is stored with a complete snapshot (`ok`/`empty`, for configuration `ok`), every target completed, every page was confirmed |
-| 2 | `incomplete` | at least one unit stored data (a snapshot with status `ok`, `empty`, `partial` or, for configuration, `incomplete`); the rest is listed with its reason. An empty selection without an issue is also `incomplete` |
-| 1 | `failed` | no unit stored data: the run could not start (`capture_running`, `lock_unavailable`, `gateway_unavailable`), the first page was lost or refused, or every unit failed |
+| 0 | `complete` | Every eligible target completed, every page was confirmed and all units have complete snapshots. Automatic policy skips are listed separately. |
+| 2 | `incomplete` | Some data was stored but a unit, page or selection was incomplete, for example when only one of two requested groups matched. An empty state selection without issues and explicit configuration targets denied solely by policy also return 2. |
+| 1 | `failed` | The run could not start (`capture_running`, `lock_unavailable`, `gateway_unavailable`), no requested group matched, automatic selection found no authorized backup target, or an error left the run without stored data. |
 
-A systemd recipe for the host (the timer starts no second run while the service is still active; the lock also
-covers manual runs and cron):
+The systemd timer starts no second run while the service is active. The lock also covers manual runs and
+cron. A large selection can take longer than 20 minutes. Any external timeout must cover the entire sweep,
+all continuations and retry waits, or it can stop the run before the last page. The host example leaves the
+`Type=oneshot` service without a fixed start timeout.
 
 ```ini
 # /etc/systemd/system/netops-capture-state.service
@@ -329,7 +475,6 @@ Type=oneshot
 User=netops
 ExecStart=/usr/local/bin/netops capture --kind state --endpoint https://netops.example:8443/mcp \
   --ca /etc/netops/ca.pem --token-file /etc/netops/capture.token
-TimeoutStartSec=20min
 
 # /etc/systemd/system/netops-capture-state.timer
 [Unit]

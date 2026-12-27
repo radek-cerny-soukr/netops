@@ -17,13 +17,15 @@ def _standard(env, capture, version, switch):
     wire = _wire(env, Wire(version=version, switch=switch, config=capture))
     page = _read(auth, limit=200)
     snapshot = page["snapshot_id"]
-    text = []
+    text, offset = [], 0
     while True:
         assert page["ok"] and page["capture_complete"]
         text.append(page["untrusted_device_output"])
         if page["next_offset"] is None:
             break
-        page = _read(auth, snapshot_id=snapshot, offset=page["next_offset"], limit=200)
+        assert type(page["next_offset"]) is int and page["next_offset"] > offset, "paging does not advance"
+        offset = page["next_offset"]
+        page = _read(auth, snapshot_id=snapshot, offset=offset, limit=200)
     assert wire.commands == ["show version", "show switch", "show configuration"]
     return "".join(text)
 

@@ -179,6 +179,8 @@ def test_role_callback_failure_propagates():
 
 def test_other_family_does_not_dispatch(asked):
     from datetime import datetime, timezone
+    from netops_core.plugins.ju.read.hdiag import run_junos_routing
     with pytest.raises(triage_health.UnsupportedPlatform, match="Junos identity read failed"):
-        triage_routing.run_junos("juniper_junos", refused_identity, lambda: datetime.now(timezone.utc), "192.0.2.1")
+        triage_health._parse(run_junos_routing, "juniper_junos", refused_identity,
+                             lambda: datetime.now(timezone.utc), "192.0.2.1")
     assert not asked

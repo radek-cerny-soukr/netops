@@ -40,14 +40,14 @@ def test_declaration_preserves_os_scope_and_order():
 
 
 def test_adapter_declarations_need_no_role_import_or_implicit_admin_profile():
-    assert {family.value for family in Family if family.adapted} == {"cs", "ar", "ju"}
+    assert {family.value for family in Family if family.adapted} == {"cs"}
     rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "check_ports")
-    keys = RoleKeys(helper="juniper_junos_els", auditor="juniper-junos")
-    els = OperatingSystem("juniper_junos_els", keys, (rule,))
-    plugin = PluginV1(Family.JUNIPER, "1.0", "Juniper", (els,))
+    keys = RoleKeys(helper="cisco_ios", auditor="cisco-ios")
+    system = OperatingSystem("cisco_ios", keys, (rule,))
+    plugin = PluginV1(Family.CISCO, "1.0", "Cisco", (system,))
     assert plugin.systems[0].capabilities[0].handler is None
     with pytest.raises(ValueError):
-        replace(els, capabilities=(replace(rule, role=Role.ADMIN),))
+        replace(system, capabilities=(replace(rule, role=Role.ADMIN),))
 
 
 def test_native_capability_cannot_fall_back_to_a_role_binding():
@@ -169,11 +169,10 @@ def test_plugin_identity_scope_and_validation():
 def test_adapted_plugin_keeps_core_evidence():
     from netops_core import tested
 
-    # Juniper is adapted and Core holds its connection evidence (26.2R1.7); Extreme is native since 1.0.25.
-    assert Family.JUNIPER.adapted
-    system = OperatingSystem("juniper_junos", RoleKeys(helper="juniper_junos"),
+    assert Family.CISCO.adapted
+    system = OperatingSystem("cisco_ios", RoleKeys(helper="cisco_ios"),
                              (replace(PARSER, handler=None),))
-    plugin = PluginV1(Family.JUNIPER, "1", "Juniper", (system,),
-                      identities=(api.TestedIdentity("juniper_junos", "other"),))
-    assert tested.identity_support("juniper_junos", "26.2R1.7", plugin=plugin)["status"] == "tested"
-    assert tested.identity_support("juniper_junos", "other", plugin=plugin)["status"] == "untested"
+    plugin = PluginV1(Family.CISCO, "1", "Cisco", (system,),
+                      identities=(api.TestedIdentity("cisco_ios", "other"),))
+    assert tested.identity_support("cisco_ios", "15.9(3)M12", plugin=plugin)["status"] == "tested"
+    assert tested.identity_support("cisco_ios", "other", plugin=plugin)["status"] == "untested"

@@ -91,25 +91,74 @@ def main():
     def compose(*cmd, timeout=300, stdin=None):
         return run(["docker", "compose", *cmd], cwd=work, env=env, timeout=timeout, stdin=stdin)
 
-    def receiver_running(name, started=None):
-        state = run(["docker", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name])
-        if (started is None or started.returncode == 0) and state.returncode == 0 and state.stdout.split()[:1] == ["running"]:
-            return
-        reason = "state " + (state.stdout.strip() or "unknown")
-        if started is not None and started.returncode != 0:
-            reason = "docker run rc %d" % started.returncode
-            print(started.stderr.strip(), file=sys.stderr)
-        logs = run(["docker", "logs", name])
-        print("log of %s:\n%s" % (name, (logs.stdout + logs.stderr).strip()), file=sys.stderr, flush=True)
-        raise RuntimeError("syslog receiver %s is not running (%s)" % (name, reason))
+    receiver_label = "netops.syslog.run=" + os.urandom(16).hex()
+    receivers = {}
+
+    def failure(name, phase, start):
+        return RuntimeError("syslog receiver %s: %s after %.2f s" % (name, phase, time.monotonic() - start))
+
+    def receiver_running(name, start, timeout=5):
+        state = run(["docker", "inspect", "--format", "{{.State.Status}} {{.State.ExitCode}}", name], timeout=timeout)
+        if state.returncode:
+            raise failure(name, "inspect rc %d" % state.returncode, start)
+        fields = state.stdout.split()
+        if len(fields) != 2 or not fields[1].isdecimal():
+            raise failure(name, "invalid container state", start)
+        if fields[0] != "running":
+            raise failure(name, "state %s rc %s" % tuple(fields), start)
+
+    def wait_for_listen(name):
+        start = time.monotonic()
+        deadline = start + 15
+
+        def remaining():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise failure(name, "listen timeout", start)
+            return left
+
+        # A TCP probe would manufacture a TLS failure in the untrusted test.
+        try:
+            while True:
+                logs = run(["docker", "logs", name], timeout=remaining())
+                if logs.returncode:
+                    raise failure(name, "logs rc %d" % logs.returncode, start)
+                receiver_running(name, start, remaining())
+                left = remaining()
+                if "NETOPS_SYSLOG_LISTENING" in logs.stdout.splitlines():
+                    return
+                time.sleep(min(0.25, left))
+        except subprocess.TimeoutExpired:
+            raise failure(name, "listen timeout", start) from None
 
     def receiver(name, cert):
-        run(["docker", "rm", "-f", name])
+        start = time.monotonic()
+        labels = ('{{.Name}} {{index .Labels "com.docker.compose.project"}} '
+                  '{{index .Labels "com.docker.compose.network"}}')
+        info = run(["docker", "network", "inspect", "--format", labels, network])
+        if info.returncode:
+            raise failure(name, "network inspect rc %d" % info.returncode, start)
+        if info.stdout.split() != [network, args.project, "default"]:
+            raise failure(name, "network ownership mismatch", start)
         open(received, "w").close()
         os.chmod(received, 0o666)
-        started = run(["docker", "run", "-d", "--name", name, "--network", network, "--network-alias", "syslog-rx", "-v", work + ":/w:z",
+        started = run(["docker", "run", "-d", "--name", name, "--label", receiver_label,
+                       "--network", network, "--network-alias", "syslog-rx", "-v", work + ":/w:z",
                        RECEIVER_IMAGE, "python", "/w/syslog_receiver.py", "/w/pki/%s.pem" % cert, "/w/pki/%s.key" % cert, "/w/received.jsonl"])
-        receiver_running(name, started)
+        if started.returncode:
+            raise failure(name, "docker run rc %d" % started.returncode, start)
+        receivers[name] = start
+        wait_for_listen(name)
+        return started.stdout.strip()
+
+    def observe(name, seconds):
+        deadline = time.monotonic() + seconds
+        while True:
+            receiver_running(name, receivers[name])
+            left = deadline - time.monotonic()
+            if left <= 0:
+                return
+            time.sleep(min(1, left))
 
     def queue_bytes():
         # A delivered queue file disappears. Only a successful listing of the
@@ -137,16 +186,19 @@ print(total)
         pki(os.path.join(work, "pki"))
         init = compose("run", "--rm", "-T", "netops", "init", "--audit", "syslog", "--syslog-host", "syslog-rx", "--syslog-port", "6514")
         if init.returncode != 0:
-            raise RuntimeError("init rc %d: %s" % (init.returncode, init.stderr[-300:]))
+            raise RuntimeError("init rc %d" % init.returncode)
         with open(os.path.join(work, "pki", "rxca.pem")) as stream:
             ca_pem = stream.read()
         trust = json.dumps({"host": "syslog-rx", "port": 6514, "ca_pem": ca_pem})
         configured = compose("run", "-T", "--rm", "netops", "configure", "syslog", stdin=trust)
         if configured.returncode != 0:
-            raise RuntimeError("configure syslog rc %d: %s" % (configured.returncode, configured.stderr[-300:]))
-        run(["docker", "network", "create", network])
-        receiver(bad_receiver, "bad")
-        compose("up", "-d", "--wait", timeout=240)
+            raise RuntimeError("configure syslog rc %d" % configured.returncode)
+        bad_id = receiver(bad_receiver, "bad")
+        start = time.monotonic()
+        up = compose("up", "-d", "--wait", timeout=240)
+        if up.returncode:
+            raise failure(bad_receiver, "compose up rc %d" % up.returncode, start)
+        receiver_running(bad_receiver, receivers[bad_receiver])
         ca = os.path.join(work, "ca.pem")
         with open(ca, "w") as stream:
             stream.write(compose("run", "--rm", "-T", "netops", "ca").stdout)
@@ -161,7 +213,7 @@ print(total)
             except Exception:
                 if time.monotonic() > deadline:
                     raise
-                time.sleep(2)
+                observe(bad_receiver, 2)
         marker = os.urandom(4).hex()
 
         def call(label, size):
@@ -171,8 +223,7 @@ print(total)
             return status
 
         call("untrusted", SIZES["small"])
-        time.sleep(15)
-        receiver_running(bad_receiver)
+        observe(bad_receiver, 15)
         seen = events(received)
         delivered = [e for e in seen if e["event"] == "message"]
         refused = [e for e in seen if e["event"] == "tls_failed"]
@@ -181,14 +232,16 @@ print(total)
             result.add("syslog-untrusted-receiver", "F20", "FAIL", "messages %d, TLS refusals %d, queue %d B" % (len(delivered), len(refused), pending))
         else:
             result.add("syslog-untrusted-receiver", "F20", "PASS", "TLS refused %d times, nothing delivered, queue holds %d B" % (len(refused), pending))
-        run(["docker", "rm", "-f", bad_receiver])
+        removed = run(["docker", "rm", "-f", bad_id])
+        if removed.returncode:
+            raise failure(bad_receiver, "docker rm rc %d" % removed.returncode, receivers[bad_receiver])
+        del receivers[bad_receiver]
         receiver(trusted_receiver, "rx")
         statuses = {label: call(label, size) for label, size in SIZES.items()}
         deadline = time.monotonic() + 90
         while queue_bytes() and time.monotonic() < deadline:
-            time.sleep(3)
-        time.sleep(3)
-        receiver_running(trusted_receiver)
+            observe(trusted_receiver, 3)
+        observe(trusted_receiver, 3)
         delivered = [e for e in events(received) if e["event"] == "message"]
         problems = []
         if not all(e["text"].startswith("<") and " netops " in e["text"][:80] for e in delivered):
@@ -212,16 +265,20 @@ print(total)
     except Exception as error:
         result.add("syslog-delivery", "F18/F20", "FAIL", "%s: %s" % (type(error).__name__, error))
     finally:
+        # A failed start can leave a created container, or the name may belong to another run.
+        owned = run(["docker", "ps", "-aq", "--no-trunc", "--filter", "label=" + receiver_label])
+        if not owned.returncode and owned.stdout.split():
+            run(["docker", "rm", "-f", *owned.stdout.split()])
         compose("down", "-v", "--remove-orphans")
-        for name in (bad_receiver, trusted_receiver):
-            run(["docker", "rm", "-f", name])
-        run(["docker", "network", "rm", network])
         shutil.rmtree(work, ignore_errors=True)
     report = {"schema": "netops-acceptance-syslog/1", "summary": result.summary(), "checks": result.items}
     if args.commit:
         report["candidate_commit"] = args.commit
     if args.image_digest:
         report["candidate_image"] = args.image_digest
+    if "NETOPS_ACTIONS_PLATFORM_DIGEST" in os.environ:
+        import actions_context
+        report.update(actions_context.report_fields(args))
     with open(args.output, "w") as stream:
         json.dump(report, stream, indent=1)
     for item in result.items:

@@ -17,7 +17,7 @@ Services `s` (a namespace the caller supplies):
                    candidates by profile and query), READ_QUERIES (the catalogue)
   texts            VR_REFUSAL VRF_REFUSAL: the refusals that name the families which take vr and vrf
   functions        validate_slot read_query_definition normalize_port normalize_mac output_status response_envelope
-                   source_record refusal_hint confirmed_bgp_disabled optional_fields
+                   source_record refusal_hint confirmed_bgp_disabled confirmed_not_configured optional_fields
   modules          port_errors ip_interfaces port_vlan (generic table modules with the call signatures of the role)
 The families take what they need besides these from `s` too (their vendor modules and query sets).
 
@@ -321,9 +321,10 @@ def parse(s, profile, table, query, text, *, rc=0, status=None, filters=None, co
     late = _first(s, 'late_answer', s, ctx)
     if late is not None:
         return late
-    if (table == 'bgp_peer' and ctx.state == 'not_applicable' and rc in (0, None)
-            and s.confirmed_bgp_disabled(text, profile, command)):
-        return answer(s, ctx, ctx.state)
+    if (ctx.state == 'not_applicable' and rc in (0, None)
+            and table == 'bgp_peer' and s.confirmed_bgp_disabled(text, profile, command)
+            or ctx.state in ('not_applicable', 'unsupported') and s.confirmed_not_configured(text, profile, command, rc)):
+        return answer(s, ctx, 'not_applicable')
     refusal_states = {'permission_denied', 'unsupported', 'not_applicable'}
     refusal_like = refused or s.output_status(text, profile=profile) in refusal_states
     parser = s.QUERY_PARSERS.get((profile, table, query), s.PARSERS.get(profile))

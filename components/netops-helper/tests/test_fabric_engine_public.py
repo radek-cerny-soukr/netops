@@ -92,6 +92,72 @@ class Wire:
                                         refusal="device_cli_error" if refused else None, complete=not refused)
 
 
+class Switch(Wire):
+    """The replies of `Wire` behind the real ACLI session: only its terminal is replaced.
+
+    `commands` holds every command line that reached the switch, `enable` and `logout` included. The login prompt has
+    `marker`; `lost` names the command during whose reply the switch disconnects."""
+
+    def __init__(self, *, marker=">", lost=None, **options):
+        super().__init__(**options)
+        self.marker, self.lost = marker, lost
+
+    def terminal(self, address, port, login, credential, key_line, *, timeout_seconds, capture_max_bytes, **options):
+        assert (address, login) == (ADDRESS, self.login)
+        return Terminal(self, login, timeout_seconds, capture_max_bytes)
+
+    def reply(self, command):
+        return self.output[command] if command in self.output else self.evidence[command]
+
+
+class Terminal:
+    """The switch side of one PTY: the echo, the reply and the prompt of each line."""
+
+    def __init__(self, switch, login, timeout_seconds, capture_max_bytes):
+        self.switch, self.login = switch, login
+        self.timeout_seconds, self.max_transcript_bytes = timeout_seconds, capture_max_bytes
+        self._client_log = "/nonexistent/client.log"
+        self._closed, self._ended = False, False
+        self._pending, self.prompt = b"", b"VOSS:1" + switch.marker.encode()
+        self._pending = self.prompt
+
+    def _alive(self):
+        if self._closed:
+            error = session.SessionError("the session is already closed")
+            error.unsent = True
+            raise error
+
+    def discard(self, data):
+        pass
+
+    def send(self, line):
+        self._alive()
+        if line:
+            self.switch.commands.append(line)
+        if line in ("logout", self.switch.lost):
+            self._ended = True
+            return
+        if line == "enable":
+            self.prompt = self.prompt[:-1] + b"#"
+        body = self.switch.reply(line) if line not in ("", "enable") else ""
+        if isinstance(body, Exception):  # the reply to the line that has left is lost
+            self._ended = body
+            return
+        self._pending += (line + "\n" + body + "\n" * (not body.endswith("\n"))).replace("\n", "\r\n").encode() + self.prompt
+
+    def expect(self, patterns, timeout, **options):
+        self._alive()
+        if isinstance(self._ended, Exception):
+            raise self._ended
+        if self._ended:
+            raise session.SessionError("the switch disconnected", code="disconnected")
+        data, self._pending = self._pending, b""
+        return next(index for index, pattern in enumerate(patterns) if pattern.search(data)), data
+
+    def close(self):
+        self._closed = True
+
+
 @pytest.fixture
 def public(tmp_path, monkeypatch):
     inventory, vault, _, _ = _paths(tmp_path, monkeypatch)
@@ -639,9 +705,11 @@ def test_snapshot_scope_redaction_and_named_continuation(public, monkeypatch):
     assert first["status"] == "ok" and first["next_offset"]
     seen = list(wire.commands)
     pages = [first]
-    while pages[-1]["next_offset"] is not None:
-        pages.append(engine.ssh_read(auth, PLATFORM, "snapshot", None, pages[-1]["next_offset"], 1000,
-                                     first["content_sha256"]))
+    offset = 0
+    while (position := pages[-1]["next_offset"]) is not None:
+        assert type(position) is int and position > offset, "paging does not advance"
+        offset = position
+        pages.append(engine.ssh_read(auth, PLATFORM, "snapshot", None, offset, 1000, first["content_sha256"]))
     second = pages[1]
     assert second["pagination_source"] == "cached" and wire.commands == seen
     assert first["content_sha256"] == second["content_sha256"]
@@ -999,7 +1067,8 @@ def test_three_member_isis_adjacencies(public, monkeypatch, node, peers):
 @pytest.mark.parametrize(("node", "query", "table", "count", "expected"), [
     ("node-1", "isis_spbm_fib", "spbm_fib", 12, {"neighbor": "node-2", "egress": "MLT-512", "cost": 1000}),
     ("node-1", "lldp_neighbors", "lldp_neighbor", 3, {"local_port": "1/2", "neighbor": "node-2"}),
-    ("node-1", "lag", "lag", 1, {"mlt_id": 512, "local_members": ["1/1-1/2"], "lacp_oper": "down"}),
+    ("node-1", "lag", "lag", 1, {"mlt_id": 512, "members": ["1/1", "1/2"],
+                                 "local_members": ["1/1", "1/2"], "lacp_oper": "down"}),
     ("node-3", "vlan_summary", "vlan", 4, {"vlan_id": 4052, "backbone": True, "origin": "ZTF"}),
     ("node-3", "isid", "isid", 2, {"isid": 15999999, "type": "CVLAN", "vlan_id": 4048}),
     ("node-3", "isid_config", "isid_config", 1, {"isid": 15999999, "neighbor": "node-3"}),
@@ -1238,6 +1307,27 @@ def test_invalid_or_unenrolled_command_selectors_stop_at_proxy(public, monkeypat
         assert isinstance(refused, list) and refused
 
 
+def test_mlt_expands_members_in_each_column(public, monkeypatch):
+    auth = public("switch_read", queries=["lag"], table="lag")
+    text = DERIVED["mlt_peers"]["text"].replace("1/5          100", "1/1-1/4,1/6/1-3  100")
+    text = text.replace("LOCAL 1/5 1/7 LOCAL", "LOCAL 1/1-4 2/7/2-2/7/4 LOCAL")
+    monkeypatch.setattr(fabric_engine_ssh, "open_session", Wire(output={VM["lag"]["command"]: text}))
+    result = engine.switch_read(auth, "lag")
+    assert result["status"] == "ok"
+    record, = result["records"]
+    assert record["members"] == ["1/1", "1/2", "1/3", "1/4", "1/6/1", "1/6/2", "1/6/3"]
+    assert record["local_members"] == ["1/1", "1/2", "1/3", "1/4"]
+    assert record["remote_members"] == ["2/7/2", "2/7/3", "2/7/4"]
+
+
+@pytest.mark.parametrize("value", ["1/5-", "1/5-1/2", "1/5,,1/6", "1/5-?", "1/5/0", "bogus", "1/5 - 1/7"])
+def test_mlt_unknown_membership_is_incomplete(value):
+    tables = plugin_host.xt_layer("read.fabric_engine_tables")
+    text = "Mlt Info\n44  6170  Pair44  trunk  norm  norm  " + value + "  100\n"
+    records, unknown, coverage = tables.parse("lag", text, {}, normalize_mac=None)
+    assert not coverage["complete"] and unknown == [{"line": 2}] and not records
+
+
 def test_mlt_parses_local_and_peer_members_as_separate_evidence(public, monkeypatch):
     auth = public("switch_read", queries=["lag"], table="lag")
     wire = Wire(output={VM["lag"]["command"]: DERIVED["mlt_peers"]["text"]})
@@ -1320,6 +1410,8 @@ def test_snapshot_of_a_real_configuration_masks_every_voss_secret_and_keeps_netw
         digest = page["content_sha256"]
         if page["next_offset"] is None:
             break
+        assert type(page["next_offset"]) is int
+        assert offset < page["next_offset"] == offset + page["returned_bytes"] <= page["total_bytes"]
         offset = page["next_offset"]
     assert len(pages) > 1 and pages[0]["status"] == "ok"
     published = "".join(page["untrusted_device_output"] for page in pages)
@@ -1354,9 +1446,11 @@ def test_log_tail_masks_logged_secret_commands_on_every_sink(public, monkeypatch
     engine._SSH_PAGE_CACHE.clear()
     first = engine.ssh_read(auth, PLATFORM, "log_messages", None, 0, 1000)
     pages = [first]
-    while pages[-1]["next_offset"] is not None:
-        pages.append(engine.ssh_read(auth, PLATFORM, "log_messages", None, pages[-1]["next_offset"], 1000,
-                                     first["content_sha256"]))
+    offset = 0
+    while (position := pages[-1]["next_offset"]) is not None:
+        assert type(position) is int and position > offset, "paging does not advance"
+        offset = position
+        pages.append(engine.ssh_read(auth, PLATFORM, "log_messages", None, offset, 1000, first["content_sha256"]))
     published = "".join(page["untrusted_device_output"] for page in pages)
     assert len(pages) > 1 and first["status"] == "ok"
     assert published.count("\n") == text.count("\n")

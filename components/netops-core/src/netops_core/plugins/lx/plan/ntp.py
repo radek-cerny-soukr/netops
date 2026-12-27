@@ -5,10 +5,11 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .common import (HEADER, INVERSE, NTP, TIMESYNCD_FILE, Change, _ipv4_address, _protected,  # noqa: F401
+from .common import (HEADER, INVERSE, NTP, TIMESYNCD_FILE, Change, _ipv4_address,  # noqa: F401
                      empty_entries as empty_model, parse_own, refuse, render as render_own, sha256)
 
-HOSTNAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*")
+# The owned file may contain 64-character labels accepted in 1.0.28.
+LEGACY_HOSTNAME = re.compile(r"(?=.{1,253}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,62}[A-Za-z0-9])?)*")
 RELOAD = ("systemctl restart systemd-timesyncd",)
 TIMESYNCD, CHRONY = "timesyncd", "chrony"
 _TIMESYNCD = ("create@timesyncd", "delete@timesyncd")
@@ -86,40 +87,56 @@ def parse_chrony(data: bytes | None) -> list:
     return servers
 
 
-def parse_key(table, key):
-    if not HOSTNAME.fullmatch(key):
+@dataclass(frozen=True)
+class RestoreServer:
+    """The inverse of an approved deletion, supplied only by the journal adapter."""
+    request: object
+
+
+def parse_key(table, key, *, legacy=False):
+    if not LEGACY_HOSTNAME.fullmatch(key) or (not legacy and any(len(label) > 63 for label in key.split("."))):
         raise refuse("linux_request_invalid", "ntp-server key is an IPv4 address or a host name")
     if re.fullmatch(r"[0-9.]+", key):
         _ipv4_address(key, "the NTP server")
     return {"server": key}
 
 
-def _edit(device, model, op, server, changes, servers) -> bool:
-    """Add the server to the own servers (model) or remove it; whether the removal leaves the host without a server.
-    servers are all configured servers the time service reads, the own ones included."""
+def _edit(device, model, op, server, changes, servers) -> tuple[str, bool]:
+    """Return the spelling to use for undo and whether removal leaves the host without a server.
+    Compare DNS names without regard to case while keeping the original text in the file."""
     if changes:
         raise refuse("linux_request_invalid", "ntp-server takes no changes")
-    _protected(device, NTP, server)
+    name = server.lower()
+    protected = getattr(device, "protected", None)
+    if isinstance(protected, dict) and any(item.lower() == name for item in protected.get(NTP, ())):
+        raise refuse("linux_protected", "the inventory protects %s" % server)
+    owned = [item for item in model if item.lower() == name]
+    configured = {item.lower() for item in servers}
     if op == "create":
-        if server in model or server in servers:
+        if owned or name in configured:
             raise refuse("linux_object_exists", "NTP server %s is already configured" % server)
         model.append(server)
-        return False
-    if server not in model:
+        return server, False
+    if not owned:
         raise refuse("linux_not_owned", "NTP server %s was not added by NetOps Admin" % server)
-    model.remove(server)
-    return not [item for item in servers if item != server]
+    if len(owned) > 1:
+        raise refuse("linux_request_invalid", "multiple NetOps NTP entries match %s" % server)
+    model.remove(owned[0])
+    return owned[0], not (configured - {name})
 
 
 def change(device, request, before, servers, chrony=None) -> Change:
     """The change of the own file of the running time service. before is its content (None when it does not exist),
     servers are the configured servers that service reads, chrony its layout (None: systemd-timesyncd)."""
+    restoring = isinstance(request, RestoreServer)
+    if restoring:
+        request = request.request
     op, key = request.op, request.key
     if op not in INVERSE:
         raise refuse("linux_request_invalid", "Linux %s has no operation %s" % (NTP, op))
     model = parse_own("timesyncd", before) if chrony is None else parse_chrony(before)
-    server = parse_key(NTP, key)["server"]
-    impact = _edit(device, model, op, server, request.changes, servers)
+    server = parse_key(NTP, key, legacy=op == "delete" or restoring)["server"]
+    server, impact = _edit(device, model, op, server, request.changes, servers)
     if impact and request.endpoint_impact != key:
         raise refuse("endpoint_impact_required",
                      "removing %s %s affects its users; endpoint_impact must name it" % (NTP, key))
@@ -136,9 +153,10 @@ def change(device, request, before, servers, chrony=None) -> Change:
                   "%s loads %s (confdir)" % (chrony.config, chrony.directory)]
     checks.append("own drop-in %s: %s" % (path, "absent" if before is None else "sha256 " + sha256(before)))
     return Change(family, path, before, after, {**present, "present": op == "create"},
-                  {**present, "present": op != "create"}, {"table": NTP, "op": INVERSE[op], "key": key, "changes": {}},
+                  {**present, "present": op != "create"}, {"table": NTP, "op": INVERSE[op], "key": server, "changes": {}},
                   checks, reload, impact, restore_reload=restore_reload)
 
 
 def observed(expect, reads) -> bool:
-    return (expect["server"] in reads["ntp_servers"]) == expect["present"]
+    name = expect["server"].lower()
+    return any(item.lower() == name for item in reads["ntp_servers"]) == expect["present"]

@@ -251,7 +251,7 @@ def _nxos_session_summary_nodes(tree: ast.Module, relative: str) -> list[ast.Con
 
 def _junos_filter_binding_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
     """Recognize the sole reviewed Junos configuration leaf template."""
-    if relative != "src/netops_helper/query_catalog/junos.py":
+    if relative != "netops-core/src/netops_core/plugins/ju/read/query_catalog/junos.py":
         return []
     command = "show configuration interfaces {interface} family inet filter | no-more"
     return [node.value for node in tree.body
@@ -262,7 +262,7 @@ def _junos_filter_binding_nodes(tree: ast.Module, relative: str) -> list[ast.Con
 
 def _junos_management_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
     """Recognize the five reviewed management leaves in the fixed Junos map."""
-    if relative != "src/netops_helper/query_catalog/junos.py":
+    if relative != "netops-core/src/netops_core/plugins/ju/read/query_catalog/junos.py":
         return []
     assignments = [node for node in tree.body if isinstance(node, ast.Assign) and any(
         isinstance(target, ast.Name) and target.id == "CONFIG_COMMANDS" for target in node.targets
@@ -285,7 +285,7 @@ def _junos_management_nodes(tree: ast.Module, relative: str) -> list[ast.Constan
 
 def _startup_diff_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
     diffs = {
-        "src/netops_helper/config_arista_eos_adapter.py": "show running-config diffs",
+        "netops-core/src/netops_core/plugins/ar/read/config_arista_eos_adapter.py": "show running-config diffs",
         "src/netops_helper/config_cisco_nxos_adapter.py": "show running-config diff",
         "src/netops_helper/config_cisco_ios_adapter.py":
             "show archive config differences nvram:startup-config system:running-config",
@@ -436,6 +436,9 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         "read/query_catalog/catalog_ruckus_zoneflex.py", "read/read_policy_ruckus.py", "read/ruckus_profile.py",
         "read/ssh_ruckus.py", "read/triage_health_ruckus.py", "read/triage_wifi_ruckus.py",
         "read/wifi_parse_ruckus.py", "read/zoneflex_reads.py")}
+    # The Helper read modules of Arista EOS and Junos now live in their respective plugins.
+    for family in ("ar", "ju"):
+        plugins.update((ruckus.parent / family / "read").rglob("*.py"))
     source_paths.extend(sorted(path for path in plugins - {adc_plugin} if path.is_file()))
     if adc_plugin.is_file():
         source_paths.append(adc_plugin)
@@ -576,14 +579,14 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         "config" + "_mode",
     )
     config_read_allowances = {
-        ("src/netops_helper/config_arista_eos_adapter.py", "show running-config"): 1,
+        ("netops-core/src/netops_core/plugins/ar/read/config_arista_eos_adapter.py", "show running-config"): 1,
         ("src/netops_helper/config_cisco_nxos_adapter.py", "show running-config"): 1,
         ("src/netops_helper/config_cisco_xe_adapter.py", "show running-config"): 1,
         ("src/netops_helper/config_indented.py", "show running-config"): 1,
         ("src/netops_helper/config_cisco_ios_adapter.py", "show running-config"): 1,
         ("netops-core/src/netops_core/plugins/xt/disclosure/config_exos_adapter.py", "show configuration"): 1,
         # JUNOS-CONFIG: Junos display-set capture, the ACCESS-DENIED visibility probe and compare rollback <n>
-        ("src/netops_helper/config_junos_adapter.py", "show configuration"): 3,
+        ("netops-core/src/netops_core/plugins/ju/read/config_junos_adapter.py", "show configuration"): 3,
         ("netops-core/src/netops_core/plugins/ft/disclosure/config_fortiadc.py", "show full-configuration"): 2,
         ("netops-core/src/netops_core/plugins/ft/disclosure/config_fortios.py", "show full-configuration"): 1,
         # WIRELESS-NETWORK-SERVICES: the one Unleashed `show config` template and its exact read-policy admission; the engine

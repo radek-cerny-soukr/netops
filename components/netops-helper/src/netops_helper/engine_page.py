@@ -15,18 +15,17 @@ from netops_core.read.capture import chassis_page as _chassis_page, optics_paylo
 from netops_core.transport_read import EMPTY_READ_STDERR_ERROR as _EMPTY_READ_STDERR_ERROR
 
 from . import engine as _engine
-from . import junos_poe, junos_redundancy, plugin_host
+from . import deferred, optics, plugin_host
 from . import derived_visibility
 from . import (
-    family_cisco_page, family_eos_page, family_extreme_page, family_fortinet_page, family_junos_page, family_linux_page,
+    family_cisco_page, family_extreme_page, family_fortinet_page, family_linux_page,
     family_ruckus_page,
 )
 from .auth import TargetAuth
 from . import login_pseudonyms, normalization
 from .device_logs import is_log_query
-from .sanitize import redact_device_log
+from .sanitize import _mask_log_values, redact_device_log
 from . import wifi_parse
-from .switch_mlag_eos import payload as mlag_eos_payload
 from .switch_vpc import summarize as vpc_summarize
 
 _audit_device_call = _engine._audit_device_call
@@ -60,8 +59,12 @@ def _ssh_read(
 
 
 # The families whose steps live in their own files. The order of the steps stays here.
-_FAMILIES = (family_cisco_page, family_eos_page, family_extreme_page, family_fortinet_page, family_junos_page,
-             family_linux_page, family_ruckus_page)
+@deferred.once
+def _page_families():
+    return (family_cisco_page, *plugin_host.ar_page()._FAMILIES, family_extreme_page, family_fortinet_page,
+            *plugin_host.ju_page()._FAMILIES, family_linux_page, family_ruckus_page)
+
+
 # What only Cisco or Junos sets in its `query_flags`; the common steps ask about it for every platform.
 _FAMILY_FLAGS = (
     "nxos_overlay", "nxos_management", "nxos_log", "nxos_gateway", "nxos_operational", "ios_security", "c9800_read",
@@ -71,15 +74,32 @@ _FAMILY_FLAGS = (
 
 
 # The platforms whose empty answer is an empty list of records.
-_EMPTY_RECORDS = frozenset().union(*(getattr(family, "EMPTY_RECORDS_PLATFORMS", ()) for family in _FAMILIES))
+@deferred.once
+def _page_empty_records():
+    return frozenset().union(*(getattr(family, "EMPTY_RECORDS_PLATFORMS", ()) for family in _page_families()))
+
+
 # The platforms whose family reads a page by itself, without the common steps.
-_STANDALONE_READS = {platform: family.standalone_read for family in _FAMILIES
-                     for platform in getattr(family, "STANDALONE_PLATFORMS", ())}
+@deferred.once
+def _page_standalone_reads():
+    return {platform: family.standalone_read for family in _page_families()
+            for platform in getattr(family, "STANDALONE_PLATFORMS", ())}
 
 
 def _family_step(platform: str, name: str) -> Callable[..., Any] | None:
     """What the family of `platform` does at this point of the read, or None."""
-    return next((getattr(family, name, None) for family in _FAMILIES if platform in family.PLATFORMS), None)
+    family = next((family for family in _page_families() if platform in family.PLATFORMS), None)
+    if family in plugin_host.ar_page()._FAMILIES:
+        if name == "vendor_text":
+            return partial(family.vendor_text, mask_log_values=_mask_log_values)
+        if name == "masked_text":
+            return partial(plugin_host.ar_page().masked_text, output_status=normalization.output_status, cli_refused=_engine._cli_refused)
+    if family in plugin_host.ju_page()._FAMILIES:
+        if name == "classified_text":
+            return partial(family.classified_text, _engine=plugin_host.junos_classified_services())
+        if name == "structured":
+            return partial(family.structured, _engine=plugin_host.junos_structured_services())
+    return getattr(family, name, None)
 
 
 def _ssh_read_page(
@@ -310,21 +330,18 @@ def _page_refusal(p):
     p.management_state = p.labels.pop("_nxos_management_state", None)
     p.snmp_table_masked = p.labels.pop("_snmp_table_masked", False)
     p.empty_output = not p.cleaned.strip()
-    p.empty_allowed = (p.empty_allowed or p.junos_labels.get("status") == "not_applicable"
-                       or p.junos_labels.get("session_count") == 0)
+    p.empty_allowed = plugin_host.ju_page().empty_allowed(p)
     p.mac_filter = None
     p.refused = (p.ruckus_config_refused or p.ios_management_refusal is not None or p.exos_log_refused
                  or _engine._cli_refused(p.normalized, p.cleaned, command=None if p.sequence else p.command))
-    traceroute = _engine._is_junos_traceroute(p.normalized, p.command)
-    p.trace_summary = _engine._junos_traceroute_summary(p.command, p.cleaned) if traceroute else None
-    traceroute_failed = traceroute and not p.empty_output and p.trace_summary is None
+    traceroute_failed = plugin_host.ju_page()._page_refusal(p)
     if p.output_filter.get("mac_literal") and not p.offset and not p.empty_output and not p.refused:
         p.cleaned, p.mac_filter = plugin_host.family_layer("fortinet", "read.wifi_parsers").filter_events_by_mac(
             p.cleaned, p.output_filter["mac_literal"])
     p.cache_key = (*p.cache_key, hashlib.sha256(p.cleaned.encode("utf-8")).hexdigest())
     if (step := _family_step(p.normalized, "refusal")) and (answer := step(p)) is not None:
         return answer
-    p.junos_unavailable = p.junos_els_redundancy and p.labels.get("status") == "not_applicable"
+    p.junos_unavailable = unavailable = plugin_host.ju_page().unavailable(p)
     # These EXOS protocol reads return exactly one newline with status 250 when there is no state.
     p.exos_empty_250 = (
         p.normalized == "exos" and p.rc == 250 and p.cleaned == "\n"
@@ -343,7 +360,7 @@ def _page_refusal(p):
         p.nxos_management and (p.rc not in (0, None) or p.management_state in {"permission_denied", "unsupported"})
     ) or (p.ios_management and not p.empty_output and p.rc not in (0, None))
     if (management_failed or forwarding_failed or exos_250_error or traceroute_failed
-            or (p.refused and not p.fortinet and not p.junos_unavailable)):
+            or (p.refused and not p.fortinet and not unavailable)):
         with _engine._SSH_CACHE_LOCK:
             _engine._SSH_PAGE_CACHE.pop(p.cache_key, None)
         return {
@@ -365,8 +382,7 @@ def _page_refusal(p):
             **({"status": p.ios_management_refusal} if p.ios_management_refusal else {}),
             **({"status": "not_applicable"} if xe_missing_vrf else {}),
             **({"status": "unparsed"} if xe_invalid_source else {}),
-            **({"status": normalization.output_status(p.cleaned, rc=p.rc, profile=p.normalized, command=p.command),
-                "complete": False} if p.normalized == "arista_eos" and p.refused else {}),
+            **plugin_host.ar_page()._page_refusal(p, output_status=normalization.output_status),
             **({"complete": False} if p.xe_probe or p.ios_qos_nat_vpn or p.xe_logs_or_details or p.nxos_overlay or p.ios_management or p.nxos_operational else {}),
             **p.labels,
             "untrusted_device_output": _page_text(p.cleaned, 0, p.max_bytes)["untrusted_device_output"],
@@ -375,7 +391,7 @@ def _page_refusal(p):
         return answer
     if p.empty_output and p.stderr_failure is not None:
         return p.stderr_failure
-    if p.empty_output and p.rc not in (0, None) and not p.exos_empty_250 and p.junos_labels.get("status") != "not_applicable":
+    if p.empty_output and p.rc not in (0, None) and not p.exos_empty_250 and plugin_host.ju_page().failed_empty(p):
         # empty_allowed means an empty successful read; a failed command without output is not an empty log.
         with _engine._SSH_CACHE_LOCK:
             _engine._SSH_PAGE_CACHE.pop(p.cache_key, None)
@@ -430,7 +446,7 @@ def _page_structured(p):
     p.qfp_payload = {}
     if step := _family_step(p.normalized, "structured"):
         step(p)
-    from . import eos_chassis, tables
+    from . import tables
     exos_stack = plugin_host.xt_layer("read.exos_stack")
     # The stack parsers of the read layer scan with the Helper's line scanner and MAC normalization.
     exos_parsers = {
@@ -438,8 +454,8 @@ def _page_structured(p):
                       **({"normalize_mac": normalization.normalize_mac} if parser is not exos_stack.slots else {}))
         for name, parser in exos_stack.PARSERS.items()}
     chassis_parsers = {
-        "arista_eos": eos_chassis.PARSERS, "exos": exos_parsers,
-        "juniper_junos": junos_redundancy.PARSERS, "juniper_junos_els": junos_redundancy.PARSERS,
+        **plugin_host.ar_page()._page_structured(tables.scan), "exos": exos_parsers,
+        **plugin_host.ju_page()._page_structured(tables.scan),
     }
     p.chassis_payload = {}
     if chassis_parser := chassis_parsers.get(p.normalized, {}).get(p.query):
@@ -461,7 +477,7 @@ def _page_response(p):
         **({"error_code": "device_cli_error", "error": "The device command exited unsuccessfully",
             "complete": False} if overlay_failed else {}),
         **({"normalized": p.identity_response}
-           if p.identity_response is not None and p.query == "version" and not (p.junos_security or p.junos_platform) else {}),
+           if p.identity_response is not None and p.query == "version" and plugin_host.ju_page().include_identity(p) else {}),
         **({"_warnings": (["exit_status_250"] if p.exos_success_250 else [])
                           + (["snmp_community_table_unrecognized"] if p.snmp_table_masked else [])}
            if p.exos_success_250 or p.snmp_table_masked else {}),
@@ -469,17 +485,13 @@ def _page_response(p):
         **({"_capture_state": p.capture_state} if p.normalized in normalization.IDENTITY_PROFILES else {}),
         **({"vpc": vpc_summarize(p.cleaned, p.capture_state)} if p.normalized == "cisco_nxos" and p.query == "vpc_status" else {}),
         **({"traceroute": p.trace_summary} if p.trace_summary is not None else {}),
-        **mlag_eos_payload(p.normalized, p.query, p.cleaned, p.capture_state),
-        **(_engine._eos_management_payload(p.query, p.cleaned, p.parameters) if p.normalized == "arista_eos" else {}),
-        **(_engine._eos_health_routing_payload(p.query, p.cleaned, p.parameters, p.capture_state, p.page,
-                                               p.eos_log_metadata[1] if p.eos_log_metadata else 0)
-           if p.normalized == "arista_eos" else {}),
+        **plugin_host.ar_page()._page_response(p),
         **plugin_host.xt_layer("read.switch_mlag_exos").payload(p.normalized, p.query, p.cleaned, p.capture_state),
         **(_engine._ruckus_ssh()._ruckus_wifi_payload(p.auth, p.query, p.cleaned, services=_engine._RUCKUS)
            if p.ruckus_wifi is None and p.normalized == "ruckus_unleashed" and p.query in _engine._ruckus_parse().RUCKUS_PARSERS else {}),
         **_engine._nxos_ports_read(p.normalized, p.query, p.cleaned, p.parameters, p.capture_state, p.rc, p.verified_device),
         **_optics_payload(p.normalized, p.query, p.cleaned, p.parameters, p.capture_state),
-        **junos_poe.payload(p.normalized, p.query, p.cleaned, p.capture_state),
+        **plugin_host.ju_page()._page_response(p, _number=optics._number),
         **(_engine._ios_routing_read(p.query, p.cleaned, p.parameters, p.capture_state, p.normalized)
            if p.normalized in {"cisco_ios", "cisco_xe"} and not p.xe_probe else {}),
         **(_engine._ios_xe_probe_result(p.query, p.cleaned, p.parameters, p.capture_state) if p.xe_probe else {}),
@@ -563,10 +575,10 @@ def ssh_read(
 ) -> dict[str, Any]:
     from .read_policy import is_private_table_query
     profile = _engine.normalize_platform(platform)
-    if profile in _STANDALONE_READS:
+    if profile in _page_standalone_reads():
         token = _engine._SSH_READ_DEADLINE.set(_engine.time.monotonic() + _engine._SSH_READ_CALL_SECONDS)
         try:
-            return _STANDALONE_READS[profile](auth, query, parameters, offset, max_bytes, content_sha256)
+            return _page_standalone_reads()[profile](auth, query, parameters, offset, max_bytes, content_sha256)
         finally:
             _engine._SSH_READ_DEADLINE.reset(token)
     if is_private_table_query(_engine.normalize_platform(platform), query):
@@ -612,7 +624,7 @@ def ssh_read(
             warnings=([result["reason"]] if result.get("reason") else []) + exit_warnings,
             identity_coverage=query == "version",
         )
-        if result["ok"] and state == "empty" and result["platform"] in _EMPTY_RECORDS:
+        if result["ok"] and state == "empty" and result["platform"] in _page_empty_records():
             result["normalized"]["records"] = []
     elif exit_warnings:
         result["normalized"]["warnings"].extend(exit_warnings)
@@ -634,3 +646,7 @@ def ssh_read_capture(
     cached = _engine._load_continuation(key, auth, device_log=is_log_query(_engine.normalize_platform(platform), query),
                                 known_secrets_only=_engine._label_preserving_ssh_read(platform, query))
     return None if cached is None else cached[1]
+
+
+__getattr__ = deferred.attributes(
+    __name__, _FAMILIES=_page_families, _EMPTY_RECORDS=_page_empty_records, _STANDALONE_READS=_page_standalone_reads)

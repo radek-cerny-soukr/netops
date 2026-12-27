@@ -7,27 +7,30 @@ families and the dispatcher ``strip_log_output`` stay here."""
 
 from functools import cache
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.disclosure import device_logs as core
 
+from . import deferred
 from .page_metadata import json_object, strip_page_metadata
-from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 from .sanitize import redact_log_secrets
 
 
 _LOG_MESSAGES = frozenset({"log_messages", "log_history"})
 # The log queries of the other families; the rows of the Fortinet products are added from the plugin.
-_OTHER_LOG_QUERIES = {
-    "exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
-    "fabric_engine": {"log_messages"},
-    "cisco_ios": _LOG_MESSAGES | {"log_warnings"},
-    "cisco_xe": _LOG_MESSAGES | {"log_warnings"},
-    "cisco_nxos": _LOG_MESSAGES,
-    "arista_eos": {"log_messages", "log_messages_last", "log_messages_range"},
-    "juniper_junos": _LOG_MESSAGES | {"log_interactive_commands"},
-    "juniper_junos_els": _LOG_MESSAGES | {"log_interactive_commands"},
-    "linux": {"service_logs_recent", "service_status"},
-    "ruckus_unleashed": {"events", "events_activities", "client_detail"},
-}
+@deferred.once
+def _other_log_queries():
+    return {
+        "exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
+        "fabric_engine": {"log_messages"},
+        "cisco_ios": _LOG_MESSAGES | {"log_warnings"},
+        "cisco_xe": _LOG_MESSAGES | {"log_warnings"},
+        "cisco_nxos": _LOG_MESSAGES,
+        **layer(Family.ARISTA, "read.hcfg")._OTHER_LOG_QUERIES,
+        **layer(Family.JUNIPER, "read.hcfg")._OTHER_LOG_QUERIES(_LOG_MESSAGES),
+        "linux": {"service_logs_recent", "service_status"},
+        "ruckus_unleashed": {"events", "events_activities", "client_detail"},
+    }
 
 
 def _ruckus_logs():
@@ -43,7 +46,7 @@ def uses_scoped_ssh_redaction(platform, query):
 @cache
 def _log_queries():
     from . import plugin_host
-    return {**plugin_host.capability("logs.LOG_QUERIES", "fortinet"), **_OTHER_LOG_QUERIES}
+    return {**plugin_host.capability("logs.LOG_QUERIES", "fortinet"), **_other_log_queries()}
 
 
 def is_log_query(platform, query):
@@ -57,11 +60,13 @@ def is_log_recipe(recipe):
 
 # The coverage object whose `unparsed_lines_text` lists device log lines that are not in the returned
 # text. The log parsers build the list from the capture after `redact_device_log`, like the text itself.
-_UNPARSED_LINES_COVERAGE = {
-    **{(platform, "log_history"): "log_history"
-       for platform in ("exos", "cisco_ios", "cisco_xe", "cisco_nxos")},
-    **{("arista_eos", query): "log_summary" for query in EOS_LOG_WINDOW_QUERIES},
-}
+@deferred.once
+def _unparsed_lines_coverage():
+    return {
+        **{(platform, "log_history"): "log_history"
+           for platform in ("exos", "cisco_ios", "cisco_xe", "cisco_nxos")},
+        **layer(Family.ARISTA, "read.hcfg")._UNPARSED_LINES_COVERAGE,
+    }
 
 
 def strip_log_output(result, tool, secrets):
@@ -97,7 +102,7 @@ def strip_log_output(result, tool, secrets):
     elif not is_log_recipe(structured.get("recipe")):
         return result, None
     restore_unparsed = None
-    coverage = _UNPARSED_LINES_COVERAGE.get((platform, query)) if tool == "ssh_read" else None
+    coverage = _unparsed_lines_coverage().get((platform, query)) if tool == "ssh_read" else None
     if coverage is not None:
         # The log parser builds this list from the redacted capture and stores it with the page labels; it is
         # device text like the output and gets the same treatment.
@@ -113,3 +118,6 @@ def strip_log_output(result, tool, secrets):
         return restore_unparsed(restore_output(cleaned))
 
     return stripped, restore
+
+
+__getattr__ = deferred.attributes(__name__, _OTHER_LOG_QUERIES=_other_log_queries, _UNPARSED_LINES_COVERAGE=_unparsed_lines_coverage)

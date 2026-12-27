@@ -19,9 +19,7 @@ from netops_core import disclosure_channels as channels
 from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_auditor import disclosure as auditor
-from netops_helper import disclosure, proxy_sanitize, read_visibility, strict_tools, tool_visibility
-from netops_helper.query_catalog import READ_QUERIES
-from netops_helper.query_catalog.model import VISIBILITY_CLASSES
+from netops_helper import disclosure, strict_tools
 
 SECRET = 'Synth-K3y"\\é-7f3a'
 DOCUMENTS = [
@@ -64,6 +62,9 @@ def _same_projection(left, right):
 
 
 def test_the_shared_constants_are_the_role_constants():
+    from netops_helper import proxy_sanitize, read_visibility, tool_visibility
+    from netops_helper.query_catalog.model import VISIBILITY_CLASSES
+
     assert channels.STRICT == disclosure.STRICT == auditor.STRICT
     assert channels.STANDARD == disclosure.STANDARD == auditor.STANDARD
     assert channels.MODES == auditor.MODES and channels.AXIS == disclosure.AXIS
@@ -191,6 +192,8 @@ def test_the_tool_payload_matches_the_helper_middleware(document):
 
 @pytest.mark.parametrize("platform", PLATFORMS)
 def test_hidden_texts_match_the_helper(platform):
+    from netops_helper import read_visibility, tool_visibility
+
     for text in TEXTS:
         for coverage, reason in ((channels.OPAQUE, channels.OPAQUE), (channels.UNCLASSIFIED, channels.UNCLASSIFIED),
                                  (channels.OPAQUE, channels.LOG)):
@@ -203,6 +206,9 @@ def test_hidden_texts_match_the_helper(platform):
 
 
 def test_the_read_projection_matches_the_helper_for_every_catalogue_query():
+    from netops_helper import read_visibility
+    from netops_helper.query_catalog import READ_QUERIES
+
     checked = 0
     for profile, queries in READ_QUERIES.items():
         for query in queries:
@@ -218,6 +224,8 @@ def test_the_read_projection_matches_the_helper_for_every_catalogue_query():
 
 
 def test_the_result_metadata_and_pages_match_the_helper():
+    from netops_helper import read_visibility
+
     results = [
         {}, {"ok": True, "normalized": {"x": 1}, "untrusted_device_output": SECRET, "rc": 0, "query": "q"},
         {"target": "fw-1", "records": [SECRET], "complete": False, "firmware_support": {"status": "tested"}},
@@ -242,7 +250,7 @@ def test_the_result_metadata_and_pages_match_the_helper():
 
 
 def test_the_stored_views_match_the_helper(monkeypatch):
-    from netops_helper import engine
+    from netops_helper import engine, read_visibility
 
     monkeypatch.setattr(read_visibility, "_VIEWS", {})
     monkeypatch.setattr(engine, "_SSH_CACHE_MAX_ENTRIES", 2)
@@ -266,6 +274,8 @@ def test_the_stored_views_match_the_helper(monkeypatch):
 
 
 def test_table_results_match_the_helper(monkeypatch):
+    from netops_helper import tool_visibility
+
     sources = [[{"query": query, "status": "ok", "text": SECRET}] for query in ("system_status", "no_such_query")]
     for profile, source in itertools.product(("fortinet", "cisco_ios", "exos", None), sources):
         result = {"ok": True, "target": "fw-1", "table": "ports", "records": [SECRET], "sources": source,
@@ -305,6 +315,8 @@ KEYS = ["password", "Password", "admin-password", "passwd", "secret", "token", "
 
 @pytest.mark.parametrize("key", KEYS)
 def test_credential_keys_match_the_helper(key):
+    from netops_helper import proxy_sanitize
+
     for record in ({}, {"version": "v2c"}, {"protocol": "bgp"}):
         cleaned = proxy_sanitize._sanitize_object({**record, key: "value-1"})
         context = channels.snmp_object({**record, key: "value-1"}) or False
@@ -318,15 +330,21 @@ def test_credential_keys_match_the_helper(key):
     {"Next-Hop": "n", "prefix": "p"}, {"name": "x"},
 ])
 def test_the_snmp_context_matches_the_helper(record):
+    from netops_helper import proxy_sanitize
+
     assert proxy_sanitize._snmp_object(record) == channels.snmp_object(record)
 
 
 @pytest.mark.parametrize("secrets", [(), ("ab",), (SECRET,), (SECRET, "abc", 12345, "ab"), ("éé",)])
 def test_secret_forms_match_the_helper(secrets):
+    from netops_helper import proxy_sanitize
+
     assert tuple(map(str, proxy_sanitize._normalize_secrets(secrets))) == channels.secret_forms(secrets)
 
 
 def test_the_error_channel_of_a_withheld_result_is_masked_by_the_role_redaction():
+    from netops_helper import proxy_sanitize
+
     """WITHHELD_METADATA keeps the engine refusal text; a session secret in it is masked by the proxy redaction of
     the Helper (the role envelope), in every form."""
     withheld = channels.withheld({"ok": False, "error": f"login refused for {SECRET}",

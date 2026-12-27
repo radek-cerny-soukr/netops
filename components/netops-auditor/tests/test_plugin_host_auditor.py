@@ -149,8 +149,9 @@ def _variants(monkeypatch, platform, change, *, aliases=()):
     systems = tuple(dataclasses.replace(system, capabilities=change(system.capabilities),
                                         aliases=system.aliases + aliases)
                     if system.name == platform else system for system in plugin.systems)
-    monkeypatch.setattr(registry, "PLUGINS", tuple(dataclasses.replace(plugin, systems=systems) if item is plugin
-                                                   else item for item in registry.PLUGINS))
+    plugins = tuple(dataclasses.replace(plugin, systems=systems) if item is plugin else item
+                    for item in registry.PLUGINS)
+    monkeypatch.setitem(vars(registry), "PLUGINS", plugins)
     native, full = registry.Registry(Role.AUDITOR), legacy.start()
     monkeypatch.setattr(plugin_host, "native_registry", lambda: native)
     monkeypatch.setattr(plugin_host, "registry", lambda: full)

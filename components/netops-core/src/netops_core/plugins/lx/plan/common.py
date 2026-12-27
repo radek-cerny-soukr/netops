@@ -233,6 +233,53 @@ def _kernel_addresses(facts, name):
     return None
 
 
+def connected_addresses(planned, kernel=()):
+    """IPv4 addresses of one interface, including those its owned file will install on reload."""
+    return set(kernel or ()) | {_ipv4_interface(text) for text in planned}
+
+
+def gateway_reachable(gateway, addresses):
+    """A wider prefix cannot turn a local IP or a subnet boundary into a peer."""
+    connected = False
+    for address in addresses:
+        subnet = address.network
+        if gateway == address.ip or (subnet.prefixlen <= 30 and
+                                     gateway in (subnet.network_address, subnet.broadcast_address)):
+            return False
+        if gateway in subnet:
+            connected = True
+    return connected
+
+
+def _gateway_connected(gateway, addresses):
+    return any(gateway in address.network for address in addresses)
+
+
+def require_gateway(facts, gateway, addresses, *, restoring=False):
+    """Only an approved inverse may restore a legacy gateway on a still connected network."""
+    if restoring and _gateway_connected(gateway, addresses):
+        return
+    if not gateway_reachable(gateway, addresses) or any(
+            item.get("family") == "inet" and item.get("local") == str(gateway)
+            for link in facts.addresses for item in link.get("addr_info", ())):
+        raise refuse("linux_gateway_unreachable", "the gateway is not a usable neighbor of the interface")
+
+
+def reject_gateway_address(address, gateways):
+    """A local IP on any interface would also be local to a route on another interface."""
+    if str(address.ip) in gateways:
+        raise refuse("linux_gateway_unreachable", "the address is a gateway of a NetOps static route")
+
+
+def require_route_gateways(addresses, removed, gateways, code="linux_address_in_use"):
+    """Protect the last connected subnet even for legacy gateways that are no longer usable peers."""
+    remaining = addresses - {removed}
+    for via in gateways:
+        gateway = _ipv4_address(via, "via")
+        if _gateway_connected(gateway, addresses) and not _gateway_connected(gateway, remaining):
+            raise refuse(code, "an owned route still needs the connected address")
+
+
 def _kernel_link(facts, name):
     return next((link for link in facts.links if link.get("ifname") == name), None)
 

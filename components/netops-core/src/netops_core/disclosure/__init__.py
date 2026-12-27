@@ -22,3 +22,14 @@ operating system are supplied by its plugin or adapter; the strict modules name 
 The final credential-attribute pass (``netops_core.credential_attributes``) and the terminal form of untrusted text
 (``netops_core.terminal_text``) are Core modules already and stay where they are.
 """
+from . import secret_syntax_cisco
+
+
+def _dialect_rules(compile_rule, storage_type, value):
+    from netops_core.disclosure.credential_steps import _arista_masking
+
+    return _arista_masking().dialect_rules(compile_rule, storage_type, value)
+
+
+# Supply the mandatory rules on first use, keeping the dialect independent of Core imports.
+secret_syntax_cisco._dialect_rules = _dialect_rules

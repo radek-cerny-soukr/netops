@@ -85,7 +85,9 @@ def test_a_property_holds_for_the_same_platforms_as_the_former_condition(name):
 
 
 def test_the_doctor_reports_the_clears_of_every_platform():
-    from netops_admin import eos_clear, junos_clear, nxos_clear
+    from netops_admin import nxos_clear
+    eos_clear = plugin_host.family_layer("eos", "adapter.eos_clear")
+    junos_clear = plugin_host.family_layer("junos", "adapter.junos_clear")
 
     exos = plugin_host.xt_layer("plan.exos")
     assert readiness._clear_versions("exos") == {"clear": exos.CLEAR_FIRMWARE}

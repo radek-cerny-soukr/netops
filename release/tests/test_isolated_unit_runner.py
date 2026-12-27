@@ -42,6 +42,17 @@ class IsolatedUnitRunner(unittest.TestCase):
         self.assertEqual(result.stdout.split("\0")[-3:-1], ["test_a", "test_b"])
         self.assertEqual(self.command().returncode, 2)
 
+    def test_exact_methods_keep_the_same_isolation_and_use_the_sibling_runner(self):
+        names = ["test_one.First.test_a", "test_two.Second.test_b"]
+        normal = self.command("image-id").stdout.split("\0")[:-1]
+        result = self.command("image-id", "--exact", *names)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        words = result.stdout.split("\0")[:-1]
+        self.assertEqual(words[:3], ["run", "--rm", "-i"])
+        self.assertEqual(words[3:words.index("-B")], normal[2:normal.index("-B")])
+        self.assertEqual(words[words.index("-B"):], ["-B", "-", "serve", "image-id", *names])
+        self.assertEqual(self.command("image-id", "--exact").returncode, 2)
+
 
 if __name__ == "__main__":
     unittest.main()

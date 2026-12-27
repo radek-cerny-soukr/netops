@@ -87,7 +87,7 @@
  "unit-files": {
   "rc": 0,
   "stderr": "none",
-  "text": "ssh.service                            enabled         enabled\nrsyslog.service                        enabled         enabled\nsystemd-timesyncd.service              enabled         enabled\nunattended-upgrades.service            enabled         enabled\nnftables.service                       enabled         enabled\n"
+  "text": "ssh.service                            enabled         enabled\nrsyslog.service                        enabled         enabled\nsystemd-timesyncd.service              enabled         enabled\nunattended-upgrades.service            enabled         enabled\nnftables.service                       enabled         enabled\napt-daily-upgrade.timer                enabled         enabled\napt-daily.timer                        enabled         enabled\n"
  },
  "running": {
   "rc": 0,

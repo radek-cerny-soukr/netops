@@ -31,6 +31,18 @@ def _extreme():
     return plugin_host.xt_layer("read.overview_run_extreme")
 
 
+def _refusal(answer, reachability="unknown"):
+    """The reason of an SSH answer that is not usable, and the reachability it proves; topology shares this rule."""
+    reason = answer.get("reason")
+    if reason == "transport_error":
+        return _transport_result(answer.get("error_code"))
+    if reason in {"device_cli_error", "empty", "unsupported", "ok"}:
+        reason = "unparsed" if answer.get("error_code") != "ssh_unavailable" else "internal_error"
+    elif reason in _fortinet().SCOPE_REFUSALS:
+        reason = "policy_scope"
+    return reason, reachability
+
+
 def _read(auth, spec, budget, scope, *, identity=False):
     started = time.monotonic()
     reason = text = document = rc = None
@@ -83,13 +95,7 @@ def _read(auth, spec, budget, scope, *, identity=False):
             if "rc" in answer or answer.get("ok"):
                 reachability = "reachable"
             if not answer.get("ok"):
-                reason = answer.get("reason")
-                if reason == "transport_error":
-                    reason, reachability = _transport_result(answer.get("error_code"))
-                elif reason in {"device_cli_error", "empty", "unsupported", "ok"}:
-                    reason = "unparsed" if answer.get("error_code") != "ssh_unavailable" else "internal_error"
-                elif reason in _fortinet().SCOPE_REFUSALS:
-                    reason = "policy_scope"
+                reason, reachability = _refusal(answer, reachability)
         budget.remaining()
     except engine._ProductIdentityError as exc:
         # A refused identity command is a permission diagnosis of the identity read; the target stays unverified.

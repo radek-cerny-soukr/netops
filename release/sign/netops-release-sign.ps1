@@ -14,6 +14,7 @@ $ErrorActionPreference = "Stop"
 
 $Arches = @("amd64", "arm64")
 $ArchiveVersion = "1.0.22"
+$MaxAttemptDigits = 4300
 $TransferRow = "transfer-amd64"
 $TransferSteps = @("source", "export", "import", "start1", "enroll", "roles", "restore", "start2", "artifacts", "cleanup")
 $TransferProtocols = @("source-instance", "target-instance", "start1", "start2", "steps", "results")
@@ -72,16 +73,20 @@ function Get-JsonString([byte[]]$Bytes, [string[]]$Names) {
     finally { $stream.Dispose() }
 }
 
-function Has-Property($Object, [string]$Name) {
-    return ($null -ne $Object) -and ($Object -is [System.Management.Automation.PSCustomObject]) -and ($null -ne $Object.PSObject.Properties[$Name])
+function Has-Property($Object, [string]$Name, [switch]$Exact) {
+    if ($Object -isnot [System.Management.Automation.PSCustomObject]) { return $false }
+    $property = $Object.PSObject.Properties[$Name]
+    return $null -ne $property -and (-not $Exact -or $property.Name.Equals($Name, [StringComparison]::Ordinal))
 }
 
 # Value at a JSON property path or $null when any level is missing; StrictMode-safe in PS 5.1 and 7.
 # Only looks the value up: every caller still checks its type and content.
-function Get-ManifestValue($Object, [string[]]$Path) {
+function Get-ManifestValue($Object, [string[]]$Path, [switch]$Exact) {
     foreach ($key in $Path) {
         if (-not (Has-Property $Object $key)) { return $null }
-        $Object = $Object.PSObject.Properties[$key].Value
+        $property = $Object.PSObject.Properties[$key]
+        if ($Exact -and -not $property.Name.Equals($key, [StringComparison]::Ordinal)) { return $null }
+        $Object = $property.Value
     }
     return , $Object
 }
@@ -844,18 +849,25 @@ function Get-TransferProblem($Report, $Acceptance, $Source, $Version) {
     return $null
 }
 
-function Get-InstallProblem($Report) {
-    $audit = $Report.checks | Where-Object { $_.check -ceq "audit-without-token" }
-    $rc = Get-ManifestValue $audit @("rc")
-    if (-not (Test-Count $rc) -or $rc -ne 0) { return "audit-without-token PASS requires audit stats rc 0" }
-    if (Has-Property $Report "selftest") {
+function Get-InstallProblem($Report, [bool]$Historical, $Row, $Manifest) {
+    foreach ($check in $Report.checks) {
+        $rc = Get-ManifestValue $check @("rc") -Exact
+        if ((Test-Count $rc) -and $rc -eq 0) { continue }
+        if ($check.check -ceq "audit-without-token") { return "audit-without-token PASS requires audit stats rc 0" }
+        if (-not $Historical) { return "$($check.check) PASS requires command rc 0" }
+    }
+    if (-not $Historical) {
+        $problem = Get-InstallStepProblem $Report $Row $Manifest
+        if ($null -ne $problem) { return $problem }
+    }
+    if (Has-Property $Report "selftest" -Exact) {
         $test = $Report.selftest
         foreach ($key in @("passed", "failed", "tools_listed", "tools_expected")) {
-            if (-not (Test-Count (Get-ManifestValue $test @($key)))) { return "invalid selftest counts" }
+            if (-not (Test-Count (Get-ManifestValue $test @($key) -Exact))) { return "invalid selftest counts" }
         }
-        $admin = Get-ManifestValue $Report @("healthz", "body", "roles", "admin")
+        $admin = Get-ManifestValue $Report @("healthz", "body", "roles", "admin") -Exact
         $tools = if ($admin -is [string] -and $admin -ceq "disabled") { 47 } else { 66 }
-        if ($test.status -isnot [string] -or $test.failed -ne 0 -or $test.tools_listed -ne $test.tools_expected -or
+        if (-not (Has-Property $test "status" -Exact) -or $test.status -isnot [string] -or $test.failed -ne 0 -or $test.tools_listed -ne $test.tools_expected -or
             -not (($test.status -ceq "PASS" -and $test.passed -eq 4 -and $test.tools_expected -eq $tools) -or
                   ($test.status -ceq "NOT RUN" -and $test.passed -eq 0 -and $test.tools_expected -eq 0))) {
             return "selftest did not match the image roles"
@@ -864,8 +876,131 @@ function Get-InstallProblem($Report) {
     return $null
 }
 
+# Signing requires overall PASS, so every recorded step must describe a successful installation.
+function Get-InstallStepProblem($Report, $Row, $Manifest) {
+    $os, $arch = $Row.Split('-')[2,3]
+    $allowed = @{
+        schema = "netops-acceptance-blind-install/2"
+        "host.architecture" = $arch
+        "host.docker_mode" = @("rootful", "rootless")
+        "step3.branch" = @("root", "docker-group", "administrator", "rootless")
+        "step5.branch" = @("download", "files-handed")
+        "step5.signature" = @("test", "release")
+        "step6.branch" = @("same-host", "other-machines")
+        "compose.state" = "running"
+        "compose.health" = "healthy"
+        "healthz.body.status" = "ok"
+        "healthz.body.version" = $Manifest.version
+        "digest_check.method" = @("manifest-descriptor", "repo-digests")
+        "digest_check.result" = "MATCH"
+    }
+    foreach ($path in $allowed.Keys) {
+        $value = Get-ManifestValue $Report ($path.Split('.')) -Exact
+        if ($value -isnot [string] -or -not @($allowed[$path]).Contains($value)) { return "invalid installation field: $path" }
+    }
+    foreach ($path in @("host.os", "host.os_version", "host.docker_version",
+                        "step3.new_session.tty.server_version", "step3.new_session.no_tty.server_version")) {
+        $value = Get-ManifestValue $Report ($path.Split('.')) -Exact
+        if (-not (Test-NonblankAssessmentString $value)) { return "missing installation text: $path" }
+    }
+    if ([version]$Manifest.version -ge [version]"1.0.24" -and $Report.host.os.Split(' ')[0] -ne $os) {
+        return "installation operating system differs from row"
+    }
+    foreach ($path in @("step3.rc", "step3.new_session.tty.rc", "step3.new_session.no_tty.rc", "step5.rc", "step6.rc")) {
+        $rc = Get-ManifestValue $Report ($path.Split('.')) -Exact
+        if (-not (Test-Count $rc) -or $rc -ne 0) { return "installation requires rc 0: $path" }
+    }
+    if (($Report.host.docker_mode -ceq "rootless") -ne ($Report.step3.branch -ceq "rootless")) {
+        return "Docker mode contradicts step 3"
+    }
+    foreach ($session in @("tty", "no_tty")) {
+        $result = Get-ManifestValue $Report @("step3", "new_session", $session) -Exact
+        if ($Report.step3.branch -ceq "docker-group" -or (Has-Property $result "docker_group" -Exact)) {
+            $member = Get-ManifestValue $result @("docker_group") -Exact
+            if ($member -isnot [bool] -or -not $member) { return "invalid Docker group membership: $session" }
+        }
+    }
+    if ($Report.step5.signature -ceq "test") {
+        $rc = Get-ManifestValue $Report @("step5", "release_rc") -Exact
+        $scope = Get-ManifestValue $Report @("signature_scope") -Exact
+        if ($Report.step5.branch -cne "files-handed" -or -not (Test-Count $rc) -or $rc -eq 0 -or
+            -not (Test-NonblankAssessmentString $scope)) { return "invalid TEST signature evidence" }
+    }
+    elseif (Has-Property $Report.step5 "release_rc" -Exact) { return "release_rc belongs only to a TEST signature" }
+    $code = Get-ManifestValue $Report @("healthz", "http_code") -Exact
+    if (-not (Test-Count $code) -or $code -ne 200) { return "installation requires HTTP 200 from /healthz" }
+    $digest = if ($Report.digest_check.method -ceq "repo-digests") { $Manifest.image.index_digest }
+              else { Get-ManifestValue $Manifest @("image", "platforms", $arch, "digest") -Exact }
+    foreach ($key in @("expected", "running")) {
+        $value = Get-ManifestValue $Report @("digest_check", $key) -Exact
+        if ($value -isnot [string] -or $value -cnotmatch '\Asha256:[0-9a-f]{64}\z' -or $value -cne $digest) {
+            return "installation does not match signed digest"
+        }
+    }
+    return $null
+}
+
 function Test-Count($Value) {
     return ($Value -is [int]) -or ($Value -is [long])
+}
+
+function Test-ActionNumber($Value) {
+    return $Value -is [string] -and $Value -cmatch '\A[1-9][0-9]*\z'
+}
+
+function Get-ActionsProblem($Report, [string]$Arch, [string]$Suite, $Manifest, $Attempts) {
+    $schema = Get-ManifestValue $Report @("schema") -Exact
+    if ($schema -isnot [string] -or -not $schema.Equals("netops-acceptance-$Suite/1", [StringComparison]::Ordinal)) {
+        return "Actions schema does not match the suite"
+    }
+    $counts = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+    foreach ($check in (Get-ManifestValue $Report @("checks") -Exact)) {
+        $status = Get-ManifestValue $check @("status") -Exact
+        $counts[$status] += 1
+    }
+    $summary = Get-ManifestValue $Report @("summary") -Exact
+    if ($summary -isnot [System.Management.Automation.PSCustomObject] -or
+        @($summary.PSObject.Properties).Count -ne $counts.Count) { return "Actions summary has different statuses" }
+    foreach ($property in $summary.PSObject.Properties) {
+        if (-not $counts.ContainsKey($property.Name) -or -not (Test-Count $property.Value) -or
+            $property.Value -ne $counts[$property.Name]) { return "Actions summary does not match the check counts" }
+    }
+    if ([version]$Manifest.version -lt [version]"1.0.29") { return $null }
+
+    $platforms = Get-ManifestValue $Manifest @("image", "platforms") -Exact
+    $platform = Get-ManifestValue $platforms @($Arch, "platform") -Exact
+    $digest = Get-ManifestValue $platforms @($Arch, "digest") -Exact
+    if ($platform -isnot [string] -or $platform -cne "linux/$Arch" -or $digest -isnot [string] -or
+        $digest -cnotmatch '\Asha256:[0-9a-f]{64}\z' -or $digest -ceq $Manifest.image.index_digest -or
+        @($platforms.PSObject.Properties).Count -ne $Arches.Count -or
+        (Get-ManifestValue $platforms @("amd64", "digest")) -ceq (Get-ManifestValue $platforms @("arm64", "digest"))) {
+        return "invalid Actions platform manifest"
+    }
+    $run = Get-ManifestValue $Manifest @("build", "workflow_run_id") -Exact
+    if (-not (Test-ActionNumber $run)) { return "invalid build workflow_run_id" }
+    $expected = @{ architecture = $Arch; platform_digest = $digest; workflow_run_id = $run; job = "runtime" }
+    foreach ($key in $expected.Keys) {
+        $value = Get-ManifestValue $Report @($key) -Exact
+        if ($value -isnot [string] -or -not $value.Equals($expected[$key], [StringComparison]::Ordinal)) {
+            return "Actions $key does not match the runtime job for this platform"
+        }
+    }
+
+    # Positive decimal strings have numeric order by length, then ordinal order.
+    $build = Get-ManifestValue $Manifest @("build", "workflow_run_attempt") -Exact
+    $attempt = Get-ManifestValue $Report @("workflow_run_attempt") -Exact
+    if (-not (Test-ActionNumber $build) -or -not (Test-ActionNumber $attempt) -or
+        $build.Length -gt $MaxAttemptDigits -or $attempt.Length -gt $MaxAttemptDigits -or
+        $attempt.Length -lt $build.Length -or
+        ($attempt.Length -eq $build.Length -and [string]::CompareOrdinal($attempt, $build) -lt 0)) {
+        return "Actions workflow_run_attempt is invalid or precedes the build"
+    }
+    # The two matrix jobs may be rerun independently.
+    if ($Attempts.ContainsKey($Arch) -and $Attempts[$Arch] -cne $attempt) {
+        return "Actions workflow_run_attempt differs within the architecture"
+    }
+    $Attempts[$Arch] = $attempt
+    return $null
 }
 
 # $null when a local engine report (1.0.18 on) is the report of the whole role on its architecture and states PASS
@@ -966,20 +1101,6 @@ function Get-ClientSetProblem($Report, $Row, $Name, $Approved) {
     return $null
 }
 
-function Get-InstallDigestProblem($Report, $Row, $Manifest) {
-    $os, $arch = $Row.Split('-')[2,3]
-    $check = Get-ManifestValue $Report @("digest_check")
-    if ($Report.host.os -isnot [string] -or $Report.host.os.Split(' ')[0] -ne $os -or
-        $Report.host.architecture -cne $arch -or $null -eq $check -or $check.method -isnot [string] -or
-        @("manifest-descriptor", "repo-digests") -cnotcontains $check.method) { return "invalid installation platform or digest method" }
-    $digest = if ($check.method -ceq "repo-digests") { $Manifest.image.index_digest } else { $Manifest.image.platforms.$arch.digest }
-    if ($check.expected -isnot [string] -or $check.running -isnot [string] -or
-        $check.expected -cne $digest -or $check.running -cne $digest -or $check.result -cne "MATCH") {
-        return "installation does not match signed digest"
-    }
-    return $null
-}
-
 function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     $version = Get-ManifestValue $Manifest @("version")
     $commit = Get-ManifestValue $Manifest @("source", "commit")
@@ -1074,6 +1195,7 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
     else {
         $expected = $RequiredRows + $InstallRows + @("code-review") + $ClientRows + @($migration) + @($engines.Keys | Sort-Object)
     }
+    $attempts = @{}
     foreach ($row in $expected) {
         $label = "acceptance " + $row
         if ($scoped -and -not $declared.ContainsKey($row)) { Add-Row $label "FAIL" "missing scope report"; continue }
@@ -1082,22 +1204,35 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         if ($entry.file -cne ("acceptance-" + $row + ".json") -or -not $Listed.ContainsKey($entry.file) -or $Listed[$entry.file] -cne $entry.sha256) {
             Add-Row $label "FAIL" "report file is not the signed one"; continue
         }
-        $report = Read-Json (Join-Path $Dir $entry.file)
-        if (-not (Has-Property $report "candidate_commit") -or $report.candidate_commit -isnot [string] -or $report.candidate_commit -cne $commit) { Add-Row $label "FAIL" "report is not for this commit"; continue }
-        if (-not (Has-Property $report "candidate_image") -or $report.candidate_image -isnot [string] -or $report.candidate_image -cne $index) { Add-Row $label "FAIL" "report is not for this image index"; continue }
-        if ($BlindRows -ccontains $row -and (-not (Has-Property $report "rehearsal") -or $report.rehearsal -isnot [bool] -or $report.rehearsal)) { Add-Row $label "FAIL" "rehearsal report: rehearsal must be JSON false"; continue }
-        if ($BlindRows -ccontains $row -and (-not (Has-Property $report "version") -or $report.version -isnot [string] -or $report.version -cne $version)) { Add-Row $label "FAIL" ("report does not name version " + $version); continue }
+        try { $report = Read-Json (Join-Path $Dir $entry.file) }
+        catch { Add-Row $label "FAIL" "unreadable report or conflicting JSON keys"; continue }
+        $binding = Get-ManifestValue $report @("candidate_commit") -Exact
+        if ($binding -isnot [string] -or -not $commit.Equals($binding)) { Add-Row $label "FAIL" "report is not for this commit"; continue }
+        $binding = Get-ManifestValue $report @("candidate_image") -Exact
+        if ($binding -isnot [string] -or -not $index.Equals($binding)) { Add-Row $label "FAIL" "report is not for this image index"; continue }
+        if ($BlindRows -ccontains $row -and (-not (Has-Property $report "rehearsal" -Exact) -or $report.rehearsal -isnot [bool] -or $report.rehearsal)) { Add-Row $label "FAIL" "rehearsal report: rehearsal must be JSON false"; continue }
+        if ($BlindRows -ccontains $row -and (-not (Has-Property $report "version" -Exact) -or $report.version -isnot [string] -or -not $report.version.Equals($version, [StringComparison]::Ordinal))) { Add-Row $label "FAIL" ("report does not name version " + $version); continue }
         if ($row -ceq "blind-upgrade-amd64" -and
             ($report.from_version -isnot [string] -or $report.from_version -cne "1.0.21" -or
              $report.from_image -isnot [string] -or $report.from_image -cne "ghcr.io/radek-cerny-soukr/netops@sha256:8126b4e40d9ca59705b6781f990812f1b824ab4d113df0e49fdebc35d3d8fc21")) {
             Add-Row $label "FAIL" "wrong upgrade origin in archived 1.0.22"; continue
         }
-        if ($report.checks -isnot [array]) { Add-Row $label "FAIL" "report checks must be an array"; continue }
-        $checks = @($report.checks)
+        $checks = Get-ManifestValue $report @("checks") -Exact
+        if ($checks -isnot [array]) { Add-Row $label "FAIL" "report checks must be an array"; continue }
         if ($checks.Count -eq 0) { Add-Row $label "FAIL" "report has no checks"; continue }
-        $unknown = @($checks | Where-Object { $_.status -isnot [string] -or $ReportStatuses -cnotcontains $_.status })
-        $failed = @($checks | Where-Object { $_.status -ceq "FAIL" })
-        $notRun = @($checks | Where-Object { $_.status -ceq "NOT RUN" })
+        $names = New-Object System.Collections.Hashtable ([StringComparer]::Ordinal)
+        $failed = @()
+        $notRun = @()
+        $invalidStatus = $false
+        foreach ($check in $checks) {
+            $name = Get-ManifestValue $check @("check") -Exact
+            if ($name -is [string] -and $name.Length) { $names[$name] += 1 }
+            $status = Get-ManifestValue $check @("status") -Exact
+            if ($status -isnot [string] -or -not $ReportStatuses.Contains($status)) { $invalidStatus = $true; break }
+            if ($status -ceq "FAIL") { $failed += $check }
+            if ($status -ceq "NOT RUN") { $notRun += $check }
+        }
+        if ($invalidStatus) { Add-Row $label "FAIL" ("unknown status " + $status); continue }
         if ($scoped -and $row -cmatch '^probe-(amd64|arm64)$') {
             $arch = $Matches[1]
             if ($report.schema -cne "netops-acceptance-probe/1" -or $report.architecture -cne $arch -or
@@ -1110,23 +1245,21 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         }
         $required = @()
         if ($RequiredChecks.ContainsKey($row)) { $required = @($RequiredChecks[$row]) }
-        $names = @($checks | Where-Object { (Has-Property $_ "check") -and $_.check -is [string] } | ForEach-Object { $_.check })
-        $absent = @($required | Where-Object { $name = $_; @($names | Where-Object { $_ -ceq $name }).Count -ne 1 })
+        $absent = @($required | Where-Object { $names[$_] -ne 1 })
         $engineProblem = $null
         if ($engines.ContainsKey($row)) { $engineProblem = Get-EngineReportProblem $report "amd64" $engines[$row] }
-        $overall = Get-ManifestValue $report @("overall")
-        $needsOverall = $ClientRows -ccontains $row -or $InstallRows -ccontains $row -or (Has-Property $report "overall")
-        if ($unknown.Count -gt 0) { Add-Row $label "FAIL" ("unknown status " + $unknown[0].status) }
-        elseif ($failed.Count -gt 0) { Add-Row $label "FAIL" ([string]$failed.Count + " of " + $checks.Count + " checks failed: " + $failed[0].check) }
+        $overall = Get-ManifestValue $report @("overall") -Exact
+        $needsOverall = $ClientRows -ccontains $row -or $InstallRows -ccontains $row -or (Has-Property $report "overall" -Exact)
+        if ($failed.Count -gt 0) { Add-Row $label "FAIL" ([string]$failed.Count + " of " + $checks.Count + " checks failed: " + $failed[0].check) }
         elseif ($absent.Count -gt 0) { Add-Row $label "FAIL" ("required check missing or repeated: " + $absent[0]) }
         elseif ($receipts -ccontains $row -and $checks.Count -ne 1) { Add-Row $label "FAIL" "invalid scope receipt" }
         elseif ($row -cne $TransferRow -and $BlindRows -ccontains $row -and $checks.Count -ne $required.Count) { Add-Row $label "FAIL" ("blind report must have exactly " + $required.Count + " checks") }
-        elseif ($names.Count -ne $checks.Count -or @($names | Sort-Object -CaseSensitive -Unique).Count -ne $checks.Count) { Add-Row $label "FAIL" "invalid or repeated check name" }
+        elseif ($names.psbase.Count -ne $checks.Count) { Add-Row $label "FAIL" "invalid or repeated check name" }
         elseif ($ClientRows -ccontains $row -and $notRun.Count -gt 0) { Add-Row $label "FAIL" "required client checks not run" }
-        elseif ($needsOverall -and ($overall -isnot [string] -or $overall -cne "PASS")) { Add-Row $label "FAIL" "overall is not PASS" }
-        elseif ((Has-Property $report "status") -and ($report.status -isnot [string] -or $report.status -cne "PASS")) { Add-Row $label "FAIL" "status is not PASS" }
+        elseif ($needsOverall -and ($overall -isnot [string] -or -not $overall.Equals("PASS"))) { Add-Row $label "FAIL" "overall is not PASS" }
+        elseif ((Has-Property $report "status" -Exact) -and ($report.status -isnot [string] -or -not $report.status.Equals("PASS"))) { Add-Row $label "FAIL" "status is not PASS" }
         elseif ($null -ne $engineProblem) { Add-Row $label "FAIL" $engineProblem }
-        elseif ($ProtocolRows -ccontains $row -and (-not (Has-Property $report "protocol_sha256") -or $report.protocol_sha256 -isnot [string] -or $report.protocol_sha256 -cnotmatch '^[0-9a-f]{64}\z')) { Add-Row $label "FAIL" "no protocol SHA-256 (protocol_sha256)" }
+        elseif ($ProtocolRows -ccontains $row -and (-not (Has-Property $report "protocol_sha256" -Exact) -or $report.protocol_sha256 -isnot [string] -or $report.protocol_sha256 -cnotmatch '^[0-9a-f]{64}\z')) { Add-Row $label "FAIL" "no protocol SHA-256 (protocol_sha256)" }
         elseif ($notRun.Count -gt 0) {
             $why = ""
             if ((Has-Property $notRun[0] "detail") -and $notRun[0].detail -is [string]) { $why = ": " + $notRun[0].detail }
@@ -1135,9 +1268,9 @@ function Test-Acceptance([string]$Dir, $Manifest, $Listed) {
         else {
             $problem = $null
             if ($row -ceq $TransferRow) { $problem = Get-TransferProblem $report $acceptance $origin $version }
-            if ($InstallRows -ccontains $row) { $problem = Get-InstallProblem $report }
-            if ($scoped -and $null -eq $problem -and $InstallRows -ccontains $row) {
-                $problem = Get-InstallDigestProblem $report $row $Manifest
+            if ($InstallRows -ccontains $row) { $problem = Get-InstallProblem $report ($version -ceq $ArchiveVersion) $row $Manifest }
+            if ($version -cne $ArchiveVersion -and $row -cmatch '\Aactions-(amd64|arm64)-(.+)\z') {
+                $problem = Get-ActionsProblem $report $Matches[1] $Matches[2] $Manifest $attempts
             }
             if ($scoped -and $ClientRows -ccontains $row) { $problem = Get-ClientSetProblem $report $row $setName $approved }
             if ($null -ne $problem) { Add-Row $label "FAIL" $problem }

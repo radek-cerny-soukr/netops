@@ -15,11 +15,12 @@ from netops_core.ssh_collection import (
     CHANNEL_SSH, OUTCOME_FAILED, OUTCOME_OK, Snapshot, finished, incomplete_ssh, moment, read_exec,
 )
 
-from . import family_cisco, family_eos, family_junos, platforms
+from . import family_cisco, platforms
 from .platforms import VISIBLE, SectionVisibility, SnapshotMetadata
 from .plugin_host import CollectError
 
-FAMILY = {platform: family for family in (family_cisco, family_eos, family_junos) for platform in family.SSH_STEPS}
+FAMILY = {platform: family for family in (family_cisco, platforms.eos_audit.FAMILY, platforms.junos_audit.FAMILY)
+          for platform in family.SSH_STEPS}
 EXEC_PLATFORMS = frozenset(FAMILY)
 
 

@@ -19,12 +19,13 @@ def overview_identity(engine, auth, read):
 
 
 def planned_identity(engine, auth, profile, identity):
-    engine._check_planned_source(profile, identity, {})
+    engine._check_planned_source(profile, identity, {}, used=False)
     try:
         _verified_identity(engine, auth, engine.read_from_device)
     except ssh_ruckus.PrivilegedUserActive as busy:
         # The unit was not read and may run again later, like after a timeout; the history offers it as pending.
         raise TimeoutError(str(busy)) from None
+    engine._check_planned_source(profile, identity, {})
 
 
 def _verified_identity(engine, auth, read):

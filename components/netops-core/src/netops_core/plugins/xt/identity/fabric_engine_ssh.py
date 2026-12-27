@@ -8,6 +8,7 @@ import time
 from dataclasses import dataclass, field
 
 from netops_core import hostkey, platforms, prompt, session, ssh
+from netops_core.transport_read import sending
 
 from . import fabric_engine, firmware_extreme
 
@@ -78,13 +79,14 @@ class _Terminal(session.Session):
 class FabricEngineSession:
     def __init__(self, address, port, login, credential, key_line, legacy, *,
                  connect_timeout_seconds, timeout_seconds, idle_timeout_seconds,
-                 capture_max_bytes, max_pages, spawn):
+                 capture_max_bytes, max_pages, spawn, charge_command=None):
         connect = ssh._checked_timeout(connect_timeout_seconds)
         self._idle = ssh._checked_timeout(idle_timeout_seconds)
         if type(max_pages) is not int or max_pages < 0:
             raise session.SessionError("max_pages must be a non-negative integer", code="invalid_limits")
         self._max_pages = max_pages
         self._operation = threading.Lock()
+        self._charge_command = charge_command
         self._firmware_target = None
         self._firmware_answers = {}
         self._clock = ssh._clock(None)
@@ -144,7 +146,8 @@ class FabricEngineSession:
         pages = 0
         proposed = None
         after_page = False
-        self._terminal.send(command.decode("ascii"))
+        with sending(self._charge_command):
+            self._terminal.send(command.decode("ascii"))
         while True:
             # The second prompt proves the end of the reply, so a prompt needs no quiet period. The pager has no such proof.
             kind, data = self._expect_step(patterns, deadline, budget, settled=(1, 2))
@@ -257,7 +260,8 @@ class FabricEngineSession:
             if self._terminal._closed:
                 return
             try:
-                self._terminal.send("logout")
+                with sending(self._charge_command):
+                    self._terminal.send("logout")
                 try:
                     self._expect_step((re.compile(rb"(?!)"),), time.monotonic() + self._idle,
                                       self._terminal.max_transcript_bytes)
@@ -295,8 +299,11 @@ class FabricEngineSession:
 def open_session(device, credential, *, address=None, port=None, login=None,
                  connect_timeout_seconds=20.0, timeout_seconds=ssh.DEFAULT_TIMEOUT_SECONDS,
                  idle_timeout_seconds=15.0, capture_max_bytes=ssh.CAPTURE_MAX_BYTES,
-                 max_pages=128, spawn=None) -> FabricEngineSession:
-    """Open one pinned interactive PTY. The spawn hook uses the Core Session contract."""
+                 max_pages=128, spawn=None, charge_command=None) -> FabricEngineSession:
+    """Open one pinned interactive PTY. The spawn hook uses the Core Session contract.
+
+    `charge_command` is called before each command line that the session sends, `enable` and `logout` included
+    (see `transport_read.sending`); it may raise to stop the command."""
     try:
         selected = platforms.normalize(getattr(device, "platform", None))
     except platforms.PlatformError:
@@ -310,6 +317,6 @@ def open_session(device, credential, *, address=None, port=None, login=None,
     opened = FabricEngineSession(address, port, login, credential, key_line, getattr(device, "legacy_ssh", None),
                                  connect_timeout_seconds=connect_timeout_seconds, timeout_seconds=timeout_seconds,
                                  idle_timeout_seconds=idle_timeout_seconds, capture_max_bytes=capture_max_bytes,
-                                 max_pages=max_pages, spawn=spawn)
+                                 max_pages=max_pages, spawn=spawn, charge_command=charge_command)
     opened._firmware_target = getattr(device, "name", None)
     return opened

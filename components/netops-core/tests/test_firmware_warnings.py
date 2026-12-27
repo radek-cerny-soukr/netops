@@ -4,6 +4,7 @@ import pytest
 
 from netops_core import firmware_warnings as warnings, registry, tested
 from netops_core.plugins.ft.identity import firmware_fortinet
+from netops_core.plugins.ju.identity import ksys as junos
 from netops_core.plugins.xt.identity import firmware_extreme
 
 
@@ -102,7 +103,7 @@ def test_unknown_platform_produces_no_warning():
 @pytest.mark.parametrize("registered", [False, True])
 def test_junos_identity_without_a_version_record(monkeypatch, platform, registered):
     output = (FIXTURES / IDENTITIES[platform]).read_bytes()
-    monkeypatch.delitem(warnings._VERSION_RECORDS, platform)
+    monkeypatch.setattr(junos, "VERSION_PATTERN", None)
     if not registered:
         # A copy without the platform: deleting from the process dict and restoring it would move the platform
         # to the end and change the release order that other tests read.

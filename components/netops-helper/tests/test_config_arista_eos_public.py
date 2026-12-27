@@ -3,12 +3,12 @@
 ``arista_eos`` / ``Arista cEOSLab`` with ``Software image version: 4.36.1F`` (any build suffix, which
 is kept in the firmware record) is the tested identity (``config_arista_eos_adapter``), the same pattern as the
 cisco_xe path (verification) and the accepted ``cisco_ios`` path (verification).  verification: the capture goes
-through the indentation-based ``config_indented.EosStreamRedactor`` (verification), so hostname,
+through the indentation-based ``ar.read.hcfg.EosStreamRedactor`` (verification), so hostname,
 descriptions, addresses, VLAN names and static/BGP/OSPF statements stay readable and every secret is
 masked.
 The positive reads run through the real root ``netops.worker.HelperBridge.call`` -> ``Proxy.request`` ->
 FastMCP ``server.config_read`` (``_paged_auth``) -> ``TargetAuth.decode`` -> ``engine.config_read`` ->
-``read_from_device`` -> ``_exec_read`` -> the real unchanged ``config_indented.EosStreamRedactor`` /
+``read_from_device`` -> ``_exec_read`` -> the real unchanged ``ar.read.hcfg.EosStreamRedactor`` /
 ``configuration.store`` / page -> ``Proxy.response`` -> the worker's final redaction and page-change guard,
 in process.  Refusals use the same real ``Proxy.request`` and, for engine checks, the auth context it
 produced.  Only the physical SSH exec backend (``core_ssh.run_command``), the physical host-key scan and
@@ -37,12 +37,14 @@ from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
 from netops_helper import audit as helper_audit, config_cisco_ios, configuration, engine, server
-from netops_helper import config_arista_eos_adapter as adapter, config_cisco_ios_adapter
+from netops_core.plugins.ar.read import config_arista_eos_adapter as adapter
+from netops_core.plugins.ar.read.hcfg import EOS_MARKER, EosStreamRedactor
+from netops_helper import config_cisco_ios_adapter
 from netops_core.plugins.xt.disclosure import config_exos_adapter
 from netops_helper import config_cisco_xe_adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
-from netops_helper.config_indented import EOS_MARKER, EosStreamRedactor
+from netops_helper.config_indented import bind_redactor
 from test_proxy import DEVICE_PIN, _section
 
 REAL = Path(__file__).parent / 'fixtures' / 'real'
@@ -404,7 +406,7 @@ def test_fresh_public_read_pages_and_continues_without_more_ssh(env):
     assert consumer(B_SECRET).count(M) == summary(B_SECRET)['credential_redactions'] == 1 + len(
         [token for _, text in ROWS for token in SECRET_TOKEN.findall(text)])
     # The real profile consumer, run directly, gives the same text and summary as the public path.
-    direct = EosStreamRedactor((B_SECRET,), 'all')
+    direct = bind_redactor(EosStreamRedactor)((B_SECRET,), 'all')
     try:
         direct.feed(CONFIG.encode())
         content = direct.finish()[0]

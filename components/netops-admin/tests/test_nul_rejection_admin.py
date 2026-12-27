@@ -9,10 +9,13 @@ from unittest.mock import Mock
 
 import pytest
 
-from netops_admin import backup, backup_eos, backup_ios, backup_junos, backup_nxos, backup_xe, cli, notify, plugin_host
+from netops_admin import backup, backup_ios, backup_nxos, backup_xe, cli, notify, plugin_host
 from netops_admin.access import DeviceAccess
 from netops_admin.config import load_config
 from netops_admin.errors import Rejected
+
+backup_eos = plugin_host.family_layer("eos", "adapter.backup_eos")
+backup_junos = plugin_host.family_layer("junos", "adapter.backup_junos")
 
 backup_exos = plugin_host.xt_layer("adapter.backup_exos")
 
@@ -97,11 +100,13 @@ def test_backup_rejects_nul_in_host_before_transport(tmp_path, module):
     destination.mkdir(mode=0o700)
     port, pin = (443, "a" * 64) if module is backup else (22, "SHA256:" + "A" * 43)
     platform_args = ("primary.cfg",) if module is backup_exos else ()
+    transport = {"scan": cli.hostkey.scan, "run_command": cli.ssh.run_command} if module is backup_junos else {}
     host = "device.example.invalid"
     with network_watch() as seen:
-        plan = module.run(host, port, "operator", pin, *platform_args, destination, 1, None)
+        plan = module.run(host, port, "operator", pin, *platform_args, destination, 1, None, **transport)
         with pytest.raises(Rejected) as caught:
-            module.run(host + "\x00", port, "operator", pin, *platform_args, destination, 1, plan["plan_sha256"])
+            module.run(host + "\x00", port, "operator", pin, *platform_args, destination, 1, plan["plan_sha256"],
+                       **transport)
     assert plan["result"] == "ready"
     assert caught.value.reason_codes == ["backup_request_invalid"]
     assert seen == []

@@ -11,6 +11,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import traceback
 from unittest.mock import patch
 
 if not __debug__:
@@ -293,10 +294,13 @@ def test_except_branch_coverage_rejects_missing_data():
 def test_except_branch_coverage_matches_engine_selection():
     gate = _load_except_coverage()
     with patch.object(sys, "path", [str(ROOT / "release"), *sys.path]):
-        from engine_regression import admin_partitions
+        import engine_regression
 
     def check_modules(component):
-        modules = sorted(path for part in admin_partitions(component) for path in part)
+        # The weights name Admin modules only. Modules of other components use the default weight.
+        weights = engine_regression.ADMIN_WEIGHTS if component.name == "netops-admin" else {}
+        with patch.object(engine_regression, "ADMIN_WEIGHTS", weights):
+            modules = sorted(path for part in engine_regression.admin_partitions(component) for path in part)
         assert gate._test_modules(component) == modules
         return len(modules)
 
@@ -482,6 +486,56 @@ def test_except_branch_coverage_of_the_components_keeps_its_floor() -> None:
 
 
 
+def _failure_of(check) -> str | None:
+    """Run one check in a worker process: the text of its failure, or None.
+
+    An exception does not cross the process border: its class can come from a module that only the worker can import
+    (`unit_shards`), and the pool then reports nothing but BrokenProcessPool.
+    """
+    try:
+        check()
+    except BaseException:
+        return traceback.format_exc()
+    return None
+
+
+def _run_in_workers(checks) -> bool:
+    with ProcessPoolExecutor(max_workers=2) as pool:
+        futures = [(check.__name__, pool.submit(_failure_of, check)) for check in checks]
+        failures = [(name, failure) for name, future in futures if (failure := future.result()) is not None]
+    for name, failure in failures:
+        print("%s failed in its worker process:\n%s" % (name, failure), file=sys.stderr)
+    return not failures
+
+
+def test_quick_gate_reports_the_cause_of_a_worker_failure() -> None:
+    script = (
+        "import sys\n"
+        "sys.path.insert(0, sys.argv[1])\n"
+        "import test_release_gate as gate\n"
+        "def check_good(): pass\n"
+        "def check_broken():\n"
+        "    sys.path.insert(0, sys.argv[2])\n"
+        "    import worker_only\n"
+        "    raise worker_only.WorkerOnlyError('the injected cause')\n"
+        "if __name__ == '__main__':\n"
+        "    print('BROKEN', gate._run_in_workers((check_broken, check_good)))\n"
+        "    print('GOOD', gate._run_in_workers((check_good,)))\n")
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        (root / "hidden").mkdir()
+        (root / "hidden/worker_only.py").write_text("class WorkerOnlyError(Exception): pass\n", encoding="utf-8")
+        (root / "gate.py").write_text(script, encoding="utf-8")
+        completed = subprocess.run(
+            [sys.executable, "-B", str(root / "gate.py"), str(ROOT / "tests"), str(root / "hidden")],
+            capture_output=True, text=True, check=False)
+    assert completed.stdout.split() == ["BROKEN", "False", "GOOD", "True"], completed.stdout + completed.stderr
+    assert "check_broken failed in its worker process" in completed.stderr, completed.stderr
+    assert "worker_only.WorkerOnlyError: the injected cause" in completed.stderr, completed.stderr
+    assert "BrokenProcessPool" not in completed.stderr, completed.stderr
+
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the repository except branch coverage contract")
     parser.add_argument("--quick", action="store_true", help="skip measuring the component coverage floors")
@@ -504,15 +558,14 @@ def main(argv: list[str] | None = None) -> int:
         test_except_branch_coverage_matches_engine_selection,
         test_except_branch_coverage_gate_refuses_a_lower_coverage,
         test_engine_plan_counts_a_test_with_subtests_once,
+        test_quick_gate_reports_the_cause_of_a_worker_failure,
     )
     if args.quick:
         # Two independent fixtures can each start two pytest workers. Separate
         # processes keep their module, environment and stderr changes local.
-        with ProcessPoolExecutor(max_workers=2) as pool:
-            # Start the lower-coverage and selection checks early.
-            futures = [pool.submit(check) for check in reversed(checks)]
-            for future in futures:
-                future.result()
+        # Start the lower-coverage and selection checks early.
+        if not _run_in_workers(tuple(reversed(checks))):
+            return 1
     else:
         for check in checks:
             check()

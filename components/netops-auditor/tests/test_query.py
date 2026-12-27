@@ -305,6 +305,42 @@ def test_audit_status_counts_severities_and_states_of_the_last_run(populated):
     }
 
 
+@pytest.mark.parametrize("case,expected", [
+    ("active", STATE_SUPPRESSED), ("expired", STATE_OPEN_KNOWN),
+    ("foreign", STATE_OPEN_KNOWN), ("none", STATE_NEW),
+])
+def test_three_views_count_present_rows_and_gone_fingerprints(store, case, expected):
+    first = make_finding(line=12)
+    second = make_finding(line=13, evidence=(("attribute", "dstaddr"),))
+    gone = make_finding(object_key=OBJECT_CORP)
+    previous = record(store, (first, gone, gone), started_at=RUN_ONE_AT)
+    if case != "none":
+        store.accept_baseline(TENANT, DEVICE, previous, "operator", "rollout", accepted_at=RUN_ONE_AT)
+    latest = record(store, (first, second))
+    options = dict(device=DEVICE, now=NOW)
+    if case != "none":
+        options["suppressions"] = (suppression(
+            first, expires=NOW if case == "expired" else NOW + timedelta(seconds=1),
+            device=SECOND_DEVICE if case == "foreign" else DEVICE,
+        ),)
+
+    status = query.audit_status(store, TENANT, **options)["devices"][0]
+    listing = query.list_findings(store, TENANT, **options)
+    summary = query.findings_summary(store, TENANT, (), **options, state=expected)
+    assert status["run_id"] == listing["run_id"] == latest
+    assert status["findings_total"] == status["severity_counts"]["high"] == 2
+    assert [(row["line"], row["evidence"]["attribute"]) for row in listing["findings"]] == [
+        (12, "srcaddr"), (13, "dstaddr"),
+    ]
+    assert [row["fingerprint"] for row in listing["gone"]] == [gone.fingerprint()]
+    assert [row["fingerprint"] for row in summary["items"]] == [first.fingerprint()] * 2
+    assert summary["counts_after_filter"]["state"][STATE_GONE] == 0
+    counts = listing["counts"]
+    assert counts[expected] == 2 and counts[STATE_GONE] == 1
+    assert summary["counts_before_filter"]["state"] == {**counts, "not-evaluated": 0}
+    assert status["state_counts"] == counts
+
+
 def test_audit_status_marks_an_old_run_as_stale(store):
     record(store, (make_finding(),), started_at=OLD_RUN_AT)
     report = query.audit_status(store, TENANT, device=DEVICE, now=NOW)
@@ -321,6 +357,32 @@ def test_audit_status_honours_the_stale_window(store):
     assert fresh["stale_after_hours"] == 72.0
     stale = query.audit_status(store, TENANT, device=DEVICE, now=NOW, stale_after_hours=1.0)
     assert stale["devices"][0]["state"] == query.STATUS_STALE
+
+
+@pytest.mark.parametrize("hours", [
+    float("inf"), float("-inf"), float("nan"), 0, -1, True, False, "6",
+    pytest.param(10**5000, id="overflow"), pytest.param(-(10**5000), id="negative-overflow"),
+])
+@pytest.mark.parametrize("direct", [True, False], ids=["helper", "status"])
+def test_invalid_hours_rejected_before_store_access(hours, direct):
+    class Unreadable:
+        def __getattr__(self, name):
+            pytest.fail(f"unexpected store access: {name}")
+
+    with pytest.raises(query.QueryError, match="stale_after_hours"):
+        if direct:
+            query._checked_hours(hours)
+        else:
+            query.audit_status(Unreadable(), TENANT, now=NOW, stale_after_hours=hours)
+
+
+@pytest.mark.parametrize("hours,expected", [(0.5, "stale"), (6, "fresh"), (1e308, "fresh")])
+def test_valid_hours_keep_the_inclusive_age_boundary(store, hours, expected):
+    record(store)
+    assert query._checked_hours(hours) == hours
+    report = query.audit_status(store, TENANT, now=NOW, stale_after_hours=hours)
+    assert report["stale_after_hours"] == hours
+    assert report["devices"][0]["state"] == expected
 
 
 def test_audit_status_returns_only_the_whitelisted_fields(populated):
@@ -1305,3 +1367,36 @@ def test_suppressions_configured_is_an_optional_key_of_status_and_listing(popula
         assert never.pop("suppressions_configured") is flag
         assert status == plain_status
         assert listing == plain_listing
+
+
+@pytest.mark.parametrize("since", [
+    "0001-01-01T00:00:00Z", "0999-12-31T23:59:59Z", "2026-09-11T00:00:00Z", "2026-09-11T00:00:59Z",
+    datetime(999, 12, 31, tzinfo=timezone.utc),
+])
+def test_utc_since_reads_the_latest_run(populated, since):
+    listing = query.list_findings(populated.store, TENANT, DEVICE, now=NOW, since=since)
+    assert listing["run_id"] == populated.second
+
+
+@pytest.mark.parametrize("since", [
+    "0000-01-01T00:00:00Z", "999-01-01T00:00:00Z", "10000-01-01T00:00:00Z", "2025-02-29T00:00:00Z",
+    "2026-09-11T00:00:00.000001Z",
+    *(f"2026-09-11T00:00:{second}Z" for second in ("60", "61", "5", "xx", "²²", "５９", "٥٩")),
+])
+def test_utc_invalid_since_makes_no_store_queries(store, since):
+    statements = []
+    store._connection.set_trace_callback(statements.append)
+    with pytest.raises(query.QueryError, match="since"):
+        query.list_findings(store, TENANT, DEVICE, now=NOW, since=since)
+    assert statements == []
+
+
+def test_utc_since_does_not_depend_on_platform_year_padding(populated, monkeypatch):
+    class UnpaddedYear(datetime):
+        def strftime(self, fmt):
+            return super().strftime(fmt).lstrip("0")
+
+    monkeypatch.setattr(query, "datetime", UnpaddedYear)
+    now = UnpaddedYear(2026, 9, 12, 12, tzinfo=timezone.utc)
+    listing = query.list_findings(populated.store, TENANT, DEVICE, now=now, since="0999-01-01T00:00:00Z")
+    assert listing["run_id"] == populated.second

@@ -96,13 +96,25 @@ def addresses(table, text, *, tables):
 
 ROUTE_VALUES = frozenset({'via', 'src', 'dev', 'metric', 'proto', 'scope'})
 ROUTE_METADATA = frozenset({'nhid', 'mtu', 'advmss', 'table', 'pref', 'expires', 'realm', 'weight'})
-ROUTE_FLAGS = frozenset({'linkdown', 'onlink'})
+ROUTE_FLAGS = frozenset({'linkdown', 'dead', 'onlink'})
 
 
 def _via(parts, index):
     if parts[index] == 'inet6':
         return str(ipaddress.IPv6Address(parts[index + 1])), index + 2
     return str(ipaddress.IPv4Address(parts[index])), index + 1
+
+
+def _route_record(prefix, route, *, tables, hop=None):
+    """Keep the header attributes on every path, and each next hop's flags on that path only."""
+    path = route if hop is None else hop
+    row = tables.record('route', prefix=prefix, next_hop=path.get('via'), interface=path.get('dev'),
+                        protocol=route.get('proto'))
+    row.update(metric=route.get('metric'), linkdown='linkdown' in route or 'linkdown' in path,
+               dead='dead' in route or 'dead' in path)
+    if 'weight' in path:
+        row['weight'] = path['weight']
+    return row
 
 
 def _route(value, multipath=False, *, tables):
@@ -116,6 +128,7 @@ def _route(value, multipath=False, *, tables):
             # A one-line multipath form is not the catalogue output.
             return None
         if key in ROUTE_FLAGS:
+            values[key] = True
             index += 1
             continue
         if key in ROUTE_METADATA:
@@ -144,24 +157,24 @@ def _route(value, multipath=False, *, tables):
         elif key == 'dev':
             item = name(item)
         elif key == 'metric':
-            if not item.isdigit():
+            if not re.fullmatch(r'[0-9]+', item):
                 return None
+            item = int(item)
         elif key in ('proto', 'scope'):
             if not re.fullmatch(r'[A-Za-z0-9_-]+', item):
                 return None
         values[key] = item
         index += 2
     if multipath:
-        return None if {'via', 'dev'} & values.keys() else (prefix, values.get('proto'))
+        return None if {'via', 'dev'} & values.keys() else (prefix, values)
     if 'via' not in values and 'dev' not in values:
         # The ID alone does not describe a next hop, including for nexthop groups;
         # a header without a next hop is only complete with its `nexthop` lines.
         return None
-    return tables.record('route', prefix=prefix, next_hop=values.get('via'),
-                         interface=values.get('dev'), protocol=values.get('proto'))
+    return _route_record(prefix, values, tables=tables)
 
 
-NEXTHOP_FLAGS = frozenset({'onlink', 'linkdown', 'dead', 'pervasive'})
+NEXTHOP_FLAGS = ROUTE_FLAGS | {'pervasive'}
 
 
 def _nexthop(value):
@@ -173,6 +186,7 @@ def _nexthop(value):
     while index < len(parts):
         key = parts[index]
         if key in NEXTHOP_FLAGS:
+            values[key] = True
             index += 1
             continue
         if key not in ('via', 'dev', 'weight') or key in values or index + 1 >= len(parts):
@@ -199,21 +213,17 @@ def routes(text, *, tables):
     per path. A header without any `nexthop` line, or a `nexthop` line without a header, is unparsed.
     """
     rows, unknown = [], []
-    pending = None  # (line number, raw header, prefix, protocol, next hops)
+    pending = None  # (line number, raw header, prefix, route attributes, next hops)
     partial = False
 
     def close():
         if pending is None:
             return
-        number, raw, prefix, protocol, hops = pending
+        number, raw, prefix, route, hops = pending
         if not hops or partial:
             unknown.append({'line': number, 'text': raw})
         for hop in hops:
-            row = tables.record('route', prefix=prefix, next_hop=hop.get('via'), interface=hop['dev'],
-                                protocol=protocol)
-            if 'weight' in hop:
-                row['weight'] = hop['weight']
-            rows.append(row)
+            rows.append(_route_record(prefix, route, tables=tables, hop=hop))
 
     for number, raw in enumerate(text.splitlines(), 1):
         value = raw.strip()
@@ -228,7 +238,7 @@ def routes(text, *, tables):
                 unknown.append({'line': number, 'text': raw})
                 partial = pending is not None
             else:
-                pending[4].append(hop)
+                pending[-1].append(hop)
             continue
         close()
         pending, partial = None, False

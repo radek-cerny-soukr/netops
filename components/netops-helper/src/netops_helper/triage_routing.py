@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from types import SimpleNamespace
+
+from netops_core.api import Family
+from netops_core.registry import layer
 
 from .triage_health import Unparsed, UnsupportedPlatform, _lines, _parse  # noqa: F401  (the refusals of the calls below)
 
@@ -41,70 +45,20 @@ def bgp_neighbors(text, start, end):
     return _parse(_fortios().bgp_neighbors, text, start, end)
 
 
-def _junos_route(text, address):
-    from .tables import route_junos
-
-    if not text.strip():
-        return []
-    rows, unknown = route_junos(text, include_next_hop_type=True)
-    requested = ipaddress.IPv4Address(address)
-    if (unknown or not rows or any(requested not in ipaddress.ip_network(row["prefix"]) for row in rows)
-            or not re.search(r"(?m)^[ \t]*State: <[^>\r\n]*\bActive\b", text)):
-        raise Unparsed()
-    return rows
+def _ar_tables():
+    from . import tables
+    rules = layer(Family.ARISTA, "read.htab")
+    return SimpleNamespace(
+        route_eos=rules.route_eos,
+        ospf_neighbors=tables.ospf_neighbors, EOS_OSPF_HEADER=rules.EOS_OSPF_HEADER, bgp_peers=tables.bgp_peers)
 
 
-def _junos_ospf(text):
-    from .tables import ospf_neighbors
+def _ju_tables():
+    from . import tables
+    rules = layer(Family.JUNIPER, "read.htab")
+    return SimpleNamespace(
+        route_junos=rules.route_junos, ospf_neighbors=tables.ospf_neighbors, junos_bgp_peers=rules.junos_bgp_peers)
 
-    if not text.strip() or text.strip() == "OSPF is not running":
-        return []
-    rows, unknown = ospf_neighbors(text, "junos")
-    if unknown or not re.search(r"(?m)^Address\s+(?:Intf|Interface)\s+State\s+ID\s+Pri\s+Dead", text):
-        raise Unparsed()
-    return rows
-
-
-def _junos_bgp(text):
-    from .tables import junos_bgp_peers
-
-    rows, unknown = junos_bgp_peers(text)
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if lines and lines[-1] == "BGP is not running" and not unknown and not rows:
-        return []
-    counts = re.findall(r"(?m)^Groups: \d+ Peers: (\d+) Down peers: (\d+)[ \t]*$", text)
-    if (unknown or not counts or sum(int(total) for total, _ in counts) != len(rows)
-            or sum(int(down) for _, down in counts) != sum(row["state"] != "Established" for row in rows)):
-        raise Unparsed()
-    return rows
-
-
-def run_junos(profile, read, clock, address):
-    from .triage_health import junos_checks, junos_verdict
-
-    result, parsed = junos_checks(profile, "triage_routing", read, clock, {
-        "route_lookup": lambda text: _junos_route(text, address),
-        "ospf_neighbors": _junos_ospf,
-        "bgp_summary": _junos_bgp,
-    }, {"route_lookup": {"address": address}})
-    result["address"] = address
-    result["chain"] = parsed
-    findings = []
-    for rule, query, data in (
-        ("no_active_route", "route_lookup", [{"address": address}] if parsed.get("route_lookup") == [] else []),
-        ("discarding_route", "route_lookup", [
-            row for row in parsed.get("route_lookup", ()) if row.get("next_hop_type") in {"Discard", "Reject"}
-        ]),
-        ("ospf_adjacency_incomplete", "ospf_neighbors", [
-            row for row in parsed.get("ospf_neighbors", ()) if row["state"] in {"down", "attempt", "init",
-                                                                               "exstart", "exchange", "loading"}
-        ]),
-        ("bgp_peer_down", "bgp_summary", [
-            row for row in parsed.get("bgp_summary", ()) if row["state"] != "Established"
-        ]),
-    ):
-        findings.extend({"rule": rule, "fact": fact, "sources": [result["sources"][query]]} for fact in data)
-    return junos_verdict(result, findings)
 
 
 # router routing IOS diagnostics are individual read-only catalogue queries, independent of
@@ -381,86 +335,6 @@ def run_cisco_routing(runbook, address, vrf, sla_id):
         runbook.unknown("ip_sla", query, "operation_not_listed" if summary["complete"] else "unparsed",
                         **({"unparsed_lines_text": unparsed} if unparsed else {}))
 # --- firewall routing (1.0.12): routing information base and BGP neighbor detail ------------------------------------------------
-
-
-# --- eos health (1.0.12): EOS routing summaries of single ssh_read queries (not steps of the FortiOS triage) ------
-# Measured on cEOS 4.36.1F (GNS3 netops-emulated environment, 2026-11-18). The raw redacted output stays in untrusted_device_output.
-def eos_ospf_neighbors(text):
-    """Structure `show ip ospf neighbor` (cEOS 4.36.1F). FULL and 2WAY (DROTHER peers on a broadcast segment) are
-    healthy; any other adjacency state is a finding. A row of another shape makes the state incomplete."""
-    from . import tables
-
-    rows, unknown = tables.ospf_neighbors(text, "eos", eos_details=True)
-    header = any(tables.EOS_OSPF_HEADER.fullmatch(line.strip()) for line in _lines(text))
-    for row in rows:
-        row["state"] = row["state"].upper()
-    findings = [{"id": "F-EOS-OSPF-NOT-FULL", "object": "ospf:%s:%s" % (row["vrf"], row["neighbor_id"]),
-                 "fact": "adjacency %s on %s" % (row["state"], row["interface"])}
-                for row in rows if row["state"] not in ("FULL", "2WAY")]
-    states = {}
-    for row in rows:
-        states[row["state"]] = states.get(row["state"], 0) + 1
-    state = "incomplete" if unknown or (rows and not header) else "ok" if rows else "empty"
-    return {"state": state, "neighbors": rows, "by_state": states, "unreadable_lines": len(unknown),
-            "findings": findings}
-
-
-def eos_bgp_summary(text):
-    """Summarize the EOS BGP peer table using the existing normalized state and counter parser."""
-    from . import normalization, tables
-
-    lines = [line.strip() for line in _lines(text) if line.strip() and line.strip() != "> show ip bgp summary"]
-    inactive = len(lines) == 1 and (
-        normalization.eos_bgp_disabled(lines[0])
-        or re.fullmatch(r"% BGP (?:inactive|not active)(?: at line \d+)?", lines[0]) is not None
-    )
-    peers, unknown = ([], []) if inactive else tables.bgp_peers("\n".join(lines), "eos")
-    states = {}
-    for peer in peers:
-        states[peer["state"]] = states.get(peer["state"], 0) + 1
-    unreadable = len(unknown) + sum(peer["state"] == "Established" and peer["prefixes"] is None for peer in peers)
-    header = any(re.match(r"Neighbor\s+V\s+AS\s+", line) for line in lines)
-    if inactive:
-        state = "not_applicable"
-    elif unreadable or (peers and not header):
-        state = "incomplete"
-    else:
-        state = "ok" if peers else "empty" if header else "unparsed"
-    return {"state": state, "peers": peers, "by_state": states, "unreadable_lines": unreadable}
-
-
-def eos_route_lookup(text, address):
-    """Structure `show ip route <address>` (cEOS 4.36.1F). The matching route follows the legend; when only the
-    `Gateway of last resort` block is printed the address is reached by the default route."""
-    from . import tables
-    missing_hops = []
-    rows, unknown = tables.route_eos(text, missing_hops=missing_hops)
-    unreadable = len(unknown) + len(missing_hops)
-    target = ipaddress.IPv4Address(address)
-    routes = [{"prefix": row["prefix"], "protocol": row["protocol"], "next_hop": row["next_hop"],
-               "interface": row["interface"]} for row in rows]
-    prefixes = sorted({row["prefix"] for row in routes}, key=lambda value: -ipaddress.ip_network(value).prefixlen)
-    covering = [value for value in prefixes if target in ipaddress.ip_network(value)]
-    if unreadable or not routes or not covering:
-        return {"state": "incomplete" if routes or unreadable else "empty", "address": address, "matched_prefix": None,
-                "default_route": None, "routes": routes, "unreadable_lines": unreadable}
-    best = covering[0]
-    return {"state": "ok", "address": address, "matched_prefix": best, "default_route": best == "0.0.0.0/0",
-            "routes": [route for route in routes if route["prefix"] == best], "unreadable_lines": 0}
-
-
-def eos_routing_payload(query, text, parameters, capture_state):
-    if query == "ospf_neighbors":
-        summary, key = eos_ospf_neighbors(text), "ospf_summary"
-    elif query == "bgp_summary":
-        summary, key = eos_bgp_summary(text), "bgp_summary"
-    elif query == "route_lookup":
-        summary, key = eos_route_lookup(text, parameters["address"]), "route_lookup_summary"
-    else:
-        return {}
-    if capture_state not in (None, "ok", "empty") and summary["state"] in ("ok", "empty"):
-        summary["state"] = "incomplete"
-    return {key: summary}
 
 
 def nxos_path_route(text, address):

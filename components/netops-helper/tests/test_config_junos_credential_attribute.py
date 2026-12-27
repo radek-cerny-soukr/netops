@@ -12,7 +12,8 @@ import hashlib
 import json
 
 from netops.files import write_private
-from netops_helper import config_junos_adapter as adapter, configuration
+from netops_core.plugins.ju.read import config_junos_adapter as adapter
+from netops_helper import configuration
 from test_config_junos_junos_config import (B_SECRET, COMPARE_SECRET, CONFIG, M, _call, _ok, _read_args, _redact,
                                             env)  # noqa: F401 (pytest fixture)
 

@@ -60,13 +60,15 @@ import time
 from netops_admin import cisco_routing
 from netops_admin import cisco_endpoint_neighbors, endpoint_neighbors, jsontext, nxos, nxos_clear, oneshot, port_guard
 from netops_admin.access import AccessError
-from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, eos_save
+from netops_admin import cisco_forwarding_guard, cisco_identity, cisco_port_settings, plugin_host
 from netops_admin.errors import (
     ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, PRECONDITION_FAILED, Rejected, SnapshotRejected,
 )
 from netops_admin.fortinet_execution import PromptSpec
 from netops_core import firmware_warnings
 from netops_core.disclosure import secret_syntax_cisco as cisco
+
+eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
 
 FIRING_OBSERVED = True
 # the safeguard is watched on the monotonic clock of Admin and by reading the scheduler, never by the device clock

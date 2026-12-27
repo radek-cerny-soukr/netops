@@ -77,6 +77,12 @@ REASONS = (
     ("Could not resolve hostname", "the name did not resolve"),
     ("not found", "the remote path is not there"),
 )
+# What the client writes to its own log only before the login is complete: a failure to connect or to resolve the name
+# and a refused credential as its closing line, and a lost version exchange, which another line can follow.
+# `Connection closed by <host> port <n>`, a host key or an algorithm mismatch can also end an open session (a new key
+# exchange), so they prove nothing.
+_BEFORE_LOGIN = re.compile("ssh: (?:connect to host|Could not resolve hostname) .+|" + AUTH_VERDICT)
+_LOST_EXCHANGE = re.compile(rb"(?m)^(?:kex|ssh)_exchange_identification: ")
 UNKNOWN_REASON = "the client reported a failure this transport does not recognize"
 ASKPASS_REFUSAL = b"netops-askpass: "
 CLIENT_PATH_MARKS = ("%", "$", '"', "'", "\\")
@@ -106,6 +112,10 @@ LEGACY_REMEDY = (
 
 
 class SshError(Exception):
+    # True only with a proof that the command did not reach the device: the client did not start, or its own log
+    # names a failure before the login was complete.
+    unsent = False
+
     def __init__(self, message, rc=None, said="", final="", *, response_bytes=0, connection_refused=False,
                  channel_refused=False):
         super().__init__(message)
@@ -406,14 +416,18 @@ def _exit_watch(proc):
 def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=None,
                 idle_timeout=None, cancelled=None):
     deadline = None if timeout is None else time.monotonic() + timeout
-    proc = subprocess.Popen(
-        call,
-        stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-        start_new_session=True,
-    )
+    try:
+        proc = subprocess.Popen(
+            call,
+            stdin=subprocess.PIPE if stdin_bytes is not None else subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+            start_new_session=True,
+        )
+    except OSError as error:
+        error.unsent = True  # Only here the client did not start; a later OSError loses the answer of a running one.
+        raise
     group = _own_group(proc.pid)
     finished = False
     out_size = 0
@@ -508,7 +522,9 @@ def _run_capped(call, max_bytes, *, timeout, env, stdin_bytes, stdout_consumer=N
         code = proc.wait(timeout=_remaining(deadline))
         finished = True
         _swept(group)
-        return subprocess.CompletedProcess(call, code, bytes(out), bytes(err))
+        result = subprocess.CompletedProcess(call, code, bytes(out), bytes(err))
+        result.response_bytes = out_size  # A consumer took the output, so stdout alone does not show it.
+        return result
     except (SshError, subprocess.TimeoutExpired) as error:
         error.response_bytes = min(out_size, max_bytes)
         raise
@@ -783,6 +799,7 @@ def run_command(
     _abandoned_removed()
     workspace = tempfile.mkdtemp(prefix=WORKSPACE_PREFIX)
     owner = None
+    started = False
     try:
         os.chmod(workspace, 0o700)
         owner = _claimed(workspace)
@@ -802,6 +819,7 @@ def run_command(
             # Keep the remote command's stderr separate from OpenSSH's own diagnostics.
             call[1:1] = ["-E", str(client_log)]
         started_at = _moment(clock)
+        started = True
         try:
             result = runner(
                 call, capture_output=True, timeout=seconds, env=environment, check=False
@@ -814,6 +832,7 @@ def run_command(
         except SshError:
             raise
         except Exception as error:
+            started = not getattr(error, "unsent", False)
             raise SshError(
                 "cannot run ssh to %s (%s)" % (name, type(error).__name__)
             ) from None
@@ -831,6 +850,7 @@ def run_command(
         failure_stderr = err
         refused = False
         channel_refused = False
+        before_login = False
         if client_log is not None and isinstance(code, int) and (code < 0 or code == CLIENT_FAILURE_CODE):
             try:
                 diagnostics = _client_log_tail(client_log)
@@ -840,7 +860,11 @@ def run_command(
                     # The SSH client writes these to its own log during connection setup.
                     # The closing line alone omits the exchange stage on a pre-authentication disconnect.
                     verdict = final_said(diagnostics)
-                    refused = "ProxyCommand=/bin/false" not in call and (
+                    # A later command of a shared connection can lose it after the command left and then fail to connect.
+                    own_connection = "ProxyCommand=/bin/false" not in call
+                    before_login = own_connection and (
+                        _BEFORE_LOGIN.fullmatch(verdict) is not None or _LOST_EXCHANGE.search(diagnostics) is not None)
+                    refused = own_connection and (
                         reason(verdict) == "the device refused the connection"
                         or re.search(rb"(?m)^(?:kex_exchange_identification|ssh_exchange_identification): "
                                      rb"(?:Connection closed by remote host|read: Connection reset by peer)\s*$",
@@ -874,6 +898,7 @@ def run_command(
             remedy = ""
             if profile is None and NEGOTIATION_MARKER in verdict:
                 remedy = LEGACY_REMEDY % (name, ", ".join(legacy_module.PROFILES))
+            started = bool(getattr(result, "response_bytes", len(data))) or not (channel_refused or before_login)
             raise SshError(
                 "ssh to %s failed with exit code %s%s%s" % (name, code, detail, remedy),
                 code if isinstance(code, int) and not isinstance(code, bool) else None,
@@ -891,5 +916,9 @@ def run_command(
             finished_at=finished_at,
             stderr=bytes(err) if isinstance(err, (bytes, bytearray)) else b"",
         )
+    except Exception as error:
+        if not started:
+            error.unsent = True
+        raise
     finally:
         _released(workspace, owner)

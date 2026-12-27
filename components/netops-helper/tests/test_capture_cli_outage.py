@@ -32,16 +32,22 @@ def sid(prefix="hs_"):
 
 
 def unit(kind, status="ok", **extra):
-    return {"kind": kind, "status": status, "snapshot_id": sid(), **extra}
+    return {"kind": kind, "status": status, "snapshot_id": sid(), "reads": [],
+            "row_count": 1 if status == "ok" else 0, "truncated": False, **extra}
 
 
 def page(*devices, next_after=None, pending=(), **selection):
-    return {"status": "complete", "devices": list(devices), "pending": list(pending),
-            "selection": {"next_after": next_after, "remaining": 1 if next_after else 0, **selection}}
+    remaining = selection.get("remaining", 1 if next_after else 0)
+    counts = {"matched": len(devices) + remaining, "returned": len(devices), "remaining": remaining,
+              "unverified": 0, "next_after": next_after, **selection}
+    partial = remaining or counts["unverified"] or pending or any(d["status"] != "complete" for d in devices)
+    return {"status": "partial" if partial else "complete", "devices": list(devices), "pending": list(pending),
+            "selection": counts}
 
 
 def device(target, *units, **extra):
-    return {"target": target, "status": "complete", "units": list(units), "missing": [], **extra}
+    status = "partial" if any(u["status"] not in ("ok", "empty") for u in units) else "complete"
+    return {"target": target, "platform": "exos", "status": status, "units": list(units), "missing": [], **extra}
 
 
 class ToolError(Exception):
@@ -97,9 +103,9 @@ def run(handler, capsys, sleep=None, **values):
 
 def three_pages(failing, outage):
     """Pages a, b, c; the page with index `failing` (0, 1, 2) raises `outage`."""
-    answers = {None: page(device("a", unit("mac")), next_after="a"),
-               "a": page(device("b", unit("mac")), next_after="b"),
-               "b": page(device("c", unit("mac")))}
+    answers = {None: page(device("a", unit("mac")), next_after="a", remaining=2),
+               "a": page(device("b", unit("mac")), next_after="b", matched=3),
+               "b": page(device("c", unit("mac")), matched=3)}
 
     def handler(name, args):
         cursor = args.get("after")
@@ -254,7 +260,7 @@ def test_an_unreported_kind_or_a_unit_listed_twice_is_an_invalid_reply(capsys, f
 ], ids=["kind", "unit-twice"])
 def test_an_incomplete_later_page_keeps_the_units_of_the_first_page(capsys, second):
     """RED before: complete with code 0."""
-    answers = {None: page(device("a", unit("mac"), unit("lldp")), next_after="a"), "a": page(second)}
+    answers = {None: page(device("a", unit("mac"), unit("lldp")), next_after="a"), "a": page(second, matched=2)}
     code, result, calls, _ = run(lambda name, args: answers[args.get("after")], capsys, kinds=["mac", "lldp"])
     assert (code, result["status"], result["issues"]) == (2, "incomplete", ["invalid_response"]) and len(calls) == 2
     assert [(item["target"], item["kind"], item["status"]) for item in result["units"]] == [
@@ -315,9 +321,10 @@ def test_a_continuation_must_answer_its_own_unit(capsys):
 @pytest.mark.parametrize("reply", [{**page(device("a", unit("mac"))), "ok": False},
                                    {**page(device("a", unit("mac"))), "status": "failed"}], ids=["ok-false", "failed"])
 def test_a_page_reported_as_failed_is_never_complete(capsys, reply):
-    """RED before: ok=false with stored units ended complete with code 0."""
+    """A failed page listing stored units cannot prove that the call did not start."""
     code, result, _, _ = run(lambda name, args: reply, capsys)
-    assert (code, result["status"], result["units"], result["issues"]) == (1, "failed", [], ["page_refused"])
+    assert (code, result["status"], result["units"], result["issues"]) == (1, "failed", [], ["effect_unknown"])
+    assert "refusal" not in result
 
 
 def test_a_page_whose_every_target_failed_lists_them_and_the_run_continues(capsys):
@@ -325,7 +332,7 @@ def test_a_page_whose_every_target_failed_lists_them_and_the_run_continues(capsy
     a page whose every device failed is partial with failed devices. They are failed targets, the next page follows."""
     answers = {None: {**page(device("a", status="failed", reason="auth_failed"), device("b", status="failed"),
                              next_after="b"), "status": "partial"},
-               "b": page(device("c", unit("mac")))}
+               "b": page(device("c", unit("mac")), matched=3)}
     code, result, calls, _ = run(lambda name, args: answers[args.get("after")], capsys)
     assert (code, result["status"], result["issues"]) == (2, "incomplete", []) and len(calls) == 2
     assert result["targets"] == [{"target": "a", "status": "failed", "reason": "auth_failed"},
@@ -335,7 +342,9 @@ def test_a_page_whose_every_target_failed_lists_them_and_the_run_continues(capsy
 
 
 def test_a_stored_status_without_a_snapshot_id_is_an_unconfirmed_write(capsys):
-    reply = page(device("a", {"kind": "mac", "status": "ok"}))
+    sample = unit("mac")
+    del sample["snapshot_id"]
+    reply = page(device("a", sample))
     code, result, _, _ = run(lambda name, args: reply, capsys)
     assert code == 1 and result["units"] == [{"target": "a", "kind": "mac", "status": "failed",
                                               "reason": "unconfirmed_write", "trend": False}]
@@ -344,40 +353,163 @@ def test_a_stored_status_without_a_snapshot_id_is_an_unconfirmed_write(capsys):
 def config_handler(backup, scope=None):
     def handler(name, args):
         if name == "target_scope":
-            return scope or {"target": "edge", "ssh_platform": "fortinet",
+            return scope or {**args, "ssh_platform": "fortinet",
                              "read_inventory": {"config_access": ["read", "compare"]}}
         return backup(args)
     return handler
 
 
-@pytest.mark.parametrize("reply, reason", [
-    ({"ok": True, "target": "other", "status": "complete", "snapshot_id": sid("cfg_")}, "invalid_response"),
-    ({"ok": True, "status": "complete", "snapshot_id": sid("cfg_")}, "invalid_response"),
-    ({"ok": False, "target": "edge", "status": "complete", "snapshot_id": sid("cfg_")}, "invalid_response"),
-    ({"ok": False, "target": "edge", "status": "complete"}, "invalid_response"),
-    ({"ok": True, "target": "edge", "status": "complete"}, "unconfirmed_write"),
-    ({"ok": True, "target": "edge", "status": "complete", "snapshot_id": "cfg_example"}, "unconfirmed_write"),
-    ({"ok": False, "target": "edge", "status": "failed", "error_code": "capture_busy", "retry_after_seconds": -1},
-     "invalid_response"),
-    ({"ok": False, "target": "edge", "status": "failed", "error_code": "capture_busy", "retry_after_seconds": "30"},
-     "invalid_response"),
-], ids=["other-target", "no-target", "ok-false", "ok-false-no-snapshot", "no-snapshot", "bad-snapshot", "negative-wait", "text-wait"])
-def test_a_configuration_backup_must_confirm_its_target_and_write(capsys, reply, reason):
-    """RED before: these replies counted as stored (code 0), or slept for -1 seconds (ValueError, units lost)."""
+def stored_backup(**fields):
+    return {"ok": True, "target": "edge", "platform": "fortios", "status": "complete",
+            "snapshot_id": sid("cfg_"), **fields}
+
+
+def busy_backup(field="error_code", **fields):
+    return {"ok": False, "target": "edge", "platform": "fortios", "status": "failed",
+            field: "capture_busy", **fields}
+
+
+@pytest.mark.parametrize("status, extra, expected, rc", [
+    ("complete", {"history_retained": True, "bytes": 42}, "ok", 0),
+    ("complete", {}, "ok", 0),
+    ("incomplete", {"reason": "configuration_visibility_incomplete"}, "incomplete", 2),
+])
+def test_config_backup_accepts_standard_and_strict_receipts(capsys, status, extra, expected, rc):
+    reply = stored_backup(status=status, **extra)
     code, result, calls, slept = run(config_handler(lambda args: reply), capsys, kind="config", target=["edge"])
-    assert (code, result["units"]) == (1, [{"target": "edge", "kind": "config", "status": "failed", "reason": reason}])
-    assert slept == [] and len(calls) == 2
+    assert calls[-1] == ("config_backup", {"target": "edge", "platform": "fortinet"})
+    assert code == rc and not slept
+    assert result["units"] == [{"target": "edge", "kind": "config", "status": expected,
+                                "snapshot_id": reply["snapshot_id"],
+                                **({"reason": extra["reason"]} if "reason" in extra else {})}]
 
 
-def test_a_busy_backup_reported_by_the_helper_is_retried_once(capsys):
-    """RED before: the Helper names capture_busy in error_code, the client looked at reason only."""
-    answers = iter([{"ok": False, "target": "edge", "status": "failed", "error_code": "capture_busy",
-                     "retry_after_seconds": 30},
-                    {"ok": True, "target": "edge", "status": "complete", "snapshot_id": sid("cfg_")}])
+@pytest.mark.parametrize("missing", ["target", "platform", "ok", "snapshot_id"])
+def test_config_backup_requires_receipt_fields(capsys, missing):
+    reply = stored_backup()
+    del reply[missing]
+    code, result, calls, slept = run(config_handler(lambda args: reply), capsys, kind="config", target=["edge"])
+    assert (code, len(calls), slept) == (1, 2, [])
+    assert result["units"][0]["reason"] == ("unconfirmed_write" if missing == "snapshot_id" else "invalid_response")
+
+
+@pytest.mark.parametrize("reply, reason, keep_id", [
+    (stored_backup(target="other"), "invalid_response", False),
+    (stored_backup(platform="fortiadc"), "invalid_response", False),
+    (stored_backup(ok=False), "invalid_response", True),
+    (stored_backup(ok=1), "invalid_response", True),
+    (stored_backup(history_retained=False), "invalid_response", True),
+    (stored_backup(history_retained=1), "invalid_response", True),
+    (stored_backup(error_code="capture_busy"), "invalid_response", True),
+    (stored_backup(reason="capture_busy"), "invalid_response", True),
+    (stored_backup(snapshot_id="cfg_example"), "unconfirmed_write", False),
+    (stored_backup(snapshot_id=None), "unconfirmed_write", False),
+    ({"target": "edge", "platform": "fortios", "ok": False, "status": "complete"}, "invalid_response", False),
+    ({"target": "edge", "platform": "fortios", "status": "failed", "error_code": "capture_busy"},
+     "invalid_response", False),
+    (busy_backup(target="other"), "invalid_response", False),
+    (busy_backup(platform="exos"), "invalid_response", False),
+    (busy_backup(ok=True), "invalid_response", False),
+    (busy_backup(ok=0), "invalid_response", False),
+    (busy_backup(history_retained=True), "invalid_response", False),
+    (busy_backup(history_retained=0), "invalid_response", False),
+    (busy_backup(reason="history_capacity"), "invalid_response", False),
+    (busy_backup("reason", error_code="history_capacity"), "invalid_response", False),
+    (busy_backup(snapshot_id=None), "invalid_response", False),
+    (busy_backup(captured_at="2026-01-01T00:00:00Z"), "invalid_response", False),
+    (busy_backup(bytes=0), "invalid_response", False),
+    (busy_backup(retention={}), "invalid_response", False),
+    (busy_backup(identical_to=sid("cfg_")), "invalid_response", False),
+    (busy_backup(error_code="history_capacity", snapshot_id=sid("cfg_")), "invalid_response", True),
+    (busy_backup(error_code="history_capacity", history_retained=False), "effect_unknown", False),
+])
+def test_a_configuration_backup_must_confirm_its_target_and_write(capsys, reply, reason, keep_id):
+    code, result, calls, slept = run(config_handler(lambda args: reply), capsys, kind="config", target=["edge"])
+    assert (len(calls), slept) == (2, [])
+    expected = {"target": "edge", "kind": "config", "status": "failed", "reason": reason}
+    if keep_id:
+        expected["snapshot_id"] = reply["snapshot_id"]
+    assert (code, result["units"]) == (1, [expected])
+
+
+@pytest.mark.parametrize("field", ["error_code", "reason"])
+@pytest.mark.parametrize("reuse", [False, True])
+def test_busy_with_an_id_is_not_retried_or_counted_on_another_target(capsys, field, reuse):
+    identity = sid("cfg_")
+    other = identity if reuse else sid("cfg_")
+
+    def backup(args):
+        if args["target"] == "core":
+            return busy_backup(field, target="core", snapshot_id=identity, history_retained=False)
+        return stored_backup(snapshot_id=other)
+
+    code, result, calls, slept = run(config_handler(backup), capsys, kind="config", target=["core", "edge"])
+    assert [args["target"] for name, args in calls if name == "config_backup"] == ["core", "edge"]
+    assert slept == [] and code == (1 if reuse else 2)
+    first, second = result["units"]
+    assert first == {"target": "core", "kind": "config", "status": "failed", "reason": "invalid_response",
+                     "snapshot_id": identity}
+    assert second["target"] == "edge"
+    if reuse:
+        assert (second["status"], second["reason"]) == ("failed", "unconfirmed_write")
+    else:
+        assert (second["status"], second["snapshot_id"]) == ("ok", other)
+
+
+@pytest.mark.parametrize("first, rc, statuses", [
+    ({}, 2, ["ok", "failed"]),
+    ({"history_retained": False}, 1, ["failed", "failed"]),
+    ({"platform": "exos"}, 2, ["failed", "ok"]),
+    ({"target": "other"}, 2, ["failed", "ok"]),
+])
+def test_backup_id_is_reserved_only_for_a_matching_receipt(capsys, first, rc, statuses):
+    reply = stored_backup()
+    answers = iter([{**reply, "target": "core", **first}, reply])
     code, result, calls, slept = run(config_handler(lambda args: next(answers)), capsys, kind="config",
-                                     target=["edge"])
-    assert code == 0 and slept == [30] and [name for name, _ in calls] == ["target_scope", "config_backup",
-                                                                          "config_backup"]
+                                     target=["core", "edge"])
+    assert (code, len(calls), slept) == (rc, 4, [])
+    assert [unit["status"] for unit in result["units"]] == statuses
+    if statuses[1] == "failed":
+        assert result["units"][1]["reason"] == "unconfirmed_write"
+
+
+@pytest.mark.parametrize("field", ["error_code", "reason"])
+@pytest.mark.parametrize("delay, expected", [
+    ({}, 30), ({"retry_after_seconds": 0}, 0), ({"retry_after_seconds": 30}, 30), ({"retry_after_seconds": 120}, 120),
+])
+def test_a_busy_backup_reported_by_the_helper_is_retried_once(capsys, field, delay, expected):
+    answers = iter([busy_backup(field, **delay), stored_backup()])
+    waits, times = [], []
+
+    def backup(args):
+        times.append(sum(waits))
+        return next(answers)
+
+    code, result, calls, _ = run(config_handler(backup), capsys, sleep=waits.append, kind="config", target=["edge"])
+    assert code == 0 and result["status"] == "complete"
+    assert waits == [expected] and times == [0, expected]
+    assert [name for name, _ in calls] == ["target_scope", "config_backup", "config_backup"]
+
+
+@pytest.mark.parametrize("wait", [-1, 121, 600, "30", None, True, False, 30.0])
+def test_invalid_backup_delay_never_sleeps_or_retries(capsys, wait):
+    reply = busy_backup(retry_after_seconds=wait)
+    code, result, calls, slept = run(config_handler(lambda args: reply), capsys, kind="config", target=["edge"])
+    assert (len(calls), slept) == (2, [])
+    assert (code, result["units"][0]["reason"]) == (1, "invalid_response")
+
+
+@pytest.mark.parametrize("second, reason", [
+    (busy_backup(retry_after_seconds=120), "capture_busy"),
+    (busy_backup(retry_after_seconds=121), "invalid_response"),
+    (busy_backup(retry_after_seconds=None), "invalid_response"),
+    (busy_backup(snapshot_id=sid("cfg_")), "invalid_response"),
+    (stored_backup(platform="exos"), "invalid_response"),
+])
+def test_backup_retry_checks_the_second_receipt_without_a_third_call(capsys, second, reason):
+    answers = iter([busy_backup(reason="capture_busy", history_retained=False), second])
+    code, result, calls, slept = run(config_handler(lambda args: next(answers)), capsys, kind="config", target=["edge"])
+    assert (code, len(calls), slept, result["units"][0]["reason"]) == (1, 3, [30], reason)
 
 
 def test_a_text_selection_in_target_scope_is_a_controlled_failure(capsys):
@@ -401,7 +533,7 @@ def test_null_in_target_scope_means_empty(capsys, scope, groups, reason):
     code, result, calls, _ = run(config_handler(lambda args: pytest.fail("no backup"), scope), capsys, kind="config",
                                  inventory_group=groups, target=["edge"])
     expected = [] if reason is None else [{"target": "edge", "kind": "config", "status": "failed", "reason": reason}]
-    assert (code, result["units"], len(calls)) == ((2, [], 1) if reason is None else (1, expected, 1))
+    assert (code, result["units"], len(calls)) == (2 if reason == "policy_scope" else 1, expected, 1)
 
 
 @pytest.mark.parametrize("failure, reason", [
@@ -416,7 +548,10 @@ def test_a_failed_backup_call_names_what_is_known_about_its_effect(capsys, failu
         return failure
 
     code, result, calls, _ = run(config_handler(backup), capsys, kind="config", target=["edge"])
-    assert (code, result["units"]) == (1, [{"target": "edge", "kind": "config", "status": "failed", "reason": reason}])
+    expected = {"target": "edge", "kind": "config", "status": "failed", "reason": reason}
+    if reason == "page_refused":
+        expected["refusal"] = {"status": "refused", "reason": "audit_unavailable"}
+    assert (code, result["units"]) == (1, [expected])
     assert "reason" not in result and len(calls) == 2
 
 
@@ -425,7 +560,7 @@ def test_a_failed_backup_call_names_what_is_known_about_its_effect(capsys, failu
 
 @pytest.mark.parametrize("units, code, status", [
     ([unit("mac", "partial", reason="unparsed")], 2, "incomplete"),
-    ([{"kind": "mac", "status": "partial", "reason": "unparsed"}], 1, "failed"),
+    ([unit("mac", "partial", reason="unparsed", snapshot_id=None)], 1, "failed"),
     ([unit("mac", "partial", reason="unparsed"), unit("lldp")], 2, "incomplete"),
     ([unit("mac", "failed", reason="device_cli_error")], 1, "failed"),
     ([unit("mac", "failed", reason="device_cli_error"), unit("lldp")], 2, "incomplete"),
@@ -437,7 +572,7 @@ def test_the_exit_status_counts_stored_data_and_trend_marks_complete_snapshots(c
     rc, result, _, _ = run(lambda name, args: reply, capsys)
     assert (rc, result["status"]) == (code, status)
     assert [item["trend"] for item in result["units"]] == [
-        item["status"] in ("ok", "empty") and "snapshot_id" in item for item in units]
+        item["status"] in ("ok", "empty") and bool(item.get("snapshot_id")) for item in units]
 
 
 def test_a_partial_target_is_listed_apart_from_its_units(capsys):
@@ -445,3 +580,252 @@ def test_a_partial_target_is_listed_apart_from_its_units(capsys):
     code, result, _, _ = run(lambda name, args: reply, capsys)
     assert code == 2 and result["units"][0]["status"] == "ok" and result["units"][0]["trend"] is True
     assert result["targets"] == [{"target": "a", "status": "partial", "reason": "internal_error"}]
+
+
+@pytest.mark.parametrize("status", ["ok", "empty", "partial"])
+@pytest.mark.parametrize("confirmed", [True, False])
+@pytest.mark.parametrize("cut", [False, True])
+def test_sample_evidence(capsys, status, confirmed, cut):
+    identity = sid() if confirmed else None
+    reply = page(device("a", unit("mac", status, truncated=cut, snapshot_id=identity)))
+    code, result, calls, _ = run(lambda *_: reply, capsys)
+    assert len(calls) == 1 and not result["issues"]
+    entry, = result["units"]
+    assert entry.get("snapshot_id") == identity
+    assert entry["trend"] is (confirmed and not cut and status != "partial")
+    if not confirmed:
+        assert (code, result["status"], entry["status"], entry["reason"]) == (
+            1, "failed", "failed", "unconfirmed_write")
+    elif cut:
+        assert (code, result["status"], entry["status"], entry["reason"]) == (
+            2, "incomplete", "partial", "truncated")
+    else:
+        assert entry["status"] == status
+        assert (code, result["status"]) == ((2, "incomplete") if status == "partial" else (0, "complete"))
+
+
+@pytest.mark.parametrize("reason", ["unparsed", "incomplete", "unmeasured_key", "redacted_key"])
+def test_truncated_sample_keeps_the_helper_reason(capsys, reason):
+    sample = unit("mac", "partial", truncated=True, reason=reason)
+    code, result, _, _ = run(lambda *_: page(device("a", sample)), capsys)
+    assert (code, result["status"], result["issues"]) == (2, "incomplete", [])
+    assert result["units"] == [{"target": "a", "kind": "mac", "snapshot_id": sample["snapshot_id"],
+                                "status": "partial", "reason": "truncated", "helper_reason": reason, "trend": False}]
+
+
+def assert_rejected(capsys, reply):
+    code, result, calls, sleeps = run(lambda *_: reply, capsys)
+    assert (code, result["status"], result["issues"]) == (1, "failed", ["invalid_response"])
+    assert result["units"] == result["targets"] == sleeps == []
+    assert len(calls) == 1 and result["position"] == {"pages": 0, "next_after": None, "complete": False}
+
+
+@pytest.mark.parametrize("field", ["row_count", "matched", "returned", "remaining", "unverified", "truncated"])
+@pytest.mark.parametrize("bad", ["absent", None, -1, 1.0, "1", "wrong_type"])
+def test_receipt_requires_typed_counts_and_truncation(capsys, field, bad):
+    sample = unit("mac")
+    reply = page(device("a", sample))
+    record = sample if field in sample else reply["selection"]
+    if bad == "absent":
+        del record[field]
+    elif bad == "wrong_type":
+        record[field] = 0 if field == "truncated" else bool(record[field])
+    else:
+        record[field] = bad
+    assert_rejected(capsys, reply)
+
+
+@pytest.mark.parametrize("field", ["status", "devices", "pending", "device_status", "units", "missing", "next_after"])
+def test_missing_page_fields(capsys, field):
+    target = device("a", unit("mac"))
+    reply = page(target)
+    if field == "next_after":
+        del reply["selection"][field]
+    elif field == "device_status":
+        del target["status"]
+    elif field in ("units", "missing"):
+        del target[field]
+    else:
+        del reply[field]
+    assert_rejected(capsys, reply)
+
+
+@pytest.mark.parametrize("reply", [
+    page(device("a")),
+    page(device("a", unit("mac"), reason="internal_error")),
+    page(device("a", unit("mac"), missing=[{"kind": "poe", "required": 1}])),
+    page(device("a", unit("mac", "empty", row_count=1))),
+    page(device("a", unit("mac")), matched=2),
+    page(device("a", unit("mac")), returned=2, matched=2),
+    page(device("a", unit("mac")), next_after="a", remaining=0),
+    page(device("a", unit("mac")), remaining=1),
+    page(next_after="a", remaining=1),
+    {**page(device("a", unit("mac"))), "status": "partial"},
+    {**page(device("a", unit("mac")), unverified=1), "status": "complete"},
+    {**page(device("a", unit("mac")), next_after="a"), "status": "complete"},
+    {**page(device("a", status="failed")), "status": "complete"},
+    page(device("a", unit("mac", "failed"), status="complete")),
+    page(device("a", unit("mac", "partial"), status="complete")),
+    page(device("a", unit("mac"), missing=[{"kind": "lldp", "required": True, "reason": "source_limit"}])),
+    page(device("a", unit("mac")), pending=[{"target": "a", "kind": "lldp", "reason": "timeout"}]),
+    page(device("a", unit("mac"), status="partial"), pending=[{"target": "a", "kind": "mac", "reason": "timeout"}]),
+], ids=["empty-device", "device-error", "required-type", "empty-rows", "hidden-tail", "device-count",
+        "extra-cursor", "lost-cursor", "no-progress", "unexplained-partial", "unverified", "remaining",
+        "failed-target", "failed-unit", "partial-unit", "required", "pending", "stored-and-pending"])
+def test_contradictory_receipt(capsys, reply):
+    assert_rejected(capsys, reply)
+
+
+@pytest.mark.parametrize("before, after, expected", [
+    ("bcd", "bc", "bc"),
+    ("bc", "b", "b"),
+    ("bc", "bcdef", "bcdef"),
+    ("bcd", "cd", "bcd"),
+    ("bcd", "abc", "bc"),
+], ids=["removed", "empty-tail", "growing", "removed-before-cursor", "moved-across-cursor"])
+def test_changed_selection_follows_the_cursor_to_the_end(capsys, before, after, expected):
+    def handler(name, args):
+        cursor = args.get("after", "")
+        inventory = after if cursor else before
+        tail = [alias for alias in inventory if alias > cursor]
+        if not tail:
+            return page(matched=len(inventory))
+        return page(device(tail[0], unit("mac")), matched=len(inventory), remaining=len(tail) - 1,
+                    next_after=tail[0] if len(tail) > 1 else None)
+
+    code, result, calls, _ = run(handler, capsys, inventory_group=["west"])
+    assert (code, result["status"], result["issues"]) == (2, "incomplete", ["selection_changed"])
+    assert [entry["target"] for entry in result["units"]] == list(expected)
+    assert all(entry["trend"] for entry in result["units"])
+    cursors = expected[:-1] if len(expected) > 1 else expected  # The last page can be empty.
+    assert [args.get("after") for _, args in calls] == [None, *cursors]
+    assert result["position"] == {"pages": len(calls), "next_after": None, "complete": True}
+
+
+@pytest.mark.parametrize("change", ["short-total", "cycle", "cursor", "duplicate-id", "returned", "status"])
+def test_bad_second_page_keeps_only_confirmed_work(capsys, change):
+    stored = unit("mac")
+    first = page(device("a", stored), next_after="a", remaining=2)
+    second = page(device("b", unit("mac")), matched=3, next_after="b")
+    if change == "short-total":
+        second["selection"]["matched"] = 1
+    elif change == "cycle":
+        second["devices"][0]["target"] = second["selection"]["next_after"] = "a"
+    elif change == "cursor":
+        second["selection"]["next_after"] = "a"
+    elif change == "duplicate-id":
+        second["devices"][0]["units"][0]["snapshot_id"] = stored["snapshot_id"]
+    elif change == "returned":
+        second["selection"]["returned"] = 2
+    else:
+        second["status"] = "complete"
+    code, result, calls, _ = run(lambda _, args: second if "after" in args else first, capsys)
+    assert (code, result["status"], result["issues"]) == (2, "incomplete", ["invalid_response"])
+    assert len(calls) == 2 and result["position"] == {"pages": 1, "next_after": "a", "complete": False}
+    assert [entry["snapshot_id"] for entry in result["units"]] == [stored["snapshot_id"]]
+
+
+@pytest.mark.parametrize("reason", [None, "internal_error"])
+@pytest.mark.parametrize("attempt", ["pending-only", "with-other", "with-failed"])
+def test_continuation_resolves_only_the_pending_work(capsys, reason, attempt):
+    pending = {"target": "a", "kind": "mac", "managed_switch": "S108ENTF00000001", "reason": "timeout"}
+    other = [unit("lldp")] if attempt == "with-other" else []
+    listed = [unit("mac", "failed", managed_switch=pending["managed_switch"])] if attempt == "with-failed" else other
+    first = page(device("a", *listed, status="partial", **({"reason": reason} if reason else {})), pending=[pending])
+    receipt = unit("mac", managed_switch=pending["managed_switch"])
+    answers = iter([first, page(device("a", receipt))])
+    code, result, calls, _ = run(lambda *_: next(answers), capsys)
+    assert calls[1][1] == {"targets": ["a"], "kinds": ["mac"], "managed_switches": [pending["managed_switch"]],
+                           "timeout_seconds": capture.STATE_TIMEOUT_SECONDS}
+    assert (code, result["status"]) == ((2, "incomplete") if reason else (0, "complete"))
+    assert [item["reason"] for item in result["targets"]] == ([reason] if reason else [])
+    assert [item["snapshot_id"] for item in result["units"]] == [item["snapshot_id"] for item in [*other, receipt]]
+    assert all(item["trend"] for item in result["units"])
+
+
+def test_empty_continuation_keeps_the_failure_and_continues_the_next_unit(capsys):
+    waiting = [{"target": target, "kind": "mac", "reason": "timeout"} for target in ("a", "b")]
+    first = page(device("a", status="partial"), device("b", status="partial"), pending=waiting)
+    receipt = unit("mac")
+    answers = iter([first, page(), page(device("b", receipt))])
+    code, result, calls, _ = run(lambda *_: next(answers), capsys, inventory_group=["west"])
+    assert [args.get("targets") for _, args in calls] == [None, ["a"], ["b"]]
+    assert (code, result["status"], result["issues"]) == (2, "incomplete", [])
+    failed, stored = result["units"]
+    assert failed == {**waiting[0], "status": "failed", "trend": False}
+    assert result["targets"] == [{"target": "a", "status": "failed", "reason": "no_units"}]
+    assert stored["target"] == "b" and stored["trend"] and stored["snapshot_id"] == receipt["snapshot_id"]
+
+
+@pytest.mark.parametrize("selection", [{"matched": 2}, {"returned": 0}, {"remaining": 1, "next_after": "a"}])
+def test_continuation_counts_start_at_zero_and_cannot_page(capsys, selection):
+    first = page(device("a", unit("mac", "failed")), device("b", unit("mac")),
+                 pending=[{"target": "a", "kind": "mac", "reason": "timeout"}])
+    answers = iter([first, page(device("a", unit("mac")), **selection)])
+    code, result, calls, _ = run(lambda *_: next(answers), capsys)
+    assert code == 2 and len(calls) == 2 and result["issues"] == ["invalid_response"]
+    assert [u["trend"] for u in result["units"]] == [False, True]
+    assert result["position"] == {"pages": 1, "next_after": None, "complete": True}
+
+
+@pytest.mark.parametrize("size", [255, 256, 257])
+@pytest.mark.parametrize("widths", [(4,), (1,), (1, 4, 2, 3)], ids=["four", "single", "variable"])
+def test_two_sweeps_confirm_each_target_and_snapshot_id_once(capsys, size, widths):
+    names = [f"s{i:03}" for i in range(1, size + 1)]
+    for sweep in (1, 2):
+        expected = [(name, f"hs_{sweep * 1000 + i:032x}") for i, name in enumerate(names)]
+        cursors = []
+        start = 0
+
+        def handler(tool, args):
+            nonlocal start
+            assert tool == "history_capture"
+            assert args == {"kinds": ["mac"], "inventory_groups": ["west"],
+                            "timeout_seconds": capture.STATE_TIMEOUT_SECONDS,
+                            **({"after": names[start - 1]} if start else {})}
+            stop = min(size, start + widths[len(cursors) % len(widths)])
+            cursors.append(args.get("after"))
+            devices = [device(name, unit("mac", snapshot_id=identity)) for name, identity in expected[start:stop]]
+            start = stop
+            cursor = names[stop - 1] if stop < size else None
+            return page(*devices, matched=size, remaining=size - stop, next_after=cursor)
+
+        code, result, calls, _ = run(handler, capsys, kinds=["mac"], inventory_group=["west"])
+        assert (code, result["status"], result["issues"]) == (0, "complete", [])
+        assert [(u["target"], u["snapshot_id"]) for u in result["units"]] == expected
+        assert all(u["trend"] for u in result["units"])
+        assert len(calls) == len(cursors) == len(set(cursors))
+        assert result["position"] == {"pages": len(calls), "next_after": None, "complete": True}
+        if widths == (4,):
+            assert len(calls) == {255: 64, 256: 64, 257: 65}[size]
+        if widths == (1,):
+            assert len(calls) == size
+        if widths == (1, 4, 2, 3):
+            assert len(calls) == {255: 102, 256: 103, 257: 103}[size]
+
+
+def test_refusal_after_page_64_keeps_all_confirmations(capsys):
+    def handler(name, args):
+        index = int(args.get("after", "s000")[1:]) + 1
+        if index == 65:
+            raise Outage(503, AUDIT_DOWN)
+        target = f"s{index:03}"
+        return page(device(target, unit("mac", snapshot_id=f"hs_{index:032x}")),
+                    matched=65, remaining=65 - index, next_after=target)
+
+    code, result, calls, _ = run(handler, capsys)
+    assert (code, len(calls), result["issues"]) == (2, 65, ["page_refused"])
+    assert result["position"] == {"pages": 64, "next_after": "s064", "complete": False}
+    assert [u["snapshot_id"] for u in result["units"]] == [f"hs_{i:032x}" for i in range(1, 65)]
+
+
+def test_selection_counts_devices_including_failures_and_targets_without_units(capsys):
+    first = page(device("a", status="failed"), device("b", status="partial"),
+                 device("c", unit("mac"), unit("lldp")), next_after="c")
+    last = page(device("d", unit("mac"), missing=[{"kind": "poe", "reason": "policy_scope"}]), matched=4)
+    replies = iter([first, last])
+    code, result, calls, _ = run(lambda *_: next(replies), capsys, target=list("abcd"))
+    assert (code, len(calls), result["issues"]) == (2, 2, [])
+    assert [entry["target"] for entry in result["targets"]] == ["a", "b"]
+    assert [entry["target"] for entry in result["units"]] == ["c", "c", "d"]
+    assert result["position"] == {"pages": 2, "next_after": None, "complete": True}

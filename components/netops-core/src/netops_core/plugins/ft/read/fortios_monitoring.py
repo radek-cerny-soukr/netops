@@ -640,12 +640,19 @@ _DHCP_ACTIONS = frozenset({'assign', 'block', 'reserved'})
 _DHCP_MAC = re.compile(r'[0-9A-Fa-f]{2}(?::[0-9A-Fa-f]{2}){5}')
 
 
-def _dhcp_ipv4(value):
+def _dhcp_ipv4(value, *, netmask=False):
     try:
         address = ip_address(value)
     except ValueError:
         return None
-    return str(address) if address.version == 4 and str(address) == value else None
+    if address.version != 4 or str(address) != value:
+        return None
+    if netmask:
+        # Inverting a prefix mask leaves only consecutive low bits set, including none for /32.
+        host_bits = 0xffffffff ^ int(address)
+        if host_bits & (host_bits + 1):
+            return None
+    return value
 
 
 def _dhcp_string(value):
@@ -662,7 +669,7 @@ def _dhcp_value(table, key, value):
         if key == 'status':
             return 'status', value if value in ('enable', 'disable') else False
         if key in ('netmask', 'default-gateway'):
-            return key.replace('-', '_'), _dhcp_ipv4(value) or False
+            return key.replace('-', '_'), _dhcp_ipv4(value, netmask=key == 'netmask') or False
         return None, None
     if table != 'reserved-address':
         if key in ('start-ip', 'end-ip'):
@@ -717,6 +724,9 @@ def _dhcp_reservations(lines, unparsed):
                     server[_DHCP_TABLES[table]].append({'id': entry['id'], **fields})
                 entry = None
             elif _DHCP_CONFIG.fullmatch(line):
+                if table == 'reserved-address':
+                    entry['bad'] = True
+                    reject(index)
                 skip = 1
             elif match := _DHCP_SET.fullmatch(line):
                 name, value = _dhcp_value(table, match[1], match[2])

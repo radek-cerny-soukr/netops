@@ -9,11 +9,15 @@ import json
 import pytest
 
 from fake_junos import FakeJunos, mgmt_path_fixture
-from netops_admin import exec_junos, gate, junos, junos_cycle, port_guard
+from netops_admin import gate, plugin_host, port_guard
 from netops_admin.errors import Rejected
 from oneshot_endpoint_replay import capture, replay
 from test_junos_junos_port_maintenance import NAME, PORT, cycle_request, make_runtime
 from test_port_guard import enforcing, recorded, refused
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
 OOB = ("192.0.2.56", "192.0.2.1")  # the measured session: fxp0 address -> the QEMU host of the lab
 IN_BAND = ("198.51.100.6", "198.51.100.80")  # an SSH peer in the VLAN of irb.10

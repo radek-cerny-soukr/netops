@@ -63,9 +63,8 @@ class Layer(_engine.Layer):
 
 
 # Platform grammars of the default layer (imported here: they build on the decisions above).
-from .grammars import arista_eos, cisco_ios, cisco_nxos, junos  # noqa: E402
-from .grammars import log_arista_eos, log_cisco_ios, log_cisco_nxos  # noqa: E402
-from .grammars import log_junos  # noqa: E402
+from .grammars import cisco_ios, cisco_nxos, log_cisco_ios, log_cisco_nxos  # noqa: E402
+
 
 def default_grammars() -> tuple[Grammar, ...]:
     from netops_core.api import Family
@@ -78,15 +77,15 @@ def default_grammars() -> tuple[Grammar, ...]:
     return (
         cisco_ios.GRAMMAR,
         cisco_nxos.GRAMMAR,
-        arista_eos.GRAMMAR,
+        layer(Family.ARISTA, "disclosure.disclosure_strict.grammars.arista_eos").GRAMMAR,
         extreme("grammar_exos"),
-        junos.JUNOS,
+        layer(Family.JUNIPER, "disclosure.disclosure_strict.grammars.junos").JUNOS,
         layer(Family.RUCKUS, "disclosure.grammar_ruckus").GRAMMAR,
         extreme("grammar_fabric_engine"),
         log_cisco_ios.GRAMMAR,
         log_cisco_nxos.GRAMMAR,
-        log_arista_eos.GRAMMAR,
-        log_junos.GRAMMAR,
+        layer(Family.ARISTA, "disclosure.disclosure_strict.grammars.log_arista_eos").GRAMMAR,
+        layer(Family.JUNIPER, "disclosure.disclosure_strict.grammars.log_junos").GRAMMAR,
         extreme("grammar_log_exos"),
         *strict_grammars(),
     )

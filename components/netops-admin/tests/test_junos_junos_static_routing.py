@@ -11,7 +11,7 @@ from enrollment_helpers import certify
 from fake_junos import FakeJunos
 from test_junos import NAME, make_runtime, request, steps
 
-from netops_admin import exec_junos, execute
+from netops_admin import execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
@@ -372,7 +372,7 @@ def test_vrrp_readback_retries_while_the_control_process_starts(tmp_path, monkey
                 return fixture("vrrp-empty.txt")
         return None
 
-    monkeypatch.setattr(exec_junos, "sleep", lambda _: None)
+    monkeypatch.setattr(plugin_host.host().execute, "sleep", lambda _: None)
     fake.check_fault = read_while_starting
     apply(runtime, fake, "vrrp", VRRP, "create",
           {"virtual-address": "198.51.100.2", "priority": 120, "preempt": "disabled"}, "vrrp-starting")

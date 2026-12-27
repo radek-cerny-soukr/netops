@@ -1,6 +1,6 @@
 """Arista EOS `show mlag interfaces` member parser (private building block, no public query wiring).
 
-Real parser `netops_helper.switch_mlag_eos_interfaces.summarize()`, no mocks.
+Real parser `netops_core.plugins.ar.read.switch_mlag_eos_interfaces.summarize()`, no mocks.
 
 Data labels:
 * DOC     - the only CLI block of ref/arista-mlag-interfaces-doc.json (source not mutated): official Arista ATD lab
@@ -42,7 +42,7 @@ LONG = "x" * 1025  # DERIVED: one non-blank line longer than 1024 characters
 
 
 def _summarize(text, capture_state="ok"):
-    from netops_helper import switch_mlag_eos_interfaces
+    from netops_core.plugins.ar.read import switch_mlag_eos_interfaces
     return switch_mlag_eos_interfaces.summarize(text, capture_state)
 
 

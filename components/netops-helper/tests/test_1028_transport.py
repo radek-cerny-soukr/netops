@@ -24,9 +24,9 @@ HOOKS = {
     "linux": ("note_journal_denied",),
     "ruckus": ("refuse_direct_read", "cli_refused"),
 }
-# What the shared step still names: the planned EXOS session, and EOS, which has no transport file.
+# What the shared step still names: the planned EXOS session. EOS capture is selected by its plugin.
 LEFT = {
-    "_exec_command": {"exos"}, "_exec_read": set(), "read_from_device": {"arista_eos"}, "_cli_refused": set(),
+    "_exec_command": {"exos"}, "_exec_read": set(), "read_from_device": set(), "_cli_refused": set(),
     "__init__": set(), "_check_identity": set(), "_verified_read": set(), "_ssh_read_state": set(),
     "_read_inventory": set(), "host_key_line": set(),
 }
@@ -35,7 +35,8 @@ LEFT = {
 def family(name):
     if name in PLUGINS:
         return registry.layer(Family[name.upper()], f"read.transport_{PLUGINS[name]}")
-    return importlib.import_module(f"netops_helper.family_{name}_transport")
+    package = "netops_core.plugins.ju.read" if name == "junos" else "netops_helper"
+    return importlib.import_module(f"{package}.family_{name}_transport")
 
 
 def functions(name):
@@ -66,12 +67,15 @@ def test_the_shared_step_names_no_other_platform(function):
     assert len(found) == 1
     named = {node.value for node in ast.walk(found[0]) if isinstance(node, ast.Constant) and isinstance(node.value, str)}
     assert named & (set(engine._SSH_TRANSPORTS) | {"fortios"}) == LEFT[function]
+    if function == "read_from_device":
+        eos = registry.layer(Family.ARISTA, "read.hpage")
+        assert {p for p in engine._SSH_TRANSPORTS if eos.read_from_device(p)} == {"arista_eos"}
 
 
 @pytest.mark.parametrize("name", ["cisco", "fortinet", "junos"])
 def test_a_family_file_does_not_import_the_engine(name):
     """The engine hands over what a family needs, so a replaced engine name reaches the family."""
-    tree = ast.parse((SOURCE / f"family_{name}_transport.py").read_text(encoding="utf-8"))
+    tree = ast.parse(Path(family(name).__file__).read_text(encoding="utf-8"))
     names = {alias.name for node in ast.walk(tree) if isinstance(node, (ast.Import, ast.ImportFrom))
              for alias in node.names}
     assert "engine" not in names
@@ -147,6 +151,27 @@ def test_a_close_notice_is_expected_only_in_its_reads(exec_result, platform, sco
                                      stderr=b"Connection to 192.0.2.1 port 22 closed by remote host.\n")
     assert holder["unexpected_stderr"] is unexpected
     assert options.get("suppress_login_banner", False) is bool(scope)
+
+
+@pytest.mark.parametrize(("platform", "command", "suppressed"), [
+    ("juniper_junos", "show lacp interfaces | no-more", True), ("juniper_junos_els", "show bgp summary | no-more", True),
+    ("arista_eos", "show ip bgp summary", True), ("cisco_nxos", "show ip ospf neighbors", True),
+    ("cisco_ios", "show ip bgp summary", True), ("juniper_junos", "show interfaces terse | no-more", False)])
+def test_a_login_banner_stays_out_of_the_stderr_of_a_configuration_statement(exec_result, platform, command, suppressed):
+    _, holder, options = exec_result(platform, command, stdout=b"x\n", stderr=b"error: failed\n")
+    assert options.get("suppress_login_banner", False) is suppressed
+    assert holder.get("not_configured_stderr", False) is suppressed
+
+
+def test_the_iosv_license_greeting_is_no_error_of_a_configuration_statement(exec_result):
+    line = b"*" * 74 + b"\r\n"
+    greeting = (line + b"* IOSv is strictly limited to use for evaluation, demonstration and IOS  *\r\n"
+                + b"* education.                                                             *\r\n" * 4
+                + b"* Cisco in writing.                                                      *\r\n" + line)
+    for model, unexpected in (("IOSv", False), ("C9300", True)):
+        _, holder, _ = exec_result("cisco_ios", "show ip bgp summary", stdout=b"% BGP not active\r\n", stderr=greeting,
+                                   scope={"product_identity": {"model": model}})
+        assert holder["not_configured_stderr"] is unexpected
 
 
 def test_the_exos_log_read_keeps_the_order_of_its_evidence():

@@ -16,11 +16,13 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime
 
-from netops_admin import changeset, cisco_routing, cli, junos, plugin_host, profiles, slots
+from netops_admin import changeset, cisco_routing, cli, plugin_host, profiles, slots
 from netops_admin.profiles import check_secret_profiles
 from netops_core.plugins.ft.plan import fortios_tables
 from netops_core.plugins.ft.plan.fortios_tables import RegistryError, TableHooks
 from netops_core.plugins.ft.identity import fortios as l1_fortios
+
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 DOCS = Path(__file__).resolve().parents[3] / "docs" / "admin-configuration.md"
 USERS, SNMP, NTP, NTPSERVER = "user local", "system snmp user", "system ntp", "system ntp/ntpserver"
@@ -264,10 +266,10 @@ def test_the_loader_refuses_mismatched_and_double_declared_secret_attributes(
     document["attributes"] = {name: document["attributes"][name] for name in attributes}
     directory = tmp_path / "profiles"
     directory.mkdir()
-    shipped = profiles.resources.files("netops_admin") / "profiles"
+    shipped = (entry for _, _, _, entry in profiles.profile_sources())
     # The role catalog checks of the loader need its Cisco routing and Junos tables.
     required = cisco_routing.profile_keys() | {("junos", table) for table in (*junos.ADMIN_PROFILES, junos.srx.VPN)}
-    for entry in shipped.iterdir():
+    for entry in shipped:
         if entry.name.endswith(".json"):
             content = entry.read_bytes()
             candidate = json.loads(content)

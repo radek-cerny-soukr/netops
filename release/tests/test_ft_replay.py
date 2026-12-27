@@ -3,6 +3,7 @@ against the declared differences and the worker over a small synthetic input tre
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 import functools
+import hashlib
 import importlib
 import json
 import os
@@ -63,6 +64,9 @@ class FamilyTest(unittest.TestCase):
         manifest = json.loads((TOOL.parent / "tests/fixtures/replay-families.json").read_text())
         counts = manifest["families"]
         paths = self.listing("--family", "all").decode().splitlines()
+        for family, entries in (("all", paths), ("xt", manifest["xt"])):
+            digest = hashlib.sha256(("\n".join(entries) + "\n").encode()).hexdigest()
+            self.assertEqual(digest, manifest["paths_sha256"][family], family)
         self.assertEqual(len(paths), sum(counts.values()))
         self.assertEqual(Counter(map(ft_replay.fixture_family, paths)), counts)
         for family, count in counts.items():

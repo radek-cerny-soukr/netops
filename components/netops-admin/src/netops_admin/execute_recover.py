@@ -10,8 +10,7 @@ from netops_core.host import role_callback
 
 import netops_admin
 from netops_admin import (
-    family_cisco_dispatch, family_cisco_recover, family_cisco_return, family_eos_recover, family_junos_recover,
-    family_ruckus, plugin_host,
+    family_cisco_dispatch, family_cisco_recover, family_cisco_return, family_ruckus, plugin_host,
 )
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
@@ -31,6 +30,8 @@ def recover(runtime, device_name: str) -> list:
     fortinet = plugin_host.family_layer("fortios", "adapter.recover_fortinet")
     linux = plugin_host.lx_layer("adapter.recover_linux")
     ruckus = plugin_host.ru_layer("adapter.recover_ruckus")
+    family_eos_recover = plugin_host.family_layer("eos", "adapter.family_eos_recover")
+    family_junos_recover = plugin_host.family_layer("junos", "adapter.family_junos_recover")
     IRREVERSIBLE_KINDS = netops_admin.execute._irreversible_kinds()
 
     device = runtime.config.devices.get(device_name)
@@ -72,7 +73,8 @@ def recover(runtime, device_name: str) -> list:
                 settled.append(ruckus.recover_zoneflex(runtime, device, record, family_ruckus.zoneflex_execution))
                 continue
             if family_junos_recover.reboot(record):
-                settled.append(family_junos_recover.recover_reboot(runtime, device, record))
+                settled.append(family_junos_recover.recover_reboot(
+                    runtime, device, record, now=netops_admin.execute.time.time))
                 continue
             if fortinet.maintenance(record):
                 settled.append(fortinet.recover_maintenance(runtime, record, plugin_host.resources))
@@ -240,7 +242,7 @@ def recover(runtime, device_name: str) -> list:
                 elif unproven:
                     settled.append(netops_admin.execute._finish(runtime, record, "unknown", UNPROVEN_IDENTITY))
                 elif eos_cycle:
-                    settled.append(family_eos_recover.recover_cycle(runtime, adapter, access, record, is_before))
+                    settled.append(family_eos_recover.recover_cycle(runtime, adapter, as_api(access), record, is_before))
                 elif family_cisco_recover.bounce_confirmed(device, record, steps):
                     settled.append(family_cisco_recover.recover_bounce(runtime, adapter, access, record, plan, is_before))
                 elif family_cisco_recover.cycle(device, record, CYCLE_KINDS):

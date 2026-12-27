@@ -13,10 +13,12 @@ from pathlib import Path
 import pytest
 
 from fake_eos import FIXTURES as EOS_FIXTURES, FakeEos
-from netops_admin import eos_clear, execute
+from netops_admin import execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_eos import FIRMWARE, make_runtime, request, steps
+
+eos_clear = plugin_host.family_layer("eos", "adapter.eos_clear")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_targeted_clear"
 EOS_MLAG_ADMIN = Path(__file__).parent / "fixtures" / "eos_eos_mlag_admin"

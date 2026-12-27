@@ -280,13 +280,19 @@ def test_absent_client_reads_as_an_empty_ok_listing(wire, monkeypatch):
 
 def test_ap_name_and_wlan_name_are_selectable_only_after_the_target_listed_them(wire, monkeypatch):
     auth = target("access_points", "access_point_by_name", "wlans", "wlan", "system_info")
-    for query, parameters in (("access_point_by_name", {"wtp_id": "host01"}), ("wlan", {"wlan": "ssid02"})):
-        with pytest.raises(Exception):
-            read(auth, query, parameters)
     sent = []
     unleashed(monkeypatch, [fixture("show_ap_all.out"), fixture("show_wlan_all.out"),
                             fixture("show_ap_devname_NAME.out"), fixture("show_wlan_name_WLAN.out"),
                             fixture("wlan_name_absent.out")], sent)
+    for query, field, name, kind in (
+            ("access_point_by_name", "wtp_id", "host01", "fortios_wtp_id"),
+            ("wlan", "wlan", "ssid02", "ruckus_wlan_name"),
+    ):
+        with pytest.raises(ValueError, match=rf"^{field} is not enrolled in target inventory$"):
+            read(auth, query, {field: name})
+        with pytest.raises(ValueError, match=rf"^invalid typed {kind} value$"):
+            read(auth, query, {field: "two words"})
+        assert not sent
     assert read(auth, "access_points")["ok"] is True
     assert read(auth, "wlans")["ok"] is True
     by_name = read(auth, "access_point_by_name", {"wtp_id": "host01"})
@@ -296,12 +302,15 @@ def test_ap_name_and_wlan_name_are_selectable_only_after_the_target_listed_them(
     assert sent.count("enable") == 4  # one login for each call
     assert [line for line in sent if line.startswith("show ")] == [
         "show ap all", "show sysinfo", "show wlan all", "show ap devname host01", "show wlan name ssid02"]
-    with pytest.raises(Exception):
+    before = len(sent)
+    with pytest.raises(ValueError, match="^wlan is not enrolled in target inventory$"):
         read(auth, "wlan", {"wlan": "ssid99"})
+    assert len(sent) == before
     # An enrolled name that the device does not know is a refusal, not a guess.
     enrolled = dataclasses.replace(auth, read_inventory={"wlan_names": ("NoSuchWlan",)})
     absent = read(enrolled, "wlan", {"wlan": "NoSuchWlan"})
     assert absent["ok"] is False and absent["error_code"] == "device_cli_error"
+    assert sent[-1] == "show wlan name NoSuchWlan"
 
 
 def test_wlan_name_and_ap_name_kinds_refuse_free_strings():

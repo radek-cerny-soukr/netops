@@ -9,6 +9,9 @@ import pytest
 
 import gzip
 import json
+import math
+from threading import Event
+from types import SimpleNamespace
 
 from netops_core import security_modes
 from netops_core.disclosure_strict.markers import OPAQUE_LINE
@@ -17,13 +20,20 @@ from netops_core.disclosure_strict.subset import assert_subset
 import netops_helper
 from netops_helper import disclosure, proxy
 from netops_helper.history import capture as capture_module, changes, kinds, store
-from history_support import (EXOS_ANSWERS, FIXTURES, SERIAL, error, exos, fdb_with_learned_mac, fortigate,
-                             history,  # noqa: F401
+from history_support import (EXOS_ANSWERS, FIXTURES, SERIAL, Clock, error, exos, fdb_with_learned_mac, fortigate,
+                             history as history_setup,  # noqa: F401
                              rx_errors, structured)
 
 QUARTER = 900
 STANDARD = disclosure.Input({"schema": security_modes.SCHEMA, "disclosure": "standard"})
 STRICT = disclosure.Input({"schema": security_modes.SCHEMA, "disclosure": "strict"})
+
+
+@pytest.fixture
+def history(history_setup, monkeypatch):
+    """The proxy plans on the same simulated clock as the captures."""
+    monkeypatch.setattr(proxy, "time", history_setup.clock)
+    return history_setup
 
 
 def capture(history, kinds, **extra):
@@ -256,6 +266,71 @@ def many_changes(history):
     return store.utc_text(start + 1)
 
 
+@pytest.fixture
+def plan_start(history, monkeypatch):
+    """Two repeatable snapshots with significant sub-millisecond digits."""
+    start = "2026-12-24T12:00:00.123456Z"
+    history.clock.now = store.parse_utc(start)
+    monkeypatch.setattr(store, "time", history.clock)
+    monkeypatch.setattr(kinds, "time", history.clock)
+    many_changes(history)
+    return start
+
+
+@pytest.mark.parametrize("delay", range(5))
+def test_history_plan_delay_keeps_the_relative_window(history, plan_start, monkeypatch, delay):
+    history.clock.advance(58)  # Two seconds before the second snapshot would become the baseline.
+    arguments = {"since": "2m", "kinds": ["mac"], "limit": 3}
+    fixed = structured(report(history, **arguments, until=at(history, 0)))
+    assert fixed["status"] == "complete" and fixed["total"] == 7
+    monkeypatch.setattr(changes, "time", Clock(history.clock.now + delay))
+    relative = structured(report(history, **arguments))
+    assert relative["total"] == 7
+    assert relative == fixed
+    history.clock.advance(1)
+    assert structured(report(history, **arguments, until=fixed["as_of"])) == fixed
+
+
+def test_history_plan_rollback_keeps_valid_until_and_rejects_future(history, plan_start, monkeypatch):
+    until = at(history, 0)
+    future = store.utc_text(history.clock.now + 0.000001)
+    assert "future" in error(report(history, since="2m", until=future))
+    reads = []
+
+    def rollback():
+        reads.append(history.clock.now)
+        history.clock.advance(-2)
+        return reads[-1]
+
+    monkeypatch.setattr(history.clock, "time", rollback)
+    result = structured(report(history, since="2m", until=until, kinds=["mac"]))
+    assert result["total"] == 7 and result["as_of"] == until
+    assert len(reads) == 1
+
+
+@pytest.mark.parametrize("direction", [-math.inf, None, math.inf])
+def test_history_plan_nextafter_replays_both_snapshot_boundaries(history, plan_start, direction):
+    history.clock.advance(-60)
+    until = at(history, 0)
+    if direction is not None:
+        history.clock.now = math.nextafter(history.clock.now, direction)
+    first = structured(report(history, since="15m", kinds=["mac"], limit=3))
+    assert (first["since_at"], first["as_of"]) == (plan_start, until)
+    assert first["total"] == 7 and first["next_offset"] == 3
+    history.clock.advance(10)
+    bounds = {"since": first["since_at"], "until": first["as_of"], "kinds": ["mac"], "limit": 3}
+    assert structured(report(history, **bounds)) == first
+    follow = dict(bounds, offset=first["next_offset"], selection_sha256=first["selection_sha256"])
+    second = structured(report(history, **follow))
+    assert second["returned"] == 3 and second["selection_sha256"] == first["selection_sha256"]
+    # A new sample inside the frozen window must still invalidate the continuation.
+    history.clock.advance(-11)
+    capture(history, ["mac"])
+    history.clock.advance(11)
+    refused = structured(report(history, **follow))
+    assert refused["reason"] == "page_selection_changed" and "changes" not in refused
+
+
 def test_pages_continue_only_with_the_same_selection(history):
     since = many_changes(history)
     first = structured(report(history, since=since, kinds=["mac"], limit=3))
@@ -274,6 +349,168 @@ def test_pages_continue_only_with_the_same_selection(history):
     assert third["returned"] == 1 and third["next_offset"] is None
     refused = structured(report(history, **{**follow, "until": store.utc_text(history.clock.now + 0)}))
     assert refused["ok"] is False and refused["reason"] == "page_selection_changed" and "changes" not in refused
+
+
+@pytest.fixture
+def counter_pages(monkeypatch):
+    """Feed synthetic admitted snapshots to the real window, comparison, trend, token and page code."""
+    from netops_helper import engine
+    from netops_helper.auth import TargetAuth
+
+    start = store.parse_utc("2026-12-24T12:00:00.125000Z")
+    auth = SimpleNamespace(secrets=(), read_inventory={})
+    monkeypatch.setattr(TargetAuth, "decode", lambda *args: auth)
+    monkeypatch.setattr(changes, "_units", lambda *args: ([("counters", None)], []))
+    monkeypatch.setattr(changes, "_capacity", lambda: True)
+    monkeypatch.setattr(store, "unrecorded", lambda *args: store.UnrecordedAttempts())
+    monkeypatch.setattr(engine, "_overview_redact", lambda data, **kwargs: data)
+
+    def setup(samples, ports, prefix="port"):
+        entries, records = [], {}
+        for i in range(samples):
+            stamp = store.utc_text(start + 60 * i)
+            key = f"hs_{i:032x}"
+            entries.append(store.Entry(store.Unit("counters", None), stamp, key, "ok", None, 1))
+            rows = [dict(port=f"{prefix}{j}", rx_errors=i, tx_errors=i, crc=i, discards_in=i, discards_out=i,
+                         rx_octets=i * 10000, tx_octets=i * 50000, link_speed_bps=1_000_000_000)
+                    for j in range(ports)]
+            records[key] = dict(captured_at=stamp, snapshot_id=key, status="ok", rows=rows,
+                                step={"arguments": {"table": "interface_errors"}}, source_scope=[])
+        monkeypatch.setattr(store, "entries", lambda *args: entries)
+        monkeypatch.setattr(changes._Reader, "_audited", lambda self, entry: records[entry.snapshot_id])
+        plan = dict(started_at=entries[-1].captured_at, selection=dict(matched=1, returned=1, remaining=0), secrets=[],
+                    rows=[dict(target="switch-01", steps=[], reason=None, context="", platform="exos")])
+
+        def page(limit, previous=None, **options):
+            arguments = dict(since=store.utc_text(start), kinds=["counters"], limit=limit)
+            if previous:
+                arguments.update(since=previous["since_at"], until=previous["as_of"],
+                                 selection_sha256=previous["selection_sha256"], offset=previous["next_offset"])
+            with disclosure.use(STANDARD):
+                return changes.run(plan, {**arguments, **options}, Event(), math.inf)
+
+        return page
+
+    return setup
+
+
+def compact_size(data):
+    return len(json.dumps(data, separators=(",", ":")).encode("utf-8"))
+
+
+@pytest.mark.parametrize("samples", [61, 81])
+def test_history_page_byte_limits_follow_the_selection(counter_pages, samples):
+    page = counter_pages(samples, 48)
+    first = page(1)
+    five, six = page(5), page(6)
+    assert compact_size(five) <= 1024 ** 2
+    assert 0 < len(first["trend"]) < 48
+    assert five["trend"] == six["trend"] == first["trend"]
+    assert first["output_limit"] == [{"field": "trend", "reason": "max_result_bytes",
+                                      "omitted_count": 48 - len(first["trend"])}]
+    middle = page(3, page(3))
+    last = page(5, middle, max_bytes=48_000)
+    assert middle["offset"] == 3 and last["offset"] == 6
+    assert first["changes"] + page(5, first)["changes"] == six["changes"]
+    for result in (first, five, six, middle, last):
+        assert result["total"] == 48 and result["selection_sha256"] == first["selection_sha256"]
+        assert result["status"] == "partial" and result["output_limit"] == first["output_limit"]
+        assert compact_size(result) <= 1024 ** 2
+        if result["offset"]:
+            assert {"trend", "coverage", "summary", "selection", "unknown"}.isdisjoint(result)
+    refused = page(5, first, selection_sha256="0" * 64)
+    assert refused["reason"] == "page_selection_changed" and "changes" not in refused
+
+
+@pytest.mark.parametrize("ports", [49, 50])
+def test_history_page_byte_limit_counts_digits(counter_pages, ports):
+    # Forty full series fit beside the largest legal changes page, even as the omission count grows a digit.
+    result = counter_pages(61, ports)(1)
+    assert len(result["trend"]) == 40
+    assert result["output_limit"] == [{"field": "trend", "reason": "max_result_bytes",
+                                       "omitted_count": ports - 40}]
+    assert compact_size(result) - compact_size(result["changes"]) + 48_000 <= 1024 ** 2
+
+
+def test_history_page_final_byte_includes_the_tenth_omission():
+    # With one digit in the count, the next candidate would fit exactly. Ten needs another byte.
+    series = {"port": "ř", "points": [], "omitted_points": 0}
+    result = {"status": "partial", "trend": [series] * 3,
+              "output_limit": [{"field": "trend", "reason": "max_result_bytes", "omitted_count": 9}]}
+    budget = compact_size({**result, "trend": [series] * 2})
+    changes._fit(result, budget)
+    assert compact_size(result) <= budget
+    assert result["trend"] == [series]
+    assert result["output_limit"] == [{"field": "trend", "reason": "max_result_bytes", "omitted_count": 11}]
+
+
+@pytest.mark.parametrize("samples", [97, 98, 99])
+def test_history_page_point_boundary(counter_pages, samples):
+    page = counter_pages(samples, 2)
+    first = page(1)
+    second = page(5, first)
+    assert first["returned"] == second["returned"] == 1 and second["next_offset"] is None
+    if samples == 99:
+        assert first["trend"] == []
+        assert first["incomplete"] == second["incomplete"] == [
+            {"field": "coverage", "reason": "intermediate_limit", "units": 1}]
+    else:
+        assert len(first["trend"]) == 2
+        for series in first["trend"]:
+            assert len(series["points"]) == 96 and series["omitted_points"] == samples - 97
+    for result in (first, second):
+        assert result["status"] == ("complete" if samples == 97 else "partial")
+        if samples == 98:
+            assert result["output_limit"] == [{"field": "trend", "reason": "omitted_points", "omitted_count": 2}]
+        else:
+            assert "output_limit" not in result
+
+
+def test_history_page_points_include_discarded_series(counter_pages):
+    page = counter_pages(98, 65, prefix="přístav")
+    first = page(6)
+    second = page(1, first)
+    assert first["status"] == second["status"] == "partial"
+    assert 0 < len(first["trend"]) < 64 and compact_size(first) <= 1024 ** 2
+    assert first["output_limit"] == second["output_limit"]
+    assert {item.get("reason"): item["omitted_count"] for item in first["output_limit"]} == {
+        None: 1, "omitted_points": 65, "max_result_bytes": 64 - len(first["trend"])}
+
+
+@pytest.mark.parametrize("samples", [2, 98])
+def test_history_page_max_bytes_only_blocks_the_current_page(counter_pages, samples):
+    page = counter_pages(samples, 2, prefix="界" * 100)
+    shared = [] if samples == 2 else [{"field": "trend", "reason": "omitted_points", "omitted_count": 2}]
+    first = page(1, max_bytes=1_000)
+    assert first["returned"] == 0 and first["next_offset"] is None and first["status"] == "partial"
+    assert first["output_limit"] == shared + [{"field": "changes", "reason": "max_bytes", "omitted_count": 2}]
+    retry = page(1, max_bytes=48_000)
+    assert retry["selection_sha256"] == first["selection_sha256"] and retry["trend"] == first["trend"]
+    assert retry["returned"] == 1 and retry["next_offset"] == 1
+    blocked = page(1, retry, max_bytes=1_000)
+    assert blocked["output_limit"] == shared + [{"field": "changes", "reason": "max_bytes", "omitted_count": 1}]
+    for result in (retry, page(1, retry)):
+        assert result["status"] == ("partial" if shared else "complete")
+        assert result.get("output_limit", []) == shared
+
+
+def test_history_page_point_limit_through_the_bridge(history, monkeypatch):
+    monkeypatch.setattr(changes, "MAX_TREND_POINTS", 1)
+    history.configure(exos("exos-a", 10))
+    since = at(history, 0)
+    for crc in range(3):
+        history.answers["show ports rxerrors no-refresh"] = rx_errors(crc)
+        if crc == 2:
+            history.answers["show fdb"] = fdb_with_learned_mac()
+        capture(history, ["mac", "counters"])
+        history.clock.advance(60)
+    first = structured(report(history, since=since, kinds=["mac", "counters"], limit=1))
+    assert first["next_offset"] == 1 and first["trend"][0]["omitted_points"] == 1
+    follow = structured(report(history, since=first["since_at"], until=first["as_of"], kinds=["mac", "counters"],
+                               offset=1, selection_sha256=first["selection_sha256"], limit=5))
+    assert first["status"] == follow["status"] == "partial"
+    assert first["output_limit"] == follow["output_limit"] == [
+        {"field": "trend", "reason": "omitted_points", "omitted_count": 1}]
 
 
 def test_a_continuation_after_an_authorization_change_is_refused(history):
@@ -302,12 +539,10 @@ def test_rotated_secret_withholds_stored_rows(history):
 
 
 def test_argument_errors(history):
-    import time
     history.configure(exos("exos-a", 10))
-    assert "future" in error(report(history, since="1h", until=store.utc_text(time.time() + 3600)))
+    assert "future" in error(report(history, since="1h", until=at(history, -3600)))
     assert "90 days" in error(report(history, since="91d"))
-    assert "before until" in error(report(history, since=store.utc_text(time.time() - 60),
-                                          until=store.utc_text(time.time() - 120)))
+    assert "before until" in error(report(history, since=at(history, 60), until=at(history, 120)))
     assert "kinds" in error(report(history, since="1h", kinds=["nonsense"]))
     # A continuation repeats the absolute window and the token (proxy contract).
     assert "selection_sha256" in error(report(history, since="1h", offset=5))
@@ -608,13 +843,12 @@ def test_gaps_and_the_whole_result_are_bounded(history, monkeypatch):
 
 def test_impossible_dates_and_a_future_until_are_argument_errors(history):
     """Finding 9 (RED before: -32603): validated before any target is planned, also for an empty selection."""
-    import time
     history.configure(exos("exos-a", 10))
     for arguments in ({"since": "2025-02-30T12:00:00Z"}, {"since": "1h", "until": "2025-02-30T12:00:00Z"}):
         for targets in (["exos-a"], ["nobody"]):
             refused = history.call("history_changes", {"targets": targets, **arguments})
             assert refused["isError"] and "-32603" not in refused["content"][0]["text"], refused
-    assert "future" in error(report(history, since="1h", until=store.utc_text(time.time() + 2)))
+    assert "future" in error(report(history, since="1h", until=at(history, -2)))
 
 
 def test_targets_beyond_the_page_make_every_page_partial(history, monkeypatch):
@@ -895,9 +1129,8 @@ def test_a_withheld_attempt_invalidates_the_trend_without_revealing_its_time(his
 
 def test_an_impossible_window_is_an_argument_error_without_any_selected_target(history):
     """H2-r2 finding 9 (RED: -32603 for an empty selection): 91 days and a future until."""
-    import time
     history.configure(exos("exos-a", 10))
-    for arguments in ({"since": "91d"}, {"since": "1h", "until": store.utc_text(time.time() + 3600)}):
+    for arguments in ({"since": "91d"}, {"since": "1h", "until": at(history, -3600)}):
         for targets in (["exos-a"], ["nobody"]):
             refused = history.call("history_changes", {"targets": targets, **arguments})
             assert refused["isError"], refused
@@ -929,3 +1162,263 @@ def test_a_continuation_is_bound_to_its_group_filters(history, monkeypatch):
     assert same["returned"] == 3
     other = structured(history.call("history_changes", {"inventory_groups": ["beta"], **follow}))
     assert other["ok"] is False and other["reason"] == "page_selection_changed"
+
+
+@pytest.mark.parametrize("until", [
+    "0001-01-01T00:00:00Z", "0000-12-31T23:59:59Z", "10000-01-01T00:00:00Z",
+    *(f"2026-01-01T00:00:{second}Z" for second in ("60", "61", "5", "xx", "²²", "５９", "٥٩")),
+])
+def test_utc_bad_window_is_an_argument_error(history, until):
+    history.configure(exos("exos-a", 10))
+    refused = error(report(history, since="1m", until=until, kinds=["mac"]))
+    assert "-32603" not in refused
+    assert not history.calls
+
+
+def test_utc_replay_keeps_exact_bounds_snapshot_ids_and_token(history, monkeypatch):
+    history.configure(exos("exos-a", 10))
+    monkeypatch.setattr(store, "time", history.clock)
+    history.clock.now = store.parse_utc("0999-01-01T00:00:00Z")
+    base = capture(history, ["mac"])["devices"][0]["units"][0]
+    history.clock.advance(60)
+    history.answers["show fdb"] = fdb_with_learned_mac()
+    end = capture(history, ["mac"])["devices"][0]["units"][0]
+    history.clock.advance(60)
+    until = "0999-01-01T00:01:59.999999Z"
+    first = structured(report(history, since="1m", until=until, kinds=["mac"]))
+    assert first["since_at"] == "0999-01-01T00:00:59.999999Z"
+    assert first["as_of"] == until
+    change, = first["changes"]
+    assert (change["base_snapshot_id"], change["end_snapshot_id"]) == (base["snapshot_id"], end["snapshot_id"])
+    # The next snapshot is one microsecond outside the window, even though its float timestamp is identical.
+    history.answers["show fdb"] = EXOS_ANSWERS["show fdb"]
+    capture(history, ["mac"])
+    replay = structured(report(history, since=first["since_at"], until=first["as_of"], kinds=["mac"]))
+    assert replay["changes"] == first["changes"]
+    assert replay["selection_sha256"] == first["selection_sha256"]
+
+
+def test_utc_counter_rate_uses_the_exact_sample_interval(history, monkeypatch):
+    history.configure(exos("exos-a", 10))
+    monkeypatch.setattr(store, "time", history.clock)
+    since = "0999-01-01T00:00:00.000000Z"
+    until = "0999-01-01T00:00:00.000001Z"
+    for stamp, crc in ((since, 0), (until, 1)):
+        history.clock.now = store.parse_utc(stamp)
+        history.answers["show ports rxerrors no-refresh"] = rx_errors(crc)
+        capture(history, ["counters"])
+    result = structured(report(history, since=since, until=until, kinds=["counters"]))
+    series, = result["trend"]
+    point, = series["points"]
+    assert point["status"] == "ok" and point["rate_per_second"]["crc"] == 1_000_000
+
+
+ROUTE_FIELDS = ["metric", "linkdown", "dead"]
+ROUTE_LINE = "default via 192.0.2.1 dev eth0 proto static"
+ROUTE_PAIR = ["192.0.2.1", "eth0"]
+
+
+def legacy_route(row):
+    for field in ROUTE_FIELDS:
+        row.pop(field, None)
+
+
+@pytest.fixture
+def route_history(history, monkeypatch):
+    """Real capture and report, with optional changes to the writer's projection to model older files."""
+    from test_linux_real_output import IDENTITY
+    from test_network_overview_linux import overview_device
+
+    history.configure(overview_device("linux", ("kernel", "routes"), name="ubuntu"))
+    history.answers["uname -a"] = (0, IDENTITY)
+    selector = {"targets": ["ubuntu"], "kinds": ["route4"]}
+    start = at(history, 0)
+    project = kinds.project
+
+    def save(text, edit=None):
+        def edited(kind, records):
+            rows = project(kind, records)
+            for row in rows:
+                edit(row)
+            return rows
+
+        history.answers["ip route show"] = (0, text)
+        with monkeypatch.context() as writer:
+            if edit:
+                writer.setattr(kinds, "project", edited)
+            result = structured(history.call("history_capture", selector))
+        unit, = result["devices"][0]["units"]
+        assert unit["status"] == ("ok" if text else "empty"), unit
+        history.clock.advance(60)
+
+    def read(**args):
+        return structured(history.call("history_changes", {**selector, "since": start, **args}))
+
+    return save, read
+
+
+@pytest.mark.parametrize(("header", "flag", "metric", "down", "dead"), [
+    ("metric 1", "", 1, False, False),
+    ("metric 2", "", 2, False, False),
+    ("metric 1", "linkdown", 1, True, False),
+    ("metric 1", "dead", 1, False, True),
+    ("metric 2 linkdown", "dead", 2, True, True),
+])
+def test_linux_route_state_multipath(route_history, header, flag, metric, down, dead):
+    save, read = route_history
+    _, one, two, *_ = (FIXTURES / "real/linux-links-routes-20261125/ns-ip-route-show.txt").read_text().splitlines()
+    save(f"default proto static metric 1\n{one}\n{two}")
+    save(f"default proto static {header}\n{two}\n{one} {flag}")
+    result = read()
+    assert result["status"] == "complete" and "not_compared" not in result["coverage"][0]
+    if metric == 1 and not flag:
+        assert result["changes"] == []
+        return
+    change, = result["changes"]
+    assert change["change"] == "changed" and change["key"] == {"prefix": "0.0.0.0/0", "scope": "default"}
+    assert change["before"] == [["192.0.2.1", "dummy0", 1, False, False], ["198.51.100.1", "dummy1", 1, False, False]]
+    assert change["after"] == [["192.0.2.1", "dummy0", metric, down, dead],
+                               ["198.51.100.1", "dummy1", metric, "linkdown" in header, False]]
+
+
+def test_linux_route_state_null_zero_and_paging(route_history, history):
+    from test_history_capture import stored
+
+    save, read = route_history
+    other = ROUTE_LINE.replace("default", "203.0.113.0/24")
+    save(f"{ROUTE_LINE}\n{other}")
+    save(f"{ROUTE_LINE} metric 0\n{other}\n{other} metric 0")
+    full = read()
+    assert full["total"] == 2
+    first, second = full["changes"]
+    assert first["before"] == second["before"] == [[*ROUTE_PAIR, None, False, False]]
+    assert first["after"] == [[*ROUTE_PAIR, 0, False, False]]
+    assert second["after"] == first["after"] + first["before"]
+    base, end = stored(history.store)["route4"]
+    for row, expected in [(base["rows"][0], None), (end["rows"][0], 0)]:
+        assert row["metric"] == expected and type(row["metric"]) is type(expected)
+        assert row["linkdown"] is False and row["dead"] is False
+    page = read(limit=1)
+    more = read(limit=1, since=page["since_at"], until=page["as_of"], offset=page["next_offset"],
+                selection_sha256=page["selection_sha256"])
+    assert more["selection_sha256"] == page["selection_sha256"] == full["selection_sha256"]
+    assert page["changes"] + more["changes"] == full["changes"]
+
+
+@pytest.mark.parametrize(("before", "after"), [(legacy_route, None), (None, legacy_route), (legacy_route, legacy_route)])
+def test_linux_route_state_legacy_endpoints(route_history, before, after):
+    save, read = route_history
+    save(ROUTE_LINE, before)
+    if before:
+        assert read()["coverage"][0]["not_compared"] == ROUTE_FIELDS
+    save(ROUTE_LINE + " metric 0 dead", after)
+    result = read()
+    assert result["coverage"][0]["not_compared"] == ROUTE_FIELDS and not result["changes"]
+    save(ROUTE_LINE.replace("eth0", "eth1"), legacy_route)
+    save(ROUTE_LINE.replace("eth0", "eth1") + " linkdown", after)
+    result = read()
+    change, = result["changes"]
+    assert change["before"] == [ROUTE_PAIR] and change["after"] == [["192.0.2.1", "eth1"]]
+    assert change["first_observed"]["precision"] == "snapshot"
+    assert change["first_observed"]["at_or_before"] == at_time(result["since_at"], 120)
+
+
+def at_time(start, seconds):
+    return store.utc_text(store.parse_utc(start) + seconds)
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_linux_route_state_intermediate(route_history, old):
+    save, read = route_history
+    save(ROUTE_LINE)
+    save(ROUTE_LINE + " metric 0", legacy_route if old else None)
+    save(ROUTE_LINE + " metric 0")
+    result = read()
+    change, = result["changes"]
+    assert result["status"] == "complete" and "not_compared" not in result["coverage"][0]
+    assert change["first_observed"] == {"precision": "window" if old else "snapshot",
+                                        "after": result["since_at"],
+                                        "at_or_before": at_time(result["since_at"], 120 if old else 60)}
+
+
+def test_linux_route_state_empty_table(route_history):
+    save, read = route_history
+    save("")
+    save(ROUTE_LINE)
+    added, = read()["changes"]
+    assert added["change"] == "added" and added["after"] == [[*ROUTE_PAIR, None, False, False]]
+    save("")
+    removed, = read(since=at_time(added["first_observed"]["after"], 60))["changes"]
+    assert removed["change"] == "removed" and removed["before"] == added["after"]
+
+
+@pytest.mark.parametrize("bad", [{"metric": True}, {"metric": -1}, {"metric": "0"}, {"dead": 0}, {"linkdown": None}])
+def test_linux_route_state_invalid_single_snapshot(route_history, bad):
+    save, read = route_history
+    save(ROUTE_LINE, lambda row: row.update(bad))
+    assert read()["unknown"][0]["reason"] == "scope_changed"
+
+
+@pytest.mark.parametrize("limit", [0, 96])
+@pytest.mark.parametrize("damage", ["mixed", "missing", "none"])
+def test_linux_route_state_checks_all_intermediate_rows(route_history, monkeypatch, limit, damage):
+    def edit(row):
+        if row["interface"] == "eth1":
+            if damage == "mixed":
+                legacy_route(row)
+            if damage == "missing":
+                row.pop("dead", None)
+
+    monkeypatch.setattr(changes, "MAX_INTERMEDIATE", limit)
+    save, read = route_history
+    save(ROUTE_LINE)
+    save(ROUTE_LINE, legacy_route)
+    save(ROUTE_LINE + "\n" + ROUTE_LINE.replace("eth0", "eth1"), edit)
+    save(ROUTE_LINE + " dead")
+    result = read()
+    if damage != "none":
+        assert result["unknown"][0]["reason"] == "scope_changed" and not result["changes"]
+    else:
+        assert result["changes"][0]["first_observed"]["precision"] == "window"
+        if limit == 0:
+            assert result["coverage"][0]["skipped_samples"] == 2
+            assert result["incomplete"][0]["reason"] == "intermediate_limit"
+
+
+def test_exos_route_state_stays_a_pair(history):
+    history.configure(exos("exos-a", 10))
+    capture(history, ["route4"])
+    history.clock.advance(QUARTER)
+    rc, text = EXOS_ANSWERS["show iproute"]
+    history.answers["show iproute"] = rc, text.replace("D10", "D11")
+    capture(history, ["route4"])
+    result = structured(report(history, kinds=["route4"], since="10m"))
+    change, = result["changes"]
+    assert change["before"] == [[None, "D10"]] and change["after"] == [[None, "D11"]]
+    assert "not_compared" not in result["coverage"][0]
+
+
+def test_linux_route_state_strict_opaque_source(route_history, monkeypatch):
+    save, read = route_history
+    save(ROUTE_LINE)
+    save(ROUTE_LINE + " dead")
+    # Simulate a source outside the facts allowlist. Compare before masking both sides.
+    monkeypatch.setattr(changes, "_facts", lambda record: False)
+    with disclosure.use(STRICT):
+        change, = read()["changes"]
+    assert change["key"] == change["before"] == change["after"] == OPAQUE_LINE
+
+
+def test_fortios_route6_keeps_next_hop_pairs(history):
+    fixture = FIXTURES / "real/fortinet/firewall_routing_20261118/captures.json"
+    text = json.loads(fixture.read_text())["80f"]["ipv6_routing_table"]
+    history.configure(fortigate("gateway", 10, serials=(), enabled=("system_status", "ipv6_routing_table")))
+    selector = {"targets": ["gateway"], "kinds": ["route6"]}
+    for address in ("fe80::10", "fe80::11"):
+        history.fortinet["get router info6 routing-table"] = text.replace("fe80::10", address)
+        structured(history.call("history_capture", selector))
+        history.clock.advance(60)
+    result = structured(history.call("history_changes", {**selector, "since": "2m"}))
+    change, = result["changes"]
+    assert change["before"] == [["fe80::10", "wan1"]] and change["after"] == [["fe80::11", "wan1"]]
+    assert "not_compared" not in result["coverage"][0]

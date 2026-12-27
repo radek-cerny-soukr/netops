@@ -1,6 +1,6 @@
 # NetOps 1.0 quickstart
 
-This guide describes NetOps 1.0.28. The GitHub download steps apply once the release is published. For candidate testing, see the [pre-publication test kit instructions](#5-download-and-verify-the-release).
+This guide describes NetOps 1.0.29. The GitHub download steps apply once the release is published. For candidate testing, see the [pre-publication test kit instructions](#5-download-and-verify-the-release).
 
 During the transition to a modular monolith, each release requires a **clean installation**. In-place upgrades and backward compatibility for MCP, the API, configuration and stored state are not guaranteed. To [transfer data](transfer.md), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
 
@@ -268,28 +268,28 @@ If a download fails, the block stops before it installs anything, for example wi
 
 ## 5. Download and verify the release
 
-**Using a pre-publication test kit?** Follow **Step 5 of the quickstart with the kit** in the `TESTING-KIT.md` supplied with your kit. Skip the GitHub download and the **Files handed to you** blocks below: they expect the release bundle `netops-1.0.28-SHA256SUMS.sigstore.json`, which a kit does not contain; a kit carries the TEST bundle `netops-1.0.28-SHA256SUMS.test-sigstore.json` instead. The kit instructions use the candidate filenames and cover the whole step: confirm the TEST public key, set `SOURCE` and copy the kit files into `~/netops`, run verification 1 (the TEST signature and checksums, which must pass) and run verification 2 (the release signature, which cannot pass before publication). Continue with step 6 only if the verified manifest shows `pass` or `needs-assessment` for `vulnerability_gate`. If it shows `fail` or `unknown`, do not install the kit and report the value to the release maintainer. The kit contains candidate assets, the TEST bundle and the TEST public key. Kits issued before acceptance contain no acceptance reports. See [the source kit instructions](../release/TESTING-KIT.md#step-5-of-the-quickstart-with-the-kit).
+**Using a pre-publication test kit?** Follow **Step 5 of the quickstart with the kit** in the `TESTING-KIT.md` supplied with your kit. Skip the GitHub download and the **Files handed to you** blocks below: they expect the release bundle `netops-1.0.29-SHA256SUMS.sigstore.json`, which a kit does not contain; a kit carries the TEST bundle `netops-1.0.29-SHA256SUMS.test-sigstore.json` instead. The kit instructions use the candidate filenames and cover the whole step: confirm the TEST public key, set `SOURCE` and copy the kit files into `~/netops`, run verification 1 (the TEST signature and checksums, which must pass) and run verification 2 (the release signature, which cannot pass before publication). Continue with step 6 only if the verified manifest shows `pass` or `needs-assessment` for `vulnerability_gate`. If it shows `fail` or `unknown`, do not install the kit and report the value to the release maintainer. The kit contains candidate assets, the TEST bundle and the TEST public key. Kits issued before acceptance contain no acceptance reports. See [the source kit instructions](../release/TESTING-KIT.md#step-5-of-the-quickstart-with-the-kit).
 
-The block creates the private instance directory `~/netops` unless it exists and downloads `compose.yaml`, `env.example`, the release manifest `netops-1.0.28-manifest.json`, `netops-1.0.28-SHA256SUMS` and `netops-1.0.28-SHA256SUMS.sigstore.json` from the GitHub release. It uses the bundle to verify the release signature on the checksum list, then checks the three installation files against that list. Run every following command in `~/netops`. The block stops at the first failed command, so cosign never runs on an incomplete download, and it downloads nothing when `~/netops` already holds a `.env`, the configuration of an instance that [step 6](#6-configure-env) creates. The block sets the instance directory to mode 700, including an existing directory:
+The block creates the private instance directory `~/netops` unless it exists and downloads `compose.yaml`, `env.example`, the release manifest `netops-1.0.29-manifest.json`, `netops-1.0.29-SHA256SUMS` and `netops-1.0.29-SHA256SUMS.sigstore.json` from the GitHub release. It uses the bundle to verify the release signature on the checksum list, then checks the three installation files against that list. Run every following command in `~/netops`. The block stops at the first failed command, so cosign never runs on an incomplete download, and it downloads nothing when `~/netops` already holds a `.env`, the configuration of an instance that [step 6](#6-configure-env) creates. The block sets the instance directory to mode 700, including an existing directory:
 
 ```sh
 mkdir -p -m 700 ~/netops && cd ~/netops &&
 if test -e .env; then echo 'netops: ~/netops already holds .env; nothing downloaded' >&2; false; fi &&
 chmod 700 . &&
 (
-  for f in compose.yaml env.example netops-1.0.28-manifest.json netops-1.0.28-SHA256SUMS netops-1.0.28-SHA256SUMS.sigstore.json; do
-    curl -fsSLO "https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.28/$f" || exit 1
+  for f in compose.yaml env.example netops-1.0.29-manifest.json netops-1.0.29-SHA256SUMS netops-1.0.29-SHA256SUMS.sigstore.json; do
+    curl -fsSLO "https://github.com/radek-cerny-soukr/netops/releases/download/v1.0.29/$f" || exit 1
   done
 ) &&
-cosign verify-blob --bundle netops-1.0.28-SHA256SUMS.sigstore.json \
-  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.28 \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.28-SHA256SUMS &&
-sha256sum -c --ignore-missing netops-1.0.28-SHA256SUMS
+cosign verify-blob --bundle netops-1.0.29-SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.29 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.29-SHA256SUMS &&
+sha256sum -c --ignore-missing netops-1.0.29-SHA256SUMS
 ```
 
-Continue with step 6 only when both commands succeed: cosign prints `Verified OK`, and sha256sum prints an `OK` line for each of the three installation files `compose.yaml`, `env.example` and `netops-1.0.28-manifest.json`. cosign uses the bundle `netops-1.0.28-SHA256SUMS.sigstore.json` as the input for verifying the signature of `netops-1.0.28-SHA256SUMS`; the signature covers the checksum list, and the checksum list covers the files. `--ignore-missing` skips a listed file that is not in the directory without any message, so a missing `OK` line for one of the three files can mean a missing file, a file not listed in `netops-1.0.28-SHA256SUMS` or a failed check; in each case, do not continue. If a download or a check fails, do not continue with step 6. For a failed download, curl prints the cause and includes the status for HTTP errors, for example `curl: (22) The requested URL returned error: 504`. Once the cause is fixed, or after a few minutes for a temporary error of GitHub, run the same block again: it downloads all five files again and overwrites those of the failed attempt, so nothing needs to be removed first. A failed first attempt can leave an empty `~/netops` (mode 700); that does no harm, because the block uses it again, and nothing needs to be deleted. If the block stops with `netops: ~/netops already holds .env; nothing downloaded`, do not remove the directory, since it can hold an existing instance; check what it holds first. Skipping the check does not make the files verified.
+Continue with step 6 only when both commands succeed: cosign prints `Verified OK`, and sha256sum prints an `OK` line for each of the three installation files `compose.yaml`, `env.example` and `netops-1.0.29-manifest.json`. cosign uses the bundle `netops-1.0.29-SHA256SUMS.sigstore.json` as the input for verifying the signature of `netops-1.0.29-SHA256SUMS`; the signature covers the checksum list, and the checksum list covers the files. `--ignore-missing` skips a listed file that is not in the directory without any message, so a missing `OK` line for one of the three files can mean a missing file, a file not listed in `netops-1.0.29-SHA256SUMS` or a failed check; in each case, do not continue. If a download or a check fails, do not continue with step 6. For a failed download, curl prints the cause and includes the status for HTTP errors, for example `curl: (22) The requested URL returned error: 504`. Once the cause is fixed, or after a few minutes for a temporary error of GitHub, run the same block again: it downloads all five files again and overwrites those of the failed attempt, so nothing needs to be removed first. A failed first attempt can leave an empty `~/netops` (mode 700); that does no harm, because the block uses it again, and nothing needs to be deleted. If the block stops with `netops: ~/netops already holds .env; nothing downloaded`, do not remove the directory, since it can hold an existing instance; check what it holds first. Skipping the check does not make the files verified.
 
-**Who signs the release.** GitHub Actions signs the checksum list with the identity of the release signing workflow, without a personal key or account: the workflow `.github/workflows/release.yml` of `radek-cerny-soukr/netops` runs when the release tag `v1.0.28` is pushed after the acceptance, checks the release files again and signs them. The `--certificate-identity` above names that workflow on that tag, and `--certificate-oidc-issuer` names the token issuer of GitHub Actions; cosign refuses a signature by any other workflow, tag or account. Releases before 1.0.22 were signed by the maintainer's GitHub account; verify their checksum list with `--certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com --certificate-oidc-issuer https://github.com/login/oauth` instead.
+**Who signs the release.** GitHub Actions signs the checksum list with the identity of the release signing workflow, without a personal key or account: the workflow `.github/workflows/release.yml` of `radek-cerny-soukr/netops` runs when the release tag `v1.0.29` is pushed after the acceptance, checks the release files again and signs them. The `--certificate-identity` above names that workflow on that tag, and `--certificate-oidc-issuer` names the token issuer of GitHub Actions; cosign refuses a signature by any other workflow, tag or account. Releases before 1.0.22 were signed by the maintainer's GitHub account; verify their checksum list with `--certificate-identity 325383355+radek-cerny-soukr@users.noreply.github.com --certificate-oidc-issuer https://github.com/login/oauth` instead.
 
 **Files handed to you.** These blocks are for files of a published release; for a pre-publication test kit, follow `TESTING-KIT.md` as described at the start of this step. The official distribution is the GitHub release above. When the host cannot reach GitHub, or someone gives you the files, put them in a separate directory and set `SOURCE` to its absolute path in the shell where you run the blocks, for example `SOURCE="$HOME/netops-files"`. The blocks do not set `SOURCE`; they stop with `Set SOURCE to the directory of the handed files` when it is empty, and with the name of the first missing file before copying anything.
 
@@ -309,20 +309,20 @@ Then run the following block in the same shell. It copies the five files with th
 ```sh
 prepare_netops &&
 (
-  for f in compose.yaml env.example netops-1.0.28-manifest.json netops-1.0.28-SHA256SUMS netops-1.0.28-SHA256SUMS.sigstore.json; do
+  for f in compose.yaml env.example netops-1.0.29-manifest.json netops-1.0.29-SHA256SUMS netops-1.0.29-SHA256SUMS.sigstore.json; do
     test -f "$SOURCE/$f" || { echo "netops: $SOURCE/$f is missing; nothing copied" >&2; exit 1; }
   done &&
-  for f in compose.yaml env.example netops-1.0.28-manifest.json netops-1.0.28-SHA256SUMS netops-1.0.28-SHA256SUMS.sigstore.json; do
+  for f in compose.yaml env.example netops-1.0.29-manifest.json netops-1.0.29-SHA256SUMS netops-1.0.29-SHA256SUMS.sigstore.json; do
     cp "$SOURCE/$f" . || exit 1
   done
 ) &&
-cosign verify-blob --bundle netops-1.0.28-SHA256SUMS.sigstore.json \
-  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.28 \
-  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.28-SHA256SUMS &&
-sha256sum -c --ignore-missing netops-1.0.28-SHA256SUMS
+cosign verify-blob --bundle netops-1.0.29-SHA256SUMS.sigstore.json \
+  --certificate-identity https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.29 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com netops-1.0.29-SHA256SUMS &&
+sha256sum -c --ignore-missing netops-1.0.29-SHA256SUMS
 ```
 
-Continue to step 6 only when cosign prints `Verified OK` and sha256sum prints an `OK` line for each of `compose.yaml`, `env.example` and `netops-1.0.28-manifest.json`. A missing line or failed check means not to continue. The image is still pulled by its digest in step 7. The copied files get the mode they had in `SOURCE`, limited by the umask; the instance directory (mode 700) keeps them private.
+Continue to step 6 only when cosign prints `Verified OK` and sha256sum prints an `OK` line for each of `compose.yaml`, `env.example` and `netops-1.0.29-manifest.json`. A missing line or failed check means not to continue. The image is still pulled by its digest in step 7. The copied files get the mode they had in `SOURCE`, limited by the umask; the instance directory (mode 700) keeps them private.
 
 **Pre-publication test kits.** As stated at the start of this step, a kit does not use the blocks above: follow **Step 5 of the quickstart with the kit** in `TESTING-KIT.md` instead, including verification 2.
 
@@ -330,23 +330,23 @@ Keep the TEST bundle under its original name. The public release check requires 
 
 Files for which the release `cosign verify-blob` command, with the certificate identity and issuer above, does not print `Verified OK` are not a verified release, even when `sha256sum` prints `OK`. For a public installation, continue to step 6 only with release files that pass both release checks.
 
-**Installation subset and uploaded release assets.** `netops-1.0.28-SHA256SUMS` lists the uploaded release assets except for the checksum list itself and its Sigstore bundle. The list covers `compose.yaml`, `env.example`, the release manifest, the SBOMs (`netops-1.0.28-linux-<arch>.cdx.json`), scan reports (`...-grype.json`) and gate reports (`...-gate.json`) for `amd64` and `arm64`, the vulnerability assessments `netops-1.0.28-vulnerability-assessments.json`, the acceptance manifest `netops-1.0.28-acceptance-manifest.json` and the acceptance reports (`acceptance-*.json`). For installation, the checksum check requires only the three installation files. To check additional listed assets, download them into `~/netops` and run `sha256sum -c --ignore-missing netops-1.0.28-SHA256SUMS` again with the verified list. Check for an `OK` line for each additional asset. To verify all uploaded release assets, download them from the release page, including the checksum list and its bundle. Run the `cosign verify-blob` command above and require `Verified OK`, then run `sha256sum -c netops-1.0.28-SHA256SUMS` without `--ignore-missing`. The checksum command must succeed and print `OK` for each listed asset. A missing listed file causes the check to fail.
+**Installation subset and uploaded release assets.** `netops-1.0.29-SHA256SUMS` lists the uploaded release assets except for the checksum list itself and its Sigstore bundle. The list covers `compose.yaml`, `env.example`, the release manifest, the SBOMs (`netops-1.0.29-linux-<arch>.cdx.json`), scan reports (`...-grype.json`) and gate reports (`...-gate.json`) for `amd64` and `arm64`, the vulnerability assessments `netops-1.0.29-vulnerability-assessments.json`, the acceptance manifest `netops-1.0.29-acceptance-manifest.json` and the acceptance reports (`acceptance-*.json`). For installation, the checksum check requires only the three installation files. To check additional listed assets, download them into `~/netops` and run `sha256sum -c --ignore-missing netops-1.0.29-SHA256SUMS` again with the verified list. Check for an `OK` line for each additional asset. To verify all uploaded release assets, download them from the release page, including the checksum list and its bundle. Run the `cosign verify-blob` command above and require `Verified OK`, then run `sha256sum -c netops-1.0.29-SHA256SUMS` without `--ignore-missing`. The checksum command must succeed and print `OK` for each listed asset. A missing listed file causes the check to fail.
 
 **Build provenance (optional).** GitHub Actions also records signed build provenance: the release signing workflow for every asset listed in the signed checksum list, and the candidate workflow that built the image for the image index that `env.example` pins. The checks need the GitHub CLI `gh`, logged in with `gh auth login` to any GitHub account, and run in `~/netops` after the checks above:
 
 ```sh
 gh attestation verify compose.yaml --repo radek-cerny-soukr/netops \
-  --signer-workflow radek-cerny-soukr/netops/.github/workflows/release.yml --source-ref refs/tags/v1.0.28 &&
+  --signer-workflow radek-cerny-soukr/netops/.github/workflows/release.yml --source-ref refs/tags/v1.0.29 &&
 gh attestation verify "oci://$(sed -n 's/^NETOPS_IMAGE=//p' env.example)" --repo radek-cerny-soukr/netops \
   --signer-workflow radek-cerny-soukr/netops/.github/workflows/candidate.yml \
-  --source-digest "$(jq -r .source.commit netops-1.0.28-manifest.json)"
+  --source-digest "$(jq -r .source.commit netops-1.0.29-manifest.json)"
 ```
 
 Each command prints `Verification succeeded!`. The first binds `compose.yaml` to the release tag; any other asset of the checksum list is checked the same way. The second binds the image index to the source commit of the release manifest and to the build in GitHub Actions. These checks add to the cosign and checksum checks above and do not replace them. Releases before 1.0.22 have no provenance attestations.
 
 The `env.example` of the release pins the image by the index digest recorded in the manifest; keep that digest pin. Use only the `env.example` of the release: the `env.example` in the source repository holds the placeholder `replace-me-with-signed-release-image-at-sha256-digest` instead of an image, and Compose stops at that line with `pull access denied for replace-me-with-signed-release-image-at-sha256-digest, repository does not exist or may require 'docker login'`. No registry login is needed for NetOps; download and verify the release files instead.
 
-The manifest field `vulnerability_gate` summarizes the release scan. A Critical finding marked `fixed` by Grype always blocks release. A fixable High finding also blocks release unless a written assessment documents an unreleased fix. For Alpine packages, the assessment must cover the affected architecture and the pinned Alpine branch's main index must confirm the fix is unavailable for that architecture. The gate fetches the index over HTTPS and records its timestamp and SHA-256. For other packages, the assessment must include evidence and a check date no more than 14 days old. All findings require written assessments before publication. `needs-assessment` means findings require a separate assessment check. `pass` can include assessed Alpine exceptions. Both `pass` and `needs-assessment` need no action for the installation: continue with step 6. To review the remaining findings, read their assessments in `netops-1.0.28-vulnerability-assessments.json`, which the checksum list covers. Files whose manifest shows `fail` or `unknown` are not a release; do not install them, and with a pre-publication test kit report the value to the release maintainer.
+The manifest field `vulnerability_gate` summarizes the release scan. A Critical finding marked `fixed` by Grype always blocks release. A fixable High finding also blocks release unless a written assessment documents an unreleased fix. For Alpine packages, the assessment must cover the affected architecture and the pinned Alpine branch's main index must confirm the fix is unavailable for that architecture. The gate fetches the index over HTTPS and records its timestamp and SHA-256. For other packages, the assessment must include evidence and a check date no more than 14 days old. All findings require written assessments before publication. `needs-assessment` means findings require a separate assessment check. `pass` can include assessed Alpine exceptions. Both `pass` and `needs-assessment` need no action for the installation: continue with step 6. To review the remaining findings, read their assessments in `netops-1.0.29-vulnerability-assessments.json`, which the checksum list covers. Files whose manifest shows `fail` or `unknown` are not a release; do not install them, and with a pre-publication test kit report the value to the release maintainer.
 
 ## 6. Configure .env
 
@@ -428,9 +428,9 @@ Interactive `init` asks in this order:
 
 Without a terminal, choose the audit explicitly as in the second block: `init --audit syslog --syslog-host <host> [--syslog-port <port>]` or `init --audit local --accept-local-audit`. With local audit, the second block also prints the disk warning `Local audit is discouraged but permitted. ...` before the audit budget. Ending the input at an interactive prompt (EOF) stops init with `init needs an interactive terminal`.
 
-Both audit inputs and outputs consume disk. Local audit reserves half of `--audit-budget` for read token records even when no read token is configured. Owner, Admin and all other records, including older segments, share the other half. The default 256 MiB gives each group 128 MiB. A segment rotates at 16 MiB or half the group's allowance, whichever is smaller. Each local write removes rotated segments in its group older than seven days and can remove newer ones, oldest first, to fit the group budget.
+Both audit inputs and outputs consume disk. The read token and all delegated Auditor profiles share half of the local `--audit-budget`. This half stays reserved even when neither is configured. Owner, Admin and all other records share the other half. Existing segments stay in their original group. The default 256 MiB gives each group 128 MiB. A segment rotates at 16 MiB or half the group's allowance, whichever is smaller. Each local write removes rotated segments in its group older than seven days and can remove newer ones, oldest first, to fit the group budget.
 
-Syslog delivery runs in the background. The queue shares one budget across all records, with an additional cap of half the budget on read token records. While the receiver is slow or unavailable, requests can continue as long as their audit records fit in the local queue. A record that cannot fit triggers `audit_unavailable`. Older queued records stay in place. With local audit, measure usage with `netops audit stats`; on an instance initialized with syslog audit it shows only the local queue of records not yet delivered, so measure on the receiver. Size the deployment for its actual traffic. TLS delivery alone does not prove receiver persistence. Repeating init preserves CA, token and data. On an initialized instance it still checks `.env`, `--audit-budget` and `--syslog-port` as above and refuses a changed `NETOPS_SERVER_NAME`, but does not check `--syslog-host`, so an invalid value is accepted; otherwise it prints the connection details and `Already initialized; CA, token and data preserved.` and exits 0 without a warning: it does not apply `--audit`, `--accept-local-audit`, `--syslog-host`, `--syslog-port`, `--audit-budget` or `--disable-admin`. To move a local-audit instance to a syslog receiver, use `configure syslog` as described below; the audit budget and the Admin choice stay as chosen at the first init.
+Syslog delivery runs in the background. All records count toward the total queue budget. The read token and all delegated Auditor profiles together can use at most half of it. While the receiver is slow or unavailable, requests can continue as long as their audit records fit in the local queue. A record that cannot fit triggers `audit_unavailable`. Older queued records stay in place. With local audit, measure usage with `netops audit stats`; on an instance initialized with syslog audit it shows only the local queue of records not yet delivered, so measure on the receiver. Size the deployment for its actual traffic. TLS delivery alone does not prove receiver persistence. Repeating init preserves CA, token and data. On an initialized instance it still checks `.env`, `--audit-budget` and `--syslog-port` as above and refuses a changed `NETOPS_SERVER_NAME`, but does not check `--syslog-host`, so an invalid value is accepted; otherwise it prints the connection details and `Already initialized; CA, token and data preserved.` and exits 0 without a warning: it does not apply `--audit`, `--accept-local-audit`, `--syslog-host`, `--syslog-port`, `--audit-budget` or `--disable-admin`. To move a local-audit instance to a syslog receiver, use `configure syslog` as described below; the audit budget and the Admin choice stay as chosen at the first init.
 
 ### Commands in scripts
 
@@ -472,7 +472,7 @@ docker compose exec -T netops netops health < /dev/null
 docker compose exec -T netops netops version < /dev/null
 ```
 
-`health` prints `ready` and `version` prints `1.0.28`. Set `NETOPS_URL` to the MCP URL printed by `connection`; for a client on the same host it is:
+`health` prints `ready` and `version` prints `1.0.29`. Set `NETOPS_URL` to the MCP URL printed by `connection`; for a client on the same host it is:
 
 ```sh
 NETOPS_URL=https://localhost:8443/mcp
@@ -513,7 +513,7 @@ The tool list needs no MCP session. Request it with the token and count the tool
 )
 ```
 
-NetOps 1.0.28 prints `66`, with 39 Helper, 8 Auditor and 19 Admin tools. On an instance initialized with `init --disable-admin` it prints `47`.
+NetOps 1.0.29 prints `66`, with 39 Helper, 8 Auditor and 19 Admin tools. On an instance initialized with `init --disable-admin` it prints `47`.
 
 Optionally, compare this count with the tool list of the image. `netops selftest` prints the version and, for each role, the number and the names of its MCP tools as one JSON object; it reads only the image, not the state or the token of the instance. This check is optional: the installation and the later steps do not depend on it.
 
@@ -525,7 +525,7 @@ Optionally, compare this count with the tool list of the image. `netops selftest
 )
 ```
 
-Compare `version` with the version in the signed manifest for the image you installed. NetOps 1.0.28 reports `{"admin":19,"auditor":8,"helper":39}` under `tools`. On an instance initialized with `init --disable-admin`, `selftest` still reports all roles included in the image, and the public `tools/list` counts only the enabled roles as described above. The release manifest `netops-1.0.28-manifest.json`, covered by the signed checksum list, records image digests and release file checksums.
+Compare `version` with the version in the signed manifest for the image you installed. NetOps 1.0.29 reports `{"admin":19,"auditor":8,"helper":39}` under `tools`. On an instance initialized with `init --disable-admin`, `selftest` still reports all roles included in the image, and the public `tools/list` counts only the enabled roles as described above. The release manifest `netops-1.0.29-manifest.json`, covered by the signed checksum list, records image digests and release file checksums.
 
 Finally read the audit summary:
 
@@ -549,7 +549,7 @@ With local audit it prints one line for `initialize` and one for `tools/list`. T
 
 The authenticated `GET /healthz` reads only local state, never contacts a device and rejects a query string with HTTP 400. It reports `status`, `version`, `uptime_s`, the `audit` block, `roles` and `admin_devices`; `admin_devices` is always `not_available` because the existing Admin interface cannot enumerate device states.
 
-- The status is `failed` (HTTP 503) if the audit is unavailable or the syslog queue has reached its byte budget. An unwritable audit or an incomplete final record in the current local audit file makes the audit unavailable. After a gateway audit append fails, `audit.writable` stays `false` until a write succeeds in each group that failed. Recording the failed health check can clear a failure in the owner group. A read token failure keeps health at HTTP 503 until a read token audit write succeeds.
+- The status is `failed` (HTTP 503) if the audit is unavailable or the syslog queue has reached its byte budget. An unwritable audit or an incomplete final record in the current local audit file makes the audit unavailable. After a gateway audit append fails, `audit.writable` stays `false` until a write succeeds in each group that failed. Recording the failed health check can clear a failure in the owner group. The read token and all delegated Auditor profiles share one audit group. A failed write in this group keeps health at HTTP 503 until a write for the read token or any delegated Auditor profile succeeds.
 - Otherwise it is `degraded` (HTTP 200) if a role is `unavailable`, the oldest queued syslog record is more than 60 seconds old, or syslog delivery is currently failing. With none of these conditions it is `ok` (HTTP 200).
 - `oldest_pending_s` is the age in seconds of the oldest record still waiting for syslog delivery (`0.0` in local mode or with an empty queue). `queue_pending` counts the queued records.
 - `syslog_delivery_errors` counts failed delivery attempts since the gateway started. It is informational, is never reset and does not by itself change `status`.
@@ -566,16 +566,16 @@ Derive the health URL from the real MCP URL, the `NETOPS_URL` set above (the URL
 )
 ```
 
-A healthy instance prints a JSON body on one line whose `status` is `ok`, followed by `HTTP 200`. On a new healthy instance with local audit and all roles enabled, the body holds `"status":"ok"`, `"version":"1.0.28"`, an `uptime_s` in seconds, the `audit` block with `"writable":true`, `"queue_pending":0`, `"oldest_pending_s":0.0` and `"syslog_delivery_errors":0`, `roles` with `"running"` for `helper`, `auditor` and `admin`, and `"admin_devices":"not_available"`. A `degraded` snapshot also returns HTTP 200. When curl receives an HTTP 503 response, `--fail-with-body` lets it print the body and exit with code 22. If curl fails before it receives an HTTP response, the write-out can print `HTTP 000` along with the error.
+A healthy instance prints a JSON body on one line whose `status` is `ok`, followed by `HTTP 200`. On a new healthy instance with local audit and all roles enabled, the body holds `"status":"ok"`, `"version":"1.0.29"`, an `uptime_s` in seconds, the `audit` block with `"writable":true`, `"queue_pending":0`, `"oldest_pending_s":0.0` and `"syslog_delivery_errors":0`, `roles` with `"running"` for `helper`, `auditor` and `admin`, and `"admin_devices":"not_available"`. A `degraded` snapshot also returns HTTP 200. When curl receives an HTTP 503 response, `--fail-with-body` lets it print the body and exit with code 22. If curl fails before it receives an HTTP response, the write-out can print `HTTP 000` along with the error.
 
 ### Check the image that runs
 
-The release manifest `netops-1.0.28-manifest.json` is covered by the signed checksum list. It records `image.index_digest`, the multi-architecture index that `NETOPS_IMAGE` pins, and the platform manifest digest for each architecture (`image.platforms.<arch>.digest`). The container runs the image for its selected platform. Docker 29 with the containerd image store reports the index or manifest digest as the image ID (`docker inspect --format '{{.Image}}'`), while the classic store reports the image configuration digest. Compare the selected platform manifest digest from Docker with the corresponding value in the verified release manifest.
+The release manifest `netops-1.0.29-manifest.json` is covered by the signed checksum list. It records `image.index_digest`, the multi-architecture index that `NETOPS_IMAGE` pins, and the platform manifest digest for each architecture (`image.platforms.<arch>.digest`). The container runs the image for its selected platform. Docker 29 with the containerd image store reports the index or manifest digest as the image ID (`docker inspect --format '{{.Image}}'`), while the classic store reports the image configuration digest. Compare the selected platform manifest digest from Docker with the corresponding value in the verified release manifest.
 
 ```sh
 cd ~/netops &&
 case "$(uname -m)" in x86_64) ARCH=amd64 ;; aarch64) ARCH=arm64 ;; *) echo "unsupported architecture" >&2; false ;; esac &&
-EXPECTED="$(jq -r --arg a "$ARCH" '.image.platforms[$a].digest' netops-1.0.28-manifest.json)" &&
+EXPECTED="$(jq -r --arg a "$ARCH" '.image.platforms[$a].digest' netops-1.0.29-manifest.json)" &&
 CONTAINER="$(docker compose ps -q netops < /dev/null)" &&
 RUNNING="$(docker container inspect --format '{{.ImageManifestDescriptor.digest}}' "$CONTAINER")" &&
 printf 'release manifest: %s\nrunning image:    %s\n' "$EXPECTED" "$RUNNING" &&
@@ -659,7 +659,7 @@ Each role answers without an enrolled device. To try another tool, replace `help
 |---|---|---|---|
 | Helper | `helper_status` | none | The status of the Helper role, with no enrolled aliases yet |
 | Helper | `read_query_catalog` | none | One page of the read-only queries, by default 25 (at most 100) and at most 48,000 bytes |
-| Auditor | `list_rules` | none | The rules of the configured catalog. The default FortiOS catalog has 43 rules in NetOps 1.0.28. |
+| Auditor | `list_rules` | none | The rules of the configured catalog. The default FortiOS catalog has 43 rules in NetOps 1.0.29. |
 | Auditor | `rule_detail` | `rule_id`, an ID from `list_rules` | One rule with remediation, evidence fields and known false positives |
 | Auditor | `audit_status` | none | No devices yet |
 | Admin | `admin_status` | none | The error result `admin_not_configured` until Admin is configured |
@@ -783,7 +783,9 @@ The audit target, budget (`init --audit-budget <bytes>`, default 256 MiB, at lea
 
 ## Day-to-day operation
 
-To run the healthcheck by hand, use `docker compose exec netops netops health` on the running instance; it prints `ready`. The check connects to the gateway at 127.0.0.1:8443 inside the serving container and queries its role workers, so `docker compose run --rm netops health`, which starts a separate container without a gateway, cannot pass and ends with `netops: Operation failed; inspect private state and audit before retrying; operation failed without automatic retry`.
+To run the healthcheck by hand, use `docker compose exec netops netops health` on the running instance. It prints `ready` and exits with status 0 on success or reports the error and exits with status 2 on failure. The image and Compose run `netops health --probe` directly. This option keeps the same output and uses status 1 for failures because Docker reserves status 2.
+
+The check connects to the gateway at 127.0.0.1:8443 inside the serving container and queries its role workers, so `docker compose run --rm netops health`, which starts a separate container without a gateway, cannot pass and ends with `netops: Operation failed; inspect private state and audit before retrying; operation failed without automatic retry`.
 
 Admin is enabled by default and refuses device changes until configured. The existing Admin safeguards, explicit request IDs, limits and audit requirements remain. If an operation's result is unknown or its response audit fails, do not repeat a write automatically. Inspect the pending correlation and the actual device state first.
 
@@ -875,7 +877,7 @@ Keep the source volume for its audit records and Admin journal. The export exclu
 
 Use the same release for a routine restore. NetOps refuses to start with state from another release. To move to a newer release, use [export and import](#export-and-import). Downgrading is unsupported.
 
-Stop the source instance before copying its complete named volume. A 1.0.28 archive contains device data and encrypted CA keys, role credentials and token records. It excludes the state key. **Losing that key makes the encrypted instance and its backups unusable.** Keep the archive and its source manifest together in a private directory outside source checkouts, plus the verified Compose file, .env and image digest separately. The manifest contains metadata and hashes, not file contents.
+Stop the source instance before copying its complete named volume. A 1.0.29 archive contains device data and encrypted CA keys, role credentials and token records. It excludes the state key. **Losing that key makes the encrypted instance and its backups unusable.** Keep the archive and its source manifest together in a private directory outside source checkouts, plus the verified Compose file, .env and image digest separately. The manifest contains metadata and hashes, not file contents.
 
 ### Back up state
 
@@ -1011,20 +1013,20 @@ All commands must exit successfully; the service must be healthy and connection 
 
 ## Upgrade from the previous release
 
-NetOps 1.0.28 refuses earlier state volumes. Move a 1.0.27 instance with [export and import](transfer.md). From 1.0.20 or earlier, configure a clean 1.0.22 instance from your original inputs. For 1.0.21, start a restored copy with 1.0.22 using its release instructions. From 1.0.22, [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade) first. From 1.0.23, [transfer to 1.0.24](../release/notes-1.0.24.md#upgrade). From 1.0.24, [transfer to 1.0.25](../release/notes-1.0.25.md#upgrade). From 1.0.25, [transfer to 1.0.26](../release/notes-1.0.26.md#upgrade). From 1.0.26, [transfer to 1.0.27](../release/notes-1.0.27.md#upgrade). Keep the original volume.
+NetOps 1.0.29 refuses earlier state volumes. Move a 1.0.28 instance with [export and import](transfer.md). From 1.0.20 or earlier, configure a clean 1.0.22 instance from your original inputs. For 1.0.21, start a restored copy with 1.0.22 using its release instructions. From 1.0.22, [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade) first. From 1.0.23, [transfer to 1.0.24](../release/notes-1.0.24.md#upgrade). From 1.0.24, [transfer to 1.0.25](../release/notes-1.0.25.md#upgrade). From 1.0.25, [transfer to 1.0.26](../release/notes-1.0.26.md#upgrade). From 1.0.26, [transfer to 1.0.27](../release/notes-1.0.27.md#upgrade). From 1.0.27, [transfer to 1.0.28](../release/notes-1.0.28.md#upgrade). Keep the original volume.
 
 The transfer guide holds the commands. In short:
 
-1. On 1.0.27, finish open Admin operations and stop the instance. With it stopped and still on 1.0.27, settle interrupted operations with `admin recover`, then inspect each blocked device and release it with `admin unblock` ([blocked device](admin-configuration.md#blocked-device-or-undelivered-notification)). Record the output of `audit pending`: the gateway audit does not transfer.
-2. Keep the instance stopped. The export refuses a blocked device. Use the NetOps 1.0.27 image to run `export --check` and `export`. Send the source `netops-key/state.key` separately from the export.
-3. Prepare an empty 1.0.28 project in a new directory with the verified release files, its own `.env` and an empty `netops-key` directory. Do not run `init`. Run `import` before the first start.
+1. On 1.0.28, finish open Admin operations and stop the instance. With it stopped and still on 1.0.28, settle interrupted operations with `admin recover`, then inspect each blocked device and release it with `admin unblock` ([blocked device](admin-configuration.md#blocked-device-or-undelivered-notification)). Record the output of `audit pending`: the gateway audit does not transfer.
+2. Keep the instance stopped. The export refuses a blocked device. Use the NetOps 1.0.28 image to run `export --check` and `export`. Send the source `netops-key/state.key` separately from the export.
+3. Prepare an empty 1.0.29 project in a new directory with the verified release files, its own `.env` and an empty `netops-key` directory. Do not run `init`. Run `import` before the first start.
 4. Start the target and [verify it](#verify-the-transfer).
 
-After importing from 1.0.27 into 1.0.28, re-enroll every listed Admin device with `admin enroll`, including Cisco NX-OS, Fabric Engine, Ruckus Unleashed, ZoneFlex and Linux devices. [Transfer from 1.0.27 to 1.0.28](transfer.md#transfer-from-1027-to-1028)
+After importing from 1.0.28 into 1.0.29, re-enroll every listed Admin device with `admin enroll`, including Cisco NX-OS, Fabric Engine, Ruckus Unleashed, ZoneFlex and Linux devices. [Transfer from 1.0.28 to 1.0.29](transfer.md#transfer-from-1028-to-1029)
 
 ### Verify the transfer
 
-Use the NetOps 1.0.27 image to export the stopped 1.0.27 instance as described in [Transfer settings to a new instance](transfer.md). Before its first start, import into an empty 1.0.28 instance with its own key. After the first start, check the target version in the `instance_start` audit record. Re-enroll each listed Admin device with `admin enroll` before making changes ([enrollment after the import](admin-configuration.md#enrollment-after-the-import-into-1023)). Retain the original volume for its Admin journal and local gateway audit. Earlier local audit records stay on the source. With syslog audit, delivered records are no longer on the volume: keep the receiver archive for the retention period as well.
+Use the NetOps 1.0.28 image to export the stopped 1.0.28 instance as described in [Transfer settings to a new instance](transfer.md). Before its first start, import into an empty 1.0.29 instance with its own key. After the first start, check the target version in the `instance_start` audit record. Re-enroll each listed Admin device with `admin enroll` before making changes ([enrollment after the import](admin-configuration.md#enrollment-after-the-import-into-1023)). Retain the original volume for its Admin journal and local gateway audit. Earlier local audit records stay on the source. With syslog audit, delivered records are no longer on the volume: keep the receiver archive for the retention period as well.
 
 Compare `mode show` and, if Admin is enabled, `admin approval-mode` with the values recorded on the source, check `version` and `health`, and compare `connection` with the MCP URL of the source. Security modes, exceptions, accepted firmware versions and the approval mode do not transfer.
 
@@ -1036,12 +1038,12 @@ Both instances use the same port. Keep the source stopped while the target runs.
 
 ### Rollback
 
-NetOps 1.0.27 refuses a volume initialized by 1.0.28. To roll back, restart the unchanged 1.0.27 source as described below. Do not change `NETOPS_IMAGE` on the target or edit the product version recorded in its state.
+NetOps 1.0.28 refuses a volume initialized by 1.0.29. To roll back, restart the unchanged 1.0.28 source as described below. Do not change `NETOPS_IMAGE` on the target or edit the product version recorded in its state.
 
-The way back is the unchanged 1.0.27 source instance, only before the first change on the 1.0.28 instance. The 1.0.27 instance does not contain what the target wrote after the transfer, and it cannot undo changes made by the target. Keep the audit records of the target first: stop it and, with its project and Compose file, write the export to a new private file.
+The way back is the unchanged 1.0.28 source instance, only before the first change on the 1.0.29 instance. The 1.0.28 instance does not contain what the target wrote after the transfer, and it cannot undo changes made by the target. Keep the audit records of the target first: stop it and, with its project and Compose file, write the export to a new private file.
 
 ```sh
-TARGET_COMPOSE="$HOME/netops-1.0.28/compose.yaml"
+TARGET_COMPOSE="$HOME/netops-1.0.29/compose.yaml"
 TARGET_PROJECT=netops-new
 SOURCE_COMPOSE="$HOME/netops/compose.yaml"
 SOURCE_PROJECT=netops
@@ -1097,7 +1099,7 @@ Each finished finding has a state, defined in the [Auditor MCP tools](../compone
 
 ### Auditor tools and catalogues
 
-The Auditor evaluates configurations against a rule catalog and stores finished findings in a private store. NetOps 1.0.28 includes catalogs for FortiOS (43 rules), FortiSwitch (27), Switch Engine (27), FortiADC (9), Arista EOS (20), Cisco IOS/IOS XE (22 in a shared catalog), Cisco NX-OS (19), Juniper Junos (19), Fabric Engine (24), Ruckus (19) and Linux (28). Use `list_rules` to see the rules of the catalog selected on your instance.
+The Auditor evaluates configurations against a rule catalog and stores finished findings in a private store. NetOps 1.0.29 includes catalogs for FortiOS (43 rules), FortiSwitch (27), Switch Engine (27), FortiADC (9), Arista EOS (20), Cisco IOS/IOS XE (22 in a shared catalog), Cisco NX-OS (19), Juniper Junos (19), Fabric Engine (24), Ruckus (19) and Linux (28). Use `list_rules` to see the rules of the catalog selected on your instance.
 
 Operator commands (the running instance also accepts `auditor run`, `collect` and `status` through `docker compose exec`):
 

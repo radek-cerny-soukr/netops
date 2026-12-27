@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "68e26c551619f7802e6f7bf0ecccd5f21f9e5dcb",
+  "controller": null,
+  "date": "2026-12-27",
+  "device": {
+    "build": null,
+    "model": "cEOSLab",
+    "os": "arista_eos",
+    "version": "4.36.1F"
+  },
+  "digest": "sha256:ffeade11d90dab2cad7a66ffb7feca0e0c174f3a1d9b7fc250ab8d9419142c11",
+  "digest_kind": "manifest",
+  "function": "arista-eos.mgmt.lockout",
+  "id": "ceoslab-4.36.1f.auditor.mgmt.lockout",
+  "index_digest": "sha256:a87ecc031368bc3b80945d24c0caf65c003251463c105211b758dd21a364826b",
+  "kind": "read",
+  "limits": "Virtual switch, evaluated without an independent comparison",
+  "operation": "arista-eos.mgmt.lockout",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.29",
+  "result": "limited",
+  "role": "Auditor",
+  "run": "ceoslab-20261227",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "read-only",
+    "vdom": "none"
+  }
+}

@@ -6,16 +6,20 @@ import itertools
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos
 from test_junos import NAME, make_runtime, steps
 
-from netops_admin import exec_junos, execute, junos
-from netops_admin.engine import build_plan, verify
+from netops_admin import access, execute, plugin_host
+from netops_admin.engine import _read_plan, build_plan, plan_digest, verify
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junos_26_2R1_7" / "junos-system-services"
 INTERFACE = "irb.3920"
@@ -269,7 +273,7 @@ def test_bgp_operational_neighbor_from_vendor_example_and_truncated_output():
             assert command == "show bgp neighbor 192.0.2.141 | no-more"
             return self.answer
 
-    from netops_admin.exec_junos_routing import _bgp_neighbor
+    _bgp_neighbor = plugin_host.family_layer("junos", "adapter.exec_junos_routing")._bgp_neighbor
 
     access = Transport()
     access.answer = fixture("bgp-neighbor-vendor.txt")
@@ -557,6 +561,11 @@ class MeasuredBgpLab(LicensedRoutingLab):
     answers are the measured ones for the state of the simulated configuration (no BGP, a group without neighbours,
     a group with the first neighbour, a neighbour that overrides the group's peer AS)."""
 
+    last_stderr = ""
+
+    def check_query_status(self, command, *, suppress_login_banner=False):
+        return 0, self.check_query(command)
+
     def _line(self, line, session):
         # a batch reads its exclusive candidate and compares it with the active configuration (as in the batch
         # simulation of test_junos_junos_interface_recovery.py)
@@ -616,6 +625,235 @@ def _approved_undo(runtime, record):
     undo = execute.undo(runtime, record["change_id"], reason, expected_plan_sha256=preview["plan_sha256"])
     assert undo["result"] == "confirmed", (undo.get("reason"), undo.get("steps"))
     return undo
+
+
+EMPTY_GROUP = (f"set protocols bgp group {GROUP} type external\n"
+               f"set protocols bgp group {GROUP} peer-as 64512\n")
+GROUP_QUERY = f"show bgp group {GROUP} | no-more"
+GROUP_SUMMARY = "show bgp group summary | no-more"
+
+
+@pytest.fixture
+def bgp_access(monkeypatch):
+    handle = access.DeviceAccess.__new__(access.DeviceAccess)
+    handle.device = SimpleNamespace(name=NAME, platform="junos", address="192.0.2.56", check_address=None,
+                                    port=22, legacy_ssh=None)
+    handle.credential, handle.check_credential = object(), object()
+    monkeypatch.setattr(handle, "_host_key", lambda _address: None)
+    return handle
+
+
+@pytest.mark.parametrize("undo", [False, True], ids=["delete", "undo"])
+@pytest.mark.parametrize("operational", [False, True], ids=["before", "after"])
+@pytest.mark.parametrize("rc, stderr, banner", [
+    (0, b"", b""),
+    (0, b"error: permission denied\n", b""),
+    (1, b"error: permission denied\n", b""),
+    (1, b"", b""),
+    (0, b"", b"Authorized access only\n"),
+    (0, b"error: permission denied\n", b"Authorized access only\n"),
+], ids=["success", "stderr", "status-and-stderr", "status", "banner", "banner-and-stderr"])
+def test_empty_bgp_group_ssh_readback(monkeypatch, bgp_access, undo, operational, rc, stderr, banner):
+    deletion = plan(request("bgp-group", GROUP, {}, op="delete"), BASELINE + EMPTY_GROUP)
+    change = deletion
+    if undo:
+        restore = request("bgp-group", GROUP, deletion["predicted"]["before"])
+        change = plan(restore, undo=True, undo_plan=deletion)
+    expected = change["predicted"]["after" if operational else "before"]
+    query = GROUP_QUERY if expected else GROUP_SUMMARY
+    stdout = fixture("show-bgp-group__license-empty.txt") if expected else NOT_RUNNING
+    handle = bgp_access
+    reads = []
+
+    def run_command(address, port, user, credential, key, command, **options):
+        if credential is handle.credential:
+            assert command == f"show configuration protocols bgp group {GROUP} | display set | no-more"
+            assert "suppress_login_banner" not in options
+            return SimpleNamespace(rc=0, stdout=EMPTY_GROUP.encode() if expected else b"", stderr=b"")
+        assert credential is handle.check_credential
+        reads.append(command)
+        login = b"" if options.get("suppress_login_banner") is True else banner
+        return SimpleNamespace(rc=rc, stdout=stdout.encode(), stderr=login + stderr)
+
+    monkeypatch.setattr(access.ssh, "run_command", run_command)
+    if rc or stderr:
+        with pytest.raises(Rejected) as exc:
+            exec_junos.observe(handle, change, operational=operational)
+        assert exc.value.reason_codes == ["junos_routing_readback_unreadable"]
+    else:
+        assert exec_junos.observe(handle, change, operational=operational) == expected
+    assert reads == [query]
+
+
+def test_regular_bgp_summary_does_not_request_banner_suppression(monkeypatch, bgp_access):
+    change = plan(request("bgp-group", GROUP, {"type": "external", "peer-as": 64512}))
+    reads = []
+
+    def run_command(address, port, user, credential, key, command, **options):
+        assert "suppress_login_banner" not in options
+        if credential is bgp_access.credential:
+            return SimpleNamespace(rc=0, stdout=b"", stderr=b"")
+        reads.append(command)
+        return SimpleNamespace(rc=0, stdout=NOT_RUNNING.encode(), stderr=b"")
+
+    monkeypatch.setattr(access.ssh, "run_command", run_command)
+    assert exec_junos.observe(bgp_access, change, operational=False) is None
+    assert reads == [GROUP_SUMMARY]
+
+
+def test_empty_bgp_group_preview_rejects_stderr(tmp_path):
+    target = MeasuredBgpLab(EMPTY_GROUP)
+    target.last_stderr = "error: permission denied"
+    runtime = make_runtime(tmp_path, target)
+    baseline = target.snapshot()
+    preview = execute.preview(runtime, NAME, request("bgp-group", GROUP, {}, op="delete"))
+    assert GROUP_QUERY in target.check_queries
+    assert preview["result"] == "rejected"
+    assert preview["reason_codes"] == ["junos_routing_readback_unreadable"]
+    assert target.snapshot() == baseline
+
+
+def test_empty_bgp_group_delete_reverts_on_failed_summary_status(tmp_path):
+    class FailedSummaryLab(MeasuredBgpLab):
+        def check_query_status(self, command, *, suppress_login_banner=False):
+            return (1 if command == GROUP_SUMMARY else 0), self.check_query(command)
+
+    target = FailedSummaryLab(EMPTY_GROUP)
+    runtime = make_runtime(tmp_path, target)
+    baseline = target.snapshot()
+    req = request("bgp-group", GROUP, {}, op="delete")
+    preview = execute.preview(runtime, NAME, req)
+    assert preview["result"] == "ready", preview
+    record = execute.apply(runtime, NAME, req, expected_plan_sha256=preview["plan_sha256"])
+    assert GROUP_SUMMARY in target.check_queries
+    assert (record["result"], record["reason"]) == ("reverted", "check identity unavailable"), steps(record)
+    assert {"change_applied", "postcheck_passed", "check_identity_failed"} <= set(steps(record))
+    assert target.snapshot() == baseline
+
+
+def test_delete_empty_bgp_group_with_measured_license_warning_and_undo(tmp_path):
+    target = MeasuredBgpLab(fixture("set-policy-after.txt") + EMPTY_GROUP)
+    runtime = make_runtime(tmp_path, target)
+    baseline = target.snapshot()
+    req = request("bgp-group", GROUP, {}, op="delete")
+    preview = execute.preview(runtime, NAME, req)
+    assert preview["result"] == "ready", preview
+    assert GROUP_QUERY in target.check_queries
+    assert target.snapshot() == baseline
+    target.check_queries.clear()
+    record = execute.apply(runtime, NAME, req, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed", (record.get("reason"), steps(record))
+    assert "check_identity_passed" in steps(record)
+    assert "show bgp group summary | no-more" in target.check_queries
+    assert not target._bgp()
+    target.check_queries.clear()
+    undo = _approved_undo(runtime, record)
+    assert "check_identity_passed" in steps(undo)
+    assert GROUP_QUERY in target.check_queries
+    assert target.snapshot() == baseline
+
+
+def test_empty_bgp_group_check_is_refused_in_a_plan_of_another_platform():
+    change = plan(request("bgp-group", GROUP, {}, op="delete"), BASELINE + EMPTY_GROUP)
+    assert change["junos_empty_bgp_group"] is True and _read_plan(change) == change
+    foreign = dict(change, platform="ios")
+    foreign["plan_sha256"] = plan_digest(foreign)
+    with pytest.raises(Rejected) as exc:
+        _read_plan(foreign)
+    assert exc.value.reasons == ["plan holds an invalid Junos BGP group check"]
+
+
+def test_delete_bgp_group_with_configured_neighbor_is_refused(tmp_path):
+    target = MeasuredBgpLab(EMPTY_GROUP + f"set protocols bgp group {GROUP} neighbor {FIRST_PEER}\n")
+    runtime = make_runtime(tmp_path, target)
+    preview = execute.preview(runtime, NAME, request("bgp-group", GROUP, {}, op="delete"))
+    assert preview["reason_codes"] == ["junos_routing_dependency"]
+    assert GROUP_QUERY not in target.check_queries
+
+
+@pytest.mark.parametrize("config", [
+    EMPTY_GROUP + f"set protocols bgp group {GROUP} neighbor {FIRST_PEER}\n",
+    EMPTY_GROUP.rstrip(),
+    EMPTY_GROUP.splitlines(keepends=True)[0],
+], ids=["new-neighbor", "truncated", "missing-peer-as"])
+def test_delete_bgp_group_requires_complete_current_configuration(tmp_path, config):
+    class ChangedGroupLab(MeasuredBgpLab):
+        def query(self, command):
+            if command == f"show configuration protocols bgp group {GROUP} | display set | no-more":
+                return config
+            return super().query(command)
+
+    target = ChangedGroupLab(EMPTY_GROUP)
+    runtime = make_runtime(tmp_path, target)
+    preview = execute.preview(runtime, NAME, request("bgp-group", GROUP, {}, op="delete"))
+    assert preview["reason_codes"] == ["junos_routing_readback_unreadable"]
+
+
+@pytest.mark.parametrize("answer", [
+    fixture("show-bgp-group__as-one-peer.txt"),
+    fixture("show-bgp-group__as-one-peer.txt").replace("Established: 0", "Established: 1"),
+    fixture("show-bgp-group__as-one-peer.txt").split("  Total peers:")[0],
+    CAPITAL_WARNING + "\nerror: permission denied\n",
+    CAPITAL_WARNING + "\n" + OTHER_WARNING + "\n",
+    CAPITAL_WARNING,
+    "",
+], ids=["peer", "established", "missing-counts", "error", "other-warning", "truncated", "blank"])
+def test_delete_empty_bgp_group_rejects_conflicting_or_incomplete_readback(tmp_path, answer):
+    class GroupReplyLab(MeasuredBgpLab):
+        def check_query(self, command):
+            return answer if command == GROUP_QUERY else super().check_query(command)
+
+    target = GroupReplyLab(EMPTY_GROUP)
+    runtime = make_runtime(tmp_path, target)
+    baseline = target.snapshot()
+    preview = execute.preview(runtime, NAME, request("bgp-group", GROUP, {}, op="delete"))
+    assert preview["reason_codes"] == ["junos_routing_readback_unreadable"]
+    assert target.snapshot() == baseline
+    assert all(not any(line.startswith("commit") for line in block) for block in target.applied_blocks)
+
+
+@pytest.mark.parametrize("summary", [fixture("show-bgp-group__license-empty.txt"), NOT_RUNNING.rstrip()],
+                         ids=["license-only", "truncated"])
+def test_incomplete_summary_cannot_confirm_bgp_group_absence_after_delete(tmp_path, summary):
+    class MissingSummaryLab(MeasuredBgpLab):
+        def check_query(self, command):
+            if command == "show bgp group summary | no-more":
+                return summary
+            return super().check_query(command)
+
+    target = MissingSummaryLab(EMPTY_GROUP)
+    runtime = make_runtime(tmp_path, target)
+    baseline = target.snapshot()
+    req = request("bgp-group", GROUP, {}, op="delete")
+    preview = execute.preview(runtime, NAME, req)
+    assert preview["result"] == "ready", preview
+    record = execute.apply(runtime, NAME, req, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "reverted", steps(record)
+    assert "check_identity_failed" in steps(record)
+    assert target.snapshot() == baseline
+
+
+def test_undo_empty_bgp_group_deletion_rejects_an_operational_peer(tmp_path):
+    class RestoredGroupLab(MeasuredBgpLab):
+        conflict = False
+
+        def check_query(self, command):
+            if self.conflict and command == GROUP_QUERY:
+                return fixture("show-bgp-group__as-one-peer.txt")
+            return super().check_query(command)
+
+    target = RestoredGroupLab(EMPTY_GROUP)
+    runtime = make_runtime(tmp_path, target)
+    req = request("bgp-group", GROUP, {}, op="delete")
+    preview = execute.preview(runtime, NAME, req)
+    record = execute.apply(runtime, NAME, req, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "confirmed", steps(record)
+    deleted = target.snapshot()
+    target.conflict = True
+    undo = execute.undo(runtime, record["change_id"], "restore the empty BGP group")
+    assert undo["result"] == "reverted", steps(undo)
+    assert "check_identity_failed" in steps(undo)
+    assert target.snapshot() == deleted
 
 
 def test_measured_bgp_group_and_neighbor_batch_is_confirmed_read_back_and_undone(tmp_path):

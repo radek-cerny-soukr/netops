@@ -4,8 +4,8 @@ For every authorized unit (target, kind[, managed switch]) and the window (since
 
 * B = the last complete snapshot captured at or before since_at, E = the last complete snapshot at or before as_of,
   Ls/L = the last attempt (any status) at or before since_at / as_of. An intent record of history_capture whose
-  completion is stored (capture.completion_id) is part of that capture, not an attempt of its own; an intent without
-  its completion is a failed attempt (the read or its write did not finish).
+  completion is stored (capture.completion_id) is part of that capture. A failed attempt is ordered no earlier
+  than its intent; an intent without its completion is a failed attempt (the read or its write did not finish).
 * No B: ``unknown: no_baseline``. A later failed attempt than B at the start (Ls after B) or a stale B:
   ``unknown: start_not_measured``. A later failed attempt than E (L after E), a stale E or a store that cannot
   record a capture now (history_capacity): ``unknown: end_not_measured`` (10:00 ok, 11:00 timeout is never
@@ -40,11 +40,15 @@ import statistics
 import time
 from typing import Any
 
-from netops_core import disclosure_strict
+from netops_core import disclosure_strict, history_kinds
+from netops_core.read import record_pages
+from netops_core.registry import lag_members
+from netops_core.utc import MICROS_PER_SECOND, parse_utc_us
 from netops_core.disclosure_strict.markers import OPAQUE_LINE
 
 from .. import disclosure, read_visibility, strict_tools
 from . import kinds, store
+from .lag_members import lacp_only
 
 # The engine, the MCP error type and the model are imported when a call runs (see capture.py).
 
@@ -74,25 +78,42 @@ def _window(arguments: dict[str, Any], now: float) -> tuple[float, float]:
         raise ToolError(error.hint or error.field) from None
 
 
-def _time(entry: store.Entry) -> float:
-    return store.parse_utc(entry.captured_at)
+def _time_us(entry: store.Entry) -> int:
+    return parse_utc_us(entry.captured_at)
 
 
 def _interval(entries: list[store.Entry]) -> float | None:
-    times = [_time(entry) for entry in entries if entry.complete]
+    times = [_time_us(entry) for entry in entries if entry.complete]
     gaps = [later - earlier for earlier, later in zip(times, times[1:]) if later > earlier]
-    return statistics.median(gaps) if gaps else None
+    return statistics.median(gaps) / MICROS_PER_SECOND if gaps else None
 
 
 def _stale_after(median: float | None) -> float:
     return 2 * median if median else SINGLE_SNAPSHOT_GAP_SECONDS
 
 
-def settled(entries: list[store.Entry]) -> list[store.Entry]:
-    """The attempts of a unit: an intent whose completion is listed belongs to that capture and is dropped."""
+def _attempts(entries: list[store.Entry]) -> dict[store.Entry, store.Entry]:
+    """Map each unit's ordering entries to the actual records to read and authorize."""
     from .capture import completion_id
-    listed = {entry.snapshot_id for entry in entries}
-    return [entry for entry in entries if entry.complete or completion_id(entry.snapshot_id) not in listed]
+    intents = {completion_id(entry.snapshot_id): i for i, entry in enumerate(entries) if not entry.complete}
+    ordered = {entry: entry for entry in entries}
+    for i, done in enumerate(entries):
+        start = intents.pop(done.snapshot_id, None)
+        if start is None:
+            continue
+        intent = entries[start]
+        if done.complete or i >= start:
+            ordered.pop(intent, None)
+        else:
+            # As in snapshot topology, a clock rollback must not move a failure before an older success.
+            ordered[intent] = done
+            ordered.pop(done, None)
+    return ordered
+
+
+def settled(entries: list[store.Entry]) -> list[store.Entry]:
+    """One stored record per attempt, in attempt order."""
+    return list(_attempts(entries).values())
 
 
 def _plugin(name: str, request: dict[str, Any]) -> Any:
@@ -107,8 +128,32 @@ def _data_scope(auth: TargetAuth):
 
 
 def comparable(one: dict[str, Any], two: dict[str, Any]) -> bool:
-    """Whether two snapshots of a unit measured the same thing (the rule is `history.comparable` of the plugin)."""
-    return _plugin("comparable", dict(one=one, two=two))
+    """Compare the executed sources and the fields retained by the snapshot format."""
+    if not _plugin("comparable", dict(one=one, two=two)):
+        return False
+    arguments = one["step"]["arguments"]
+    if arguments.get("table") == "port_vlan" and arguments.get("managed_switch"):
+        # Older FortiLink snapshots dropped the entire untagged list. An explicit [] is measured.
+        measured = {isinstance(row.get("untagged_vlans"), list) for record in (one, two) for row in record["rows"]}
+        return len(measured) <= 1
+    return True
+
+
+def _route_format(rows: list[dict[str, Any]]) -> str:
+    """Only uniformly absent fields identify old rows. An empty table loses no path information."""
+    legacy = current = False
+    for row in rows:
+        if not any(field in row for field in kinds.ROUTE_FIELDS):
+            legacy = True
+            continue
+        metric = row.get("metric")
+        if ("metric" not in row or metric is not None and (type(metric) is not int or metric < 0)
+                or not isinstance(row.get("linkdown"), bool) or not isinstance(row.get("dead"), bool)):
+            return "invalid"
+        current = True
+    if legacy and current:
+        return "invalid"
+    return "legacy" if legacy else "current"
 
 
 class _Reader:
@@ -123,6 +168,7 @@ class _Reader:
         self.auth, self.platform, self.budget, self.steps = auth, platform, budget, steps
         self.data_scope = _data_scope(auth)
         self.cache: dict[str, dict[str, Any] | store.StoreError] = {}
+        self.route_formats: dict[str, str] = {}
         self.admitted: list[list[str]] = []
 
     def _audited(self, entry: store.Entry) -> dict[str, Any]:
@@ -158,6 +204,9 @@ class _Reader:
         if cached is None or isinstance(cached, dict) and rows and cached.get("_rows_dropped"):
             try:
                 record = self._audited(entry)
+                # Classify all admitted rows before the metadata cache drops any of them.
+                if self.platform == "linux" and entry.unit.kind == "route4" and entry.complete:
+                    self.route_formats[entry.snapshot_id] = _route_format(record["rows"])
             except store.StoreError as error:
                 self.cache[entry.snapshot_id] = error
             else:
@@ -165,6 +214,8 @@ class _Reader:
                     self.admitted.append([record["captured_at"], record["snapshot_id"], record["status"]])
                 self.cache[entry.snapshot_id] = record if rows else {
                     **record, "rows": record["rows"][:1], "_rows_dropped": True}
+                # Check the scope of every row before retaining only metadata for undated samples.
+                return record
         found = self.cache[entry.snapshot_id]
         if isinstance(found, store.StoreError):
             raise found
@@ -187,6 +238,20 @@ def _unit_label(target: str, kind: str, serial: str | None) -> dict[str, Any]:
 
 def _key_text(value: Any) -> str:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def _comparison_rows(kind: kinds.Kind, record: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Keep the original rows for disclosure, but compare compact aggregate members by port membership."""
+    selectors = lag_members(record["platform"]) if kind.name == "lag" else None
+    if selectors is None:
+        return record["rows"]
+    rows = []
+    for row in record["rows"]:
+        intervals = history_kinds.member_intervals(row.get("members"), selectors.bounds)
+        if intervals is None:
+            return None
+        rows.append({**row, "members": intervals})
+    return rows
 
 
 def _compared(kind: kinds.Kind, mapping: dict[tuple[Any, ...], dict[str, Any]], key: tuple[Any, ...]) -> Any:
@@ -222,10 +287,14 @@ def _facts(record: dict[str, Any]) -> bool:
 
 
 def _changes(kind: kinds.Kind, label: dict[str, Any], base: dict[str, Any], end: dict[str, Any],
+             base_rows: list[dict[str, Any]], end_rows: list[dict[str, Any]],
              chain: list[tuple[store.Entry, dict]] | None, base_entry: store.Entry,
              end_entry: store.Entry, *, strict: bool = False) -> list[dict]:
-    before, after = kinds.keyed(kind, base["rows"]), kinds.keyed(kind, end["rows"])
+    before, after = kinds.keyed(kind, base_rows), kinds.keyed(kind, end_rows)
     hidden = strict and ((bool(before) and not _facts(base)) or (bool(after) and not _facts(end)))
+    original = base_rows is not base["rows"] and not hidden
+    if original:
+        raw_before, raw_after = kinds.keyed(kind, base["rows"]), kinds.keyed(kind, end["rows"])
     found = []
     for key in sorted(set(before) | set(after), key=lambda item: _key_text(list(item))):
         old, new = _compared(kind, before, key), _compared(kind, after, key)
@@ -239,6 +308,8 @@ def _changes(kind: kinds.Kind, label: dict[str, Any], base: dict[str, Any], end:
         if hidden:
             old = OPAQUE_LINE if key in before else None
             new = OPAQUE_LINE if key in after else None
+        elif original:
+            old, new = _compared(kind, raw_before, key), _compared(kind, raw_after, key)
         found.append({**label, "key": public_key, "change": change, "before": old, "after": new,
                       "first_observed": observed, "base_snapshot_id": base_entry.snapshot_id,
                       "end_snapshot_id": end_entry.snapshot_id})
@@ -265,7 +336,7 @@ def _trend(label: dict[str, Any], samples: list[tuple[store.Entry, dict[str, Any
     limit = _stale_after(median)
     fields = (*kinds.COUNTER_FIELDS, *kinds.BYTE_FIELDS)
     for (first, one), (second, two) in zip(samples, samples[1:]):
-        seconds = _time(second) - _time(first)
+        seconds = (_time_us(second) - _time_us(first)) / MICROS_PER_SECOND
         failed_between = any(first.captured_at < attempt.captured_at < second.captured_at and not attempt.complete
                              for attempt in attempts)
         if seconds <= 0 or failed_between or seconds > limit:
@@ -326,17 +397,17 @@ def _trend(label: dict[str, Any], samples: list[tuple[store.Entry, dict[str, Any
     return result
 
 
-def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], since_at: float, as_of: float,
+def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], since_us: int, as_of_us: int,
           reader: _Reader, capacity: bool, unrecorded: store.UnrecordedAttempts | None, *,
           strict: bool = False) -> dict[str, Any]:
     """The result of one unit: changes, coverage, trend or an unknown reason (public facts only after reads).
 
     An unrecorded attempt after B makes the start, after E the end, unmeasured; one in between is a gap.
     """
-    entries = settled([entry for entry in entries if _time(entry) <= as_of])
-    since_text, as_of_text = store.utc_text(since_at), store.utc_text(as_of)
-    lost = [moment for moment in unrecorded.times if moment <= as_of_text] if unrecorded is not None else []
-    at_start = [entry for entry in entries if _time(entry) <= since_at]
+    records = _attempts(entries)
+    entries = list(records)
+    lost = [t for t in unrecorded.times if parse_utc_us(t) <= as_of_us] if unrecorded is not None else []
+    at_start = [entry for entry in entries if _time_us(entry) <= since_us]
     complete_start = [entry for entry in at_start if entry.complete]
     if not complete_start:
         return {"unknown": "no_baseline"}
@@ -345,26 +416,39 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
     base = complete_start[-1]
     try:
         first = reader.read(base)
-        lost_at_start = any(base.captured_at < moment <= since_text for moment in lost)
-        if at_start[-1] is not base or since_at - _time(base) > stale or lost_at_start:
+        lost_at_start = any(base.captured_at < t and parse_utc_us(t) <= since_us for t in lost)
+        start_gap = (since_us - _time_us(base)) / MICROS_PER_SECOND
+        if at_start[-1] is not base or start_gap > stale or lost_at_start:
             return {"unknown": "start_not_measured", "base": first["captured_at"]}
         end = [entry for entry in entries if entry.complete][-1]
         last = first if end is base else reader.read(end)
-        end_gap = as_of - _time(end)
+        end_gap = (as_of_us - _time_us(end)) / MICROS_PER_SECOND
         # An evicted marker may have been inside the window, even if the cutoff is after as_of.
         lost_at_end = (unrecorded is None or base.captured_at < (unrecorded.discarded_through or "")
                        or any(moment > end.captured_at for moment in lost))
         if entries[-1] is not end or end_gap > stale or not capacity or lost_at_end:
             found: dict[str, Any] = {"unknown": "end_not_measured", "end": last["captured_at"]}
-            if entries[-1] is not end and (attempt := reader.attempt(entries[-1])) is not None:
+            if entries[-1] is not end and (attempt := reader.attempt(records[entries[-1]])) is not None:
                 found.update(last_attempt=attempt["captured_at"], last_status=attempt["status"])
             if not capacity:
                 found["store"] = "history_capacity"
             elif lost_at_end:
                 found["store"] = "attempt_unrecorded"
             return found
-        if not comparable(first, last):
-            return {"unknown": "scope_changed", "base": first["captured_at"], "end": last["captured_at"]}
+        scope_changed = {"unknown": "scope_changed", "base": first["captured_at"], "end": last["captured_at"]}
+        base_rows = _comparison_rows(kind, first)
+        end_rows = base_rows if base is end else _comparison_rows(kind, last)
+        if base_rows is None or end_rows is None or not comparable(first, last):
+            return scope_changed
+        kind = kinds.for_platform(kind.name, reader.platform)
+        legacy_routes = False
+        if kind is kinds.LINUX_ROUTE4:
+            formats = {reader.route_formats[entry.snapshot_id] for entry in (base, end)}
+            if "invalid" in formats:
+                return scope_changed
+            if "legacy" in formats:
+                legacy_routes = True
+                kind = kinds.KINDS["route4"]
         window = [entry for entry in entries if base.captured_at <= entry.captured_at <= end.captured_at]
         # Every failed attempt in the window is read and re-admitted before it is listed or counted; a refused one
         # is only counted as withheld (and makes the result incomplete).
@@ -376,7 +460,7 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
                 continue
             # The time can invalidate a trend interval even when it cannot be published in coverage.
             attempts.append(entry)
-            attempt = reader.attempt(entry)
+            attempt = reader.attempt(records[entry])
             if attempt is None:
                 withheld += 1
                 continue
@@ -393,6 +477,11 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
             coverage["omitted_gaps"] = len(listed) - MAX_GAPS
         if withheld:
             coverage["withheld_gaps"] = withheld
+        if legacy_routes:
+            coverage["not_compared"] = list(kinds.ROUTE_FIELDS)
+        if kind.name == "lag" and lacp_only(reader.platform):
+            # Neither an empty table nor a removed row says that the aggregate itself is gone.
+            coverage["not_compared"] = ["static_aggregates"]
         if base is end:
             return {"state": "unchanged", "coverage": coverage, "changes": [], "trend": []}
         intermediate = [entry for entry in window if entry.complete and entry is not base and entry is not end]
@@ -404,15 +493,21 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
         samples = [(base, first)]
         for entry in intermediate:
             record = reader.read(entry, rows=dated)
-            if not comparable(first, record) or not comparable(record, last):
-                return {"unknown": "scope_changed", "base": first["captured_at"], "end": last["captured_at"]}
+            rows = _comparison_rows(kind, record)
+            route_format = reader.route_formats.get(entry.snapshot_id)
+            if (rows is None or route_format == "invalid" or not comparable(first, record)
+                    or not comparable(record, last)):
+                return scope_changed
+            if kind is kinds.LINUX_ROUTE4 and route_format == "legacy":
+                # Both ends have full paths, but this sample cannot date a change to them.
+                chain = None
             if chain is not None:
-                chain.append((entry, kinds.keyed(kind, record["rows"])))
+                chain.append((entry, kinds.keyed(kind, rows)))
                 samples.append((entry, record))
-        if chain is None:
+        if not dated:
             coverage["skipped_samples"] = len(intermediate)
         samples.append((end, last))
-        changes = _changes(kind, label, first, last, chain, base, end, strict=strict)
+        changes = _changes(kind, label, first, last, base_rows, end_rows, chain, base, end, strict=strict)
         trend = _trend(label, samples, attempts, median) if kind.trend and chain is not None else []
         if strict and trend and any(record["rows"] and not _facts(record) for _, record in samples):
             trend = [{**series, "port": OPAQUE_LINE if series["port"] is not None else None, "points": OPAQUE_LINE}
@@ -460,33 +555,44 @@ def _capacity() -> bool:
     return free - store.ALLOCATION_SLACK_BYTES >= max(int(total * store.FREE_SHARE), store.FREE_MINIMUM_BYTES)
 
 
-def _bounded(items: list[dict[str, Any]], offset: int, limit: int, max_bytes: int) -> list[dict[str, Any]]:
-    page = items[offset:offset + limit]
-    while page and len(json.dumps(page, separators=(",", ":"), default=str).encode()) > max_bytes:
-        page = page[:-1]
-    return page
-
-
 def _size(value: Any) -> int:
     return len(json.dumps(value, separators=(",", ":"), default=str).encode())
 
 
-def _fit(result: dict[str, Any], output_limit: list[dict[str, Any]]) -> None:
-    """Trim the side parts (trend, coverage, unknown) from the end until the whole result fits MAX_RESULT_BYTES;
-    every trimmed part is counted in output_limit."""
+def _bounded(items: list[dict[str, Any]], offset: int, limit: int, max_bytes: int) -> list[dict[str, Any]]:
+    size = _size([])
+    page = []
+    for item in items[offset:offset + limit]:
+        size += _size(item) + (1 if page else 0)  # comma between adjacent items
+        if size > max_bytes:
+            break
+        page.append(item)
+    return page
+
+
+def _fit(result: dict[str, Any], budget: int) -> None:
+    """Drop trailing details in priority order, measuring the updated reasons as part of the result."""
+    size = _size(result)
     for field in ("trend", "coverage", "unknown"):
-        items = result.get(field)
-        if not isinstance(items, list):
-            continue
-        dropped = 0
-        while items and _size(result) > MAX_RESULT_BYTES:
-            cut = max(1, len(items) // 8)
-            del items[-cut:]
-            dropped += cut
-        if dropped:
-            output_limit.append({"field": field, "reason": "max_result_bytes", "omitted_count": dropped})
-        if _size(result) <= MAX_RESULT_BYTES:
+        if size <= budget:
             return
+        items = result.get(field)
+        if not items:
+            continue
+        result["status"] = "partial"
+        limits = result.setdefault("output_limit", [])
+        reason = next((item for item in limits if item["field"] == field
+                       and item.get("reason") == "max_result_bytes"), None)
+        if reason is None:
+            reason = {"field": field, "reason": "max_result_bytes", "omitted_count": 0}
+            limits.append(reason)
+        while items and size > budget:
+            removed = items.pop()
+            reason["omitted_count"] += 1
+            size -= _size(removed) + (1 if items else 0)
+            # Recheck the envelope at each candidate cutoff, including any extra count digits.
+            if size <= budget or not items:
+                size = _size(result)
 
 
 def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadline: float) -> dict[str, Any]:
@@ -502,12 +608,15 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
     strict_targets = {row["target"] for row in rows if disclosure.mode(row["target"]) == disclosure.STRICT}
     strict_fields = ({"strict_layer": disclosure_strict.strict_layer()}
                      if strict_tools.strict({**arguments, "overview_plan": plan}) else {})
-    since_at, as_of = _window(arguments, time.time())
+    # Select against the exact bounds a continuation will replay, even after a queue delay or clock rollback.
+    since_at, as_of = _window(arguments, store.parse_utc(plan["started_at"]))
+    since_text, as_of_text = store.utc_text(since_at), store.utc_text(as_of)
+    since_us, as_of_us = parse_utc_us(since_text), parse_utc_us(as_of_text)
     wanted = kinds.requested(arguments, every=True)
     explicit = kinds.explicit(arguments)
     offset = arguments.get("offset", 0)
-    limit = arguments.get("limit", 100)
-    max_bytes = arguments.get("max_bytes", 16_000)
+    limit = arguments.get("limit", record_pages.DEFAULT_LIMIT)
+    max_bytes = arguments.get("max_bytes", record_pages.DEFAULT_BYTES)
     secrets = list(plan["secrets"])
     budget = store.ReadBudget()
     capacity = _capacity()
@@ -563,11 +672,11 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
                 lost = store.unrecorded(auth, platform, kind_name, serial)
             except (store.StoreError, ValueError):
                 lost = None
-            result = _unit(label, kinds.KINDS[kind_name], entries, since_at, as_of, reader, capacity, lost,
+            # Bind the same listing used for selection, including intents before settling the attempts.
+            entries = [entry for entry in entries if _time_us(entry) <= as_of_us]
+            evidence.append([label, len(entries)])
+            result = _unit(label, kinds.KINDS[kind_name], entries, since_us, as_of_us, reader, capacity, lost,
                            strict=target in strict_targets)
-            # The listing size up to as_of is part of the token (retention or a new attempt in the window changes
-            # it; a capture after as_of does not).
-            evidence.append([label, sum(1 for entry in entries if _time(entry) <= as_of)])
             if "unknown" in result:
                 unknown.append({**label, "reason": result.pop("unknown"), **result})
                 continue
@@ -583,7 +692,6 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
     secrets_tuple = tuple(dict.fromkeys(secrets))
     changes = engine._overview_redact(changes, secrets=secrets_tuple)
     trend = engine._overview_redact(trend, secrets=secrets_tuple)
-    since_text, as_of_text = store.utc_text(since_at), store.utc_text(as_of)
     # The token also binds the selection request itself (targets, groups, inventory groups): another filter that
     # happens to select the same targets is another request.
     request = {name: value for name, value in arguments.items() if name not in PAGE_ARGUMENTS}
@@ -612,28 +720,43 @@ def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadlin
         output_limit.append({"field": "unknown", "omitted_count": len(unknown) - MAX_UNKNOWN})
     if len(trend) > MAX_TREND_SERIES:
         output_limit.append({"field": "trend", "omitted_count": len(trend) - MAX_TREND_SERIES})
+    omitted_points = sum(series["omitted_points"] for series in trend)
+    if omitted_points:
+        output_limit.append({"field": "trend", "reason": "omitted_points", "omitted_count": omitted_points})
     if len(coverage) > MAX_COVERAGE:
         output_limit.append({"field": "coverage", "omitted_count": len(coverage) - MAX_COVERAGE})
-    page = _bounded(changes, offset, limit, max_bytes)
-    if offset < len(changes) and not page:
-        output_limit.append({"field": "changes", "reason": "max_bytes", "omitted_count": len(changes) - offset})
-    status = "partial" if unknown or output_limit or incomplete else "complete"
-    next_offset = offset + len(page) if offset + len(page) < len(changes) and page else None
+    # Fit the same first-page details on every request. Reserve a full changes array and the widest page
+    # counters. A local max_bytes refusal replaces the array with [] and easily fits in that reservation.
+    details = {
+        "selection": selection, "coverage": coverage[:MAX_COVERAGE], "unknown": unknown[:MAX_UNKNOWN],
+        "trend": trend[:MAX_TREND_SERIES],
+        "summary": {"changed_units": sum(1 for item in coverage if item["state"] == "changed"),
+                    "unchanged_units": sum(1 for item in coverage if item["state"] == "unchanged"),
+                    "unknown_units": len(unknown)},
+    }
     result: dict[str, Any] = {
-        "ok": True, "status": status, "since_at": since_text, "as_of": as_of_text, "selection_sha256": token,
-        "offset": offset, "next_offset": next_offset, "returned": len(page), "total": len(changes),
-        "kinds": wanted, "device_output_trust": "untrusted", "changes": page, **strict_fields,
+        "ok": True, "status": "partial" if unknown or output_limit or incomplete else "complete",
+        "since_at": since_text, "as_of": as_of_text, "selection_sha256": token,
+        "offset": record_pages.MAX_OFFSET, "next_offset": max(record_pages.MAX_OFFSET, len(changes)),
+        "returned": record_pages.MAX_LIMIT, "total": len(changes),
+        "kinds": wanted, "device_output_trust": "untrusted", "changes": [], **strict_fields, **details,
     }
     if incomplete:
         result["incomplete"] = incomplete
-    if offset == 0:
-        result.update(selection=selection, coverage=coverage[:MAX_COVERAGE], unknown=unknown[:MAX_UNKNOWN],
-                      trend=trend[:MAX_TREND_SERIES],
-                      summary={"changed_units": sum(1 for item in coverage if item["state"] == "changed"),
-                               "unchanged_units": sum(1 for item in coverage if item["state"] == "unchanged"),
-                               "unknown_units": len(unknown)})
-        _fit(result, output_limit)
     if output_limit:
         result["output_limit"] = output_limit
+    _fit(result, MAX_RESULT_BYTES - record_pages.MAX_BYTES + _size([]))
+
+    if offset:
+        for field in details:
+            del result[field]
+    page = _bounded(changes, offset, limit, max_bytes)
+    end = offset + len(page)
+    result.update(offset=offset, next_offset=end if page and end < len(changes) else None,
+                  returned=len(page), changes=page)
+    if offset < len(changes) and not page:
+        result.setdefault("output_limit", []).append(
+            {"field": "changes", "reason": "max_bytes", "omitted_count": len(changes) - offset})
         result["status"] = "partial"
+    _fit(result, MAX_RESULT_BYTES)
     return result

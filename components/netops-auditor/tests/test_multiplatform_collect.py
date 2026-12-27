@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from subprocess import CompletedProcess, TimeoutExpired
 from netops_core import hostkey
+from netops_core.plugins.ju.audit import family_junos
 from netops_core.rules import Check
 import json
 import sqlite3
@@ -18,7 +19,7 @@ import pytest
 
 from support.rule_engine import substitute
 
-from netops_auditor import cli, collect, engine, family_junos, l1_cli, platforms, query
+from netops_auditor import cli, collect, engine, l1_cli, platforms, query
 from netops_auditor.store import Store
 from test_channel_events_on_failure import (
     Credential, DEVICE, HOST, KEY_BLOB, KEY_PIN, LOGIN, TENANT, write_inventory, write_vault,

@@ -5,7 +5,7 @@ import pytest
 
 from netops_helper import engine
 from netops_helper.auth import EgressPolicy, TargetAuth
-from netops_helper.query_catalog.junos import ELS_QUERIES
+from netops_core.plugins.ju.read.query_catalog.junos import ELS_QUERIES
 from netops_helper.read_policy import render_read_query
 
 FIXTURES = Path(__file__).parent / 'fixtures'

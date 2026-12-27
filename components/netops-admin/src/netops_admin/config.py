@@ -8,9 +8,9 @@ from pathlib import Path
 
 from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected, shown
 from netops_admin.jsontext import loads
-from netops_admin import family_cisco_profile_rules, junos_maintenance, plugin_host
+from netops_admin import family_cisco_profile_rules, plugin_host
 from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORM_NAMES as PROFILE_NAMES, PLATFORMS as ADMIN_PLATFORMS
-from netops_admin.profiles import family_has, family_rule
+from netops_admin.profiles import _eos, _junos, family_has, family_rule
 from netops_core.audit_management import fortios_checks
 from netops_core.config import audit_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
@@ -18,10 +18,12 @@ from netops_core.inputs import InputError, read_regular
 from netops_core.platforms import AUDITOR_CATALOGS
 from netops_core.validation import unprintable_character
 
+junos_maintenance = plugin_host.family_layer("junos", "adapter.junos_maintenance")
+
 CONFIG_VERSION = 1
 CONFIG_MAX_BYTES = 1024 * 1024
 SAFEGUARD_MAX_SECONDS = 900
-EOS_BOOT_WAIT_SECONDS = 900
+EOS_BOOT_WAIT_SECONDS = _eos.config__EOS_BOOT_WAIT_SECONDS
 CONFIG_FIELDS = frozenset(("version", "state_dir", "audit_file", "export_status_file", "export_status_require_audit_file",
                            "notify", "limits", "devices", "mcp_undo", "lab_measurement"))
 DEVICE_FIELDS = frozenset((
@@ -44,7 +46,7 @@ PATH_TABLES = ("firewall policy", "system interface", "router static", *IPSEC_TA
                *SDWAN_TABLES)
 ACCOUNT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
 CISCO_OPT_IN = ("cisco-boot", *CISCO_EXEC_ACTIONS.values())
-JUNOS_OPT_IN = ("authentication-order", "radius-target", "tacplus-target", "system-reboot")
+JUNOS_OPT_IN = _junos.config__JUNOS_OPT_IN
 FORTIADC_SNMP_LIFECYCLE = "system snmp user/lifecycle"
 # E15 (1.0.16): the SNMP agent and the URL filter entries change what the device answers or lets through
 E15_TABLES = ("system snmp sysinfo", "webfilter urlfilter/entries", "system snmp community")
@@ -63,11 +65,8 @@ PLATFORM_NAMES = {"exos": PROFILE_NAMES["exos"], "eos": "EOS", "ios": "Cisco IOS
                   "nxos": "NX-OS", "junos": "Junos", "ruckus": "Ruckus Unleashed",
                   "fabric_engine": PROFILE_NAMES["fabric_engine"],
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
-# Junos commits the change with "commit confirmed 10" (the timer of the safeguard restarts with every commit
-# confirmed, so the change commit carries the same minutes); a commit took up to 150 s on the measured vJunos, so the
-# confirmation needs a margin that covers one commit with a reserve (exec_junos.py)
-JUNOS_SAFEGUARD_SECONDS = 600
-JUNOS_MIN_CONFIRM_MARGIN_SECONDS = 240
+JUNOS_SAFEGUARD_SECONDS = _junos.config__JUNOS_SAFEGUARD_SECONDS
+JUNOS_MIN_CONFIRM_MARGIN_SECONDS = _junos.config__JUNOS_MIN_CONFIRM_MARGIN_SECONDS
 NOTIFY_FIELDS = frozenset(("server", "topic_file", "timeout_seconds", "x509_strict"))
 DEFAULT_LIMITS = {
     "export_max_pending": 1000, "export_max_age_seconds": 900, "export_status_max_age_seconds": 120,
@@ -242,9 +241,7 @@ def _device(name, data) -> Device:
              and len(set(opt_in)) == len(opt_in), "device %s opt_in must list distinct opt-in tables" % name,
              field='config.devices[].opt_in', code='opt-in')
     for table in opt_in:
-        if table in JUNOS_OPT_IN:
-            _require(data["platform"] == "junos", "device %s: %s is a Junos table" % (name, table),
-                     field='config.devices[].opt_in', code='opt-in')
+        if _junos.config__opt_in(data, name, table, _require):
             continue
         if table in CISCO_OPT_IN:
             _require(data["platform"] in ("ios", "iosxe", "nxos"),
@@ -311,12 +308,7 @@ def _device(name, data) -> Device:
              "device %s: Fabric Engine safeguard_seconds must be a whole number of minutes" % name,
              field="config.devices[].safeguard_seconds", code="integer")
     margin = _integer(data.get("confirm_margin_seconds", 45), "confirm_margin_seconds", 15, safeguard - 15, field="config.devices[].confirm_margin_seconds")
-    _require(data["platform"] != "junos" or safeguard == JUNOS_SAFEGUARD_SECONDS,
-             "device %s: Junos needs safeguard_seconds %d (commit confirmed %d)" % (name, JUNOS_SAFEGUARD_SECONDS, JUNOS_SAFEGUARD_SECONDS // 60),
-             field="config.devices[].safeguard_seconds", code="integer")
-    _require(data["platform"] != "junos" or margin >= JUNOS_MIN_CONFIRM_MARGIN_SECONDS,
-             "device %s: Junos needs confirm_margin_seconds of at least %d (a commit took up to 150 s)" % (name, JUNOS_MIN_CONFIRM_MARGIN_SECONDS),
-             field="config.devices[].confirm_margin_seconds", code="integer")
+    _junos.config__timers(data, name, safeguard, margin, _require)
     policy = None
     if "audit_policy" in data:
         try:
@@ -354,8 +346,7 @@ def _device(name, data) -> Device:
     _require("reauth_readback_seconds" not in data or data["platform"] in ("ios", "iosxe"),
              "reauth_readback_seconds is an IOS and IOS XE field",
              field="config.devices[].reauth_readback_seconds", code="platform")
-    _require("eos_boot_wait_seconds" not in data or data["platform"] == "eos",
-             "eos_boot_wait_seconds is an EOS field", field="config.devices[].eos_boot_wait_seconds", code="platform")
+    _eos.config__device(data, _require)
     diagnostic_ports = data.get("isolated_diagnostic_ports", [])
     if "isolated_diagnostic_ports" in data:
         from netops_admin import ios, nxos
@@ -367,20 +358,7 @@ def _device(name, data) -> Device:
                  and len(set(diagnostic_ports)) == len(diagnostic_ports),
                  "isolated_diagnostic_ports requires distinct physical Cisco ports on an isolated device",
                  field="config.devices[].isolated_diagnostic_ports")
-    managed_users = data.get("junos_managed_login_users", [])
-    if "junos_managed_login_users" in data:
-        from .junos_management_profiles import LOGIN_NAME
-
-        _require(data["platform"] == "junos" and isinstance(managed_users, list)
-                 and all(isinstance(user, str) and LOGIN_NAME.fullmatch(user)
-                         and user not in ("root", "remote") for user in managed_users)
-                 and len(set(managed_users)) == len(managed_users)
-                 and not {user.casefold() for user in accounts} & set(managed_users),
-                 "junos_managed_login_users requires distinct Junos read-only users outside accounts",
-                 field="config.devices[].junos_managed_login_users")
-    reboot_window_field = "config.devices[]." + junos_maintenance.WINDOW
-    _require(junos_maintenance.WINDOW not in data or data["platform"] == "junos",
-             "junos_reboot_return_seconds is only available for Junos", field=reboot_window_field, code="platform")
+    managed_users, reboot_window_field = _junos.config__device(data, accounts, _require)
     return Device(
         name=name, platform=data["platform"], address=data["address"],
         port=_integer(data.get("port", 22), "port", 1, 65535, field="config.devices[].port"),
@@ -399,15 +377,12 @@ def _device(name, data) -> Device:
         junos_managed_login_users=tuple(managed_users),
         fortiadc_maintenance=maintenance,
         managed_accounts=tuple(managed),
-        junos_reboot_return_seconds=_integer(
-            data.get(junos_maintenance.WINDOW, junos_maintenance.RETURN_SECONDS), junos_maintenance.WINDOW,
-            junos_maintenance.MIN_RETURN_SECONDS, junos_maintenance.MAX_RETURN_SECONDS, field=reboot_window_field),
+        junos_reboot_return_seconds=_junos.config__reboot_return(data, reboot_window_field, _integer),
         fortios_maintenance=family_rule("fortios", "_fortios_maintenance")(
             name, data, require=_require, absolute=_absolute, device_name=DEVICE_NAME),
         fabric_engine_isolated=tuple(sorted((table, key) for table, keys in isolated.items() for key in keys)),
         vdom=vdom,
-        eos_boot_wait_seconds=_integer(data.get("eos_boot_wait_seconds", EOS_BOOT_WAIT_SECONDS),
-                                      "eos_boot_wait_seconds", 60, 1800, field="config.devices[].eos_boot_wait_seconds"),
+        eos_boot_wait_seconds=_eos.config__boot_wait(data, _integer),
         fortiadc_https_port=_integer(data.get("fortiadc_https_port", 443), "fortiadc_https_port", 1, 65535,
                                     field="config.devices[].fortiadc_https_port"),
     )

@@ -84,9 +84,9 @@ def setup(tmp_path, monkeypatch):
             answer = handlers[host](command, timeout_seconds)
         else:
             answer = IDENTITY if command == "uname -a" else LINKS
-        # A handler can answer (exit status, output) as the device's captured index records it.
-        rc, answer = answer if isinstance(answer, tuple) else (0, answer)
-        return ssh.Result(rc, answer.encode(), "", "", "")
+        # A handler can answer (exit status, output[, stderr]) as the device's captured index records it.
+        rc, answer, *stderr = answer if isinstance(answer, tuple) else (0, answer)
+        return ssh.Result(rc, answer.encode(), "", "", "", "".join(stderr).encode())
 
     monkeypatch.setitem(overview._LOADERS, "linux", lambda: overview_fake_linux)
     monkeypatch.setattr(engine.core_hostkey, "scan", lambda *args, **kwargs: "test-pinned-key")

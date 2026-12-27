@@ -30,7 +30,7 @@ def maps(monkeypatch):
                 helper_alias_first=spec.os == "fortios", auditor_aliases=spec.auditor_aliases,
             )
         plugins.append(PluginV1(family, "1", family.name.lower(), tuple(systems)))
-    monkeypatch.setattr(registry, "PLUGINS", tuple(plugins))
+    monkeypatch.setitem(vars(registry), "PLUGINS", tuple(plugins))
     return PlatformMaps.from_registry(registry.Registry(Role.HELPER), order)
 
 
@@ -51,7 +51,7 @@ def test_order_keys_and_role_boundaries(maps):
 
 
 def test_unregistered_firmware_is_ignored(monkeypatch):
-    monkeypatch.setattr(registry, "PLUGINS", ())
+    monkeypatch.setitem(vars(registry), "PLUGINS", ())
     maps = PlatformMaps.from_registry(registry.Registry(Role.ADMIN), {})
     assert support.device_firmware(maps, "fortios", "7.6.8 build3744") is None
 

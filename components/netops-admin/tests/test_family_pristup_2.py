@@ -16,7 +16,9 @@ SOURCE = Path(access.__file__).parent
 PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 EXTREME, SHELL = PLUGINS / "xt/adapter/device_access_extreme.py", PLUGINS / "xt/adapter/shell_fabric_engine.py"
 RUCKUS, LINUX = PLUGINS / "ru/adapter/device_access_ruckus.py", PLUGINS / "lx/adapter/device_access_linux.py"
-CISCO, EOS, JUNOS = (SOURCE / f"family_{name}_device_access.py" for name in ("cisco", "eos", "junos"))
+CISCO = SOURCE / "family_cisco_device_access.py"
+EOS = PLUGINS / "ar/adapter/family_eos_device_access.py"
+JUNOS = PLUGINS / "ju/adapter/family_junos_device_access.py"
 # The names without a user outside the shared module keep nothing in it, the others are a binding or one call.
 MOVED = [(SHELL, name) for name in ("_FABRIC_STARTUP", "_FABRIC_MODE_PROMPT", "_FABRIC_RESET_QUESTION")] + [
     (CISCO, "NXOS_IMPACT_TIMEOUT_SECONDS"), (CISCO, "NXOS_SNAPSHOT"), (JUNOS, "JUNOS_SSH_REPLACEMENTS"),
@@ -220,7 +222,7 @@ def test_a_failed_ruckus_snapshot_is_the_admin_error(monkeypatch):
 
 
 def test_the_replacements_of_a_junos_connection_are_counted():
-    from netops_admin import family_junos_device_access as junos
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_device_access")
 
     handle = SimpleNamespace(_ssh_replacements_left=junos.JUNOS_SSH_REPLACEMENTS)
     assert [junos.replace_ssh_connection(handle) for _ in range(4)] == [True, True, True, False]
@@ -228,7 +230,7 @@ def test_the_replacements_of_a_junos_connection_are_counted():
 
 
 def test_a_junos_answer_hides_encrypted_values():
-    from netops_admin import family_junos_device_access as junos
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_device_access")
 
     secret = "$9$" + "fixture"
     assert junos.public_error("failed " + secret) == "failed <redacted>"

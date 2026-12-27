@@ -12,10 +12,13 @@ import re
 import pytest
 
 from fake_exos import fixture
-from netops_admin import endpoint_neighbors, exec_eos, exec_ios, exec_junos, plugin_host
+from netops_admin import endpoint_neighbors, exec_ios, plugin_host
 from test_downstream_switch_execution import setup
 from test_exos_oneshot_endpoints import HP_DETAIL, HP_NEIGHBOR, X435PoweredSwitch, endpoint_request
 from test_exos_port_admin_poe import poe_runtime
+
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
 

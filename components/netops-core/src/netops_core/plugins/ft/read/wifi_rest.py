@@ -180,8 +180,11 @@ def _resolve_addresses(auth, remaining):
                 pipe.close()
 
 
-def get(services: Services, path, *, method="GET", addresses=None, budget_seconds=None, cancelled=None):
+def get(services: Services, path, *, method="GET", addresses=None, budget_seconds=None, cancelled=None, reached=None):
     """Authenticate TLS before sending the bearer; never follow redirects or use ambient proxies.
+
+    `reached` (optional) is called with "open" when the verified TLS connection is open and with "sent" when the
+    request has left.
 
     `budget_seconds` (optional) is what remains of a caller's shared deadline; it can only
     shorten this request, never extend it beyond TIMEOUT.
@@ -264,10 +267,14 @@ def get(services: Services, path, *, method="GET", addresses=None, budget_second
             raise
         if pin and not hmac.compare_digest(hashlib.sha256(peer.getpeercert(binary_form=True)).hexdigest(), pin):
             raise RestError("tls_pin_mismatch", "certificate_pin_mismatch")
+        if reached is not None:
+            reached("open")
         connection = http.client.HTTPSConnection(auth.host, port, timeout=remaining(), context=context)
         connection.sock = peer
         peer.settimeout(remaining())
         connection.request("GET", path, headers={"Authorization": "Bearer " + token, "Accept": "application/json"})
+        if reached is not None:
+            reached("sent")
         response = connection.getresponse()
         http_response = isinstance(response, http.client.HTTPResponse)
         if http_response and response.chunked:

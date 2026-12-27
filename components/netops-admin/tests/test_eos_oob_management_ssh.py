@@ -4,8 +4,11 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import eos, exec_eos
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+eos = plugin_host.family_layer("eos", "plan.eos")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_mlag_admin"
 BASELINE = Path(__file__).parent / "fixtures" / "eos_4_36_1F" / "show-running-config__baseline.txt"

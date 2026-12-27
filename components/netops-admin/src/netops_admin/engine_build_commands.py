@@ -12,8 +12,9 @@ def render_commands(p):
 
     The steps of one vendor are in its plugin or in its family_* file. Each is called for every platform and decides by
     itself; the order of the calls is the order of the refusals."""
-    from netops_admin import family_cisco_build_commands as cisco, family_eos_build_commands as eos
-    from netops_admin import family_junos_build_commands as junos
+    from netops_admin import family_cisco_build_commands as cisco
+    eos = plugin_host.family_layer("eos", "adapter.family_eos_build_commands")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_build_commands")
     extreme = plugin_host.family_layer("exos", "plan.build_commands_extreme")
     fortinet = plugin_host.family_layer("fortios", "plan.build_commands_fortinet")
     ruckus = plugin_host.ru_layer("plan.build_commands_ruckus")

@@ -11,8 +11,9 @@ from fake_eos import FakeEos
 from test_eos import make_runtime, request, steps
 from test_eos_eos_port_maintenance import codes
 
-from netops_admin import eos, execute
+from netops_admin import execute
 from netops_admin.access import AccessError
+from netops_core.plugins.ar.plan import eos
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_static_routing"
 ROUTES = "show running-config | include ^ip route |^ipv6 route |^end$"

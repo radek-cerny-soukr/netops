@@ -47,8 +47,10 @@ UNSET = {
 
 
 def module(name):
-    if name in ("cisco", "eos", "junos"):
-        return importlib.import_module("netops_admin.family_%s_build_input" % name)
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_build_input")
+    if name == "cisco":
+        return importlib.import_module("netops_admin.family_cisco_build_input")
     return registry.layer(Family[name.upper()], "plan.build_input_" + name)
 
 

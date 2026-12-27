@@ -445,13 +445,20 @@ def check_ha(text):
     for name, value in (("HA Health Status", "OK"), ("Model", "FortiGate-80F"), ("Mode", "HA A-P"),
                         ("number of member", "2")):
         require(field_values(text, name) == [value], "ha")
-    roles, members, synced = {}, set(), []
+    cluster, operating = {}, {}
+    roles, members, synced = set(), set(), []
     for line in map(str.strip, text.splitlines()):
-        name, _, value = line.partition(":")
-        name = name.strip()
-        if name in ("Primary", "Secondary") and re.fullmatch(r"\s*\w+,\s*HA operating index = \d+", value):
-            require(name not in roles, "ha roles")
-            roles[name] = value.partition(",")[0].strip()
+        # A cluster row names the host and then the serial. Its optional label is not an operating role.
+        if "HA cluster index" in line:
+            match = re.fullmatch(r"(?:(?:Primary|Secondary)\s*:\s*)?[^,:]+,\s*(\w+),\s*"
+                                 r"HA cluster index = ([0-9]+)", line)
+            require(match and match[1] not in cluster, "ha cluster")
+            cluster[match[1]] = int(match[2])
+        elif "HA operating index" in line or re.match(r"(Primary|Secondary)\s*:", line):
+            match = re.fullmatch(r"(Primary|Secondary)\s*:\s*(\w+),\s*HA operating index = ([0-9]+)", line)
+            require(match and match[1] not in roles and match[2] not in operating, "ha roles")
+            roles.add(match[1])
+            operating[match[2]] = int(match[3])
         # Usage and link statistics repeat the member headers without a sync state.
         if "(updated " in line:
             match = re.fullmatch(r"(\w+)\(updated [^)]+\):\s*(.*)", line)
@@ -460,10 +467,150 @@ def check_ha(text):
             if match[2]:
                 synced.append(match[1])
     require(len(synced) == len(members) == 2 and set(synced) == members, "ha sync")
-    require(set(roles.values()) == members, "ha roles")
+    require(cluster.keys() == members and len(set(cluster.values())) == 2, "ha cluster")
+    require(operating.keys() == members and len(set(operating.values())) == 2, "ha roles")
 
 
-def check_coverage(data):
+# Both released catalogues use the same gates and delegated rule IDs. Keep this replay independent
+# of the installed product. Only the CLI supplies the per-rule status behind a coverage summary.
+SCOPE_GATES = {
+    "fortios": {"fortios.scope.vdom-unsupported"},
+    "fortiadc": {"fortiadc.scope.unsupported-version", "fortiadc.scope.vdom-unsupported"},
+}
+FACTORY_RULE = "fortiadc.tls.factory-certificate"
+FACTORY_REASON = "factory-provenance-unproven"
+READ_FAILURES = {"permission-denied", "command-rejected", "truncated", "timeout", "output-limit",
+                 "invalid-utf8", "transport-error", "authentication-failed", "pager"}
+GLOBAL_MISSING = {"section-missing: system global"}
+ADMIN_GAPS = {"admin-visibility-unproven", "admin-profile-mismatch"}
+POLICY_GAPS = {"section-missing: firewall policy", "dstintf-unresolved", "ngfw-mode-policy-based",
+               "profile-group-not-found", "value-not-recognized"}
+# FortiOS probes the primary path of each check. Beyond read failures, only the check's own
+# sections and status function can explain a missing result.
+FORTIOS_GAPS = {
+    **dict.fromkeys(("ref.dangling", "policy.utm-without-ssl", "policy.service-all", "policy.logging-disabled"),
+                    {"section-missing: firewall policy"}),
+    **dict.fromkeys(("mgmt.wan-admin-access", "mgmt.plaintext-admin-access"), {"section-missing: system interface"}),
+    **dict.fromkeys(("logging.no-syslog-target", "time.no-ntp-sync", "system.usb-auto-install",
+                     "snmp.v1v2c-community", "auth.ldap-without-tls", "management.group-empty",
+                     "management.group-cycle", "management.dhcp-conflict", "management.dhcp-subnet"), set()),
+    **dict.fromkeys(("crypto.static-key-ciphers", "crypto.strong-crypto-disabled", "mgmt.gui-legacy-tls",
+                     "logging.event-disabled"), GLOBAL_MISSING),
+    **dict.fromkeys(("mgmt.idle-timeout", "mgmt.lockout-threshold"), GLOBAL_MISSING | {"value-not-numeric"}),
+    "mgmt.default-admin-account": ADMIN_GAPS | {"section-missing: system admin"},
+    "mgmt.netops-safeguard-leftover": {"visibility-unproven"},
+    "management.address-unused": {"section-missing: firewall address"},
+    "management.address-policy": {"section-missing: firewall address", "policy-not-configured"},
+    "management.group-dangling": {"section-missing: firewall address"},
+    "mgmt.password-policy": GLOBAL_MISSING | {"value-not-numeric", "value-not-recognized",
+                                              "default-differs-by-release"},
+    **dict.fromkeys(("logging.single-cpu-high", "mgmt.gui-display-hostname", "logging.faz-unencrypted",
+                     "vpn.ssl-legacy-tls", "av.detection-disabled"), GLOBAL_MISSING | {"value-not-recognized"}),
+    "mgmt.admin-no-trusthost": GLOBAL_MISSING | ADMIN_GAPS | {"section-missing: system admin", "value-not-recognized"},
+    "policy.wan-missing-profile": POLICY_GAPS,
+    "dnsfilter.log-all-domain-disabled": POLICY_GAPS | {"profile-not-in-config"},
+    "appctrl.default-port-not-enforced": POLICY_GAPS | {"profile-not-in-config"},
+    "mgmt.ssh-v1": {"visibility-unproven", "effective-ssh-state-unproven"},
+    "aaa.external-login": ADMIN_GAPS | {"visibility-unproven", "effective-remote-auth-unproven"},
+    "snmp.v3-auth-priv": {"visibility-unproven", "effective-snmp-state-unproven", "effective-snmp-user-state-unproven",
+                         "effective-snmp-security-level-unproven"},
+    "time.ntp-auth": {"visibility-unproven", "effective-ntp-mode-unproven", "effective-ntp-auth-unproven",
+                      "section-missing: system ntp/ntpserver"},
+    "logging.syslog-level": {"visibility-unproven", "effective-syslog-status-unproven",
+                             "effective-syslog-severity-unproven"},
+    "ports.unused-up": {"visibility-unproven", "effective-physical-port-state-unproven"},
+}
+# Fabric Engine distinguishes section-based checks, checks without sections and operational reads.
+FABRIC_GAPS = {
+    **dict.fromkeys(("mgmt.telnet-enabled", "mgmt.http-enabled", "mgmt.idle-timeout", "snmp.v1v2c-community",
+                     "snmp.v3-auth-priv", "time.no-ntp-source", "time.ntp-auth", "logging.no-syslog-target",
+                     "ports.protected-disabled", "ports.unused-up", "l2.static-pvid", "mgmt.management-vlan",
+                     "l3.routing-disabled", "fabric.spbm-bvid", "fabric.isid-binding", "fabric.vist-smlt",
+                     "aaa.lockout", "l2.mlt-membership", "l3.static-route-disabled"), {"section-incomplete"}),
+    **dict.fromkeys(("mgmt.ssh-disabled", "aaa.login-role"), set()),
+    **dict.fromkeys(("time.ntp-unsynchronized", "fabric.vist-down", "mgmt.access-acl"), READ_FAILURES),
+}
+DELEGATED_GAPS = {
+    "fortios": {"fortios." + name: reasons | READ_FAILURES for name, reasons in FORTIOS_GAPS.items()},
+    "fabric-engine": {"fabric-engine." + name: reasons | {"visibility-unproven", "truncated"}
+                      for name, reasons in FABRIC_GAPS.items()},
+}
+# Without rule_status, only checks conditional on management policy or audit intent may
+# lack a result without appearing in the gaps (Auditor _rule_status and check.applies).
+OPTIONAL_AUDIT_RULES = {
+    "fortios.aaa.external-login", "fortios.time.ntp-auth", "fortios.logging.syslog-level", "fortios.ports.unused-up",
+    "fabric-engine.ports.protected-disabled", "fabric-engine.ports.unused-up", "fabric-engine.l2.static-pvid",
+    "fabric-engine.mgmt.management-vlan", "fabric-engine.aaa.login-role", "fabric-engine.l3.routing-disabled",
+    "fabric-engine.time.ntp-auth", "fabric-engine.time.ntp-unsynchronized", "fabric-engine.fabric.vist-down",
+    "fabric-engine.aaa.lockout", "fabric-engine.l2.mlt-membership", "fabric-engine.l3.static-route-disabled",
+    "fabric-engine.mgmt.access-acl",
+}
+
+
+def coverage_gaps(coverage, platform):
+    """Index both lists together so that neither duplicates nor an overlap can hide a missing rule."""
+    gaps = {}
+    for name in ("inherent_gaps", "actionable_gaps"):
+        group = coverage.get(name)
+        require(isinstance(group, list), "coverage")
+        for gap in group:
+            require(isinstance(gap, dict), "coverage")
+            rule, reason = gap.get("rule_id"), gap.get("reason")
+            require(isinstance(rule, str) and rule.startswith(platform + ".") and rule not in gaps
+                    and isinstance(reason, str) and reason.strip(), "coverage")
+            factory = reason == FACTORY_REASON or reason.startswith(FACTORY_REASON + ":")
+            require(not factory or (platform == "fortiadc" and rule == FACTORY_RULE), "coverage")
+            require(factory == (name == "inherent_gaps"), "coverage")
+            gaps[rule] = reason
+    return gaps
+
+
+def check_cli_gaps(report, platform, rules, gate, gaps):
+    """Reconstruct the required gaps before discarding rule_status and findings from the CLI receipt."""
+    statuses = report.get("rule_status")
+    require(isinstance(statuses, dict) and statuses.keys() == rules.keys(), "coverage")
+    marker = platform + ".snapshot.incomplete"
+    findings = report.get("findings")
+    require(isinstance(findings, list) and all(isinstance(item, dict) for item in findings), "coverage")
+    incomplete = any(item.get("rule_id") == marker for item in findings)
+    expected = {marker: "snapshot-incomplete"} if incomplete else {}
+    for rule, item in statuses.items():
+        require(isinstance(item, dict) and type(item.get("required")) is bool, "coverage")
+        required, reason = item["required"], item.get("reason")
+        require(isinstance(reason, str) and rule != marker, "coverage")
+        blocked = gate is not None and rule not in SCOPE_GATES[platform]
+        if rules[rule] in ("pass", "fail"):
+            require(item.get("status") == "evaluated" and not blocked, "coverage")
+            continue
+        require(item.get("status") == ("unsupported" if blocked else "not-evaluated"), "coverage")
+        require((reason.partition(":")[0] == "not-applicable") == (rules[rule] == "not_applicable"), "coverage")
+        if blocked:
+            require(reason == gate, "coverage")
+        else:
+            require(reason not in SCOPE_GATES.get(platform, ()) and (incomplete or reason != "snapshot-incomplete"),
+                    "coverage")
+        if required:
+            require(rules[rule] == "not_evaluated", "coverage")
+            expected[rule] = reason
+    require(gaps == expected, "coverage")
+
+
+def check_delegated_gaps(platform, rules, gate, gaps):
+    allowed = DELEGATED_GAPS[platform]
+    for rule, reason in gaps.items():
+        if rule == platform + ".snapshot.incomplete" or rule == gate:
+            # FortiOS also registers its VDOM scope finding as an incomplete snapshot marker.
+            require(reason == "snapshot-incomplete" and (rule == gate or rule not in rules), "coverage")
+            continue
+        require(rules.get(rule) == "not_evaluated" and rule in allowed, "coverage")
+        require(reason == gate if gate else reason in allowed[rule], "coverage")
+    for rule, outcome in rules.items():
+        if outcome == "not_evaluated" and rule not in gaps:
+            require(rule in allowed and (rule in OPTIONAL_AUDIT_RULES or rule.startswith("fortios.management.")),
+                    "coverage")
+
+
+def check_coverage(data, platform):
     """The coverage of an Auditor collection agrees with itself and with evaluation_complete.
 
     The product counts a rule that the audit intent does not request, or that does not apply, in
@@ -483,19 +630,20 @@ def check_coverage(data):
             "coverage")
     require(counts["evaluated"] == results.count("pass") + results.count("fail")
             and sum(counts.values()) == len(results), "coverage")
-    gaps = [coverage.get(name) for name in ("inherent_gaps", "actionable_gaps")]
-    require(all(isinstance(group, list) for group in gaps), "coverage")
-    for gap in (*gaps[0], *gaps[1]):
-        # An incomplete snapshot is a gap of its marker, which is no rule of the catalogue or a failed one.
-        require(isinstance(gap, dict) and (rules.get(gap.get("rule_id")) == "not_evaluated"
-                                           or gap.get("reason") == "snapshot-incomplete"), "coverage")
-    require(complete is not any(gaps), "coverage")
-    # The sum above also fits when a rule without a result moves between not_evaluated and unsupported. A scope gate
-    # (VDOMs, an unsupported version) that fails stops every other rule: all of them are unsupported and the gaps name
-    # the gate, itself a failed rule, as their reason. Without such a gate no rule is unsupported (netops_core.rules
-    # evaluate).
-    gated = any(rules.get(gap.get("reason")) == "fail" for gap in (*gaps[0], *gaps[1]))
-    require(counts["not_evaluated" if gated else "unsupported"] == 0, "coverage")
+    gaps = coverage_gaps(coverage, platform)
+    require(complete is not bool(gaps), "coverage")
+    gates = SCOPE_GATES.get(platform, set())
+    # evaluate() orders failed scope findings by rule ID and stops every non-gate check.
+    gate = min((rule for rule in gates if rules.get(rule) == "fail"), default=None)
+    if gate:
+        require(all(rules[rule] in ("pass", "fail") for rule in rules.keys() & gates), "coverage")
+    blocked = rules.keys() - gates if gate else set()
+    require(counts["unsupported"] == len(blocked)
+            and all(rules[rule] == "not_evaluated" for rule in blocked), "coverage")
+    if platform in DELEGATED_GAPS:
+        check_delegated_gaps(platform, rules, gate, gaps)
+    else:
+        check_cli_gaps(data, platform, rules, gate, gaps)
     return {"evaluation": "complete" if complete else "partial", "evaluation_complete": complete,
             "not_evaluated": results.count("not_evaluated")}
 
@@ -566,8 +714,13 @@ def check_table(data, target, table, query=None):
     if table == "interface":
         # An opaque table (rows None) has no unparsed lines, only their count.
         coverage = data["coverage"]
-        unparsed = field(data, "unparsed") if rows is not None else field(data["page"]["counts"], "unparsed")
-        require(unparsed == ([] if rows is not None else 0) and field(coverage, "unparsed_lines") == 0
+        if rows is None:
+            unparsed = field(data["page"]["counts"], "unparsed")
+            require(type(unparsed) is int and unparsed == 0, "table coverage")
+        else:
+            require(field(data, "unparsed") == [], "table coverage")
+        lines = field(coverage, "unparsed_lines")
+        require(type(lines) is int and lines == 0
                 and (field(coverage, "complete") is True or query and coverage["complete"] is False
                      and field(coverage, "missing_fields") == FORTIOS_MISSING), "table coverage")
     if query:
@@ -890,7 +1043,7 @@ class Scenario:
         def check(data):
             require(data.get("ok") is True and data.get("device") == device and type(data.get("run_id")) is int
                     and data["run_id"] > 0, "collect")
-            return check_coverage(data)
+            return check_coverage(data, DEVICES[role]["family"].replace("_", "-"))
         return self.read(role, "collect", "audit_collect", dict(device=device), check)
 
     def audit_target(self, role):
@@ -917,9 +1070,9 @@ class Scenario:
             raw = json.dumps(report, ensure_ascii=False)
             require(not any(token in raw for token in self.tokens), "token in reply")
             require(not SENSITIVE.search(raw), "secret in reply")
+            require(report.get("device") == device and isinstance(report.get("coverage"), dict), "collect")
+            record.update(check_coverage(report, spec["family"]))
             receipt = {key: report.get(key) for key in RECEIPT}
-            require(receipt["device"] == device and isinstance(receipt["coverage"], dict), "collect")
-            record.update(check_coverage(receipt))
             if rules:
                 record["port_role_rules"] = check_rules(receipt) if self.version == RC else rule_outcomes(receipt)
             self.verify(record, step, receipt)
@@ -1487,15 +1640,16 @@ def instance_collect(version, endpoint, device, *, policy=None, run=subprocess.r
     argv = ["docker", "compose", "-p", compose["project"], "exec", "-T", "netops", "netops",
             *collect_argv(device, policy)]
     done = run(argv, cwd=compose["directory"], capture_output=True, text=True, timeout=COLLECT_SECONDS)
-    # 0 complete, 3 committed with coverage gaps (as accepted for a delegated collection); anything else failed.
+    # Only actionable gaps produce exit code 3. Findings and inherent gaps alone leave it at 0.
     if done.returncode not in (0, 3):
         raise ValueError("auditor collect failed")
     try:
         report = json.loads(done.stdout)
     except ValueError:
         raise ValueError("auditor collect report") from None
-    if not isinstance(report, dict):
-        raise ValueError("auditor collect report")
+    require(isinstance(report, dict) and isinstance(report.get("coverage"), dict), "auditor collect report")
+    gaps = report["coverage"].get("actionable_gaps")
+    require(isinstance(gaps, list) and done.returncode == (3 if gaps else 0), "auditor collect report")
     return report
 
 

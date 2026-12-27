@@ -218,6 +218,32 @@ class ReleasedBindings(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     enrollment_diff.load_snapshot(path)
 
+    def test_a_snapshot_holds_only_sha256_of_profiles(self):
+        good = snapshot("1.0.13")
+        with tempfile.TemporaryDirectory() as directory:
+            path, bad_path = Path(directory, "good.json"), Path(directory, "bad.json")
+            path.write_text(json.dumps(good))
+            bad_maps = [dict(good["profiles"], **{"extra.json": bad})
+                        for bad in (None, {}, [], "", "0", "A" * 64, "0" * 65, 0)]
+            for profiles in (*bad_maps, {}):
+                bad_path.write_text(json.dumps(dict(good, profiles=profiles)))
+                for old, new in ((path, bad_path), (bad_path, path), (bad_path, bad_path)):
+                    with self.subTest(profile=profiles.get("extra.json"), old=old.name, new=new.name):
+                        proc = subprocess.run([sys.executable, "-B", str(TOOL), "--from-snapshot", str(old),
+                                               "--to-snapshot", str(new), "--declared", "1.0.13", "1.0.14"],
+                                              capture_output=True, text=True, timeout=60)
+                        self.assertEqual(proc.returncode, 2, proc.stdout + proc.stderr)
+                        self.assertIn("field profiles needs the SHA-256", proc.stdout)
+
+    def test_an_added_or_removed_profile_is_never_lost(self):
+        good = snapshot("1.0.13")
+        for value in ("1" * 64, None):
+            other = dict(good, profiles=dict(good["profiles"], **{"extra.json": value}))
+            for old, new in ((good, other), (other, good)):
+                with self.subTest(value=value, added=new is other):
+                    self.assertEqual(enrollment_diff.check_declared(old, new, {}), {
+                        "verdict": "FAIL", "changed": 1, "declared": 0, "extra": ["extra.json"], "missing": []})
+
 
 class SourceTrees(unittest.TestCase):
     """Snapshots read from Git revisions and the working tree of a repository with the real Admin sources."""
@@ -402,11 +428,283 @@ class SourceTrees(unittest.TestCase):
                                                 enrollment_diff.declared(self.declaration([self.profiles[1]])))
         self.assertEqual((failed["verdict"], failed["extra"]), ("FAIL", sorted(self.profiles)))
 
-    def test_declaration_without_one_fingerprint_record_is_unreadable(self):
-        for records in ([], [{"operation": "admin_enroll", "point": "fingerprint", "before": {"a": "0"}, "after": {}}]):
-            path = self.write_declaration(records)
-            with self.assertRaises(ValueError):
-                enrollment_diff.declared(path)
+    def test_declaration_without_a_fingerprint_record_requires_no_change(self):
+        path = self.write_declaration([])
+        self.assertEqual(enrollment_diff.declared(path), {})
+        command = [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v1.0.13",
+                   "--declared", "1.0.13", "1.0.14"]
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stdout)
+        self.assertIn("enrollment_diff: declared fingerprints PASS: changed=0 declared=0", proc.stdout)
+        profile = self.repo / enrollment_diff.PROFILES / self.profiles[1]
+        profile.write_bytes(profile.read_bytes() + b"\n")
+        proc = subprocess.run(command, capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 1, proc.stdout)
+        self.assertIn("enrollment_diff: extra: " + self.profiles[1], proc.stdout)
+
+    def test_a_malformed_or_repeated_fingerprint_record_is_unreadable(self):
+        old, new, other = "0" * 64, "1" * 64, "2" * 64
+        record = {"operation": "admin_enroll", "aspect": "state", "point": "fingerprint", "before": {"a": old},
+                  "after": {"a": new}, "reason": "test"}
+        self.assertEqual(enrollment_diff.declared(self.write_declaration([record])), {"a": [old, new]})
+        for records, message in (([record, dict(record, after={"a": other})], "at most one"),
+                                 ([dict(record, after={})], "maps of the same profiles"),
+                                 ([dict(record, before={"a": {}})], "maps of the same profiles"),
+                                 ([dict(record, before={"a": None})], "maps of the same profiles"),
+                                 ([dict(record, before=old, after=new)], "maps of the same profiles")):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                enrollment_diff.declared(self.write_declaration(records))
+
+
+class ProfileImpact(unittest.TestCase):
+    GROUPS = ("common", "fabric_engine", "ruckus_zoneflex", "linux")
+    XT = enrollment_diff.PLUGINS + "/xt/adapter/readiness_extreme.py"
+    RU = enrollment_diff.PLUGINS + "/ru/adapter/zoneflex_execution.py"
+    PREFIX = enrollment_diff.PLUGINS + "/ru/plan/zoneflex_admin.py"
+    FT = enrollment_diff.PLUGINS + "/ft/plan/readiness.py"
+    LX = enrollment_diff.PLUGINS + "/lx/adapter/linux_admin.py"
+    XT_ENROLL = enrollment_diff.PLUGINS + "/xt/plan/fabric_engine_enrollment.py"
+    XT_SAVE = enrollment_diff.PLUGINS + "/xt/adapter/fabric_engine_save.py"
+    XT_IDENTITY = enrollment_diff.PLUGINS + "/xt/identity/fabric_engine.py"
+    IMPORT = enrollment_diff.ADMIN + "/import_state.py"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name)
+        for path in (enrollment_diff.ENROLLMENT, enrollment_diff.CONFIG, self.IMPORT,
+                     self.XT, self.RU, self.PREFIX, self.FT, self.LX, self.XT_ENROLL, self.XT_SAVE, self.XT_IDENTITY):
+            (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / path, self.repo / path)
+        self.admin = self.repo / enrollment_diff.PROFILES
+        shutil.copytree(ROOT / enrollment_diff.PROFILES, self.admin)
+        self.plugins = self.repo / enrollment_diff.PLUGINS
+        for family in ("xt", "ft", "ar", "ju"):
+            directory = Path(enrollment_diff.PLUGINS, family, "plan", "profiles")
+            shutil.copytree(ROOT / directory, self.repo / directory)
+        git(self.repo, "init", "-q")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-qm", "Current layout")
+        self.before = enrollment_diff.snapshot(Tree(self.repo, "HEAD"))
+
+    def compare(self):
+        return enrollment_diff.compare(self.before, enrollment_diff.snapshot(Tree(self.repo)))
+
+    def assert_impact(self, result, *affected):
+        self.assertEqual(result["profile_impact"], {group: group in affected for group in self.GROUPS})
+        self.assertEqual(result["re_enroll"], bool(affected))
+        self.assertNotIn("every enrollment", enrollment_diff.summary(result))
+
+    def test_move_all_eos_and_junos_profiles_preserves_the_manifest(self):
+        for family, count in (("ar", 48), ("ju", 53)):
+            directory = self.plugins / family / "plan/profiles"
+            files = list(directory.glob("*.json"))
+            self.assertEqual(len(files), count)
+            for path in files:
+                path.rename(self.admin / path.name)
+            directory.rmdir()
+        old = enrollment_diff.snapshot(Tree(self.repo))
+        self.assertEqual((len(old["profiles"]), len(self.before["profiles"])), (461, 461))
+        self.assertEqual(old["profiles"], self.before["profiles"])
+        self.assertEqual(enrollment_diff.check_declared(old, self.before, {})["verdict"], "PASS")
+        result = enrollment_diff.compare(old, self.before)
+        self.assertEqual(result["from"]["binding"], result["to"]["binding"])
+        self.assert_impact(result)
+
+    def test_duplicate_across_ar_and_ju_is_refused(self):
+        source = next((self.plugins / "ar/plan/profiles").glob("*.json"))
+        shutil.copyfile(source, self.plugins / "ju/plan/profiles" / source.name)
+        with self.assertRaisesRegex(ValueError, "more than one profile directory"):
+            enrollment_diff.snapshot(Tree(self.repo))
+
+    def test_zoneflex_addition_only_affects_zoneflex(self):
+        path = self.admin / "ruckus-zoneflex-new.json"
+        path.write_bytes(b"{}")
+        result = self.compare()
+        self.assertEqual(result["profiles"]["added"], [path.name])
+        self.assert_impact(result, "ruckus_zoneflex")
+        self.assertIn("ZoneFlex=yes", enrollment_diff.summary(result))
+
+    def test_changed_plugin_bytes_and_removed_fabric_profile(self):
+        path = next((self.plugins / "ju/plan/profiles").glob("*.json"))
+        path.write_bytes(path.read_bytes() + b"\n")
+        result = self.compare()
+        self.assertEqual(result["profiles"]["changed"], [path.name])
+        self.assert_impact(result, "common")
+        fabric = next((self.plugins / "xt/plan/profiles").glob("fabric-engine-*.json"))
+        fabric.unlink()
+        result = self.compare()
+        self.assertEqual(result["profiles"]["removed"], [fabric.name])
+        self.assert_impact(result, "common", "fabric_engine")
+
+    def test_selection_changes_without_any_profile_edits(self):
+        self.assert_source_edits((
+            (enrollment_diff.ENROLLMENT, "ruckus-zoneflex-", "other-", "common"),
+            (self.FT, "fortios-admin-trusthost.json", "other.json", "common"),
+            (self.XT, 'startswith("fabric-engine-")', 'startswith("other-")', "fabric_engine"),
+            (self.RU, "startswith(profile.PROFILE_PREFIX)", 'startswith("other-")', "ruckus_zoneflex"),
+            (self.PREFIX, 'PROFILE_PREFIX = "ruckus-zoneflex-"', 'PROFILE_PREFIX = "other-"', "ruckus_zoneflex"),
+            (self.IMPORT, '("--linux", ())', '("--linux", ("linux-",))', "linux"),
+        ))
+
+    def test_protocol_changes_affect_only_their_enrollment(self):
+        self.assert_source_edits((
+            (self.PREFIX, "netops-zoneflex-enrollment/1", "netops-zoneflex-enrollment/2", "ruckus_zoneflex"),
+            (self.XT_ENROLL, "netops-fabric-engine-enrollment/1", "netops-fabric-engine-enrollment/2", "fabric_engine"),
+            (self.LX, "netops-linux-enrollment/1", "netops-linux-enrollment/2", "linux"),
+        ))
+
+    def test_changed_composition_of_a_binding_affects_only_its_enrollment(self):
+        self.assert_source_edits((
+            (self.PREFIX, 'WRITE_ACCOUNT = "super"', 'WRITE_ACCOUNT = "other"', "ruckus_zoneflex"),
+            (self.PREFIX, "sort_keys=True, separators", "sort_keys=False, separators", "ruckus_zoneflex"),
+            (self.RU, '"check_address", "safeguard_seconds"', '"safeguard_seconds"', "ruckus_zoneflex"),
+            (self.RU, '"model": identity.model, "serial"', '"serial"', "ruckus_zoneflex"),
+            (self.XT_ENROLL, '"writer": writer.login, "check"', '"check"', "fabric_engine"),
+            (self.XT_SAVE, "ensure_ascii=False, sort_keys=True", "sort_keys=True", "fabric_engine"),
+            (self.XT_IDENTITY, "    build: str | None\n\n    def firmware_support",
+             "    build: str | None\n    serial: str\n\n    def firmware_support", "fabric_engine"),
+            (self.LX, '"accounts": [writer_login, checker_login], "protocol"', '"protocol"', "linux"),
+        ))
+
+    def test_a_profile_moved_out_of_the_directory_that_its_enrollment_reads(self):
+        # The names and SHA-256 stay equal, but Fabric Engine and ZoneFlex each read only one directory.
+        plugin = self.plugins / "xt/plan/profiles"
+        for source, target, prefix, group in ((plugin, self.admin, "fabric-engine-", "fabric_engine"),
+                                              (self.admin, plugin, "ruckus-zoneflex-", "ruckus_zoneflex")):
+            with self.subTest(group=group):
+                profile = sorted(source.glob(prefix + "*.json"))[0]
+                profile.rename(target / profile.name)
+                result = self.compare()
+                (target / profile.name).rename(profile)
+                self.assertEqual(result["profiles"], {"from": 461, "to": 461, "added": [], "removed": [], "changed": []})
+                self.assert_impact(result, group)
+                self.assertEqual(result["reasons"],
+                                 [f"{enrollment_diff.GROUPS[group]} enrollment inputs changed: unread_profiles"])
+        self.assert_impact(self.compare())
+
+    def test_a_shared_input_change_never_reports_a_group_as_not_affected(self):
+        for path, old, new in (
+            (enrollment_diff.CONFIG, "    fortiadc_https_sha256: str | None = None\n",
+             "    fortiadc_https_sha256: str | None = None\n    site: str | None = None\n"),
+            (enrollment_diff.ENROLLMENT, 'PROTOCOL = "netops-enrollment/1"', 'PROTOCOL = "netops-enrollment/2"'),
+        ):
+            with self.subTest(path=path):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                (self.repo / path).write_text(source.replace(old, new, 1), encoding="utf-8")
+                result = self.compare()
+                zoneflex = self.admin / "ruckus-zoneflex-new.json"
+                zoneflex.write_bytes(b"{}")
+                both = self.compare()
+                zoneflex.unlink()
+                shutil.copyfile(ROOT / path, self.repo / path)
+                self.assertEqual((result["re_enroll"], result["re_enroll_state"]), (True, "yes"))
+                self.assertEqual(result["profile_impact"],
+                                 {"common": True, "fabric_engine": None, "ruckus_zoneflex": None, "linux": None})
+                self.assertIn("profile impact: Common=yes, Fabric Engine=unknown, ZoneFlex=unknown, Linux=unknown",
+                              enrollment_diff.summary(result))
+                self.assertEqual(both["profile_impact"],
+                                 {"common": True, "fabric_engine": None, "ruckus_zoneflex": True, "linux": None})
+
+    def test_unknown_impact_is_distinct_from_no_in_json(self):
+        legacy = snapshot("1.0.13")
+        without_protocol = json.loads(json.dumps(self.before))
+        del without_protocol["selection"]["linux"]["PROTOCOL"]
+        for old, new, state in ((legacy, legacy, "unknown"), (without_protocol, self.before, "unknown"),
+                                (self.before, self.before, "no")):
+            result = json.loads(json.dumps(enrollment_diff.compare(old, new)))
+            # docs_gate reads re_enroll as a bool; the state tells unknown from no.
+            self.assertIs(result["re_enroll"], False)
+            self.assertEqual(result["re_enroll_state"], state)
+            self.assertIn("re-enroll=" + state, enrollment_diff.summary(result))
+        self.assertIsNone(enrollment_diff.compare(without_protocol, self.before)["profile_impact"]["linux"])
+
+    def without(self, group, *fields):
+        """The current snapshot as an older version of the tool wrote it, without some inputs of one group."""
+        value = json.loads(json.dumps(self.before))
+        for field in fields:
+            del value["selection"][group][field]
+        return value
+
+    def test_every_recorded_input_is_a_tracked_one(self):
+        self.assertEqual({group: set(rule) for group, rule in self.before["selection"].items()},
+                         {group: set(fields) for group, fields in enrollment_diff.SELECTION_FIELDS.items()})
+
+    def test_an_input_missing_in_both_snapshots_is_unknown(self):
+        for group, fields in enrollment_diff.SELECTION_FIELDS.items():
+            for field in fields:
+                if field == "prefixes":  # load_snapshot refuses a snapshot without them
+                    continue
+                with self.subTest(group=group, field=field):
+                    old = self.without(group, field)
+                    result = enrollment_diff.compare(old, old)
+                    self.assertEqual(result["profile_impact"],
+                                     {name: None if name == group else False for name in self.GROUPS})
+                    self.assertEqual((result["re_enroll"], result["re_enroll_state"]), (False, "unknown"))
+
+    def test_a_proven_change_outweighs_an_input_missing_in_both_snapshots(self):
+        old, new = self.without("linux", "PROTOCOL"), self.without("linux", "PROTOCOL")
+        new["selection"]["linux"]["_binding"] = "0" * 64
+        result = enrollment_diff.compare(old, new)
+        self.assertIs(result["profile_impact"]["linux"], True)
+        self.assertEqual(result["re_enroll_state"], "yes")
+
+    def test_a_common_input_missing_in_both_snapshots_leaves_no_group_proven(self):
+        for section, name in (("code", "require"), ("fields", "Notify")):
+            with self.subTest(section=section):
+                old = json.loads(json.dumps(self.before))
+                del old[section][name]
+                result = enrollment_diff.compare(old, old)
+                self.assertEqual(result["profile_impact"], dict.fromkeys(self.GROUPS))
+                self.assertEqual(result["re_enroll_state"], "unknown")
+
+    def test_two_old_snapshot_files_do_not_report_no(self):
+        path, output = self.repo / "old.json", self.repo / "result.json"
+        path.write_text(json.dumps(self.without("linux", "PROTOCOL")), encoding="utf-8")
+        proc = subprocess.run([sys.executable, "-B", str(ROOT / "release/enrollment_diff.py"), "--from-snapshot",
+                               str(path), "--to-snapshot", str(path), "--output", str(output)],
+                              capture_output=True, text=True, timeout=120)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        self.assertIn("re-enroll=unknown", proc.stdout)
+        self.assertIn("Linux=unknown", proc.stdout)
+        self.assertEqual(json.loads(output.read_text())["re_enroll_state"], "unknown")
+
+    def assert_source_edits(self, edits):
+        """Each edit (path, old text, new text, group) alone changes the binding of its group and of no other."""
+        for path, old, new, group in edits:
+            with self.subTest(path=path, new=new):
+                source = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn(old, source)
+                (self.repo / path).write_text(source.replace(old, new, 1), encoding="utf-8")
+                result = self.compare()
+                shutil.copyfile(ROOT / path, self.repo / path)
+                self.assertEqual(result["profiles"], {"from": 461, "to": 461, "added": [], "removed": [], "changed": []})
+                self.assertTrue(result["re_enroll"], result["reasons"])
+                self.assertNotEqual(result["from"]["binding"], result["to"]["binding"])
+                self.assert_impact(result, group)
+
+    def test_snapshot_without_selection_has_unknown_impact_in_either_direction(self):
+        legacy = snapshot("1.0.13")
+        for old, new in ((legacy, self.before), (self.before, legacy), (legacy, legacy)):
+            result = enrollment_diff.compare(old, new)
+            self.assertIn("profile impact unknown", enrollment_diff.summary(result))
+            self.assertEqual(result["profile_impact"], dict.fromkeys(self.GROUPS))
+
+    def test_selection_survives_snapshot_round_trip_and_rejects_bad_prefixes(self):
+        path = self.repo / "snapshot.json"
+        path.write_text(json.dumps(self.before), encoding="utf-8")
+        restored = enrollment_diff.load_snapshot(path)
+        self.assert_impact(enrollment_diff.compare(restored, enrollment_diff.snapshot(Tree(self.repo))))
+        restored["selection"]["linux"]["prefixes"] = [42]
+        path.write_text(json.dumps(restored), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "selection"):
+            enrollment_diff.load_snapshot(path)
+        restored["selection"]["linux"]["prefixes"] = []
+        restored["selection"]["fabric_engine"]["unread_profiles"] = "fabric-engine-vlan.json"
+        path.write_text(json.dumps(restored), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "unread_profiles"):
+            enrollment_diff.load_snapshot(path)
 
 
 def successor_declaration(version):

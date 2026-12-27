@@ -12,7 +12,7 @@ import re
 from netops_core import api
 
 import netops_admin
-from netops_admin import family_cisco_dispatch, family_eos_dispatch, family_junos_dispatch, plugin_host
+from netops_admin import family_cisco_dispatch, plugin_host
 from netops_admin.slots import RESULT_REMOVED, SECRET_KINDS
 from netops_admin.blocking import blocks
 from netops_admin.errors import (
@@ -267,7 +267,8 @@ def notify_retry(runtime, change_id: str) -> dict:
 
 
 def status_record(runtime, record) -> dict:
-    check = family_junos_dispatch.running_check(record)
+    family_junos_dispatch = plugin_host.family_layer("junos", "adapter.family_junos_dispatch")
+    check = family_junos_dispatch.running_check(record, verify_reboot=family_junos_dispatch.verify_reboot)
     if check is None and (record.get("status") != "finished" or record.get("audit_delivery") != "pending"):
         return record
     with ExitStack() as stack:
@@ -287,7 +288,7 @@ def status_record(runtime, record) -> dict:
                 stack.enter_context(netops_admin.execute._target_lock(device))
             except Rejected:
                 return current
-            return check(runtime, device, current)
+            return check(runtime, device, current, now=netops_admin.execute.time.time)
         return netops_admin.execute.refresh_delivery(runtime, current)
 
 
@@ -366,6 +367,7 @@ def _budgets(runtime, device, changes=1, *, records=None, own_changes=None) -> N
     if len(records) >= limits["journal_records"]:
         raise BudgetExhausted(["the journal holds its maximum number of operations; archive it before new changes"], reason_details=[{"code": "budget_exhausted", "budget": "journal_records"}])
     # a Linux and a ZoneFlex change count from their start, these other kinds from their change_start step
+    family_eos_dispatch = plugin_host.family_layer("eos", "adapter.family_eos_dispatch")
     counted_kinds = (*linux.counted_kinds(), *ruckus.counted_kinds())
     started_kinds = (*IRREVERSIBLE_KINDS, *fortinet.counted_kinds(), *SECRET_KINDS,
                      *family_eos_dispatch._eos_individual_kinds().values())

@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from netops_core import firmware_warnings
 
 import netops_admin
-from netops_admin import family_cisco_apply, family_eos_apply, family_junos_apply, family_ruckus, plugin_host
+from netops_admin import family_cisco_apply, family_ruckus, plugin_host
 from netops_admin import gate
 from netops_admin.errors import BudgetExhausted, Rejected, StateUnreadable
 from netops_admin.execute_values import (
@@ -174,6 +174,8 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
     manual_return = family_cisco_apply.is_exec_action(plan["op"])
     irreversible = plan["op"] in ("clear", "save", "failover", "reboot", "execute") or manual_return
     scoped = ft.is_runtime_action(plan["platform"], plan["table"])
+    family_eos_apply = plugin_host.family_layer("arista_eos", "adapter.family_eos_apply")
+    family_junos_apply = plugin_host.family_layer("juniper_junos", "adapter.family_junos_apply")
     maintenance = family_eos_apply.individual_kind(plan["platform"], plan) is not None
     action = plan.get("oneshot")
     warnings = ft.preview_warnings(plan, prepared[1]) + extreme.preview_warnings(prepared[0])

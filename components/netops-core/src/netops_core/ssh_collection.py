@@ -16,7 +16,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
 
-from . import firmware_warnings, hostkey, legacy_ssh, prompt, ssh, transport_rest as rest, transport_ssh
+from . import firmware_warnings, hostkey, legacy_ssh, prompt, registry, ssh, transport_rest as rest, transport_ssh
 from .api import CollectError, Family
 from .audit_events import ChannelEvent
 from .completeness import auxiliary_visibility
@@ -87,7 +87,6 @@ UNAVAILABLE = re.compile(r"^(?:% (?:Invalid input|Incomplete command|Ambiguous c
 DENIED = re.compile(r"^(?:(?:% )?(?:permission denied|access denied|authorization failed"
                     r"|command authorization failed|not authorized)|Cmd exec error\.|"
                     r"Line has invalid autocommand|error: (?:permission|access) denied)", re.I)
-JUNOS_PROMPT = re.compile(r"[\w.-]+@[\w.:-]+>")
 
 
 def described(value, field) -> str:
@@ -181,8 +180,7 @@ def read_exec(execute, command, *, configuration=False, clean_stderr=False):
         return data, "", "transport-error"
     if re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]|\r", answer):
         return data, "", "truncated"
-    if command.startswith("show configuration |") and stdout and JUNOS_PROMPT.fullmatch(stdout[-1]):
-        answer = answer.rstrip().rpartition("\n")[0] + "\n"
+    answer = registry.layer(Family.JUNIPER, "identity.ksys").strip_config_prompt(command, stdout, answer)
     return data, answer, ""
 
 

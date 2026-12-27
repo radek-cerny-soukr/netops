@@ -37,8 +37,10 @@ UUID = "0a1b2c3d-0000-51ee-8000-0123456789ab"
 
 
 def module(name):
-    if name in ("cisco", "eos", "junos"):
-        return importlib.import_module("netops_admin.family_%s_state" % name)
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_state")
+    if name == "cisco":
+        return importlib.import_module("netops_admin.family_cisco_state")
     return registry.layer(Family[name.upper()], "plan.state_" + name)
 
 
@@ -122,7 +124,9 @@ def test_only_a_junos_access_vlan_keeps_its_default():
 
 
 def test_the_view_of_the_check_account_by_platform():
-    from netops_admin import eos, ios, junos, nxos
+    from netops_admin import ios, nxos
+    eos = plugin_host.family_layer("eos", "plan.eos")
+    junos = plugin_host.family_layer("junos", "plan.junos")
 
     def view(platform, table, state, **fields):
         return engine.check_view({"platform": platform, "table": table, **fields}, state)
@@ -193,7 +197,9 @@ ACTION = {"key": "k", "request_sha256": "request"}
 
 
 def test_the_digest_binds_the_fields_of_each_platform(monkeypatch):
-    from netops_admin import cisco_routing, cisco_snmp_profile, eos_maintenance, junos_g140, nxos
+    from netops_admin import cisco_routing, cisco_snmp_profile, nxos
+    eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
+    junos_g140 = plugin_host.family_layer("junos", "plan.junos_g140")
 
     tables = {"junos": sorted(junos_g140.TABLES)[0], "nxos": sorted(nxos.LINK_TABLES)[0],
               "exos": sorted(plugin_host.xt_layer("plan.exos_g44").TABLES)[0]}

@@ -35,8 +35,11 @@ VENDORS = sorted({vendor for vendor, _ in CALLS})
 
 
 def module(name):
-    if name in ("cisco", "eos", "junos"):
-        return importlib.import_module("netops_admin.family_%s_build_commands" % name)
+    if name in ("eos", "junos"):
+        return registry.layer(Family.ARISTA if name == "eos" else Family.JUNIPER,
+                              f"adapter.family_{name}_build_commands")
+    if name == "cisco":
+        return importlib.import_module("netops_admin.family_cisco_build_commands")
     return registry.layer(Family[name.upper()], "plan.build_commands_" + name)
 
 

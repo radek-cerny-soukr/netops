@@ -64,7 +64,11 @@ def test_the_kinds_are_those_of_the_journal():
 
 
 def kinds():
-    from netops_admin import (cisco_restore, eos_maintenance, eos_save, eos_snmp_user, ios_save, junos_maintenance, nxos)
+    from netops_admin import cisco_restore, ios_save, nxos
+    eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
+    eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
+    eos_snmp_user = plugin_host.family_layer("eos", "plan.eos_snmp_user")
+    junos_maintenance = plugin_host.family_layer("junos", "adapter.junos_maintenance")
 
     save = plugin_host.xt_layer("adapter.exos_save")
     return {

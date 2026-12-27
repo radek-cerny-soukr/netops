@@ -1,5 +1,5 @@
 """Junos config_read/config_diff/config_backup paths with the Junos dialect rules of secret values
-(netops_core.disclosure.secret_syntax_junos).
+(netops_core.plugins.ju.disclosure.disclosure.secret_syntax_junos).
 
 The comparison cases are synthetic; the chain tests run the REAL vJunos-switch capture
 (``config_display_set_admin.out``) plus DERIVED statements through the real bridge, proxy, server, engine, adapter
@@ -14,10 +14,10 @@ import json
 
 import pytest
 
-from netops_core.disclosure import secret_syntax_junos as junos
+from netops_core.plugins.ju.disclosure.disclosure import secret_syntax_junos as junos
+from netops_core.plugins.ju.read import config_junos_adapter as adapter
 from netops_core.secret_classes import CLASSES
 from netops_helper import configuration, engine
-from netops_helper import config_junos_adapter as adapter
 from netops_helper.history import store
 from test_config_junos_junos_config import CONFIG, _call, _ok, _read_args, env  # noqa: F401
 from test_secret_canaries import canary_forms

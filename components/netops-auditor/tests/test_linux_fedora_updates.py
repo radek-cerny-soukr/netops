@@ -50,7 +50,10 @@ def advisory(name="FEDORA-2026-0000000001", nevra="tar-2:1.35-9.fc45.x86_64", **
 def test_fedora_is_read_with_every_source_and_has_no_finding():
     host = LinuxHost(fx.fedora_sources())
     snapshot, _ = host.collect()
-    assert host.commands == [command for command, _ in l1_linux.SOURCES.values()] and all(host.c_locale)
+    order = list(fx.COMMANDS)
+    order.remove("clock")
+    order.insert(order.index("dnf-lists") + 1, "clock")
+    assert host.commands == [fx.COMMANDS[name] for name in order] and all(host.c_locale)
     assert not any("sudo" in l1_linux.SOURCES[name][0] for name in fx.FEDORA_ONLY)
     for suffix in (SECURITY, AUTOMATIC, REBOOT):
         assert _evaluate(snapshot.metadata.tree, suffix, {}) == CLEAN

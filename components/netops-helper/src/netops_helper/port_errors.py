@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import re
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.read import counter_join
 
 from . import plugin_host
@@ -14,10 +16,12 @@ from .normalization import normalize_port
 from .query_catalog import READ_QUERIES
 from .read_policy import _validate_slot, enrolled_interface
 
+_ar = layer(Family.ARISTA, "read.hport")
+_ju = layer(Family.JUNIPER, "read.hport")
+
 FIELDS = ('port', 'rx_errors', 'crc', 'tx_errors', 'discards_in', 'discards_out',
           'last_flap', 'link_flaps', 'carrier_transitions')
-PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'exos',
-            'juniper_junos', 'juniper_junos_els')
+PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos', *_ar.PROFILES, 'exos', *_ju.PROFILES)
 IGNORED_COLUMNS = {'Align-Err', 'UnderSize', 'Single-Col', 'Multi-Col', 'Late-Col',
                    'Excess-Col', 'Exces-Col', 'Carri-Sen', 'Runts', 'Giants', 'Symbol', 'Align',
                    'Stomped-CRC', 'SQETest-Err', 'Deferred-Tx', 'IntMacTx-Er', 'IntMacRx-Er', 'Symbol-Err'}
@@ -33,16 +37,6 @@ def record(name):
     return dict.fromkeys(FIELDS) | {'port': normalize_port(name)['name']}
 
 
-# Junos port overview fields are present in every row, None when the device did not state them.
-JUNOS_STATUS_FIELDS = ('admin_status', 'oper_status', 'description', 'speed', 'mtu')
-# First field of the `Physical interface:` header (Junos Common Output Fields, "Enabled").
-JUNOS_ADMIN_STATES = {'Enabled': 'up', 'Disabled': 'down', 'Administratively down': 'down'}
-
-
-def junos_record(name):
-    return record(name) | dict.fromkeys(JUNOS_STATUS_FIELDS)
-
-
 def _extreme(profile):
     """The Switch Engine rules of the Extreme plugin, or None for another platform."""
     rules = plugin_host.xt_layer('read.port_errors_exos')
@@ -56,17 +50,19 @@ def request(profile, interface):
             normalize_port(interface)
         return None, {}, {}
     extreme = _extreme(profile)
-    query = ('interface_details' if profile.startswith('juniper_') else
-             extreme.QUERY if extreme else 'interfaces_counters_errors')
+    if profile in _ar.PROFILES:
+        return _ar.request(interface, normalize_port=normalize_port)
+    if profile in _ju.PROFILES:
+        def validate(value, query):
+            return _validate_slot(value, READ_QUERIES[profile][query].slots['interface'].kind)
+        return _ju.request(profile, interface, normalize_port=normalize_port, validate=validate)
+    query = extreme.QUERY if extreme else 'interfaces_counters_errors'
     filters, parameters = {}, {}
     if interface is not None:
         if extreme:
             value = extreme.port(interface)
-        elif profile == 'arista_eos':
-            # This is a local filter over whole-port reads, not a CLI slot.
-            value = normalize_port(interface)['name']
         else:
-            slot_query = 'interface_details' if profile.startswith('juniper_') else 'interface_errors'
+            slot_query = 'interface_errors'
             value = _validate_slot(normalize_port(interface)['name'], READ_QUERIES[profile][slot_query].slots['interface'].kind)
         filters['port'] = normalize_port(value)['name']
         if profile == 'cisco_nxos' and '.' in value:
@@ -74,10 +70,6 @@ def request(profile, interface):
             # A switch-wide counter read cannot substitute for it.
             query = 'interface_errors'
             parameters['interface'] = value
-        if profile.startswith('juniper_'):
-            parameters['interface'] = value
-    if profile.startswith('juniper_') and not parameters:
-        raise ValueError('interface is required for Junos interface_errors; provide an enrolled interface')
     return query, parameters, filters
 
 
@@ -123,90 +115,6 @@ def _tabular(profile, text):
                 continue
         unknown.append({'line': number, 'text': raw})
     return join, unknown
-
-
-def junos(text, interface=None):
-    current = junos_record(interface) if interface else None
-    rows, unknown, direction = ([current] if current else []), [], None
-    for number, raw in enumerate(text.splitlines(), 1):
-        value = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw).strip()
-        m = re.match(r'Physical interface: (\S+),', value)
-        if m:
-            if not current or current['port'] != normalize_port(m[1])['name']:
-                current = junos_record(m[1])
-                rows.append(current)
-            state = re.fullmatch(r'Physical interface: \S+, (Enabled|Disabled|Administratively down), '
-                                 r'Physical link is (Up|Down)', value)
-            current.update(dict.fromkeys(JUNOS_STATUS_FIELDS))
-            if state:
-                current.update(admin_status=JUNOS_ADMIN_STATES[state[1]], oper_status=state[2].lower())
-            direction = None
-            continue
-        if not value or _metadata(value):
-            continue
-        # Descriptions are arbitrary device text, including counter-like strings.
-        if value.startswith('Description:'):
-            if current is not None and len(raw) - len(raw.lstrip()) == 2:
-                current['description'] = value.partition(':')[2].strip() or None
-            continue
-        if current is not None and value.startswith('Link-level type:'):
-            mtu = re.search(r', MTU: (\d+)(?=,|$)', value)
-            speed = re.search(r', Speed: ([^,]+)', value)
-            current.update(mtu=int(mtu[1]) if mtu else None, speed=speed[1].strip() if speed else None)
-            continue
-        if current is None:
-            unknown.append({'line': number, 'text': raw})
-            continue
-        m = re.fullmatch(r'Last flapped\s*:\s*(.+)', value)
-        if m:
-            current['last_flap'] = m[1]
-            continue
-        if value in ('Input errors:', 'Output errors:'):
-            direction = 'in' if value.startswith('Input') else 'out'
-            continue
-        # Split at the delimiter, then validate each complete item once. Neither
-        # an unanchored label search nor repeated, overlapping groups are needed.
-        pairs = ([re.fullmatch(r'([A-Za-z0-9 /-]+):\s*(\d+)', item.strip())
-                  for item in value.removesuffix(',').split(',')] if direction else [])
-        if pairs and all(pairs):
-            for pair in pairs:
-                label, count = pair.groups()
-                field = {'Errors': 'rx_errors' if direction == 'in' else 'tx_errors',
-                         'Drops': 'discards_' + direction, 'Carrier transitions': 'carrier_transitions',
-                         'CRC errors': 'crc'}.get(label.strip())
-                if field:
-                    current[field] = int(count)
-            continue
-        # Extensive output contains unrelated nested sections. Recognize only
-        # known labels/structures, and keep unknown lines visible.
-        if re.match(r'(?:Enabled,|Link-level type:|Description:|Interface index:|Link flags\s*:|'
-                    r'Current address:|Last cleared\s*:|Statistics last cleared:|'
-                    r'Traffic statistics:|Input\s+(?:bytes|packets|rate)\s*:|Output\s+(?:bytes|packets|rate)\s*:|'
-                    r'Active alarms\s*:|Active defects\s*:|PCS statistics|Ethernet FEC statistics|'
-                    r'MAC statistics:|Filter statistics:|Policer:|Logical interface |Flags:|Encapsulation:|'
-                    r'Protocol |Addresses,|Destination:|Local:|Input Filters:|Output Filters:|'
-                    r'Device flags\s*:|Interface Specific flags:|Interface flags:|CoS queues\s*:|Hold-times\s*:|'
-                    r'Dropped traffic statistics due to STP State:|Autonegotiation information:|'
-                    r'Negotiation status:|Packet Forwarding Engine configuration:|Destination slot:|'
-                    r'CoS information:|Direction\s*:|CoS transmit queue\s+|%\s+bps\s+%\s+usec|'
-                    r'Interface transmit statistics:|Local statistics:|Transit statistics:|CAM destination filters:)', value):
-            continue
-        crc = re.fullmatch(r'CRC/Align errors\s+(\d+)\s+\d+', value)
-        if crc:
-            current['crc'] = int(crc[1])
-            continue
-        if re.fullmatch(r'(?:Bit|FIFO|Total) errors\s+\d+(?:\s+\d+)?', value):
-            continue  # MAC/PCS counters are not the interface aggregate.
-        if re.fullmatch(r'(?:Errored blocks|Total octets|Total packets|Unicast packets|Broadcast packets|'
-                        r'Multicast packets|MAC control frames|MAC pause frames|Oversized frames|Jabber frames|'
-                        r'Fragment frames|VLAN tagged frames|Code violations|Input packet count|Input packet rejects|'
-                        r'Input DA rejects|Input SA rejects|Output packet count|Output packet pad count|'
-                        r'Output packet error count)\s+\d+(?:\s+\d+)?', value):
-            continue
-        if re.fullmatch(r'\d+ [\w-]+\s+\d+\s+\d+\s+\d+\s+\d+\s+\w+\s+\w+', value):
-            continue
-        unknown.append({'line': number, 'text': raw})
-    return rows, unknown
 
 
 _IOS_CLEARING = re.compile(r'Last clearing of "show interface" counters (.+)')
@@ -373,9 +281,9 @@ def parse(profile, text, command=None):
         return nxos_details(text)
     if extreme := _extreme(profile):
         return extreme.exos(text, record=record, _metadata=_metadata)
-    if profile.startswith('juniper_'):
-        match = re.match(r'show interfaces (\S+) extensive', command or '')
-        return junos(text, match[1] if match else None)
+    parsed = _ju.port_errors_parse(profile, text, command, record=record, normalize_port=normalize_port, _metadata=_metadata)
+    if parsed is not None:
+        return parsed
     join, unknown = _tabular(profile, text)
     for port, counter in join.conflicts:
         join.rows[port].setdefault(_CONFLICTS, []).append(counter)
@@ -388,7 +296,7 @@ def register(fields, optional, bindings, parsers):
     parsers['interface_errors'] = parse
     for profile in PROFILES:
         # Catalogue registration has no caller-supplied selector to validate.
-        query = 'interface_details' if profile.startswith('juniper_') else request(profile, None)[0]
+        query = _ju.register(profile) or request(profile, None)[0]
         bindings[profile]['interface_errors'] = query
 
 
@@ -413,9 +321,7 @@ def finalize(result):
         result['status'] = 'unparsed'
         result['ok'] = result['coverage']['complete'] = False
         result['warnings'].append('counter_values_absent')
-    if (result.get('profile') in ('juniper_junos', 'juniper_junos_els') and result['records']
-            and any(row['rx_errors'] is None or row['tx_errors'] is None for row in result['records'])):
-        result['coverage']['complete'] = False
+    _ju.finalize(result)
     if result.get('profile') == 'cisco_xe' and any(
             'rx_octets' in row and any(row.get(field) is None for field in ('rx_octets', 'tx_octets', 'rx_errors', 'tx_errors'))
             for row in result['records']):
@@ -480,11 +386,12 @@ def read(auth, interface, query_read):
             result = counter_join.merge([result, fallback], COUNTERS + TRAFFIC_FIELDS)
     elif extreme := _extreme(profile):
         result = extreme.read_errors(result, fetch, COUNTERS + TRAFFIC_FIELDS)
-    elif profile == 'arista_eos' and result['status'] in ('ok', 'empty', 'unparsed'):
-        if 'interfaces_counters_discards' in auth.enabled_queries:
-            result = counter_join.merge([result, fetch('interfaces_counters_discards')], COUNTERS + TRAFFIC_FIELDS)
-        else:
-            result['warnings'].append('discards_query_not_enabled')
+    elif profile in _ar.PROFILES:
+        secondary, warning = _ar.port_errors_read(profile, result['status'], auth.enabled_queries)
+        if secondary:
+            result = counter_join.merge([result, fetch(secondary)], COUNTERS + TRAFFIC_FIELDS)
+        elif warning:
+            result['warnings'].append(warning)
     if profile == 'cisco_xe' and bounded and any(row['port'] != filters['port'] for row in result['records']):
         result.update(status='unparsed', ok=False)
         result['coverage']['complete'] = False
@@ -524,7 +431,7 @@ def bounded_queries(profile, interface, enabled_queries, inventory):
 
 def read_cost(profile, interface, enabled_queries):
     return 1 + (_extreme(profile) is not None or
-                profile == 'arista_eos' and 'interfaces_counters_discards' in enabled_queries or
+                _ar.read_cost(profile, enabled_queries) or
                 profile in ('cisco_ios', 'cisco_xe'))
 
 
@@ -704,7 +611,7 @@ def shape(result, key, baseline=None, summary=None):
             resets += bool(reset or clearing_changed)
             if reset or clearing_changed or any(delta.values()):
                 changed.append(row)
-        if result.get('profile') in ('juniper_junos', 'juniper_junos_els', 'cisco_nxos', 'cisco_xe'):
+        if _ju.shape(result.get('profile')) or result.get('profile') in ('cisco_nxos', 'cisco_xe'):
             for row in records:
                 delta = row['delta'] or {}
                 row['errors_per_minute'] = {

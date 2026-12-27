@@ -481,10 +481,13 @@ def test_registry_passes_the_context_to_the_plugin_and_the_role_converts(monkeyp
 
     step = Capability(Role.ADMIN, CapabilityKind.STEP_ADAPTER, APPLY.name, handler=apply_step)
     system = OperatingSystem(APPLY.os, RoleKeys(admin="fortios"), (step,))
-    monkeypatch.setattr(registry, "PLUGINS", (PluginV1(Family.FORTINET, "1", "Example", (system,)),))
+    # The converter imports Admin modules that need the complete native registry.
+    with monkeypatch.context() as patch:
+        patch.setitem(vars(registry), "PLUGINS", (PluginV1(Family.FORTINET, "1", "Example", (system,)),))
+        view = registry.Registry(Role.ADMIN)
     calls = []
     resources = PluginResources("edge", services=operation_context(APPLY, fixture_host(AdminHost, calls)))
-    with registry.Registry(Role.ADMIN).pin(APPLY, nullcontext(resources)) as invoke:
+    with view.pin(APPLY, nullcontext(resources)) as invoke:
         assert invoke("ok") == "edge"
         with pytest.raises(api.StateUnreadable) as refused:
             invoke("unreadable")

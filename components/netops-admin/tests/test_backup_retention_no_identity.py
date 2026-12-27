@@ -5,8 +5,11 @@ import os
 import pytest
 
 from netops.files import write_private
-from netops_admin import backup, backup_eos, backup_junos, plugin_host
+from netops_admin import backup, plugin_host
 from netops_admin.errors import Rejected
+
+backup_eos = plugin_host.family_layer("eos", "adapter.backup_eos")
+backup_junos = plugin_host.family_layer("junos", "adapter.backup_junos")
 
 backup_exos = plugin_host.xt_layer("adapter.backup_exos")
 

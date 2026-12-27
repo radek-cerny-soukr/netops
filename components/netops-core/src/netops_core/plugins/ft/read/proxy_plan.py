@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from netops_core import api, tools
-from netops_core.plugins.ft.read import fortios_vdom, proxy_tools
+from netops_core.plugins.ft.read import fortigate_tables, fortios_vdom, proxy_tools
 
 FORTINET = "fortinet"
 REST_CLIENTS = "wifi_clients"
@@ -54,6 +54,8 @@ class PlanServices:
     checked_token: Callable[[Any], Any]
     auth_context: Callable[[Any], Any]          # (token) -> the session envelope of the target
     session_secrets: Callable[[], tuple[str, ...]]
+    # (platform) -> True when the cost of every read already holds the identity query of its session
+    identity_included: Callable[[str], bool] = lambda platform: False
 
 
 def overview_cost(spec, entry, section, token, *, authorize, port_allowed, rest_tools, read_cost):
@@ -156,13 +158,19 @@ def planned_target(tool, item, entry, section, args, private_arguments, services
                 if identity and checked_reads and all(source["query"] != identity for source in source_plan):
                     source_plan.append(svc.source(platform, identity))
                 _vdom_source_plan(platform, section, step_tool, arguments, source_plan, svc.source)
-                cost = 0
+                included = checked_reads and svc.identity_included(platform)
+                # A companion read is a checked read of its own that the reader adds to its main read.
+                companions = (sum(source["query"] in fortigate_tables.COMPANION_QUERIES for source in source_plan)
+                              if platform == FORTINET else 0)
+                checked_reads += companions
+                cost = companions
                 for source in source_plan:
                     query, params = source["query"], source["parameters"]
                     svc.authorize("ssh_read", {"platform": platform, "query": query, "parameters": params},
                                   entry, section, table_source=step_tool == "switch_read")
-                    cost += svc.commands(source, section.read_inventory)
-                if identity and checked_reads > 1:
+                    if not (included and query == identity):
+                        cost += svc.commands(source, section.read_inventory)
+                if identity and checked_reads > 1 and not included:
                     cost += checked_reads - 1  # Normalized table joins verify the product before each read.
                 if platform == FORTINET and section.read_inventory.get("diagnostic_vdoms"):
                     # Multi-VDOM context of each checked read: `config vdom`, `edit <vdom>` and `end`, or

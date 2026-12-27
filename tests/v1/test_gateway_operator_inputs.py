@@ -266,10 +266,6 @@ class InstanceLock(unittest.TestCase):
                 self.assertEqual(lock.stat().st_uid, owner)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class FullSyslogQueueAtStart(unittest.TestCase):
     def start(self, available):
         state = temporary_directory(self)
@@ -330,3 +326,7 @@ class FullSyslogQueueAtStart(unittest.TestCase):
         self.assertEqual(delivered, [])
         self.assertEqual(after, before)
         self.assertNotIn("instance_start", remaining.values())
+
+
+if __name__ == "__main__":
+    unittest.main()

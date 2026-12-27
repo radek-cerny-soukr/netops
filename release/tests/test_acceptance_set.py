@@ -13,7 +13,8 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, INDEX, LOCAL_ENGINE_ROWS,  # noqa: E402
                                 PLATFORMS, AcceptanceDir, admin_shards, blind_install, engine, probe, COUNT_CASES, install_cases,
-                                NEXT_VERSION, SCOPED_VERSION, scope_cases, scoped_sample, transfer, transfer_tree)
+                                NEXT_VERSION, SCOPED_VERSION, scope_cases, scoped_sample, transfer, transfer_tree,
+                                actions_cases, install_field_cases, install_rc_cases, runtime_tree)
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
@@ -191,6 +192,119 @@ class ScopedSet(unittest.TestCase):
             rc, out = gate(value, missing=("actions-arm64-syslog",))
             self.assertEqual(rc, 1, out)
             self.assertIn("required scope report missing: actions-arm64-syslog", out)
+
+
+class RuntimeReports(unittest.TestCase):
+    """Exercise the signing gate with a minor set at the runtime context boundary."""
+
+    def setUp(self):
+        with mock.patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import report_gate
+        self.gate = report_gate
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        release, self.source = runtime_tree(root)
+        self.enterContext(mock.patch.object(report_gate, "HERE", str(release)))
+        self.assets = self.minor_set()
+        self.accepted = report_gate.load_acceptance_set(self.assets.path)
+        self.reports = self.accepted.reports
+        self.assertEqual(len(self.reports), 15)
+        self.assertEqual(self.findings(), [])
+
+    def minor_set(self, changes=None):
+        fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], "1.0.29", source=self.source)
+        reports.update(changes or {})
+        assets = AcceptanceDir()
+        self.addCleanup(assets.close)
+        clients = ("codex-cli-e2e", "claude-code-e2e")
+        for row in (*ACTIONS_ENGINE_ROWS, *clients, "blind-upgrade-amd64", "blind-install-fedora-amd64"):
+            assets.drop_report(row)
+        for row, report in reports.items():
+            if row not in clients:
+                assets.set_report(row, report)
+        assets.write(MANIFEST, dict(assets.load(MANIFEST), **fields))
+        assets.write(RELEASE_MANIFEST, dict(assets.load(RELEASE_MANIFEST), release_type="minor"))
+        set_candidate_version(assets, "1.0.29", update_installs=False)
+        return assets
+
+    def findings(self):
+        return self.gate.acceptance_findings(self.accepted, True, release_type="minor")
+
+    def test_gate_checks_report_contents_even_with_matching_hashes(self):
+        self.assertEqual(self.gate.gate(self.assets.path, True, release_type="minor"), [])
+        row, other = "actions-amd64-device", "actions-arm64-device"
+        install = "blind-install-debian-amd64"
+        _, _, bad_rc = next(install_rc_cases(self.reports[install]))
+        for problem, changes in (
+                ("architecture", {row: self.reports[other], other: self.reports[row]}),
+                ("schema", {row: dict(self.reports[row], schema=self.reports["actions-amd64-redteam"]["schema"])}),
+                ("summary", {row: dict(self.reports[row], summary={"FAIL": 6})}),
+                ("rc 0", {install: bad_rc})):
+            with self.subTest(problem=problem):
+                assets = self.minor_set(changes)
+                lines = self.gate.gate(assets.path, True, release_type="minor")
+                for name in changes:
+                    self.assertTrue(any(f"acceptance-{name}.json: " in line and problem in line for line in lines), lines)
+
+    def test_suite_schema_summary_and_context(self):
+        for suite, label, changes in actions_cases(self.reports):
+            with self.subTest(suite=suite, case=label):
+                accepted = self.gate.load_acceptance_set(self.minor_set(changes).path)
+                self.assertTrue(self.gate.acceptance_findings(accepted, True, release_type="minor"))
+
+    def test_attempt_per_architecture(self):
+        build = self.accepted.release["build"]
+        build["workflow_run_attempt"] = "9"
+        for row, report in self.reports.items():
+            if row.startswith("actions-"):
+                report["workflow_run_attempt"] = "10" if row.startswith("actions-arm64-") else "9"
+        self.assertEqual(self.findings(), [])
+        for key in ("amd64", "build"):
+            with self.subTest(oversized=key):
+                target = build if key == "build" else self.reports["actions-amd64-device"]
+                with mock.patch.dict(target, workflow_run_attempt="1" * 4301):
+                    self.assertTrue(any("invalid or precedes" in kind for _, kind in self.findings()))
+        for value in ("8", "0", "09", "9 ", 9, True, 9.0, None):
+            with self.subTest(attempt=value):
+                for row, report in self.reports.items():
+                    if row.startswith("actions-amd64-"):
+                        report["workflow_run_attempt"] = value
+                self.assertTrue(self.findings())
+
+    def test_invalid_build_identity(self):
+        build = self.accepted.release["build"]
+        for key in ("workflow_run_id", "workflow_run_attempt"):
+            with self.subTest(missing=key), mock.patch.dict(build):
+                del build[key]
+                self.assertTrue(self.findings())
+            for value in ("0", "", 1, None):
+                changes = {row: dict(report, **{key: value}) for row, report in self.reports.items()
+                           if row.startswith("actions-")}
+                with self.subTest(field=key, value=value), mock.patch.dict(build, {key: value}), mock.patch.dict(self.reports, changes):
+                    self.assertTrue(self.findings())
+
+    def test_summary_counts_actual_statuses(self):
+        report = self.reports["actions-arm64-syslog"]
+        report["checks"].append(dict(check="additional", status="PASS"))
+        report["summary"] = {"PASS": 3}
+        self.assertEqual(self.findings(), [])
+        report["checks"][0]["status"] = "FAIL"
+        report["checks"][1]["status"] = "NOT RUN"
+        self.assertTrue(self.findings())
+        report["summary"] = {"FAIL": 1, "NOT RUN": 1, "PASS": 1}
+        self.assertEqual(self.findings(), [])
+
+    def test_installation_pass_requires_integer_zero(self):
+        row = "blind-install-debian-amd64"
+        self.assertEqual(self.reports[row]["step5"]["release_rc"], 1)
+        for name, value, report in install_rc_cases(self.reports[row]):
+            with self.subTest(check=name, rc=value), mock.patch.dict(self.reports, {row: report}):
+                self.assertTrue(self.findings())
+
+    def test_installation_fields(self):
+        row = "blind-install-debian-amd64"
+        for path, value, report in install_field_cases(self.reports[row]):
+            with self.subTest(path=path, value=value), mock.patch.dict(self.reports, {row: report}):
+                self.assertTrue(self.findings())
 
 
 class TransferSet(AcceptanceSetCase):
@@ -729,7 +843,7 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
         self.set.use_local_engine_rows()
         for row in ("codex-cli-e2e", "claude-code-e2e"):
             self.client(row, lambda report: report.update(date="2026-12-14"))
-        set_candidate_version(self.set, "1.0.29")
+        set_candidate_version(self.set, "1.0.30")
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertIn("FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version", out)
 

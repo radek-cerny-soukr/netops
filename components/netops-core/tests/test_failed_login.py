@@ -5,7 +5,9 @@ from pathlib import Path
 import pytest
 
 from netops_core import failed_login, pseudonym
+from netops_core.plugins.ar.identity import ksys as eos
 from netops_core.plugins.ft.disclosure import failed_login_fortios
+from netops_core.plugins.ju.identity import ksys as junos
 from netops_core.plugins.xt.disclosure import failed_login_exos
 
 COMPONENTS = Path(__file__).resolve().parents[2]
@@ -176,9 +178,10 @@ def test_only_ios_matches_a_15_character_name_by_prefix():
 def test_catalog_has_patterns_only_for_platforms_with_a_real_fixture():
     captured = {path.name for path in FAILED_LOGIN.iterdir() if path.is_dir()}
     # vJunos-switch (the captured device) is an ELS platform; both Junos platforms share its lines.
-    declared = {platform: rows[0] for module in (failed_login_fortios, failed_login_exos)
+    declared = {platform: rows[0] for module in (failed_login_fortios, failed_login_exos, eos, junos)
                 for platform, rows in module.LOGIN_PATTERNS.items()}
-    assert set(declared) == {"fortios", "exos"} and not set(declared) & set(failed_login.CATALOG)
+    assert set(declared) == {"fortios", "exos", "arista_eos", "juniper_junos", "juniper_junos_els"}
+    assert not set(declared) & set(failed_login.CATALOG)
     assert set(failed_login.CATALOG) | set(declared) == captured | {"exos", "juniper_junos_els"}
     for platform, catalog in {**failed_login.CATALOG, **declared}.items():
         assert len({pattern.id for pattern in catalog}) == len(catalog), platform

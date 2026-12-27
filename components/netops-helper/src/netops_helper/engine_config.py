@@ -4,6 +4,7 @@ The names of the engine are read through `_engine` at each use. Only engine.py i
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 from functools import cache
 import re
 from types import SimpleNamespace
@@ -17,7 +18,8 @@ from netops_core.read.config_read import (
 )
 
 from . import engine as _engine
-from . import family_cisco_config as _cisco, family_fortinet_config as _fortinet, family_junos_config as _junos
+from . import deferred, plugin_host
+from . import family_cisco_config as _cisco, family_fortinet_config as _fortinet
 from .auth import TargetAuth
 
 _audit_device_call = _engine._audit_device_call
@@ -65,7 +67,7 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
         response = _engine.config_read(auth, platform, section, include_all, snapshot_id, offset, limit,
                                redaction, include_defaults, content_sha256=source_sha256)
         if response.get('ok'):
-            stored = platform if platform in _OTHER_DIFF_PLATFORMS else _engine._fortinet_configuration(
+            stored = platform if platform in _engine._OTHER_DIFF_PLATFORMS else _engine._fortinet_configuration(
                 'baseline_platform', platform=platform)
             with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, stored)):
                 try:
@@ -87,10 +89,11 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
     if read := configuration.family_rule(platform, 'config_read'):
         return read(auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
                     persist=persist, services=_RULE_SERVICES)
-    if configuration.family_rule(platform, 'CLI_CONFIG_READ', False):
+    family = plugin_host.capture_families().get(platform)
+    if (family._config_read(platform, configuration.family_rule) if family else
+            configuration.family_rule(platform, 'CLI_CONFIG_READ', False)):
         return _engine._ios_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction,
                                 include_defaults, view, platform, persist=persist)
-    from . import plugin_host
     return plugin_host.plugin_call("config_read", "fortiadc" if platform == "fortiadc" else "fortinet", dict(
         auth=auth, platform=platform, section=section, include_all=include_all, snapshot_id=snapshot_id,
         offset=offset, limit=limit, redaction=redaction, include_defaults=include_defaults, view=view,
@@ -124,8 +127,6 @@ def _filtered_view(configuration, identity, view, offset, limit, lookup, secrets
                                   profile=profile)
     except RedactionChanged:
         raise _engine._pagination_refused(_engine._CONFIG_REDACTION_CHANGED) from None
-
-
 
 
 def _config_firmware_fields(adapter, firmware, *, backup=False, function=None):
@@ -164,23 +165,26 @@ def _identity_refused():
 
 # config_diff platforms: the requested name -> the snapshot platform. The Fortinet names are the plugin's single table
 # (`P/read/config_read.DIFF_PLATFORMS`); EXOS and the IOS family compare only snapshots of their exact config_read profile.
-_OTHER_DIFF_PLATFORMS = ('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
-                         'juniper_junos', 'juniper_junos_els')
+__getattr__ = deferred.attributes(
+    __name__,
+    _OTHER_DIFF_PLATFORMS=deferred.once(lambda: (
+        'exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', *plugin_host.ar_page()._OTHER_DIFF_PLATFORMS,
+        'ruckus_unleashed', *plugin_host.ju_page()._OTHER_DIFF_PLATFORMS)),
+    _MARKER_DIFF_PLATFORMS=deferred.once(lambda: frozenset((
+        'exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', *plugin_host.ar_page()._MARKER_DIFF_PLATFORMS,
+        'ruckus_unleashed', *plugin_host.ju_page()._MARKER_DIFF_PLATFORMS))),
+)
 
 
 @cache
 def _diff_platforms():
-    platforms = {name: name for name in _OTHER_DIFF_PLATFORMS}
+    platforms = {name: name for name in _engine._OTHER_DIFF_PLATFORMS}
     platforms.update(_fortinet.diff_platforms())
     return platforms
 
 
 def _diff_platform(platform):
-    return platform if platform in _OTHER_DIFF_PLATFORMS else _diff_platforms()[platform]
-
-
-_MARKER_DIFF_PLATFORMS = frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos', 'ruckus_unleashed',
-                                     'juniper_junos', 'juniper_junos_els'))
+    return platform if platform in _engine._OTHER_DIFF_PLATFORMS else _diff_platforms()[platform]
 
 
 @_audit_device_call
@@ -192,8 +196,9 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
     if type(secret_offset) is not int or not 0 <= secret_offset <= 1073741824:
         raise ValueError('invalid secret change page')
     startup = configuration.family_rule(platform, 'STARTUP_COMPARISON', {})
-    live = (platform in startup
-            and (base_snapshot, other_snapshot) == ('startup', 'running'))
+    live = (plugin_host.ar_page().config_diff(platform, base_snapshot, other_snapshot, startup)
+            if platform in plugin_host.ar_page().PLATFORMS else
+            platform in startup and (base_snapshot, other_snapshot) == ('startup', 'running'))
     if live:
         adapter = _engine._ios_family_adapter(platform)
         if offset or secret_offset:
@@ -216,7 +221,29 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
         response = compare_live(auth, base_snapshot, other_snapshot, offset, secret_offset, _RULE_SERVICES)
         if response is not None:
             return response
-    response = _junos.live_diff(auth, stored, base_snapshot, other_snapshot, offset, limit, secret_offset)
+
+    @contextmanager
+    def candidate_session(auth, platform):
+        address = _engine._resolve_target_ipv4(auth)[0]
+        known = _engine.host_key_line(auth, address, platform)
+        with _engine._paced_connection(address, auth.port, platform):
+            with _engine.core_session.Session(
+                    address, auth.port, auth.login, _engine.DeviceCredential(auth), known,
+                    legacy_ssh=auth.legacy_ssh, timeout_seconds=_engine._SSH_LOGIN_TIMEOUT_SECONDS) as session:
+                yield session
+
+    def junos_live_diff(auth, platform, base, other, offset, limit, secret_offset):
+        services = SimpleNamespace(
+            _ios_identity=_engine._ios_identity, _transport_failure=_engine._transport_failure,
+            _config_firmware_fields=_engine._config_firmware_fields, read_from_device=_engine.read_from_device,
+            _cli_refused=_engine._cli_refused, candidate_session=candidate_session,
+            _SSH_LOGIN_TIMEOUT_SECONDS=_engine._SSH_LOGIN_TIMEOUT_SECONDS,
+            _SSH_READ_TIMEOUT_SECONDS=_engine._SSH_READ_TIMEOUT_SECONDS)
+        return plugin_host.ju_page().family_junos_engine._junos_live_diff(
+            auth, platform, base, other, offset, limit, secret_offset, _engine=services)
+
+    response = plugin_host.ju_page().config_diff(
+        auth, stored, base_snapshot, other_snapshot, offset, limit, secret_offset, _junos_live_diff=junos_live_diff)
     if response is not None:
         return response
     marked = stored in _engine._MARKER_DIFF_PLATFORMS

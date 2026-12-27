@@ -4227,7 +4227,7 @@ class ZombieInFinalInventory(unittest.TestCase):
 
     def test_foreign_or_unbound_pid_never_borrows_the_wait(self):
         for options in ({"binding_change": True}, {"prior_change": {"key": [200, 10101]}},
-                        {"prior_change": {"argv": list(base.HEALTH[:-1]) + ["serve"]}},
+                        {"prior_change": {"argv": list(base.HEALTH[:-2]) + ["serve"]}},
                         {"prior_change": {"uids": [0] * 4, "gids": [0] * 4}}):
             with self.subTest(options=options):
                 trace, actual, state = self.collect(["reaped"], **options)

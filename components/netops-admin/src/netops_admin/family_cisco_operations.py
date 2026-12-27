@@ -9,11 +9,13 @@ from __future__ import annotations
 import netops_admin
 from netops_admin import (
     cisco_bgp_profiles, cisco_capture_profiles, cisco_edge_gateway, cisco_management_auth, cisco_port_auth,
-    cisco_routing, eos_save, ios, ios_save, nxos, nxos_clear,
+    cisco_routing, ios, ios_save, nxos, nxos_clear, plugin_host,
 )
 from netops_admin.errors import Rejected
 from netops_core import tested
 from netops_core.plan_state import PLAN_FORMAT
+
+eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
 
 PLATFORMS = cisco_routing.PLATFORMS
 # A batch of these platforms changes each object in one step.

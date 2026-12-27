@@ -17,10 +17,15 @@ CHRONY_CONFIG = "/usr/sbin/chronyd -p"
 CHRONY_INCLUDE = ('test -d "$2" || exit 3; [ -f "$1" ] && [ -r "$1" ] || exit 4; '
                   'awk -v d="$2" \'tolower($1) == "confdir" && NF == 2 && $2 == d {f = 1} '
                   'END {exit f ? 0 : 3}\' "$1"')
-# chronyd -p names a sourcedir but not the sources in it; /run/chrony-dhcp is left out, DHCP changes it
+# chronyd -p names a sourcedir but omits its files. Only the persistent directory is in the transaction digest.
 CHRONY_SOURCES = "/etc/chrony/sources.d"
+CHRONY_DHCP = "/run/chrony-dhcp"
+# With both directories on one line, check for shadowed file names without reading any DHCP sources.
 CHRONY_SOURCES_READ = ('[ -e "$1" ] || exit 0; [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ] || exit 4; '
-                       'for f in "$1"/*.sources; do [ -e "$f" ] || continue; cat -- "$f" || exit 4; echo; done')
+                       'if [ -n "$2" ] && [ -e "$2" ]; then [ -d "$2" ] && [ -x "$2" ] || exit 5; fi; '
+                       'for f in "$1"/*.sources; do [ -e "$f" ] || continue; '
+                       'if [ -n "$2" ] && [ -e "$2/${f##*/}" ]; then exit 5; fi; '
+                       'cat -- "$f" || exit 4; echo; done')
 # what the transaction takes: the reload of a return, the other files the reload reads (directory, pattern) and the
 # drop-in directory Admin may have to create
 RELOAD = "systemctl restart systemd-timesyncd"
@@ -38,8 +43,28 @@ def ntp_servers(shell):
 
 
 def _directives(text):
-    """(directive in lower case, first argument) of each chrony line that has one."""
-    return [(words[0].lower(), words[1]) for words in map(str.split, text.splitlines()) if len(words) > 1]
+    return [(words[0].lower(), words[1:]) for words in map(str.split, text.splitlines()) if words]
+
+
+def _source_files(shell, directives):
+    """Validate all directories before reading the fixed path, once even if it occurs on several lines."""
+    persistent = mixed = False
+    for name, args in directives:
+        if name != "sourcedir":
+            continue
+        paths = {path.rstrip("/") for path in args}
+        if not paths or paths - {CHRONY_SOURCES, CHRONY_DHCP}:
+            raise common.refuse("linux_read_incomplete", "chrony uses an unsupported sourcedir")
+        if CHRONY_SOURCES in paths:
+            persistent = True
+            mixed |= CHRONY_DHCP in paths
+    if not persistent:
+        return []
+    command = _sh(CHRONY_SOURCES_READ, "netops-chrony-sources", CHRONY_SOURCES, CHRONY_DHCP if mixed else "")
+    rc, out = _read(shell, command, "chrony sources", allow=(0, 5))
+    if rc == 5:
+        raise common.refuse("linux_read_incomplete", "chrony source file precedence is unclear")
+    return _directives(out)
 
 
 def chrony_servers(shell):
@@ -47,10 +72,8 @@ def chrony_servers(shell):
     readback. Both accounts read them without sudo; a file the account cannot read is a failed read."""
     _rc, out = _read(shell, CHRONY_CONFIG, "chrony configuration")
     found = _directives(out)
-    if ("sourcedir", CHRONY_SOURCES) in found:
-        _rc, out = _read(shell, _sh(CHRONY_SOURCES_READ, "netops-chrony-sources", CHRONY_SOURCES), "chrony sources")
-        found += _directives(out)
-    return tuple(dict.fromkeys(value for name, value in found if name in ("server", "pool", "peer")))
+    found += _source_files(shell, found)
+    return tuple(dict.fromkeys(args[0] for name, args in found if args and name in ("server", "pool", "peer")))
 
 
 def _require_include(writer, chrony):

@@ -13,16 +13,18 @@ from __future__ import annotations
 import ipaddress
 import re
 
+from netops_core.api import Family
+from netops_core.registry import layer
+from . import deferred
 from netops_core import prompt as core_prompt
 
 
 # (profile, table, query) whose blank capture is not the recognized no-route answer.
-QUERIES = frozenset({('fortinet', 'route', 'ipv6_route_lookup'),
-                     ('exos', 'route', 'ipv6_route_table'),
-                     ('exos', 'route', 'ipv6_route_table_vr')} | {
-    ('arista_eos', 'route', query) for query in
-    ('ipv6_route_table', 'ipv6_route_table_vrf', 'ipv6_route_lookup', 'ipv6_route_lookup_vrf')
-})
+@deferred.once
+def _queries():
+    return frozenset({('fortinet', 'route', 'ipv6_route_lookup'),
+                         ('exos', 'route', 'ipv6_route_table'),
+                         ('exos', 'route', 'ipv6_route_table_vr')} | layer(Family.ARISTA, "read.hdiag").QUERIES)
 
 
 def _plugin(name, **request):
@@ -147,21 +149,9 @@ def nxos(table, text):
     return rows, unknown
 
 
-def eos_routes(table, text):
-    """Reuse EOS multipath records; a header or an unfinished route is not an empty RIB."""
-    from . import tables
-    rows, unknown = tables.route_eos(text)
-    if not rows and not unknown and not re.search(r'Displaying 0 of [0-9]+ IPv6 routing table entries', text):
-        unknown = [{'line': n, 'text': line} for n, line in enumerate(text.splitlines(), 1) if line.strip()]
-    # A trailing prefix without its forwarding line is a cut capture, even after valid records.
-    numbered = [(n, line) for n, line in enumerate(text.splitlines(), 1) if line.strip()]
-    if numbered and re.fullmatch(r'[A-Z][A-Z0-9 ]*\s+[0-9A-Fa-f:]+/[0-9]+(?: \[\d+/\d+\])?', numbered[-1][1].strip()):
-        n, line = numbered[-1]
-        if not any(item['line'] == n for item in unknown):
-            unknown.append({'line': n, 'text': line})
-    return rows, unknown
-
-
 def fortios_table(table, text):
     from . import plugin_host
     return plugin_host.plugin_call('fortios_routes.fortios_table', 'fortinet', dict(table=table, text=text))
+
+
+__getattr__ = deferred.attributes(__name__, QUERIES=_queries)

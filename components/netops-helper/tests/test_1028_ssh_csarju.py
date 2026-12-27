@@ -40,18 +40,29 @@ MOVED = {
 
 
 def _text(name):
-    path = SOURCE / (name + ".py")
+    path = Path(_family(name).__file__)
     assert path.is_file(), path.name + " is missing"
     return path.read_text(encoding="utf-8")
 
 
 def _family(name):
-    return importlib.import_module("netops_helper." + name)
+    packages = {"family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
+    return importlib.import_module(packages.get(name, "netops_helper") + "." + name)
 
 
 @pytest.mark.parametrize("name,line", [(name, line) for name, lines in MOVED.items() for line in lines])
 def test_a_family_step_left_the_common_page(name, line):
-    assert line in _text(name)
+    if line == "EOS_LOG_WINDOW_QUERIES":
+        # The plugin supplies this catalogue object to the page step as a keyword argument.
+        from netops_core.plugins.ar.read import hpage
+        from netops_core.plugins.ar.read.query_catalog import arista
+
+        assert hpage.LOG_WINDOW_QUERIES is arista.LOG_WINDOW_QUERIES
+        assert "log_window_queries=LOG_WINDOW_QUERIES" in Path(hpage.__file__).read_text(encoding="utf-8")
+        assert "p.query in log_window_queries" in _text(name)
+        assert "log_window_queries" not in _text("engine_page")
+    else:
+        assert line in _text(name)
     assert line not in _text("engine_page")
 
 
@@ -91,9 +102,9 @@ def test_the_hash_and_the_cache_see_only_the_masked_text(monkeypatch, platform, 
     family, seen = _family(name), []
     original = getattr(family, "masked_text")
 
-    def masked_text(p):
+    def masked_text(p, **services):
         seen.append(p.cleaned)
-        return original(p)
+        return original(p, **services)
 
     monkeypatch.setattr(family, "masked_text", masked_text)
     secret = _target(platform, "version").secret

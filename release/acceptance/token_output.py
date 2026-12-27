@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 
@@ -55,6 +56,9 @@ def main(argv=None):
         report["candidate_commit"] = args.commit
     if args.image_digest:
         report["candidate_image"] = args.image_digest
+    if "NETOPS_ACTIONS_PLATFORM_DIGEST" in os.environ:
+        import actions_context
+        report.update(actions_context.report_fields(args))
     path = Path(args.output)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(report, indent=2) + "\n")

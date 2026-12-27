@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from netops_admin import (
     cisco_bgp_profiles, cisco_capture_profiles, cisco_management_auth, cisco_port_settings, cisco_routing,
-    cisco_snmp_profile, cisco_snmp_vacm, cisco_tracking_profiles, nxos_clear,
+    cisco_snmp_profile, cisco_snmp_vacm, cisco_tracking_profiles, nxos_clear, plugin_host,
 )
 
 BATCH_NXOS = "NX-OS"
@@ -85,8 +85,7 @@ def bind_profile(plan, bound):
         bound[cisco_snmp_vacm.OPERATIONAL_NOTIFY] = plan[cisco_snmp_vacm.OPERATIONAL_NOTIFY]
     if cisco_accounts.FIELD in plan:
         bound[cisco_accounts.FIELD] = plan[cisco_accounts.FIELD]
-        if plan["platform"] == "eos":
-            bound.update(request_sha256=plan["request_sha256"], endpoint_impact=plan.get("endpoint_impact"))
+        plugin_host.family_layer("eos", "adapter.acs").family_cisco_state__bind_profile(plan, bound)
 
 
 def is_refresh(plan):

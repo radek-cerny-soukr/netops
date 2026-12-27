@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from netops_admin import engine, family_cisco_dispatch, family_eos_dispatch
+from netops_admin import engine, family_cisco_dispatch, plugin_host
 
 
 # How long after the proven end of a timer the configuration before the change may still be on its way back.
@@ -33,7 +33,7 @@ NO_UNDO_BOUNCE = "a port bounce returns the configuration to its state before th
 CYCLE_KINDS = ("poe-cycle", "port-bounce")
 CLEAR_KIND = "exos-clear"
 CLEAR_RETURN = "irreversible"
-JUNOS_FAILOVER_KIND = "junos-cluster-failover"
+JUNOS_FAILOVER_KIND = plugin_host.family_layer("junos", "adapter.aback").execute_values__JUNOS_FAILOVER_KIND
 UNBLOCK_CHANGED = ("the block, its operation or the state read on the device differs from the approved"
                    " admin_unblock_preview; run a new preview and approve its unblock_sha256")
 MAX_UNBLOCK_REASON = 500
@@ -64,7 +64,8 @@ FABRIC_ENGINE_RESTART_KIND = "fabric-engine-restart-restore"
 FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
 # a save keeps the reason code it had before every apply required the approved preview
 SAVE_PREVIEW_REQUIRED = {
-    **family_eos_dispatch.SAVE_PREVIEW_REQUIRED, **family_cisco_dispatch.SAVE_PREVIEW_REQUIRED,
+    **plugin_host.family_layer("eos", "adapter.family_eos_dispatch").SAVE_PREVIEW_REQUIRED,
+    **family_cisco_dispatch.SAVE_PREVIEW_REQUIRED,
     "exos": "exos_save_preview_required",  # importing the Admin loads no write layer of this plugin
 }
 FIRED_DURING_CONFIRMATION = "safeguard fired during confirmation"

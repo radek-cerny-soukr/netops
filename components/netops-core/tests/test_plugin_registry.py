@@ -2,11 +2,12 @@
 
 from contextlib import contextmanager, nullcontext
 from dataclasses import FrozenInstanceError, replace
+from functools import partial
 from pathlib import Path
 
 import pytest
 
-from netops_core import registry
+from netops_core import legacy, plugins, registry
 from netops_core.api import (
     AmbiguousOperation, Capability, CapabilityKind, Family, MissingOperation,
     OperatingSystem, PluginResources, PluginV1,
@@ -29,7 +30,7 @@ PLUGIN = PluginV1(Family.FORTINET, "1", "Example", (OS,))
 def package(monkeypatch):
     """Supply only static input data. Every test uses the production constructor."""
     def install(*plugins):
-        monkeypatch.setattr(registry, "PLUGINS", plugins)
+        monkeypatch.setitem(vars(registry), "PLUGINS", plugins)
     return install
 
 
@@ -40,7 +41,11 @@ def capabilities(*items):
 def test_startup_uses_packaged_list():
     source = Path(__file__).resolve().parents[1] / "src" / "netops_core"
     assert Path(registry.__file__).resolve() == source / "registry.py"
-    assert Registry(Role.HELPER).plugins == registry._fixed_list(Role.HELPER)
+    for role in Role:
+        view = Registry(role)
+        assert view.plugins == registry._fixed_list(role)
+        assert tuple(p.id.value for p in view.plugins) == plugins.PACKAGE_NAMES
+        assert plugins.declarations(role) is plugins.declarations(role)
 
 
 @pytest.mark.parametrize("api", [2, True, 1.0])
@@ -66,6 +71,100 @@ def test_family_name_and_alias_collisions_are_atomic(package, family, other):
         Registry(Role.HELPER)
     package(PLUGIN)
     assert Registry(Role.HELPER).select(READ) is BASE
+
+
+@pytest.mark.parametrize("controller", ["missing", "main", "PRIMARY", "secondary", "primary"])
+def test_controller_requires_an_acyclic_chain_of_canonical_names(package, controller):
+    child = replace(OS, name="secondary", aliases=(), controller_os=OS.name)
+    package(replace(PLUGIN, systems=(child, OS)))
+    original = Registry(READ.role)
+    assert original.systems[child.name].controller_os == OS.name
+    broken = replace(child, controller_os=controller)
+    parent = replace(OS, controller_os=child.name) if controller == OS.name else OS
+    package(replace(PLUGIN, systems=(broken, parent)))
+    candidate = Registry.__new__(Registry)
+    with pytest.raises(ValueError, match="controller"):
+        candidate.__init__(READ.role)
+    for field in ("plugins", "systems", "aliases", "operations"):
+        assert not hasattr(candidate, field)
+    assert original.select(READ) is BASE
+    package(PLUGIN)
+    assert Registry(READ.role).systems == {OS.name: OS}
+
+
+@pytest.mark.parametrize("field", ["helper", "auditor", "admin", "name"])
+def test_fixed_list_checks_all_manifest_keys_by_os(monkeypatch, field):
+    monkeypatch.delitem(vars(registry), "PLUGINS", raising=False)
+    role = Role.HELPER
+    declarations = plugins.declarations(role)
+    plugin = next(p for p in declarations if p.id is Family.ARISTA)
+    system, = plugin.systems
+    if field == "name":
+        bad = replace(system, name="unknown")
+    else:
+        bad = replace(system, role_keys=replace(system.role_keys, **{field: "linux"}))
+    changed = replace(plugin, systems=(bad,), identities=())
+    with monkeypatch.context() as patch:
+        patch.setitem(plugins._ROLES, role, tuple(changed if p is plugin else p for p in declarations))
+        with pytest.raises(ValueError, match="manifest"):
+            Registry(role)
+    view = Registry(role)
+    assert view.systems[system.name] == system
+    assert view.systems["fortiswitch"].controller_os == "fortios"
+    assert view.systems["juniper_junos"].role_keys.auditor == view.systems["juniper_junos_els"].role_keys.auditor
+
+
+def test_manifest_also_checks_adapted_declarations(monkeypatch):
+    monkeypatch.delitem(vars(registry), "PLUGINS", raising=False)
+    role = Role.AUDITOR
+    rule = Capability(role, CapabilityKind.RULE, "check")
+    catalogs = {"cisco-ios": (rule,), "cisco-nxos": (rule,)}
+    plugin, = legacy.declarations(role, catalogs)
+    bindings = {(Operation(role, system.name, cap.operation), cap.variant.name): echo
+                for system in plugin.systems for cap in system.capabilities if cap.role is role}
+    view = Registry(role, bindings, catalogs=catalogs)
+    for name in ("cisco_ios", "cisco_xe"):
+        assert view.select(Operation(role, name, "check")).handler is echo
+    first, *others = plugin.systems
+    bad = replace(first, role_keys=replace(first.role_keys, auditor="cisco-nxos"))
+    monkeypatch.setattr(legacy, "declarations", lambda role, catalogs: (replace(plugin, systems=(bad, *others)),))
+    with pytest.raises(ValueError, match="manifest"):
+        Registry(role, bindings, catalogs=catalogs)
+
+
+class OpaqueHandler:
+    __signature__ = False
+
+    def __call__(self, resources, request):
+        raise AssertionError("registration must not invoke a handler")
+
+
+@pytest.mark.parametrize("handler", [lambda: None, lambda r, q, extra: None, lambda r, *, q: None, OpaqueHandler()])
+@pytest.mark.parametrize("source", ["native", "inactive", "binding"])
+def test_handler_must_accept_two_positional_arguments(package, handler, source):
+    if source == "binding":
+        system = replace(OS, capabilities=(replace(BASE, handler=None),))
+        package(PluginV1(Family.CISCO, "1", "Example", (system,)))
+        bindings = {(READ, "default"): handler}
+    else:
+        package(capabilities(replace(BASE, handler=handler)))
+        bindings = {}
+    with pytest.raises(ValueError, match="handler"):
+        Registry(Role.ADMIN if source == "inactive" else READ.role, bindings)
+
+
+def test_bound_method_and_partial_are_valid_handlers(package):
+    class Service:
+        def call(self, resources, request, /):
+            return echo(resources, request)
+
+    def wrapped(function, resources, request):
+        return function(resources, request)
+
+    for handler in (Service().call, partial(wrapped, echo)):
+        package(capabilities(replace(BASE, handler=handler)))
+        with Registry(READ.role).pin(READ, nullcontext(PluginResources("edge"))) as invoke:
+            assert invoke("status") == ("edge", None, "status")
 
 
 @pytest.mark.parametrize("items", [
@@ -152,7 +251,9 @@ def test_fixed_handler_cannot_be_replaced(package):
         Registry(READ.role, {(READ, "default"): echo})
 
 
-def test_shared_auditor_catalog_does_not_grant_admin_profile(package):
+def test_shared_auditor_catalog_does_not_grant_admin_profile(package, monkeypatch):
+    # The synthetic declaration takes its handlers from role bindings.
+    monkeypatch.setattr(plugins, "PACKAGES", ())
     rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "inspect")
     profile = Capability(Role.ADMIN, CapabilityKind.PROFILE, "inspect")
     junos = OperatingSystem("juniper_junos", RoleKeys(auditor="shared", admin="junos"), (rule, profile))
@@ -337,7 +438,55 @@ def test_core_definitions_have_one_owner():
     globals with other values (for example a module-specific reason code) behaves differently and is not a copy.
     """
     duplicates, _ = _definition_owners(Path(registry.__file__).parent, registry.__package__)
-    assert not duplicates, duplicates
+    # Identical definitions in 1.0.28, now both visible to the Core scan after their move.
+    released = {
+        ("_utf8_size", "nxos_config.py", "plugins/ar/read/config_arista_eos_adapter.py"),
+        ("_utf8_size", "nxos_config.py", "plugins/ju/read/config_junos_adapter.py"),
+        ("persist", "plan_state.py", "plugins/ju/adapter/exec_junos.py"),
+        ("ports", "plugins/ar/adapter/exec_eos.py", "plugins/ft/adapter/exec_fortios.py"),
+        ("ports", "plugins/ar/adapter/exec_eos.py", "plugins/ju/adapter/exec_junos.py"),
+        ("_refuse_clear", "plugins/ar/adapter/exec_eos.py", "plugins/ju/adapter/exec_junos.py"),
+        ("_refuse_clear", "plugins/ar/adapter/exec_eos.py", "plugins/xt/adapter/exec_exos.py"),
+        ("unreadable", "plugins/ar/plan/eos.py", "plugins/ju/plan/junos.py"),
+        ("_Entry", "plugins/ar/plan/eos_access_profiles.py", "plugins/ar/plan/eos_management_profiles.py"),
+        ("address", "plugins/ar/plan/eos_management_profiles.py", "plugins/ar/plan/eos_services.py"),
+        ("key_parts", "plugins/ar/plan/eos_management_profiles.py", "plugins/ar/plan/eos_services.py"),
+        ("_interface_slot", "plugins/ar/read/query_catalog/arista.py", "plugins/ju/read/query_catalog/junos.py"),
+        ("Entry", "plugins/ft/plan/fortiadc_plan.py", "plugins/ju/plan/junos.py"),
+        ("Result", "plugins/ju/audit/checks_juniper_junos.py", "plugins/lx/audit/checks_linux.py"),
+    }
+    # Reviewed plugin bindings introduced by the move. Each pair is tied to its exact
+    # owners and implementation; a new binding or a changed pair needs another review.
+    bindings = {
+        ("_disclose", "plugins/ar/__init__.py", "plugins/ju/__init__.py"),
+        ("bind_routing", "plugins/ar/read/hdiag.py", "plugins/ju/read/hdiag.py"),
+        ("_config_read", "plugins/ar/read/hpage.py", "plugins/ju/read/hpage.py"),
+    }
+    assert sorted(duplicates) == sorted(released | bindings)
+    _check_plugin_bindings(bindings)
+
+
+def _check_plugin_bindings(bindings):
+    import ast
+
+    expected = ast.parse("""
+def _disclose(role, os, resources, request):
+    from . import bindings
+    disclosure = next(iter(bindings.capabilities(role, os)))
+    return disclosure.handler(resources, request)
+
+def bind_routing(load_tables):
+    global _routing_tables
+    _routing_tables = load_tables
+
+def _config_read(platform, family_rule):
+    return family_rule(platform, 'CLI_CONFIG_READ', False)
+""")
+    bodies = {node.name: ast.dump(node) for node in expected.body}
+    for name, first, second in bindings:
+        for relative in (first, second):
+            tree = ast.parse((Path(registry.__file__).parent / relative).read_text(encoding="utf-8"))
+            assert [ast.dump(node) for node in tree.body if getattr(node, "name", None) == name] == [bodies[name]]
 
 
 def test_definition_owner_compares_ast_and_free_name_bindings(tmp_path, monkeypatch):
@@ -534,7 +683,6 @@ def test_only_a_layer_request_registers_a_module():
 def test_all_public_handler_modules_contribute_to_the_registry():
     """An additional module needs an operation, a table, a rule, a layer request or an explicit composite binding."""
     import ast
-    from functools import partial
     from netops_core.plugins import ft
     from netops_core.plugins.ft.plan import fortios_tables
 

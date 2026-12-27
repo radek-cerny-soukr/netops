@@ -8,11 +8,13 @@ from types import SimpleNamespace
 import pytest
 
 import netops_admin
-from netops_admin import engine, engine_operations, errors, ios, junos, plugin_host, prediction
+from netops_admin import engine, engine_operations, errors, ios, plugin_host, prediction
 from netops_core import registry
 from netops_core.api import Family
 from test_ios import FakeIos, baseline
 from test_junos import BASELINE, FIRMWARE
+
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 SOURCE = Path(netops_admin.__file__).parent
 # The shared functions and the steps that they ask of each vendor.
@@ -38,8 +40,10 @@ GONE = {"_exos_clear_prediction", "build_cisco_action_plan", "_ios_clear_predict
 
 
 def module(name):
-    if name in ("cisco", "eos", "junos"):
-        return importlib.import_module("netops_admin.family_%s_operations" % name)
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_operations")
+    if name == "cisco":
+        return importlib.import_module("netops_admin.family_cisco_operations")
     return registry.layer(Family[name.upper()], "plan.operations_" + name)
 
 

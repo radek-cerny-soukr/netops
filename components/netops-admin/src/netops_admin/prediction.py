@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from . import plugin_host
 
-from . import cisco_identity, cisco_port_settings, eos, ios, junos, nxos
+from . import cisco_identity, cisco_port_settings, ios, nxos
 
 extreme = plugin_host.xt_layer("plan.operations_extreme")
 fortinet = plugin_host.family_layer("fortios", "plan.operations_fortinet")
@@ -29,13 +29,13 @@ def snapshot_after(text, plan):
     if cisco_identity.supports(plan["platform"], table):
         return cisco_identity.snapshot_after(text, plan)
     if plan["platform"] == "eos":
-        return eos.snapshot_after(text, plan)
+        return plugin_host.family_layer("eos", "plan.eos").snapshot_after(text, plan)
     if plan["platform"] == "nxos":
         return nxos.snapshot_after(text, plan)
     if plan["platform"] in ios.PLATFORMS:
         return ios.snapshot_after(text, plan)
     if plan["platform"] == "junos":
-        return junos.snapshot_after(text, plan)
+        return plugin_host.family_layer("junos", "plan.junos").snapshot_after(text, plan)
     if plan["platform"] in fortinet.BATCH_PLATFORMS:
         return fortinet.snapshot_after(text, plan)
     return extreme.snapshot_after(text, plan)

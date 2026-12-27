@@ -182,6 +182,172 @@ def test_logical_lag_and_member_are_uplinks(history):
     assert {row["kind"] for row in report["clients"][0]["attachments"]} == {"uplink"}
 
 
+@pytest.mark.parametrize("lacp", ["off", "another-aggregate"])
+def test_a_static_junos_aggregate_is_an_uplink_without_a_lag_row(history, lacp):
+    """`show lacp interfaces` lists no static aggregate, whether LACP runs on another one or not at all."""
+    from test_history_not_configured import IDENTITY, JUNOS, real
+    from netops_helper.query_catalog import READ_QUERIES
+
+    profile, docs = "juniper_junos_els", FIXTURES / "docs/juniper_junos_els"
+    device = exos("switch", 10, enabled=("version", "mac_table", "vlans", "lldp_neighbors_detail", "lacp_interfaces"))
+    device["platform"] = device["helper"]["ssh_platform"] = profile
+    history.configure(device)
+    running = (docs / "lacp_interfaces.txt").read_text()
+    replies = {"version": IDENTITY[profile](), "mac_table": (docs / "mac_table.txt").read_text(),
+               "vlans": (docs / "vlans.txt").read_text(), "lldp_neighbors_detail": "",
+               "lacp_interfaces": real(JUNOS + "lacp.out") if lacp == "off" else running[running.index("Aggregated interface: ae1"):]}
+    for query, text in replies.items():
+        history.answers[READ_QUERIES[profile][query].command] = (0, text)
+    result = capture(history, "mac", "lldp", "lag")
+    report = inventory(history)
+    assert all(wiring(report)[kind]["state"] == "used" for kind in ("mac", "lldp", "lag")), (wiring(report), result["devices"])
+    roles = {item["port"]: item["kind"] for client in report["clients"] for item in client["attachments"]}
+    assert roles["ae0.0"] == "uplink"
+    physical = {port: kind for port, kind in roles.items() if port.startswith(("ge-", "xe-"))}
+    # The documented LACP reply lists ge-0/0/3 as a member of ae1, the MAC table its unit ge-0/0/3.0.
+    member = "edge" if lacp == "off" else "uplink"
+    assert physical == {"ge-0/0/1.0": "edge", "ge-0/0/3.0": member, "ge-0/0/5.0": "edge"}
+
+
+def test_a_junos_port_with_a_neighbor_is_an_uplink_for_its_logical_unit(history):
+    """Recorded replies of one vJunos switch: MACs on ge-0/0/0.0 and ge-0/0/1.0, a neighbor on ge-0/0/0."""
+    from test_history_not_configured import IDENTITY, JUNOS, real
+    from netops_helper.query_catalog import READ_QUERIES
+
+    profile, recorded = "juniper_junos_els", "juniper_junos_els/vjunosswitch_26.2R1.7/"
+    device = exos("switch", 10, enabled=("version", "mac_table", "vlans", "lldp_neighbors_detail", "lacp_interfaces"))
+    device["platform"] = device["helper"]["ssh_platform"] = profile
+    history.configure(device)
+    replies = {"version": IDENTITY[profile](), "lacp_interfaces": real(JUNOS + "lacp.out"),
+               **{query: real(f"{recorded}{query}.txt") for query in ("mac_table", "vlans", "lldp_neighbors_detail")}}
+    for query, text in replies.items():
+        history.answers[READ_QUERIES[profile][query].command] = (0, text)
+    result = capture(history, "mac", "lldp", "lag")
+    report = inventory(history)
+    assert all(wiring(report)[kind]["state"] == "used" for kind in ("mac", "lldp", "lag")), (wiring(report), result["devices"])
+    roles = {(item["port"], item["kind"]) for client in report["clients"] for item in client["attachments"]}
+    assert roles == {("ge-0/0/0.0", "uplink"), ("ge-0/0/1.0", "edge")}
+
+
+# MAC, LLDP and LAG replies of one system and the role of every port in its MAC table. The recorded sets come from a
+# device, the documented ones from the vendor reference; no recorded Junos reply has an LACP member.
+PORT_ROLES = {
+    "junos": ("juniper_junos_els", "docs/juniper_junos_els", ("mac_table", "lldp_neighbors", "lacp_interfaces"),
+              {"ae0.0": "uplink", "ge-0/0/1.0": "uplink", "ge-0/0/3.0": "uplink", "ge-0/0/5.0": "edge"}),
+    "ios": ("cisco_ios", "real/cisco_ios/iosvl2_15.2.20200924", ("mac_table", "lldp_neighbors", "lag_summary"),
+            dict.fromkeys(("GigabitEthernet0/0", "GigabitEthernet0/1", "GigabitEthernet0/2"), "uplink")),
+    "xe": ("cisco_xe", "docs/cisco_xe", ("mac_table", "lldp_neighbors", "lag_summary"),
+           dict.fromkeys(("GigabitEthernet1/0/1", "GigabitEthernet1/0/2", "GigabitEthernet1/0/3", "GigabitEthernet1/0/7",
+                          "GigabitEthernet1/0/8", "Port-channel1"), "uplink")),
+    "nxos": ("cisco_nxos", "real/cisco_nxos/nexus9300v_9.3.12", ("mac_table", "lldp_neighbors", "lag_summary"),
+             {"Ethernet1/1": "edge", "Ethernet1/2": "edge"}),
+    "nxos-vpc": ("cisco_nxos", "docs/cisco_nxos", ("mac_table", "lldp_neighbors", "lag_summary"),
+                 {"Ethernet1/3": "uplink", "Port-channel1": "uplink", "vPC Peer-Link": "uplink"}),
+    "eos": ("arista_eos", "real/arista_eos/ceos_4.36.1F", ("mac_table", "lldp_neighbors_detail", "lag_summary"),
+            {"Ethernet1": "uplink", "Ethernet2": "uplink", "Ethernet3": "edge", "Ethernet5": "uplink"}),
+    "exos": ("exos", "real/exos/exosvm_33.6.1.14", ("mac_table", "lldp_neighbors_detail", "lag_summary"),
+             {"1": "uplink", "2": "edge"}),
+}
+
+
+@pytest.mark.parametrize("members", ["live", "stored", "bare-names"])
+@pytest.mark.parametrize("platform, directory, queries, expected", PORT_ROLES.values(), ids=PORT_ROLES)
+def test_port_roles_match_between_the_tables_of_a_system(platform, directory, queries, expected, members):
+    from netops_helper import tables
+
+    records = []
+    for query, table in zip(queries, ("mac_entry", "lldp_neighbor", "lag"), strict=True):
+        file = FIXTURES / directory / f"{query}.txt"
+        # The Switch Engine set has no LAG reply; the recorded one of an X435 lists no group.
+        result = tables.parse(platform, table, query, (file if file.exists() else EXOS_LAG).read_text())
+        assert result["status"] in ("ok", "empty"), result
+        records.append(result["records"])
+    macs, neighbors, lags = records
+    if members == "stored":
+        macs, neighbors, lags = (json.loads(json.dumps(kinds.project(kinds.KINDS[kind], rows)))
+                                 for kind, rows in (("mac", macs), ("lldp", neighbors), ("lag", lags)))
+    elif members == "bare-names":  # The oldest rows that the inventory accepts.
+        lags = [{**row, "members": [member["port"] for member in row["members"]]} for row in lags]
+    related = {("switch", None, kind): client_report.Source({}, link_times=[600], link_ports=[
+        client_report._links(kind, {"platform": platform, "rows": rows})]) for kind, rows in (("lldp", neighbors), ("lag", lags))}
+    source = client_report.Source({"target": "switch", "kind": "mac"})
+    roles = {row["port"]: client_report._link_kind(source, client_report._port_key(row, "mac"), related, 600) for row in macs}
+    assert roles == expected
+
+
+def test_units_of_one_port_stay_separate_attachments():
+    client = client_report.Client(600)
+    for port in ("ge-0/0/0.0", "ge-0/0/0.100"):
+        client.observe({"target": "switch", "kind": "mac"}, {"port": port, "vlan_id": 1}, 600, 600)
+    assert [fields["port"] for _, fields in client.attachments.values()] == ["ge-0/0/0.0", "ge-0/0/0.100"]
+
+
+@pytest.mark.parametrize("legacy", [True, False])
+def test_fabric_mlt_inventory_reads_stored_snapshot(history, legacy):
+    from netops_helper import plugin_host
+    from netops_helper.auth import TargetAuth
+    from test_fabric_engine_public import HOST_KEY, PIN, PLATFORM
+    from test_topology import archive
+
+    device = exos("switch", 10, enabled=("version", "mac_table", "lldp_neighbors", "lag"))
+    device.update(platform=PLATFORM, host_key=HOST_KEY, host_key_fingerprint=PIN)
+    device["helper"]["ssh_platform"] = PLATFORM
+    history.configure(device)
+    request = {"jsonrpc": "2.0", "id": "prepare", "method": "tools/call",
+               "params": {"name": "client_inventory", "arguments": {}}}
+    planned = json.loads(history.bridge.proxy.request(json.dumps(request).encode()))
+    history.bridge.proxy._clear_pending("prepare")
+    row, = planned["params"]["arguments"]["overview_plan"]["rows"]
+    auth = TargetAuth.decode(row["target"], row["context"])
+    specs = {step["spec"]["id"]: step["spec"] for step in row["steps"] if step["reason"] is None}
+    when = history.clock.now
+    ports = ["1/3", "1/10", "2/2/2", "2/3"]
+    archive(auth, specs["mac"], [{"mac": DOUBLE, "port": port, "vlan_id": 1} for port in ports], captured=when)
+    archive(auth, specs["lldp"], [], status="empty", captured=when)
+    members = "1/1-1/4,1/9-2/2/3"
+    if legacy:
+        rows = [{"name": "MLT-1", "protocol": None, "members": members.split(",")}]
+    else:
+        tables = plugin_host.xt_layer("read.fabric_engine_tables")
+        text = f"Mlt Info\n1  6145  MLT-1  trunk  norm  norm  {members}  CONFIG\n"
+        records, _, coverage = tables.parse("lag", text, {}, normalize_mac=None)
+        assert coverage["complete"]
+        rows = kinds.project(kinds.KINDS["lag"], records)
+    archive(auth, specs["lag"], rows, captured=when)
+    report = inventory(history)
+    assert wiring(report)["lag"]["state"] == "used"
+    client, = report["clients"]
+    assert {item["port"]: item["kind"] for item in client["attachments"]} == {
+        "1/3": "uplink", "1/10": "uplink", "2/2/2": "uplink", "2/3": "edge"}
+
+
+@pytest.mark.parametrize("members, inside, outside", [
+    (["1/1-1/4", "1/7"], ["1/1", "1/3", "1/4", "1/7"], ["1/5", "1/10"]),
+    (["1/9-3/2"], ["1/10", "2/1", "2/48", "3/2"], ["1/8", "3/3"]),
+    (["1/5/1-1/5/4"], ["1/5/2"], ["1/5", "1/5/5"]),
+    (["1/5/3-2/2/2"], ["1/5/4", "2/2/1"], ["1/5/2", "2/2/3"]),
+    (["1/9-11", "2/1/1-4"], ["1/10", "2/1/3"], ["1/12", "2/1/5"]),
+    (["1/7", "1/5-"], ["1/7"], []),
+    (["1/5-1/2"], [], []),
+    (["unknown"], [], []),
+])
+def test_fabric_mlt_history_uses_observed_ports(members, inside, outside):
+    rows = kinds.project(kinds.KINDS["lag"], [{"name": "MLT-1", "members": members}])
+    record = json.loads(json.dumps({"platform": "fabric_engine", "rows": rows}))
+    links = client_report._links("lag", record)
+    mac = client_report.Source({"target": "sw", "kind": "mac"})
+    related = {
+        ("sw", None, "lldp"): client_report.Source({}, link_times=[600], link_ports=[{}]),
+        ("sw", None, "lag"): client_report.Source({}, link_times=[600], link_ports=[links]),
+    }
+    for port in ["MLT-1", *inside]:
+        assert client_report._link_kind(mac, port, related, 600) == "uplink"
+    for port in outside:
+        assert client_report._link_kind(mac, port, related, 600) == "edge"
+    if not outside:
+        assert client_report._link_kind(mac, "1/3", related, 600) == "unknown"
+
+
 @pytest.mark.parametrize("persisted", (False, True))
 def test_lag_member_with_unmeasured_state_does_not_become_edge(persisted):
     records = [{"name": "trunk1", "protocol": "lacp", "members": [
@@ -204,6 +370,29 @@ def test_lag_member_with_unmeasured_state_does_not_become_edge(persisted):
     related[("gateway", None, "lag")].link_ports = [client_report._links("lag", {"rows": records})]
     assert client_report._link_kind(mac, "port4", related, moment) == "unknown"
     assert client_report._link_kind(mac, "port3", related, moment) == "uplink"
+
+
+@pytest.mark.parametrize("persisted", [False, True])
+@pytest.mark.parametrize("members, expected", [
+    ([], {}),
+    ([{"port": "Et6"}], {"Ethernet6": "unknown"}),
+    ([{"port": "Et6", "state": []}], {"Ethernet6": "unknown"}),
+    ([{"port": "Et6", "state": "bundled"}], {"Ethernet6": "uplink"}),
+    (["eth_1"], {"eth_1": "uplink"}),
+    (None, {None: "unknown"}),
+    ("Et6", {None: "unknown"}),
+    ([None], {None: "unknown"}),
+    (["{[]: 'Et6'}"], {None: "unknown"}),
+    (["{'port': 'Et6', 'port': 'Et7', 'state': 'bundled'}"], {None: "unknown"}),
+    (["not a port"], {None: "unknown"}),
+    ([{"port": "bad port", "state": "bundled"}], {None: "unknown"}),
+    ([{"port": "Et6", "state": "bundled"}, "{'port': "], {"Ethernet6": "uplink", None: "unknown"}),
+])
+def test_lag_inventory_members(persisted, members, expected):
+    rows = [{"name": "Po1", "protocol": "lacp", "members": members}]
+    if persisted:
+        rows = json.loads(json.dumps(kinds.project(kinds.KINDS["lag"], rows)))
+    assert client_report._links("lag", {"rows": rows}) == {"Port-channel1": "uplink", **expected}
 
 
 @pytest.mark.parametrize("gap", (False, True))

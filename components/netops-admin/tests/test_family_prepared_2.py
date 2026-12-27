@@ -8,12 +8,22 @@ from types import SimpleNamespace
 import pytest
 
 from netops_admin import (
-    cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_maintenance, cisco_routing, engine, eos_clear,
-    eos_maintenance, eos_save, errors, exec_eos, exec_ios, exec_junos, exec_nxos, execute, execute_prepare,
-    family_cisco_prepare as cisco, family_eos_prepare as eos, family_junos_prepare as junos, ios, ios_save, junos_aaa,
-    junos_clear, junos_maintenance, nxos, nxos_clear,
+    cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_maintenance, cisco_routing, engine, errors,
+    exec_ios, exec_nxos, execute, execute_prepare, family_cisco_prepare as cisco, ios, ios_save, nxos, nxos_clear,
+    plugin_host,
 )
 from netops_admin.access import AccessError
+from netops_core.host import role_callback
+from netops_core.plugins.ar.adapter import eos_maintenance, eos_save
+from netops_core.plugins.ju.plan import junos_aaa
+
+eos_clear = plugin_host.family_layer("eos", "adapter.eos_clear")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+eos = plugin_host.family_layer("eos", "adapter.family_eos_prepare")
+junos = plugin_host.family_layer("junos", "adapter.family_junos_prepare")
+junos_clear = plugin_host.family_layer("junos", "adapter.junos_clear")
+junos_maintenance = plugin_host.family_layer("junos", "adapter.junos_maintenance")
 
 SOURCE = Path(execute_prepare.__file__)
 
@@ -227,7 +237,7 @@ def test_an_unreadable_ios_snapshot_names_the_operation():
     (exec_ios, "ios", request("port-counters", "clear"), OSError("closed"), None),
     (exec_ios, "ios", request(), AccessError("timed out"), None),
     (exec_eos, "eos", request(), AccessError("timed out"), None),
-])
+], ids=lambda value: "netops_admin.exec_eos" if value is exec_eos else None)
 def test_a_failed_cisco_read_has_the_reason_of_its_operation(adapter, platform, asked, error, expected):
     target = SimpleNamespace(table=asked.table) if asked.op == "clear" else None
     refused = cisco.read_refusal(facts(adapter, platform, asked), adapter, asked, error, transaction=False,
@@ -291,13 +301,15 @@ def test_a_save_reads_the_difference_of_its_adapter(monkeypatch):
     assert cisco.read_save_diff(exec_ios, None, target, "text") == ("ios", "15.9", "text")
     assert cisco.read_save_diff(exec_nxos, None, target, "text") == "nxos"
     assert eos.read_save_diff(exec_eos, None, target, "text") == "eos"
-    error = errors.Rejected(["another difference"])
+    error = eos._target.Rejected(["another difference"])
 
     def compare(access, diff):
         raise error
 
     monkeypatch.setattr(eos_save, "compare_check", compare)
-    assert eos.save_refusal(exec_eos, None, "eos") is error and eos.save_refusal(exec_nxos, None, "nxos") is None
+    with plugin_host.converting():
+        save_refusal = eos._target.save_refusal
+        assert save_refusal(exec_eos, None, "eos") is error and save_refusal(exec_nxos, None, "nxos") is None
     monkeypatch.setattr(eos_save, "compare_check", lambda access, diff: None)
     assert eos.save_refusal(exec_eos, None, "eos") is None
 
@@ -305,13 +317,14 @@ def test_a_save_reads_the_difference_of_its_adapter(monkeypatch):
 def test_only_a_complete_restore_predicts_the_eos_configuration(monkeypatch):
     monkeypatch.setattr(eos_maintenance, "prepare_boot", lambda *arguments: "boot")
     monkeypatch.setattr(eos_maintenance, "prepare_restore", lambda *arguments: ("restore", arguments[-1]))
-    monkeypatch.setattr("netops_admin.eos_snmp_user.prepare", lambda *arguments: "user")
+    monkeypatch.setattr("netops_core.plugins.ar.plan.eos_snmp_user.prepare", lambda *arguments: "user")
     target = device("eos", accounts=["b", "a"])
     boot, restore = request(eos_maintenance.BOOT_TABLE), request(eos_maintenance.RESTORE_TABLE)
     assert eos.needs_baseline(restore) and not eos.needs_baseline(boot)
-    assert eos.individual_plan(None, None, target, boot, "", None) == ("boot", None)
-    assert eos.individual_plan(None, None, target, restore, "", None) == ("restore", ["a", "b"])
-    assert eos.individual_plan(None, None, target, request("snmp"), "", None) == ("user", None)
+    inventory = role_callback(cisco_accounts.inventory)
+    assert eos.individual_plan(None, None, target, boot, "", None, inventory=inventory) == ("boot", None)
+    assert eos.individual_plan(None, None, target, restore, "", None, inventory=inventory) == ("restore", ["a", "b"])
+    assert eos.individual_plan(None, None, target, request("snmp"), "", None, inventory=inventory) == ("user", None)
 
 
 def test_the_undo_of_an_account_finds_the_account_of_the_original(monkeypatch):
@@ -355,7 +368,8 @@ def test_the_junos_authorization_is_bound_in_the_plan(monkeypatch):
     monkeypatch.setattr(junos_aaa, "bind", lambda *arguments, **more: seen.append((arguments, more)))
     monkeypatch.setattr(engine, "plan_digest", lambda plan: "digest")
     plan = {}
-    junos.bind_authorization("access", "key", plan, "request", "text", None, applying=True)
+    junos.bind_authorization("access", "key", plan, "request", "text", None, applying=True,
+                             plan_digest=role_callback(engine.plan_digest))
     assert seen == [(("access", "key", plan, "request", "text", None), {"applying": True})]
     assert plan == {"plan_sha256": "digest"}
 
@@ -385,7 +399,7 @@ def test_an_undo_of_an_earlier_junos_plan_leaves_the_link_parameters_out():
 
 
 def test_an_undo_of_an_earlier_eos_plan_compares_the_earlier_state(monkeypatch):
-    monkeypatch.setattr("netops_admin.eos.legacy_interface_state", lambda state: ("earlier", state))
+    monkeypatch.setattr("netops_core.plugins.ar.plan.eos.legacy_interface_state", lambda state: ("earlier", state))
     plan = {"platform": "eos", "table": "interface"}
     assert eos.undo_view({"op": "update"}, plan, "e", "o") == (("earlier", "e"), ("earlier", "o"))
     for undo_plan, table in ((None, "interface"), ({"state_schema": 2}, "interface"), ({"op": "update"}, "vlan")):

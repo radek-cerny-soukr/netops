@@ -31,7 +31,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 with patch.object(sys, "path", [str(Path(HERE).resolve().parents[1] / "tests"), *sys.path]):
     from acceptance_fixture import (ARCHIVE, COUNT_CASES, FIXTURE, FROM_VERSION, RUN, TARGETS,
                                     NEXT_VERSION, SCOPED_VERSION, install_cases, scope_cases, scoped_sample, transfer,
-                                    transfer_tree)
+                                    transfer_tree, actions_cases, blind_install, install_field_cases, install_rc_cases,
+                                    report_key_cases, runtime_tree)
 
 TOOL = os.path.join(HERE, "..", "netops-release-sign.ps1")
 PWSH = os.environ.get("NETOPS_PWSH_IMAGE",
@@ -68,13 +69,17 @@ def assessment_name():
 
 def default_report(row):
     if row in BLIND_ROWS:
-        return {"version": V, "rehearsal": False, "overall": "PASS", "protocol_sha256": "3" * 64,
-                "checks": [{"check": c, "status": "PASS", "rc": 0} for c in INSTALL_CHECKS]}
+        report = blind_install(row.split("-")[2].title(), "amd64", version=V, healthz__body__version=V,
+                               digest_check__expected=A, digest_check__running=A)
+        del report["candidate_image"], report["candidate_commit"]
+        return report
     if row in LOCAL_ENGINE_ROWS:
         return engine_report(row)
-    # Retain only the check IDs of the archived reports. All data are synthetic.
+    # Keep the check IDs and Actions schemas, with synthetic results.
     archived = json.loads(Path(FIXTURE, f"acceptance-{row}.json").read_text())
     report = {"checks": [{"check": c["check"], "status": "PASS"} for c in archived["checks"]]}
+    if row.startswith("actions-"):
+        report.update(schema=archived["schema"], summary={"PASS": len(report["checks"])})
     if row in ("codex-cli-e2e", "claude-code-e2e"):
         report["overall"] = archived["overall"]
     if row == "code-review":
@@ -224,6 +229,26 @@ def remove_containers(label):
         subprocess.run(["docker", "rm", "-f", *found], check=True, capture_output=True, timeout=30)
 
 
+@contextlib.contextmanager
+def replaced_globals(**values):
+    """Replace globals that the functions of this file read, also in a worker of _parallel_main.
+
+    There sys.modules[__name__] holds only a copy of them, so patching the module object changes nothing."""
+    names = globals()
+    saved = {name: names[name] for name in values}
+    names.update(values)
+    try:
+        yield
+    finally:
+        names.update(saved)
+
+
+def runtime_build(reports):
+    """The build run that the Actions reports from 1.0.29 on name; empty for the reports of an earlier release."""
+    sample = reports.get("actions-amd64-device")
+    return {"build": {key: sample[key] for key in ("workflow_run_id", "workflow_run_attempt")}} if sample else {}
+
+
 class SignTool(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -321,7 +346,7 @@ class SignTool(unittest.TestCase):
                                         ("scan", "netops-%s-linux-%s-grype.json" % (V, arch), scan),
                                         ("gate", "netops-%s-linux-%s-gate.json" % (V, arch), self.patch("gate", {"status": self.gate_status, "database_built": self.db_built, "database_age_hours": self.db_age}, arch))):
                 files[kind] = {"file": name, "sha256": self.write(name, content)}
-            platforms[arch] = {"digest": self.digests[arch], "files": files}
+            platforms[arch] = {"platform": "linux/" + arch, "digest": self.digests[arch], "files": files}
         self.write(assessment_name(), self.assessments)
         manifest = {"schema": "netops-release-candidate/1", "product": "netops", "version": V,
                     "source": {"repository": "radek-cerny-soukr/netops", "commit": self.commit},
@@ -490,6 +515,152 @@ class SignTool(unittest.TestCase):
                 rc, out = self.run_tool()
                 self.assertEqual(rc, expected, out)
 
+    def runtime_verdicts(self, cases):
+        """Check the same checksum-covered directories in Python and Test-Acceptance."""
+        gate = release_module("report_gate")
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        release, source = runtime_tree(root / "source")
+        # This isolated release pair does not depend on the version of the checkout.
+        table = release / "client-check-sets.json"
+        policy = json.loads(table.read_text())
+        versions = policy["sets"]["netops-client-short/1"]["versions"]
+        if "1.0.29" not in versions:
+            versions.append("1.0.29")
+        table.write_text(json.dumps(policy))
+        fields, reports = scoped_sample(COMMIT, self.index_digest, self.digests, [], "1.0.29", source=source)
+        for client in ("codex-cli-e2e", "claude-code-e2e"):
+            del reports[client]
+        reports["code-review"] = default_report("code-review")
+        sample = reports["actions-amd64-device"]
+        build = {key: sample[key] for key in ("workflow_run_id", "workflow_run_attempt")}
+        self.patches["acceptance"] = lambda data, _: data.update(fields)
+        self.release_type = "minor"
+        expected = []
+        exercised = set()
+
+        def stage_source(path, version):
+            shutil.copytree(root / "source", path)
+
+        with replaced_globals(V="1.0.29"), patch.object(gate, "HERE", str(release)):
+            for label, changes, identity, valid in cases(reports, build):
+                self.reports = {**reports, **changes}
+                # Do not let build() restore a binding removed by a negative case.
+                for row, report in changes.items():
+                    self.reports[row] = {"candidate_commit": MISSING, "candidate_image": MISSING, **report}
+                self.patches["manifest"] = lambda data, _, build=identity: data.update(release_type="minor", build=build)
+                self.build()
+                findings = gate.gate(self.dir, True, release_type="minor")
+                with self.subTest(python=label):
+                    self.assertEqual(not findings, valid, (label, findings))
+                shutil.copytree(self.dir, root / f"case-{len(expected):03}")
+                expected.append((label, valid))
+                # Exercise the complete CheckOnly command once per verdict as well.
+                if valid not in exercised:
+                    exercised.add(valid)
+                    with self.subTest(cli=label), replaced_globals(transfer_tree=stage_source):
+                        rc, out = self.run_tool(build=False)
+                        self.assertEqual(rc, 0 if valid else 1, out)
+                        self.assertIn("OVERALL: " + ("PASS" if valid else "FAIL"), out)
+                        self.assertNotIn("check stopped", out)
+
+        # Reuse one interpreter for the matrix, with fresh checksums and rows per case.
+        rc, out, directory = self.run_function("""
+foreach ($statement in $ast.EndBlock.Statements) {
+    if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) { break }
+    . ([scriptblock]::Create($statement.Extent.Text))
+}
+$SourceDir = '/snap/source'
+$ReleaseType = 'minor'
+$Repository = 'radek-cerny-soukr/netops'
+foreach ($case in Get-ChildItem /snap -Directory -Filter 'case-*' | Sort-Object Name) {
+    $script:Rows.Clear()
+    $dir = $case.FullName
+    $manifest = Read-Json (Join-Path $dir 'netops-1.0.29-manifest.json')
+    $listed = Read-Sums $dir (Join-Path $dir 'netops-1.0.29-SHA256SUMS')
+    Test-Acceptance $dir $manifest $listed
+    $failed = @($script:Rows | Where-Object { $_.Status -cne 'PASS' })
+    if ($script:Rows.Count -ne 16 -or $script:Rows[0].Status -cne 'PASS') { throw "Incomplete $case $failed" }
+    if ($failed.Count) { Write-Output "FAIL $($failed[0].Detail)" } else { Write-Output 'PASS' }
+}
+""", fixture=root)
+        self.addCleanup(shutil.rmtree, directory)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(len(out.splitlines()), len(expected), out)
+        for (label, valid), verdict in zip(expected, out.splitlines()):
+            with self.subTest(case=label):
+                self.assertEqual(verdict.split()[0], "PASS" if valid else "FAIL", verdict)
+
+    def test_runtime_actions(self):
+        def cases(reports, build):
+            yield "all twelve reports", {}, build, True
+            row = "actions-amd64-device"
+            yield "explicit pass", {row: dict(reports[row], status="PASS", overall="PASS")}, build, True
+            for valid in (False, True):
+                for suite, label, changes in actions_cases(reports, valid=valid):
+                    yield (suite, label), changes, build, valid
+            row = "actions-arm64-syslog"
+            checks = reports[row]["checks"] + [dict(check="additional", status="PASS")]
+            yield "additional check", {row: dict(reports[row], checks=checks, summary={"PASS": 3})}, build, True
+            for key, value in (("schema", [reports[row]["schema"]]), ("summary", {"pass": 2}),
+                               ("job", "Runtime"), ("workflow_run_id", int(build["workflow_run_id"]))):
+                yield (key, value), {row: dict(reports[row], **{key: value})}, build, False
+            for digest in (self.index_digest, self.digests["amd64"]):
+                with patch.dict(self.digests, arm64=digest):
+                    changes = {row: dict(report, platform_digest=digest) for row, report in reports.items()
+                               if row.startswith("actions-arm64-")}
+                    yield ("invalid platform digest", digest), changes, build, False
+        self.runtime_verdicts(cases)
+
+    def test_runtime_attempts(self):
+        def cases(reports, build):
+            actions = {row: report for row, report in reports.items() if row.startswith("actions-")}
+            for key in build:
+                yield ("missing", key), {}, {k: v for k, v in build.items() if k != key}, False
+                for value in ("0", "", 1, None):
+                    changes = {row: dict(report, **{key: value}) for row, report in actions.items()}
+                    yield (key, value), changes, dict(build, **{key: value}), False
+            for attempt in ("9", "8", "0", "09", "9 ", 9, True, 9.0, None):
+                changes = {row: dict(report, workflow_run_attempt="10" if row.startswith("actions-arm64-") else attempt)
+                           for row, report in actions.items()}
+                yield attempt, changes, dict(build, workflow_run_attempt="9"), attempt == "9"
+            limit = "1" * 4300
+            changes = {row: dict(report, workflow_run_attempt=limit) for row, report in actions.items()}
+            yield "largest attempt length", changes, dict(build, workflow_run_attempt=limit), True
+            oversized = limit + "1"
+            changes = {row: dict(report, workflow_run_attempt=oversized) for row, report in actions.items()}
+            yield "oversized runtime attempt", changes, build, False
+            yield "oversized build attempt", changes, dict(build, workflow_run_attempt=oversized), False
+        self.runtime_verdicts(cases)
+
+    def test_runtime_install_codes(self):
+        def cases(reports, build):
+            row = "blind-install-debian-amd64"
+            report = reports[row]
+            self.assertEqual(report["step5"]["signature"], "test")
+            self.assertEqual(report["step5"]["release_rc"], 1)
+            self.assertIn(("unauthenticated-401", "PASS", 0),
+                          [(c["check"], c["status"], c["rc"]) for c in report["checks"]])
+            yield "expected HTTP 401 and TEST signature", {}, build, True
+            for rc in (-2**63, 2**63 - 1):
+                changed = dict(report, step5=dict(report["step5"], release_rc=rc))
+                yield ("release_rc", rc), {row: changed}, build, True
+            for label, changed, valid in report_key_cases(report):
+                yield label, {row: changed}, build, valid
+            release = dict(report, step5=dict(branch="download", signature="release", rc=0),
+                           digest_check=dict(method="repo-digests", result="MATCH",
+                                             expected=self.index_digest, running=self.index_digest))
+            yield "release signature and index", {row: release}, build, True
+            sessions = {name: dict(rc=0, server_version="29") for name in ("tty", "no_tty")}
+            rootless = dict(report, host=dict(report["host"], docker_mode="rootless"),
+                            step3=dict(branch="rootless", rc=0, new_session=sessions))
+            del rootless["selftest"]
+            yield "rootless without optional selftest", {row: rootless}, build, True
+            for check, value, changed in install_rc_cases(report):
+                yield (check, value), {row: changed}, build, False
+            for path, value, changed in install_field_cases(report):
+                yield (path, value), {row: changed}, build, False
+        self.runtime_verdicts(cases)
+
     def test_current_role_counts_in_both_readers(self):
         gate = release_module("report_gate")
         for state, tools, valid in (("running", 66, True), ("disabled", 47, True),
@@ -572,7 +743,7 @@ class SignTool(unittest.TestCase):
                             if row.startswith("actions-") or row == "code-review"}
             self.reports.update((row, report) for row, report in reports.items() if row not in major_only)
             self.patches["acceptance"] = lambda data, _: data.update(fields)
-            self.patches["manifest"] = lambda data, _: data.update(release_type="minor")
+            self.patches["manifest"] = lambda data, _: data.update(release_type="minor", **runtime_build(reports))
             self.assertEqual(len(self.reports), 15)
             self.release_type = "minor"
             rc, out = self.run_tool()
@@ -607,6 +778,7 @@ class SignTool(unittest.TestCase):
                                     if row.startswith(("actions-", "engine-")) or row == "code-review"}
                     self.reports.update(reports)
                     self.patches["acceptance"] = lambda data, _: data.update(fields)
+                    self.patches["manifest"] = lambda data, _: data.update(runtime_build(reports))
                     rc, out = self.run_tool()
                     self.assertEqual(rc, expected, out)
                     self.assertIn("OVERALL: " + ("FAIL" if expected else "PASS"), out)
@@ -818,7 +990,52 @@ class SignTool(unittest.TestCase):
                     self.assertRegex(out, rf"(?m)^acceptance {row}\s+FAIL\s+.*not run")
             self.reports[row] = default_report(row)
 
+    def test_published_historical_reports(self):
+        gate = release_module("report_gate")
+        accepted = gate.load_acceptance_set(FIXTURE)
+        self.assertEqual(gate.acceptance_findings(accepted, True, historical=True), [])
+        self.assertTrue(gate.acceptance_findings(accepted, True))
+        # Read archived reports for 1.0.13 without allowing new signatures for that version.
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        shutil.copytree(FIXTURE, root / "1.0.13")
+        evidence = Path(HERE).resolve().parents[1] / "evidence"
+        for number in range(16, 23):
+            version = f"1.0.{number}"
+            directory = root / version
+            directory.mkdir()
+            files = sorted((evidence / version).glob("acceptance-blind-install-*.json"))
+            self.assertEqual(len(files), 3)
+            for path in files:
+                report = json.loads(path.read_text())
+                problems = gate.blind_install_findings(path.stem.split("-")[-1], report, version, {}, None,
+                                                       historical=True)
+                self.assertEqual(problems, [], path.name)
+                shutil.copyfile(path, directory / path.name)
+        rc, out, directory = self.run_function("""
+foreach ($statement in $ast.EndBlock.Statements) {
+    if ($statement -is [System.Management.Automation.Language.FunctionDefinitionAst]) { break }
+    . ([scriptblock]::Create($statement.Extent.Text))
+}
+$SourceDir = '/tool/source'
+$manifest = Read-Json '/snap/1.0.13/netops-1.0.13-manifest.json'
+Test-Acceptance '/snap/1.0.13' $manifest @{}
+if ($script:Rows.Count -ne 1 -or $script:Rows[0].Status -cne 'FAIL' -or
+    (Test-SupportedVersion $manifest.version)) { throw 'Unexpected signing version' }
+foreach ($file in Get-ChildItem /snap -Recurse -Filter 'acceptance-blind-install-*.json') {
+    $report = Read-Json $file.FullName
+    $problem = Get-InstallProblem $report $true
+    if ($null -ne $problem) { throw "$file $problem" }
+    Write-Output 'PASS'
+}
+""", fixture=root)
+        self.addCleanup(shutil.rmtree, directory)
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(out.splitlines(), ["PASS"] * 23)
+
     def test_published_1022_acceptance(self):
+        gate = release_module("report_gate")
+        # The archive fixture contains only the acceptance assets and their manifests.
+        self.assertEqual(gate.acceptance_findings(gate.load_acceptance_set(ARCHIVE), True, historical=True), [])
         # Load the tool's own policy declarations before the first function.
         rc, out, directory = self.run_function("""
 foreach ($statement in $ast.EndBlock.Statements) {
@@ -1084,7 +1301,12 @@ if (@($script:Rows | Where-Object { $_.Status -cne "PASS" }).Count) { exit 1 }
                     self.assertRegex(out, r"(?m)^acceptance\s+FAIL\s+%s" % re.escape(failed["acceptance"]))
                 else:
                     for row in ROWS:
-                        self.assertRegex(out, r"(?m)^acceptance %s\s+PASS" % re.escape(row))
+                        # Both installations use the signed amd64 manifest descriptor.
+                        if row in BLIND_ROWS and path in (("image", "platforms"), ("image", "platforms", "amd64")):
+                            self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+installation does not match signed digest"
+                                             % re.escape(row))
+                        else:
+                            self.assertRegex(out, r"(?m)^acceptance %s\s+PASS" % re.escape(row))
 
     def test_missing_manifest_version_prints_the_failed_table(self):
         self.patches = {"manifest": lambda manifest, arch: manifest.pop("version")}

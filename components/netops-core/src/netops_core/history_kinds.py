@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .tools import PlanArgumentError, valid_since, valid_utc
-from .utc import valid_seconds
+from .utc import MICROS_PER_SECOND, MIN_UTC_US, from_microseconds, to_microseconds, valid_seconds
 
 
 @dataclass(frozen=True)
@@ -59,7 +59,7 @@ KINDS: dict[str, Kind] = {kind.name: kind for kind in (
     Kind("ospf6", "ospf_neighbor", ("scope", "neighbor_id"), ("state",), arguments={"address_family": "ipv6"}),
     Kind("lldp", "lldp_neighbor", ("local_port", "neighbor"), ("neighbor_port", "management_ip"), managed=True),
     Kind("lag", "lag", ("name",), ("protocol", "members"), default=False, managed=True),
-    Kind("port_vlan", "port_vlan", ("port",), ("mode", "access_vlan", "native_vlan", "tagged_vlans"),
+    Kind("port_vlan", "port_vlan", ("port",), ("mode", "access_vlan", "native_vlan", "tagged_vlans", "untagged_vlans"),
          default=False, managed=True),
     Kind("dhcp_binding", "dhcp_binding", ("mac",), ("ip", "interface", "vlan_id", "lease_seconds")),
     Kind("dhcp", "dhcp_binding", ("mac", "ip"), ("interface", "vlan_id", "hostname", "expiry", "lease_seconds"),
@@ -141,12 +141,12 @@ def ssh_step(kind: str, profile: str, query: str) -> dict[str, Any]:
     return {"id": kind, "tool": "ssh_read", "arguments": {"platform": profile, "query": query, "parameters": {}}}
 
 
-def _instant(field: str, value: str, parse_utc: Callable[[str], float]) -> float:
+def _instant_us(field: str, value: str, parse_utc: Callable[[str], float]) -> int:
     """An RFC 3339 UTC time that names a real calendar instant; anything else refuses the call as an argument."""
     try:
         if not valid_seconds(value):  # 60 and 61 never reach the role's converter (#23 F1)
             raise ValueError("invalid UTC time")
-        return parse_utc(value)
+        return to_microseconds(parse_utc(value))
     except (TypeError, ValueError, OverflowError):
         raise PlanArgumentError(field, "%s is not a valid RFC 3339 UTC time" % field) from None
 
@@ -160,21 +160,28 @@ def window(arguments: dict[str, Any], now: float, *, parse_utc: Callable[[str], 
     without tolerance. `parse_utc` and `utc_text` are the role's RFC 3339 converters of the store records.
     """
     until = arguments.get("until")
-    as_of = _instant("until", until, parse_utc) if until is not None else now
-    current = now if latest is None else max(now, latest)
-    # Compared at the precision of the RFC 3339 text (1 microsecond): the as_of of a first page, sent back as until,
-    # is never "in the future" because of the float round trip; one microsecond later already is.
-    if as_of > max(current, parse_utc(utc_text(current))):
+    try:
+        now_us = to_microseconds(now)
+        current_us = now_us if latest is None else max(now_us, to_microseconds(latest))
+    except (TypeError, ValueError, OverflowError):
+        raise PlanArgumentError("until", "The current time is outside the UTC range") from None
+    as_of_us = _instant_us("until", until, parse_utc) if until is not None else now_us
+    if as_of_us > current_us:
         raise PlanArgumentError("until", "until is in the future; omit it or give a past RFC 3339 UTC time")
     since = arguments.get("since")
     if not isinstance(since, str) or not valid_since(since):
         raise PlanArgumentError("since", "since is an RFC 3339 UTC time or 1-9999 m/h/d")
-    since_at = _instant("since", since, parse_utc) if valid_utc(since) else as_of - int(since[:-1]) * UNITS[since[-1]]
-    if not since_at < as_of:
+    if valid_utc(since):
+        since_us = _instant_us("since", since, parse_utc)
+    else:
+        since_us = as_of_us - int(since[:-1]) * UNITS[since[-1]] * MICROS_PER_SECOND
+        if since_us < MIN_UTC_US:
+            raise PlanArgumentError("since", "since is before the start of year 0001")
+    if since_us >= as_of_us:
         raise PlanArgumentError("since", "since must be before until")
-    if as_of - since_at > MAX_WINDOW_SECONDS:
+    if as_of_us - since_us > MAX_WINDOW_SECONDS * MICROS_PER_SECOND:
         raise PlanArgumentError("since", "The window is at most 90 days")
-    return since_at, as_of
+    return from_microseconds(since_us), from_microseconds(as_of_us)
 
 
 # ---- keys and comparison of normalized rows --------------------------------------------------------------------
@@ -191,12 +198,64 @@ def row_value(row: dict[str, Any], name: str, scope_fields: tuple[str, ...] = SC
     if name == "tagged_vlans":
         tagged = row.get("tagged_vlans")
         return sorted(tagged, key=str) if isinstance(tagged, list) else tagged
+    if name == "untagged_vlans":
+        untagged = row.get(name)
+        if isinstance(untagged, list) and all(type(vlan) is int and 1 <= vlan <= 4094 for vlan in untagged):
+            return sorted(untagged)
+        return None
     value = row.get(name)
     return value if isinstance(value, (str, int, float, bool)) or value is None else str(value)
 
 
 def sort_key(values: tuple[Any, ...]) -> tuple[Any, ...]:
     return tuple((value is None, type(value).__name__, str(value)) for value in values)
+
+
+PortInterval = tuple[tuple[int, ...], tuple[int, ...]]
+
+
+def _union(intervals: list[PortInterval]) -> list[PortInterval]:
+    merged: list[PortInterval] = []
+    for first, last in sorted(intervals):
+        if merged:
+            low, high = merged[-1]
+            # Only siblings have a known successor. Slot sizes and breakout widths are unknown.
+            if first <= high or (first[:-1] == high[:-1] and first[-1] == high[-1] + 1):
+                merged[-1] = low, max(high, last)
+                continue
+        merged.append((first, last))
+    return merged
+
+
+@dataclass(frozen=True)
+class LagMembers:
+    """What a plugin declares about the compact member selectors of one OS (its LAG_MEMBERS, registry.lag_members)."""
+
+    evidence: Callable[[Mapping[str, Any]], tuple[Any, ...]]        # the member lists of a row that prove a local port
+    bounds: Callable[[Any], tuple[str, str] | None]                 # first and last port of a selector, None if invalid
+    covers: Callable[[Iterable[str], Any], bool]                    # whether validated selectors name an observed port
+
+
+def member_intervals(members: Any, bounds: Callable[[str], tuple[str, str] | None]) -> list[PortInterval] | None:
+    """Canonical union for comparison only. A range of ports does not expand into their subports."""
+    if not isinstance(members, list):
+        return None
+    ports, subports = [], []
+    for member in members:
+        pair = bounds(member)
+        if pair is None:
+            return None
+        first, last = (tuple(map(int, port.split("/"))) for port in pair)
+        if len(first) == len(last) == 2:
+            ports.append((first, last))
+        else:
+            # A selector spanning breakouts also covers ordinary ports between its endpoints.
+            low = first if len(first) == 2 else (first[0], first[1] + 1)
+            if low <= last[:2]:
+                ports.append((low, last[:2]))
+            # A bare port precedes its first subport in the numeric ordering.
+            subports.append((first if len(first) == 3 else (*first, 1), last if len(last) == 3 else (*last, 0)))
+    return _union(ports) + _union(subports)
 
 
 def keyed(kind: Kind, rows: Iterable[dict[str, Any]]) -> dict[tuple[Any, ...], dict[str, Any]]:

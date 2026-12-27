@@ -72,6 +72,7 @@ def pages_survive(candidate, target, sizes=(1000, 1777, 48000)):
             joined += fragment
             if page['complete']:
                 break
+            assert type(page['next_offset']) is int and page['next_offset'] > offset, 'paging does not advance'
             offset = page['next_offset']
         assert joined == candidate
     return True
@@ -104,6 +105,7 @@ def test_schema_report_discloses_no_string_hidden_by_1_0_6():
                 old_pages.append(page['untrusted_device_output'])
                 if page['complete']:
                     break
+                assert type(page['next_offset']) is int and page['next_offset'] > offset, 'paging does not advance'
                 offset = page['next_offset']
             old = ''.join(old_worker.redact(old_proxy.sanitize_object(page, known), known)[0]
                           for page in old_pages)

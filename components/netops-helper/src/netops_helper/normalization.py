@@ -3,11 +3,14 @@ from __future__ import annotations
 
 import re
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.cisco_identity import is_ios_xe
 from netops_core.read.normalization import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     IDENTITY_FIELDS, IdentityError, RESULT_STATES, _one, _optional, counter_delta, source_record,
     response_envelope as _response_envelope,
 )
+
 
 # One profile per OS; the device type (switch/router/firewall) is an inventory
 # attribute that only enables template groups, never an identity check.
@@ -23,12 +26,6 @@ PLUGIN_LAYERS = {"linux": "read.identity_linux", "exos": "read.identity_exos"}
 def _family(profile):
     from . import plugin_host
     return plugin_host.family_layer(profile, PLUGIN_LAYERS[profile]) if profile in PLUGIN_LAYERS else None
-
-
-def _junos_first_member(output: str) -> str:
-    """Virtual chassis / dual RE print one block per member; use the first (fpc0/re0)."""
-    parts = re.split(r"(?mi)^(?:fpc|re)[0-9]+:[ \t]*\r?$", output)
-    return next((part for part in parts[1:] if part.strip()), output) if len(parts) > 1 else output
 
 
 def _nxos_sku(chassis: str | None) -> str | None:
@@ -71,27 +68,8 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
             hostname=_optional(output, r"^[ \t]*Device name:[ \t]*(\S+)", "hostname", warnings),
             uptime=_optional(output, r"^Kernel uptime is (.+)$", "uptime", warnings),
         )
-    elif profile == "arista_eos":
-        record.update(
-            model=_optional(output, r"^Arista[ \t]+(\S+)(?:[ \t].*)?$", "model", warnings),
-            os_version=_one(output, r"^Software image version:[ \t]*(\S+)"),
-            serial_number=_optional(output, r"^Serial number:[ \t]*(\S+)", "serial_number", warnings),
-            uptime=_optional(output, r"^Uptime:[ \t]*(.+)$", "uptime", warnings),
-        )
-        if not re.search(r"(?m)^Arista[ \t]+\S", output):
-            raise IdentityError("identity_os_mismatch")
-    elif profile.startswith("juniper_junos"):
-        member = _junos_first_member(output)
-        record.update(
-            hostname=_optional(member, r"^Hostname:[ \t]*(\S+)", "hostname", warnings),
-            model=_optional(member, r"^Model:[ \t]*(\S+)", "model", warnings),
-            os_version=_one(member, r"^Junos:[ \t]*(\S+)"),
-        )
-        if not record["os_version"]:
-            record["os_version"] = _one(output, r"^JUNOS (?:Software Release|Base OS boot)[ \t]+\[([^\]]+)\]")
-        if not record["os_version"]:
-            raise IdentityError("identity_os_mismatch")
-    else:
+    elif not (layer(Family.ARISTA, "read.hport").parse_identity(profile, record, output, warnings)
+              or layer(Family.JUNIPER, "read.hport").parse_identity(profile, record, output, warnings)):
         raise IdentityError("identity_unsupported")
     version_pattern = getattr(family, "VERSION_PATTERN", r"[0-9][A-Za-z0-9_.()+:-]*")
     if not record["os_version"] or not re.fullmatch(version_pattern, record["os_version"]):
@@ -104,18 +82,16 @@ def identity_supplements(profile: str) -> tuple[str, ...]:
     if (family := _family(profile)) is not None:
         return getattr(family, "IDENTITY_SUPPLEMENTS", ())
     return {
-        "arista_eos": ("hostname",),
-        "juniper_junos": ("hardware", "uptime"),
-        "juniper_junos_els": ("hardware", "uptime"),
+        **layer(Family.ARISTA, "read.hport").identity_supplements,
+        **layer(Family.JUNIPER, "read.hport").identity_supplements,
     }.get(profile, ())
 
 
 def supplement_identity(record: dict, query: str, output: str) -> None:
     patterns = {
         "switch": {"hostname": r"^SysName:[ \t]*(\S+)", "model": r"^System Type:[ \t]*(\S+)", "uptime": r"^System UpTime:[ \t]*(.+)$"},
-        "hostname": {"hostname": r"^(?:Hostname:[ \t]*|[ \t]*Hostname:[ \t]*)(\S+)"},
-        "hardware": {"serial_number": r"^Chassis[ \t]+(\S+)[ \t]+.+$"},
-        "uptime": {"uptime": r"^System booted:.*?\((.+?) ago\)"},
+        **layer(Family.ARISTA, "read.hport").supplement_identity,
+        **layer(Family.JUNIPER, "read.hport").supplement_identity,
     }
     for field, pattern in patterns.get(query, {}).items():
         value = _one(output, pattern)
@@ -186,10 +162,6 @@ _PERMISSION = re.compile(
 # IOS/IOS XE hide commands outside the read-only view behind a plain syntax error.
 _IOS_INVALID_INPUT = re.compile(r'(?mi)^[^\S\n]*%\s*Invalid input')
 _IOS_TACACS_DENIED = re.compile(r'(?mi)^[ \t]*Command authorization failed\.[ \t]*\r?$')
-_EOS_PRIVILEGED = re.compile(r"(?mi)^[ \t]*% Invalid input \(privileged mode required\) at line [0-9]+[ \t]*\r?$")
-EOS_UNAVAILABLE_LINE = (r'%[ \t]*Unavailable command(?: \(not supported on this hardware platform\))?'
-                        r'(?: at line [0-9]+)?')
-_EOS_UNAVAILABLE = re.compile(r'(?mi)^[ \t]*' + EOS_UNAVAILABLE_LINE + r'[ \t]*\r?$')
 _UNSUPPORTED = re.compile(
     r'(?mi)^[^\S\n]*(?:Method is not implemented on this platform\.'
     r'|%{1,2}\s*(?:Unrecognized command|Incomplete command|Ambiguous command|Invalid command|Invalid input)'
@@ -207,9 +179,6 @@ _NOT_CONFIGURED = re.compile(r'(?mi)^[^\S\n]*(?:%\s*BGP (?:not active|inactive)\
                              r'|Spanning-tree is not enabled at global level\b'
                              r'|%\s*Switch is not in mst mode\b'
                              r'|warning: [a-z0-9-]+ subsystem not running - not needed by configuration\b)')
-
-
-_JUNOS_OSPF_ABSENT = re.compile(r"(?i)OSPF instance is not running")
 
 
 # A final standalone prompt permits trailing blank lines. An appended prompt
@@ -238,38 +207,63 @@ def exos_exit_250(profile: str | None, rc: int | None, output: str, command: str
     return _family("exos").exos_exit_250(profile, rc, output, command)
 
 
-def eos_bgp_disabled(output: str, vrf: str = 'default') -> bool:
-    return output.strip() == f'BGP is disabled for VRF {vrf}'
-
-
 def confirmed_bgp_disabled(output: str, profile: str | None, command: str | None) -> bool:
     """Match an entire qualified BGP summary reply, including its scope."""
-    if profile == 'arista_eos' and command:
-        summary = re.fullmatch(r'show ip bgp summary(?: vrf ([A-Za-z0-9_.:-]+))?', command)
-        return bool(summary and eos_bgp_disabled(output, summary[1] or 'default'))
-    if profile in ('juniper_junos', 'juniper_junos_els') and command == 'show bgp summary | no-more':
-        lines = [line.strip() for line in output.splitlines() if line.strip()]
-        return lines in (['BGP is not running'],
-                         ["Warning: License key missing; requires 'BGP' license", 'BGP is not running'])
-    return False
+    return (layer(Family.ARISTA, "read.hport").confirmed_bgp_disabled(output, profile, command)
+            or layer(Family.JUNIPER, "read.hport").confirmed_bgp_disabled(output, profile, command))
+
+
+# NX-OS does not know the commands of a feature that is off and names the whole command in its refusal (Nexus 9300v
+# 9.3(12), exit status 16; a command above the role has another text and exit status 30). An unknown command is refused
+# the same way, so only table reads that NX-OS has once the feature is on are listed.
+_NXOS_FEATURE_READS = frozenset({
+    'show bgp ipv4 unicast summary', 'show bgp ipv6 unicast summary', 'show ip ospf neighbors',
+    'show ipv6 ospfv3 neighbors', 'show ip dhcp snooping binding',
+})
+_IOS_BGP_SUMMARY = 'show ip bgp summary'
+
+
+def states_not_configured(profile: str | None, command: str | None) -> bool:
+    """Whether a whole reply to this command can state that its function is not configured. Such a statement holds only
+    without an error on stderr, so the transport watches the stderr of these reads (`engine._exec_read`)."""
+    return (profile in {'cisco_ios', 'cisco_xe'} and command == _IOS_BGP_SUMMARY
+            or profile == 'cisco_nxos' and command in _NXOS_FEATURE_READS
+            or layer(Family.ARISTA, "read.hport").states_not_configured(profile, command)
+            or layer(Family.JUNIPER, "read.hport").states_not_configured(profile, command))
+
+
+def _cisco_not_configured(output: str, profile: str | None, command: str | None, rc: int | None) -> bool:
+    if profile in {'cisco_ios', 'cisco_xe'}:
+        return command == _IOS_BGP_SUMMARY and rc in (0, None) and output.strip() == '% BGP not active'
+    return (profile == 'cisco_nxos' and command in _NXOS_FEATURE_READS and rc == 16
+            and [line for line in output.splitlines() if line.strip()]
+            == [f"Syntax error while parsing '{command}'", 'Cmd exec error.'])
+
+
+def confirmed_not_configured(output: str, profile: str | None, command: str | None, rc: int | None) -> bool:
+    """Match an entire reply, exit status included, by which the device states that the function read by `command` is
+    not configured."""
+    return (_cisco_not_configured(output, profile, command, rc)
+            or layer(Family.ARISTA, "read.hport").confirmed_not_configured(output, profile, command, rc)
+            or rc in (0, None) and layer(Family.JUNIPER, "read.hport").confirmed_not_configured(output, profile, command))
 
 
 def output_status(output: str, *, rc: int | None = 0, truncated: bool = False, profile: str | None = None, command: str | None = None) -> str:
     """`truncated` is for a capture limit; a paged but complete capture is not truncated."""
     if truncated or _terminal_pager(output):
         return 'truncated'
-    if (profile == 'arista_eos' and _EOS_PRIVILEGED.search(output)
+    status = layer(Family.ARISTA, "read.hport").output_status(profile, output)
+    if (status == 'permission_denied'
             or _PERMISSION.search(output)
             or profile in {'cisco_ios', 'cisco_xe'} and (_IOS_INVALID_INPUT.search(output) or _IOS_TACACS_DENIED.search(output))):
         return 'permission_denied'
-    if _UNSUPPORTED.search(output) or (profile == 'arista_eos' and _EOS_UNAVAILABLE.search(output)):
+    if _UNSUPPORTED.search(output) or status == 'unsupported':
         return 'unsupported'
     if (_NOT_CONFIGURED.search(output)
             or rc in (0, None) and confirmed_bgp_disabled(output, profile, command)
             or profile in {'cisco_ios', 'cisco_xe'} and command in {'show snmp', 'show snmp engineID'} and rc in (0, None)
             and output.strip() == '%SNMP agent not enabled'
-            or profile in {'juniper_junos', 'juniper_junos_els'} and rc in (0, None)
-            and _JUNOS_OSPF_ABSENT.fullmatch(output.strip())):
+            or layer(Family.JUNIPER, "read.hport").output_status(profile, rc, output) == 'not_applicable'):
         return 'not_applicable'
     if profile == 'cisco_nxos' and command and command.startswith(
             ('show spanning-tree mst', 'show lldp neighbors interface ', 'show cdp neighbors interface ')):
@@ -300,7 +294,6 @@ _EXPLICIT_RO_REFUSAL = r"(?:Authorization failed|Authorization denied|Permission
 _CISCO_RO_REFUSAL = re.compile(r"(?mi)^[ \t]*%[ \t]*" + _EXPLICIT_RO_REFUSAL + r"[^\r\n]*\r?$")
 # IOS/IOS XE read-only views answer a hidden command with "% Invalid input".
 _IOS_RO_REFUSAL = re.compile(r"(?mi)^[ \t]*%[ \t]*(?:Invalid input|" + _EXPLICIT_RO_REFUSAL + r")[^\r\n]*\r?$")
-_JUNOS_RO_REFUSAL = re.compile(r"(?mi)^[ \t]*error: permission denied(?::[^\r\n]*)?[ \t]*\r?$")
 
 
 # IOS/IOS XE answer a command outside the account's view and a command the image does not have (a router image
@@ -321,13 +314,10 @@ def permission_refused(profile: str, output: str, command: str | None = None) ->
     """Extra RO-account refusals, scoped to the OS that emits them."""
     if profile in {"cisco_ios", "cisco_xe"}:
         return _IOS_RO_REFUSAL.search(output) is not None or _IOS_TACACS_DENIED.search(output) is not None
-    if profile == "arista_eos" and _EOS_PRIVILEGED.search(output):
-        return True
-    if profile in {"cisco_nxos", "arista_eos"}:
+    if profile == "cisco_nxos":
         return _CISCO_RO_REFUSAL.search(output) is not None
-    if profile.startswith("juniper_junos"):
-        return _JUNOS_RO_REFUSAL.search(output) is not None
-    return False
+    return (layer(Family.ARISTA, "read.hport").permission_refused(profile, output, _CISCO_RO_REFUSAL=_CISCO_RO_REFUSAL)
+            or layer(Family.JUNIPER, "read.hport").permission_refused(profile, output))
 
 
 _TEMPLATE_ERROR = re.compile(r"(?mi)^[ \t]*%[ \t]*(?:Incomplete command|Ambiguous command|Invalid command\b)[^\r\n]*\r?$")
@@ -335,4 +325,5 @@ _TEMPLATE_ERROR = re.compile(r"(?mi)^[ \t]*%[ \t]*(?:Incomplete command|Ambiguou
 
 def template_refused(profile: str, output: str, command: str | None = None) -> bool:
     """Command not accepted as written (template error or unsupported); not a permission refusal."""
-    return profile in {"cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos"} and _TEMPLATE_ERROR.search(output) is not None
+    return (profile in {"cisco_ios", "cisco_xe", "cisco_nxos"} and _TEMPLATE_ERROR.search(output) is not None
+            or layer(Family.ARISTA, "read.hport").template_refused(profile, output, _TEMPLATE_ERROR=_TEMPLATE_ERROR))

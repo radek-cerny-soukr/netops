@@ -17,7 +17,7 @@ import collect_health_bootstrap_trace as col
 import test_health_bootstrap_profile as base
 
 CID = "a" * 64
-HEALTH = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health")
+HEALTH = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health", "--probe")
 TASK = "/run/containerd/io.containerd.runtime.v2.task/moby/" + CID
 EXEC_ARGV = ["runc", "--root", "/var/run/docker/runtime-runc/moby", "--log", TASK + "/log.json",
              "--log-format", "json", "--systemd-cgroup", "exec", "--process", "/tmp/runc-process484860385",
@@ -34,6 +34,35 @@ STATUS = ("Name:\tpython\nUid:\t0\t0\t0\t0\nGid:\t0\t0\t0\t0\nGroups:\t\nNoNewPr
 
 def ident(dev, ino):
     return SimpleNamespace(st_dev=dev, st_ino=ino)
+
+
+class ProbeConfiguration(unittest.TestCase):
+    def inspect(self, **changes):
+        health = {"Test": ["CMD", *HEALTH[2:]], "Interval": 30000000000, "Timeout": 10000000000,
+                  "StartPeriod": 20000000000, "Retries": 3, **changes}
+        info = {"id": CID, "image": "sha256:" + "0" * 64, "pid": 100,
+                "running": True, "restarts": 0, "runtime": "runc", "health": health}
+        result = SimpleNamespace(returncode=0, stdout=json.dumps(info))
+        with mock.patch.object(col.subprocess, "run", return_value=result):
+            return col.inspect(CID)
+
+    def test_exact_image_and_compose_probe(self):
+        self.assertEqual(self.inspect()["id"], CID)
+
+    def test_reject_legacy_shell_or_altered_commands(self):
+        old = "/usr/local/bin/netops health || exit 1"
+        for test in (["CMD", "/usr/local/bin/netops", "health"], ["CMD", *HEALTH[2:], "extra"],
+                     ["CMD", "/bin/sh", "-c", old], ["CMD-SHELL", old],
+                     ["CMD-SHELL", "/usr/local/bin/netops health --probe"],
+                     ["CMD", "netops", "health", "--probe"], ["NONE"], [], None):
+            with self.subTest(test=test), self.assertRaisesRegex(col.EvidenceError, "unreviewed-health-configuration"):
+                self.inspect(Test=test)
+
+    def test_reject_other_settings(self):
+        for key, value in (("Interval", 1), ("Timeout", 1), ("StartPeriod", 0), ("Retries", 4),
+                           ("Retries", 3.0), ("StartInterval", 1)):
+            with self.subTest(key=key, value=value), self.assertRaisesRegex(col.EvidenceError, "unreviewed-health-configuration"):
+                self.inspect(**{key: value})
 
 
 class IdentityMaps(unittest.TestCase):

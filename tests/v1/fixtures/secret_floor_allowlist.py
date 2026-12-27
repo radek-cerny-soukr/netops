@@ -1,7 +1,8 @@
 """Public text that historical redaction could consume while looking for credentials."""
 import re
 
-from netops_core.secret_classes import junos_snmp_communities, secret_at, token_at
+from netops_core.plugins.ju.disclosure.kmask import junos_snmp_communities
+from netops_core.secret_classes import secret_at, token_at
 
 _ENC_WORD = re.compile(r'\bENC(?P<gap>(?:[ \t]|\\[nrt])+)(?P<value>[^\s"\']+)')
 _ENC_ADDRESS = re.compile(r"\d{1,3}(?:\.\d{1,3}){3}(?:/\d+)?")

@@ -155,6 +155,35 @@ def test_run_planned_matches_the_original(name):
     assert (budget.sessions, budget.began) == (expected["sessions"], expected["began"])
 
 
+@pytest.mark.parametrize(("limit", "failure", "expected"), [
+    (3, None, ("PolicyScopeError", 2, 1)), (3, TimeoutError("late"), ("TimeoutError", 2, 1)),
+    (1, None, ("PlannedCostExceeded", 1, 1)),
+], ids=["required-missing", "reader-fails", "over-cost"])
+def test_a_refused_step_names_its_commands_and_sessions(limit, failure, expected):
+    budget, counters = c.Budget(), []
+
+    @contextmanager
+    def bind(allowed, used, counter):
+        counters.append(counter)
+        yield
+
+    def dispatch(tool, arguments, step_id):
+        budget.sessions += 1
+        for _ in range(2):
+            counters[0].charge()
+        if failure is not None:
+            raise failure
+        return {"ok": True, "records": []}
+
+    spec = {"sources": c.PLANNED_SOURCES, "cost": limit, "tool": "switch_read", "id": "t1", "arguments": {}}
+    with pytest.raises(Exception) as caught:
+        sources.run_planned(spec, budget, new_counter=ft_exec.PlannedCommands, bind=bind, dispatch=dispatch,
+                            exceeded=PlannedCostExceeded)
+    error = caught.value
+    sent = error.sent if isinstance(error, PlannedCostExceeded) else error.planned_commands
+    assert (type(error).__name__, sent, error.planned_sessions) == expected
+
+
 def test_planned_pins_cover_every_case():
     assert set(pins.PLANNED) == set(c.PLANNED_CASES)
 

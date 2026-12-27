@@ -11,12 +11,15 @@ import pytest
 from conftest import request_bytes
 from fake_eos import FIRMWARE, FakeEos, fixture
 
-from netops_admin import audit_gate, eos, exec_eos, execute
+from netops_admin import audit_gate, execute, plugin_host
 from netops_admin.config import DEFAULT_LIMITS, Config, Device, Notify
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+eos = plugin_host.family_layer("eos", "plan.eos")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 ACCOUNTS = ("admin", "netops-admin", "netops-ro")
 SECRET_TEXT = "k7c Eos Vb8Wn"

@@ -190,11 +190,13 @@ def _walk(fetch, max_pages, total_bytes):
     for _ in range(max_pages):
         page = fetch(offset, digest)
         pages.append(page)
-        if page["next_offset"] is None:
+        next_offset = page["next_offset"]
+        if next_offset is None:
             return pages
-        assert page["next_offset"] == offset + page["returned_bytes"] > offset
-        assert page["next_offset"] <= total_bytes, f"paging runs past the end of the text ({total_bytes} bytes)"
-        offset, digest = page["next_offset"], page["content_sha256"]
+        assert type(next_offset) is int
+        assert next_offset == offset + page["returned_bytes"] > offset
+        assert next_offset <= total_bytes, f"paging runs past the end of the text ({total_bytes} bytes)"
+        offset, digest = next_offset, page["content_sha256"]
     pytest.fail(f"paging did not end within {max_pages} pages (the whole text has {total_bytes} bytes)")
 
 
@@ -215,6 +217,17 @@ def test_the_page_walk_fails_explicitly_when_the_paging_never_ends():
     # A pager that stays within the text but has no end is stopped by the page limit; one that runs past the end by the offset check.
     with pytest.raises(AssertionError, match="runs past the end of the text"):
         _walk(endless, 500, 50)
+
+
+@pytest.mark.parametrize("continuations", [(0,), (1, 0), ("1",), (1.0,), (True,)])
+def test_the_page_walk_rejects_an_invalid_offset_before_fetching_again(continuations):
+    offsets = iter(continuations)
+
+    def fetch(offset, digest):
+        return {"returned_bytes": 1, "next_offset": next(offsets), "content_sha256": "x"}
+
+    with pytest.raises(AssertionError):
+        _walk(fetch, 3, 3)
 
 
 @pytest.mark.parametrize("count", [12, 16])
@@ -284,16 +297,10 @@ def test_an_offset_inside_a_record_is_refused(monkeypatch):
 def test_a_page_limit_returns_whole_records_and_marks_the_page_incomplete(monkeypatch):
     _fake(monkeypatch, RESERVED)
     whole = _records(_read())
-    pages, offset, digest = [], 0, None
-    while True:
-        page = _read(offset=offset, max_bytes=1_000, digest=digest)
-        pages.append(page)
-        assert page["untrusted_device_output"].endswith("\n")
-        if page["next_offset"] is None:
-            break
-        assert page["complete"] is False
-        offset, digest = page["next_offset"], page["content_sha256"]
+    pages = _pages(1_000)
     assert len(pages) > 1 and pages[-1]["complete"] is True
+    assert all(page["untrusted_device_output"].endswith("\n") for page in pages)
+    assert all(page["complete"] is False for page in pages[:-1])
     assert [row for page in pages for row in _records(page)] == whole
 
 
@@ -367,6 +374,95 @@ def test_a_repeated_block_that_is_not_projected_stays_ignored(monkeypatch):
 def _reservation_variant(edit):
     return edit(_config([(1, "internal", _ranges(1), [("192.0.2.9", "00:00:5e:00:53:09")]),
                          (2, "dmz", _ranges(1), [("192.0.2.10", "00:00:5e:00:53:0a")])]))
+
+
+@pytest.mark.parametrize("mask", ["0.0.0.0", "255.255.254.0", "255.255.255.0", "255.255.255.254", "255.255.255.255", None])
+def test_contiguous_or_omitted_netmask_keeps_the_server_and_reservation(monkeypatch, mask):
+    line = "" if mask is None else f"        set netmask {mask}\n"
+    _fake(monkeypatch, _reservation_variant(lambda text: text.replace("        set netmask 255.255.255.0\n", line, 1)))
+    result = _read()
+    assert result["complete"] is True and result["status"] == "ok"
+    assert result["coverage"]["complete"] is True and result["coverage"]["parsed_records"] == 4
+    server, reservation, _, _ = _records(result)
+    assert server["netmask"] == mask and server["reservations"] == 1
+    assert server["default_gateway"] == "192.0.2.1" and reservation["ip"] == "192.0.2.9"
+
+
+@pytest.mark.parametrize("mask", [
+    str(ipaddress.IPv4Address(0xFF00FF00)),  # Noncontiguous mask, not a documentation address.
+    "0.0.0.255", "255.255.255.256", "255.255.255.00",
+])
+def test_invalid_netmask_drops_only_its_server_and_reservations(monkeypatch, mask):
+    _fake(monkeypatch, _reservation_variant(lambda text: text.replace("255.255.255.0", mask, 1)))
+    result = _read()
+    assert result["complete"] is False and result["status"] == "unparsed"
+    coverage = result["coverage"]
+    assert coverage["complete"] is False and coverage["parsed_records"] == 2
+    assert [line.strip() for line in coverage["unparsed_lines_text"]] == ["edit 1", f"set netmask {mask}"]
+    server, reservation = _records(result)
+    assert server["server_id"] == reservation["server_id"] == 2
+    assert server["reservations"] == 1 and reservation["ip"] == "192.0.2.10"
+
+
+@pytest.mark.parametrize("side", ["before", "after"])
+def test_unknown_reservation_block_either_side_of_a_page_boundary(monkeypatch, side):
+    reservations = [(f"192.0.2.{i}", f"00:00:5e:00:53:{i:02x}") for i in range(1, 16)]
+    text = _config([(1, "internal", _ranges(1), reservations)])
+    _fake(monkeypatch, text)
+    control = _pages(1_000)
+    assert control[-1]["complete"] is True
+    expected = [row for page in control for row in _records(page)]
+    assert [row["id"] for row in expected[1:]] == list(range(1, 16))
+    # Locate the boundary on the intact capture before removing a record shifts the page breaks.
+    target = _records(control[0])[-1] if side == "before" else _records(control[1])[0]
+    mac = f'                set mac {target["mac"]}\n'
+    block = ("                config future\n                    edit 1\n"
+             "                        config nested\n                            edit 2\n"
+             "                            next\n                        end\n                    next\n                end\n")
+    _fake(monkeypatch, text.replace(mac, mac + block, 1))
+    whole = _read()
+    assert whole["status"] == "unparsed" and whole["complete"] is False
+    coverage = whole["coverage"]
+    assert coverage["complete"] is False and coverage["parsed_records"] == 15
+    assert coverage["unparsed_entries"] == 2
+    assert [line.strip() for line in coverage["unparsed_lines_text"]] == [f'edit {target["id"]}', "config future"]
+    expected.remove(target)
+    expected[0]["reservations"] = 14
+    assert _records(whole) == expected
+    pages = _pages(1_000)
+    assert len(pages) > 1 and "".join(page["untrusted_device_output"] for page in pages) == whole["untrusted_device_output"]
+    for page in pages:
+        assert page["status"] == "unparsed" and page["complete"] is False
+        assert page["coverage"] == coverage
+
+
+def test_unclosed_reservation_block_reports_its_start_and_keeps_only_closed_servers(monkeypatch):
+    mac = "                set mac 00:00:5e:00:53:0a\n"
+    cut = _reservation_variant(lambda text: text.partition(mac)[0] + mac + "                config future\n")
+    _fake(monkeypatch, cut)
+    result = _read()
+    assert result["status"] == "unparsed" and result["complete"] is False
+    coverage = result["coverage"]
+    assert coverage["complete"] is False and coverage["parsed_records"] == 2
+    assert [line.strip() for line in coverage["unparsed_lines_text"]] == ["config future"]
+    server, reservation = _records(result)
+    assert server["server_id"] == reservation["server_id"] == 1
+    assert server["reservations"] == 1 and reservation["ip"] == "192.0.2.9"
+
+
+def test_ten_digit_reservation_id_is_accepted_once_per_server(monkeypatch):
+    text = _config([(1, "internal", [], [("192.0.2.9", "00:00:5e:00:53:09"), ("192.0.2.10", "00:00:5e:00:53:0a")]),
+                    (2, "dmz", [], [("192.0.2.11", "00:00:5e:00:53:0b")])])
+    text = text.replace("edit 1\n                set ip", "edit 9999999999\n                set ip")
+    _fake(monkeypatch, text)
+    control = _read()
+    assert control["complete"] is True and control["coverage"]["parsed_records"] == 5
+    assert [row["id"] for row in _records(control) if row["record"] == "reservation"] == [9999999999, 2, 9999999999]
+    _fake(monkeypatch, text.replace("edit 2\n                set ip", "edit 9999999999\n                set ip"))
+    result = _read()
+    assert result["status"] == "unparsed" and result["complete"] is False
+    assert result["coverage"]["parsed_records"] == 2
+    assert _records(result) == _records(control)[-2:]
 
 
 @pytest.mark.parametrize(("name", "edit", "dropped_lines"), [

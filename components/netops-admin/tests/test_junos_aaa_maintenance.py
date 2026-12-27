@@ -14,8 +14,13 @@ from test_junos_admin_profiles import Switch
 from test_mcp_server import call
 from test_access import Shell, device_access
 
-from netops_admin import cli, exec_junos, execute, junos, junos_aaa, junos_maintenance as maintenance, mcp_server
+from netops_admin import cli, execute, mcp_server, plugin_host
 from netops_admin.access import AccessError
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_aaa = plugin_host.family_layer("junos", "plan.junos_aaa")
+maintenance = plugin_host.family_layer("junos", "adapter.junos_maintenance")
 
 CAPTURES = Path(__file__).parent / "fixtures" / "junos_aaa_maintenance"
 EXAMPLE = "192.0.2.41"

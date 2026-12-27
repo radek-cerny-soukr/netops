@@ -4,9 +4,10 @@ from functools import wraps
 
 import pytest
 
-from netops_admin import eos_cycle, execute, ios_cycle, mcp_server, oneshot, plugin_host
+from netops_admin import execute, ios_cycle, mcp_server, oneshot, plugin_host
 from netops_admin.errors import Rejected
 from netops_core import api, registry
+from netops_core.plugins.ar.adapter import eos_cycle
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
 
@@ -27,6 +28,7 @@ def legacy_cycle(monkeypatch):
         return measured(runtime, device, request, allow_lab=allow_lab)
 
     monkeypatch.setattr(execute, "_measured", legacy_measured)
+    monkeypatch.setattr(plugin_host.host().execute, "measured", plugin_host._service(legacy_measured))
 
     def legacy_admission(module):
         admission = module._admissible

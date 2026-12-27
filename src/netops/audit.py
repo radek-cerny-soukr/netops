@@ -36,6 +36,7 @@ SYSLOG_STALE_SECONDS = 300
 SYSLOG_MIN_RATE = 65536
 SMALL_AUDIT_MESSAGE = 65536
 READ_CALLER = ContextVar("netops_read_caller", default=False)
+READ_BUDGET = ContextVar("netops_read_budget", default=False)
 READ_SEGMENT = re.compile(r"(?:current|[0-9]+)-read\.jsonl")
 QUEUE_NAME = re.compile(r"[0-9]+-([0-9a-f]{32})(-read)?\.queue")
 EVICTION_JOURNALS = ("segment-evictions.json", "read-segment-evictions.json")
@@ -316,7 +317,7 @@ class Audit:
             sync_directory(self.directory)
 
     def _append_local(self, encoded, read):
-        # Separate budgets: the read token has a fixed reserve of half the budget,
+        # The read token and delegated Auditor profiles share half the budget,
         # owner, Admin and legacy records the rest. Each scope expires and reclaims
         # only its own segments, so neither can push out or starve the other.
         reserve = self.budget // 2
@@ -362,7 +363,7 @@ class Audit:
         sync_directory(self.directory)
 
     def _append_locked(self, encoded):
-        read = READ_CALLER.get()
+        read = READ_BUDGET.get()
         if self.settings["mode"] == "local":
             self._append_local(encoded, read)
             return
@@ -419,7 +420,7 @@ class Audit:
                 event["caller_kind"] = READ_SCOPE
             # A protected write (including a failed health check's audit)
             # says nothing about space in the read queue, and vice versa.
-            scope = READ_SCOPE if read else "protected"
+            scope = READ_SCOPE if READ_BUDGET.get() else "protected"
             async with self.lock:
                 try:
                     await asyncio.to_thread(self._append, event)

@@ -118,8 +118,8 @@ CODE_PATTERNS = (
 
 # The native plugin packages whose plan and adapter layers raise the Admin refusals (1.0.25: the Extreme
 # plan moved from netops_admin.exos to netops_core.plugins.xt.plan, the FortiOS layers to netops_core.plugins.ft;
-# 1.0.27: the Linux and Ruckus layers to lx and ru).
-PLUGIN_PACKAGES = ("ft", "xt", "lx", "ru")
+# 1.0.27: the Linux and Ruckus layers to lx and ru, 1.0.29: Arista and Juniper to ar and ju).
+PLUGIN_PACKAGES = ("ft", "xt", "lx", "ru", "ar", "ju")
 
 
 def _source_roots() -> list:
@@ -348,13 +348,16 @@ def test_a_cisco_preflight_replaces_only_a_refusal_without_an_own_code(monkeypat
 
 
 def test_a_junos_profile_preflight_replaces_only_a_refusal_without_an_own_code(monkeypatch):
-    from netops_admin import exec_junos, junos
+    from netops_admin import plugin_host
+    from netops_core.host import role_callback
+    from netops_core.plugins.ju.plan import junos
+    exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 
     plan = {"table": next(iter(junos.admin_access.OBJECTS)), "key": "sample", "firmware": None, "prechecks": []}
     monkeypatch.setattr(junos, "load", lambda *_arguments: None)
     for refused, expected in ([(refused, ["junos_profile_readback_unreadable"]) for refused in _replaceable()]
                               + [(refused, refused.reason_codes) for refused in _kept()]):
-        monkeypatch.setattr(junos.admin_access, "preflight", _raising(refused))
+        monkeypatch.setattr(junos.admin_access, "preflight", role_callback(_raising(refused)))
         assert _codes(lambda: exec_junos._admin_profile_preflight(None, None, plan, "")) == expected
 
 

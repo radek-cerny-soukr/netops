@@ -7,8 +7,10 @@ from approved_apply import approved_apply
 from fake_eos import FakeEos
 from test_eos import make_runtime, request, steps
 
-from netops_admin import audit, enrollment, exec_eos, execute
+from netops_admin import audit, enrollment, execute, plugin_host
 from netops_admin.access import AccessError
+
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 BASE = datetime.datetime(2026, 12, 1, 12, 0, 0)
 NAME = "lab-ceos"

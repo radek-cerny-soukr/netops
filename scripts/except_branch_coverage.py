@@ -68,10 +68,10 @@ BASELINE = Path(__file__).with_suffix(".json")
 SECURITY_MODULES = {
     "netops-auditor": (
         "netops_auditor/collect.py", "netops_auditor/collect_exec.py", "netops_auditor/family_cisco.py",
-        "netops_auditor/family_eos.py", "netops_auditor/family_junos.py", "netops_auditor/store.py",
-        "netops_auditor/cli.py", "netops_core/ssh_collection.py", "netops_core/plugins/ft/audit/cli_role.py",
-        "netops_core/plugins/ft/audit/collect_role.py", "netops_core/plugins/ru/audit/cli_role.py",
-        "netops_core/plugins/ru/audit/collect_role.py",
+        "netops_core/plugins/ar/audit/family_eos.py", "netops_core/plugins/ju/audit/family_junos.py",
+        "netops_auditor/store.py", "netops_auditor/cli.py", "netops_core/ssh_collection.py",
+        "netops_core/plugins/ft/audit/cli_role.py", "netops_core/plugins/ft/audit/collect_role.py",
+        "netops_core/plugins/ru/audit/cli_role.py", "netops_core/plugins/ru/audit/collect_role.py",
     ),
     "netops-admin": (
         "netops_admin/execute.py", "netops_admin/execute_adapters.py", "netops_admin/execute_apply.py",
@@ -85,15 +85,15 @@ SECURITY_MODULES = {
         "netops_admin/family_cisco_change.py", "netops_admin/family_cisco_clear.py",
         "netops_admin/family_cisco_dispatch.py", "netops_admin/family_cisco_prepare.py",
         "netops_admin/family_cisco_recover.py", "netops_admin/family_cisco_return.py",
-        "netops_admin/family_cisco_undo.py", "netops_admin/family_eos_apply.py",
-        "netops_admin/family_eos_change.py", "netops_admin/family_eos_clear.py",
-        "netops_admin/family_eos_dispatch.py", "netops_admin/family_eos_prepare.py",
-        "netops_admin/family_eos_recover.py", "netops_admin/family_eos_undo.py",
-        "netops_admin/family_junos_apply.py", "netops_admin/family_junos_change.py",
-        "netops_admin/family_junos_clear.py", "netops_admin/family_junos_dispatch.py",
-        "netops_admin/family_junos_prepare.py", "netops_admin/family_junos_recover.py",
-        "netops_admin/family_junos_return.py", "netops_admin/family_junos_undo.py", "netops_admin/notify.py",
-        "netops_admin/state.py", "netops_admin/audit.py",
+        "netops_admin/family_cisco_undo.py", "netops_core/plugins/ar/adapter/family_eos_apply.py",
+        "netops_core/plugins/ar/adapter/family_eos_change.py", "netops_core/plugins/ar/adapter/family_eos_clear.py",
+        "netops_core/plugins/ar/adapter/family_eos_dispatch.py", "netops_core/plugins/ar/adapter/family_eos_prepare.py",
+        "netops_core/plugins/ar/adapter/family_eos_recover.py", "netops_core/plugins/ar/adapter/family_eos_undo.py",
+        "netops_core/plugins/ju/adapter/family_junos_apply.py", "netops_core/plugins/ju/adapter/family_junos_change.py",
+        "netops_core/plugins/ju/adapter/family_junos_clear.py", "netops_core/plugins/ju/adapter/family_junos_dispatch.py",
+        "netops_core/plugins/ju/adapter/family_junos_prepare.py", "netops_core/plugins/ju/adapter/family_junos_recover.py",
+        "netops_core/plugins/ju/adapter/family_junos_return.py", "netops_core/plugins/ju/adapter/family_junos_undo.py",
+        "netops_admin/notify.py", "netops_admin/state.py", "netops_admin/audit.py",
     ),
     "netops-helper": (
         "netops_helper/proxy.py", "netops_helper/engine.py", "netops_helper/engine_config.py",
@@ -103,17 +103,17 @@ SECURITY_MODULES = {
         "netops_helper/family_cisco_locate.py", "netops_helper/family_cisco_page.py",
         "netops_helper/family_cisco_proxy.py", "netops_helper/family_cisco_tables.py",
         "netops_helper/family_cisco_transport.py", "netops_helper/family_cisco_triage.py",
-        "netops_helper/family_eos_engine.py", "netops_helper/family_eos_page.py",
-        "netops_helper/family_eos_proxy.py", "netops_helper/family_eos_tables.py",
-        "netops_helper/family_eos_triage.py", "netops_helper/family_extreme_engine.py",
+        "netops_core/plugins/ar/read/family_eos_engine.py", "netops_core/plugins/ar/read/family_eos_page.py",
+        "netops_core/plugins/ar/read/family_eos_proxy.py", "netops_core/plugins/ar/read/family_eos_tables.py",
+        "netops_core/plugins/ar/read/family_eos_triage.py", "netops_helper/family_extreme_engine.py",
         "netops_helper/family_extreme_page.py", "netops_helper/family_fortinet_config.py",
         "netops_helper/family_fortinet_engine.py", "netops_helper/family_fortinet_locate.py",
         "netops_helper/family_fortinet_page.py", "netops_helper/family_fortinet_tables.py",
         "netops_helper/family_fortinet_transport.py", "netops_helper/family_fortinet_triage.py",
-        "netops_helper/family_junos_config.py", "netops_helper/family_junos_engine.py",
-        "netops_helper/family_junos_page.py", "netops_helper/family_junos_proxy.py",
-        "netops_helper/family_junos_tables.py", "netops_helper/family_junos_transport.py",
-        "netops_helper/family_junos_triage.py", "netops_helper/family_linux_page.py",
+        "netops_core/plugins/ju/read/family_junos_config.py", "netops_core/plugins/ju/read/family_junos_engine.py",
+        "netops_core/plugins/ju/read/family_junos_page.py", "netops_core/plugins/ju/read/family_junos_proxy.py",
+        "netops_core/plugins/ju/read/family_junos_tables.py", "netops_core/plugins/ju/read/family_junos_transport.py",
+        "netops_core/plugins/ju/read/family_junos_triage.py", "netops_helper/family_linux_page.py",
         "netops_helper/family_ruckus_engine.py", "netops_helper/family_ruckus_page.py",
     ),
     "netops-core": (
@@ -353,7 +353,8 @@ def measure(component: str, pytest_args: list[str], log_path: Path | None, jobs:
         directories = [workspace / component]
         shared = []
         if component != "netops-core" and any(path.startswith("netops_core/") for path in MODULES[component]):
-            shared.append(ROOT / "components/netops-core/src/netops_core")
+            core = ROOT / "components/netops-core/src/netops_core"
+            shared.append(core / "plugins" if component in PLUGIN_SUITES else core)
         status, failures = _run_suite(component, pytest_args, log_path, jobs, directories[0], *shared)
         if component == "netops-core" and any(path.startswith("netops_core/plugins/") for path in MODULES[component]):
             plugins = ROOT / "components/netops-core/src/netops_core/plugins"

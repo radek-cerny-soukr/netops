@@ -72,13 +72,15 @@ def _read(monkeypatch, platform, query, command, source, *, parameters=None, inv
         assert cached[0][-1] == first["content_sha256"]
         assert cached[1][2] == expected_snapshot
         assert hashlib.sha256(expected_snapshot.encode()).hexdigest() == first["content_sha256"]
-    pages = []
+    pages, offset = [], 0
     while True:
         assert page["ok"], page
         pages.append(page["untrusted_device_output"])
         if page["next_offset"] is None:
             break
-        page = read_page(offset=page["next_offset"], content_sha256=first["content_sha256"])
+        assert type(page["next_offset"]) is int and page["next_offset"] > offset, "paging does not advance"
+        offset = page["next_offset"]
+        page = read_page(offset=offset, content_sha256=first["content_sha256"])
         assert page["pagination_source"] == "cached"
     assert calls.count(command) == 1
     assert page["complete"] is complete

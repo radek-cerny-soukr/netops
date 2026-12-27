@@ -6,11 +6,11 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from netops_core.api import Family
+from netops_core.registry import layer
+
 from ..plugin_host import lx_layer, read_catalogue, ru_layer, xt_layer
-from .arista import QUERIES as ARISTA_EOS_QUERIES
 from .cisco import IOS_QUERIES, IOS_XE_QUERIES, NXOS_QUERIES
-from .junos import ELS_QUERIES as JUNIPER_JUNOS_ELS_QUERIES
-from .junos import JUNOS_QUERIES as JUNIPER_JUNOS_QUERIES
 from .model import Query, slot_contract
 
 
@@ -43,6 +43,8 @@ class _Catalogue(Mapping[str, Mapping[str, Query]]):
 
     def __getitem__(self, platform):
         queries = self.platforms[platform]
+        if isinstance(queries, Family):
+            return layer(queries, "read.htab").READ_QUERIES[platform]
         if isinstance(queries, _LinuxCatalogue):
             return lx_layer(queries.layer).QUERIES
         if isinstance(queries, _RuckusCatalogue):
@@ -82,13 +84,24 @@ READ_QUERIES: Mapping[str, Mapping[str, Query]] = _Catalogue(MappingProxyType({
     "cisco_ios": IOS_QUERIES,
     "cisco_xe": IOS_XE_QUERIES,
     "cisco_nxos": NXOS_QUERIES,
-    "arista_eos": ARISTA_EOS_QUERIES,
-    "juniper_junos": JUNIPER_JUNOS_QUERIES,
-    "juniper_junos_els": JUNIPER_JUNOS_ELS_QUERIES,
+    "arista_eos": Family.ARISTA,
+    "juniper_junos": Family.JUNIPER,
+    "juniper_junos_els": Family.JUNIPER,
     "ruckus_unleashed": _RuckusCatalogue("read.query_catalog.catalog_ruckus"),
     "ruckus_zoneflex": _RuckusCatalogue("read.query_catalog.catalog_ruckus_zoneflex"),
     "fortiadc": FORTIADC_QUERIES,
 }))
+
+
+def __getattr__(name):
+    profiles = {
+        "ARISTA_EOS_QUERIES": "arista_eos",
+        "JUNIPER_JUNOS_QUERIES": "juniper_junos",
+        "JUNIPER_JUNOS_ELS_QUERIES": "juniper_junos_els",
+    }
+    if name not in profiles:
+        raise AttributeError(name)
+    return READ_QUERIES[profiles[name]]
 
 
 # Fixed reads that the proxy authorizes through enrollment and the read policy, not through the general query list.

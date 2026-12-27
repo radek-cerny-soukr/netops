@@ -18,7 +18,7 @@ REPO = CORE.parents[1]
 PLUGINS = CORE / "src/netops_core/plugins"
 CORE_SRC = "components/netops-core/src/netops_core/"
 FAMILIES = {"ft": Family.FORTINET, "xt": Family.EXTREME, "lx": Family.LINUX, "ru": Family.RUCKUS}
-ROLE_ONLY = {"cisco", "arista", "juniper"}
+ROLE_ONLY = {"cisco"}
 HOSTS = {Role.HELPER: "netops_helper", Role.AUDITOR: "netops_auditor", Role.ADMIN: "netops_admin"}
 OPERATOR = {
     "access": ("HOSTNAME", "LOGIN_TIMEOUT_SECONDS", "PASSWORD_PROMPT", "QUERY_TIMEOUT_SECONDS"),
@@ -93,15 +93,16 @@ def test_family_layer_takes_the_family_from_the_platform_table(role):
         if name is None:
             continue
         platforms_seen.add(spec.vendor)
-        found = host.family_layer(name, "audit.cli_role")
+        layer = "audit.uaudit" if spec.vendor in {"arista", "juniper"} else "audit.cli_role"
+        found = host.family_layer(name, layer)
         if spec.vendor in ROLE_ONLY:
             assert found is None, name
         else:
             family = Family[spec.vendor.upper()]
-            assert found is registry.layer(family, "audit.cli_role"), name
+            assert found is registry.layer(family, layer), name
             with pytest.raises(KeyError):
                 host.family_layer(name, "plan.missing")
-    assert platforms_seen >= ROLE_ONLY | {"fortinet", "extreme", "linux", "ruckus"}
+    assert platforms_seen >= ROLE_ONLY | {"fortinet", "extreme", "linux", "ruckus", "arista", "juniper"}
     with pytest.raises(Exception, match="platform") as caught:
         host.family_layer("no-such-system", "audit.cli_role")
     assert not isinstance(caught.value, KeyError)
@@ -143,12 +144,27 @@ def test_the_admin_host_offers_the_members_that_the_plugins_will_take():
     for module, os in rows])
 def test_core_asks_the_plugin_for_its_rows(monkeypatch, lookup, table, module, os):
     ask = getattr(registry, lookup)
-    for other in ("linux", "cisco_ios", "arista_eos", "juniper_junos", "no-such-system"):
+    for other in ("linux", "cisco_ios", "no-such-system"):
         assert ask(other) is None
+    for family, platform in (("ar", "arista_eos"), ("ju", "juniper_junos")):
+        identity = importlib.import_module(f"netops_core.plugins.{family}.identity.ksys")
+        assert ask(platform) is getattr(identity, table)[platform]
     target = importlib.import_module("netops_core.plugins." + module)
     row = object()
     monkeypatch.setattr(target, table, {os: row}, raising=False)
     assert ask(os) is row
+
+
+def test_core_asks_the_plugin_for_its_lag_members():
+    from netops_core.plugins.xt.read import fabric_engine_tables as tables
+
+    selectors = registry.lag_members("fabric_engine")
+    assert selectors is tables.LAG_MEMBERS["fabric_engine"]
+    assert (selectors.bounds, selectors.covers) == (tables.mlt_bounds, tables.mlt_covers)
+    assert selectors.evidence({"members": ["1/1"], "local_members": ["1/2"], "remote_members": ["1/3"]}) == (
+        ["1/1"], ["1/2"])
+    for other in ("exos", "fortios", "fortinet", "linux", "cisco_ios", "arista_eos", "no-such-system", None):
+        assert registry.lag_members(other) is None
 
 
 # The lists of single moves -------------------------------------------------------------------------------------------
@@ -236,10 +252,18 @@ def test_the_parts_share_the_limit_of_the_divided_module(original, limit, divide
     """The limits of a divided module and its parts add up to the former limit of the module; a file that a later
     point creates has that former limit."""
     limits, folder = gates.XT_ADAPTER_PLACES, original.rpartition("/")[0] + "/"
-    shares = [limits.get(path, (0, 0)) for path in (original, *(folder + part for part in divided))]
-    assert all((REPO / folder / part).is_file() for part in divided)
+    moved = {
+        "family_eos_engine.py": CORE_SRC + "plugins/ar/read/",
+        "family_junos_engine.py": CORE_SRC + "plugins/ju/read/",
+        "family_eos_dispatch.py": CORE_SRC + "plugins/ar/adapter/",
+        "family_junos_state.py": CORE_SRC + "plugins/ju/adapter/",
+    }
+    parts = [moved.get(part, folder) + part for part in divided]
+    waiting = moved.get(waiting, folder) + waiting
+    shares = [limits.get(path, (0, 0)) for path in (original, *parts)]
+    assert all((REPO / part).is_file() for part in parts)
     assert all(sum(kind) <= maximum for kind, maximum in zip(zip(*shares), limit)), shares
-    assert (REPO / folder / waiting).is_file() or limits[folder + waiting] == limit
+    assert (REPO / waiting).is_file() or limits[waiting] == limit
 
 
 # The names of the parts of the modules whose except branches were measured before the division.

@@ -11,10 +11,12 @@ import pytest
 from fake_eos import FIRMWARE, FakeEos, fixture, eos_switchport_admin
 from test_eos import make_runtime, request, steps
 
-from netops_admin import eos, execute
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
+
+eos = plugin_host.family_layer("eos", "plan.eos")
 
 BASELINE = fixture("show-running-config__baseline.txt")
 TRUNK_DOT1X = eos_switchport_admin("show-running-config-interfaces-Ethernet12__trunk-dot1x.txt")

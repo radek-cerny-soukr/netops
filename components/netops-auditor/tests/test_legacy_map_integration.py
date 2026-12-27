@@ -15,6 +15,7 @@ pytest.importorskip("netops_admin")
 pytest.importorskip("netops_helper")
 
 from netops_admin import cli as admin_cli, config, family_ruckus, profiles
+from netops_admin import legacy as admin_legacy
 from netops_admin import mcp_server as admin_mcp
 from netops_auditor import cli as audit_cli, engine, query
 from netops_auditor import mcp_server as audit_mcp
@@ -40,9 +41,12 @@ SYSTEMS = {
     "ruckus_zoneflex": ("ru", "ruckus_zoneflex", "ruckus", "ruckus_zoneflex"),
     "linux": ("lx", "linux", "linux", "linux"),
 }
-# Declared natively by P/xt, P/lx and P/ru, not by the legacy map (the CLI and MCP lists below still name them).
-NATIVE = ("exos", "fabric_engine", "ruckus_unleashed", "ruckus_zoneflex", "linux")
+# Compare Cisco and the two newly native families against the same released data.
+PREVIOUSLY_NATIVE = ("exos", "fabric_engine", "ruckus_unleashed", "ruckus_zoneflex", "linux")
+MOVED = (Family.ARISTA, Family.JUNIPER)
 GRAMMARS = {"cisco_nxos": formats.CommandGrammar}
+# The released batch operation has no profile JSON. Junos ELS has no Admin role.
+BATCH_OS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos")
 
 
 def released_operations(systems):
@@ -62,7 +66,7 @@ def released_operations(systems):
              for directory in catalogs for path in directory.glob("*.json")
              if path.stem not in ("fortios", "fortiadc", "fortiswitch")
              for rule in json.loads(path.read_text())["rules"]]
-    # The Admin profiles come from the role and from the P/xt plan layer, as the loader reads them.
+    # Read the profile JSON from the role and plugin plan layers, as the loader does.
     operations = []
     for _, platform, _, entry in profiles.profile_sources():
         if platform is not None:  # FortiOS and FortiADC tables of their plugin, excluded below anyway
@@ -86,6 +90,8 @@ def released_operations(systems):
                 expected[Operation(role, os, "disclosure")] = CapabilityKind.DISCLOSURE
         if os in GRAMMARS:
             expected[Operation(Role.ADMIN, os, "secret_syntax")] = CapabilityKind.DISCLOSURE
+        if os in BATCH_OS:
+            expected[Operation(Role.ADMIN, os, "batch:update")] = CapabilityKind.PROFILE
         for key, name in queries:
             if key == helper:
                 expected[Operation(Role.HELPER, os, name)] = CapabilityKind.QUERY
@@ -118,7 +124,7 @@ def catalogs():
     return {
         Role.HELPER: legacy.helper(READ_QUERIES),
         Role.AUDITOR: legacy.auditor({key: engine.load_catalog(key) for key in engine.available_platforms()}),
-        Role.ADMIN: legacy.admin(profiles.load_profiles().values()),
+        Role.ADMIN: admin_legacy.catalogs(),
     }
 
 
@@ -137,19 +143,24 @@ def test_complete_map_matches_released_operations(views):
     actual = {}
     for role, view in views.items():
         families = {p.id for p in view.plugins if p.id.adapted}
-        assert families == {f for f in Family if f.adapted}
-        systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id.adapted for s in p.systems}
+        assert families == {f for f in Family if f.adapted} == {Family.CISCO}
+        systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id is Family.CISCO or p.id in MOVED
+                   for s in p.systems}
         assert systems == {os: (family, RoleKeys(*keys)) for os, (family, *keys) in SYSTEMS.items()
-                           if os not in NATIVE}
+                           if os not in PREVIOUSLY_NATIVE}
+        handlers = {Operation(role, s.name, cap.operation): cap.handler
+                    for p in view.plugins if p.id in MOVED
+                    for s in p.systems for cap in s.capabilities if cap.role == role}
         for operation, variants in view.operations.items():
             if operation.os in systems:
                 cap, = variants
-                assert cap.variant.name == "default" and view.select(operation).handler is unused
+                expected = handlers.get(operation, unused)
+                assert cap.variant.name == "default" and view.select(operation).handler is expected
                 actual[operation] = cap.kind
                 if cap.kind == CapabilityKind.QUERY:
                     key = systems[operation.os][1].helper
                     assert cap.slots == tuple(READ_QUERIES[key][operation.name].slots)
-    assert actual == released_operations([os for os in SYSTEMS if os not in NATIVE])
+    assert actual == released_operations([os for os in SYSTEMS if os not in PREVIOUSLY_NATIVE])
 
 
 @pytest.mark.parametrize("systems, count", [(("linux",), 82), (("ruckus_unleashed", "ruckus_zoneflex"), 101)])
@@ -206,7 +217,7 @@ def test_native_collision_and_duplicate_adapted_variant(monkeypatch, catalogs):
     system = replace(adapted.systems[0], capabilities=tuple(
         replace(cap, handler=unused) for cap in adapted.systems[0].capabilities))
     native = replace(adapted, id=Family.FORTINET, systems=(system,))
-    monkeypatch.setattr(registry, "PLUGINS", (native,))
+    monkeypatch.setitem(vars(registry), "PLUGINS", (native,))
     with pytest.raises(ValueError, match="duplicate OS"):
         Registry(Role.HELPER, catalogs=catalog)
 
@@ -216,7 +227,10 @@ def test_missing_catalog_refused_and_zoneflex_left_to_its_plugin(catalogs):
         Registry(Role.HELPER, catalogs={k: v for k, v in catalogs[Role.HELPER].items() if k != "cisco_ios"})
     # The callers of Extreme still pass the parameter; no value of it brings ZoneFlex back to the adapter.
     tables = family_ruckus.zoneflex_planning().FAMILIES
-    assert legacy.admin(profiles.load_profiles().values(), zoneflex_tables=tables) == catalogs[Role.ADMIN]
+    batches = [SimpleNamespace(platform=SYSTEMS[os][3], table="batch", ops=("update",), undo_ops=())
+               for os in BATCH_OS]
+    entries = (*profiles.load_profiles().values(), *batches)
+    assert legacy.admin(entries, zoneflex_tables=tables) == catalogs[Role.ADMIN]
     assert not {"ruckus", "ruckus_zoneflex"} & catalogs[Role.ADMIN].keys()
 
 

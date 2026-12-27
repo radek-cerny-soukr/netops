@@ -11,9 +11,11 @@ from oneshot_endpoint_replay import capture, replay
 from test_junos import CHANGE, NAME, make_runtime as _make_runtime, request, steps
 from test_junos_junos_port_maintenance import PORT, codes, cycle_request
 
-from netops_admin import engine, execute, junos_cycle
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
+
+junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
 # RFC 2544 benchmarking prefix for a client network outside every connected subnet: the anonymised baseline already
 # uses all three documentation /24s as connected subnets (written as a prefix: no full non-documentation address)

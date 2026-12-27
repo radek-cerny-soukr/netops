@@ -10,11 +10,16 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
+import unittest
 
 ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / "release"))
+import engine_regression as engine  # noqa: E402
+sys.path.pop(0)
+
+RESULT_PREFIX = "KUA_RESULT "
 FIXTURES = ROOT / "release/tests/fixtures/parita-1.0.23"
 EXPECTED_INPUTS = Counter({
     ("admin", "bez_vazby_mimo_helper"): 395,
@@ -96,38 +101,146 @@ def inventory():
         print(role, reason, total, flush=True)
 
 
+def pytest_selectors(role):
+    for test in SUITES[role]:
+        module, sep, name = test.partition("::")
+        yield f"tests/{module}.py{sep}{name}"
+
+
+def check_plan(role, plan):
+    """Each selector must contribute IDs, and no unrelated or repeated IDs may enter the plan."""
+    if (not isinstance(plan, list) or not plan or not all(isinstance(item, str) and item for item in plan)
+            or len(set(plan)) != len(plan)):
+        raise SystemExit(f"{role}: invalid parity plan")
+    if role == "transfer":
+        if Counter(plan) != Counter(SUITES[role]):
+            raise SystemExit("transfer: loaded methods differ from the requested IDs")
+        return
+    selectors = set(pytest_selectors(role))
+    covered = set()
+    for nodeid in plan:
+        module, sep, name = nodeid.partition("::")
+        if not sep or not name:
+            raise SystemExit(f"{role}: expected a pytest node ID")
+        matches = selectors.intersection((module, nodeid.partition("[")[0]))
+        if not matches:
+            raise SystemExit(f"{role}: unexpected test {nodeid}")
+        covered.update(matches)
+    if covered != selectors:
+        raise SystemExit(f"{role}: no tests for {sorted(selectors - covered)}")
+
+
+def run_pytest(role, basetemp="/pytmp/pytest"):
+    import pytest
+
+    results = engine.Collection()
+    rc = pytest.main(["-q", "-p", "no:cacheprovider", "--tb=short", *engine.pytest_root(), f"--basetemp={basetemp}",
+                      *pytest_selectors(role)], plugins=[results])
+    check_plan(role, results.tests)
+    if (not engine.complete_result(rc, results) or results.counts["passed"] != len(results.tests)
+            or not engine.plan_complete(results.tests, results, role)):
+        raise SystemExit(f"{role}: incomplete pytest run")
+    return results.tests
+
+
+class TransferResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.started = Counter()
+        self.passed = Counter()
+        self.finished = Counter()
+
+    def startTest(self, test):
+        self.started[test.id()] += 1
+        super().startTest(test)
+
+    def addSuccess(self, test):
+        self.passed[test.id()] += 1
+        super().addSuccess(test)
+
+    def stopTest(self, test):
+        self.finished[test.id()] += 1
+        super().stopTest(test)
+
+
+def unittest_ids(suite):
+    for test in suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from unittest_ids(test)
+        else:
+            yield test.id()
+
+
+def run_transfer():
+    suite = unittest.TestLoader().loadTestsFromNames(SUITES["transfer"])
+    plan = list(unittest_ids(suite))
+    check_plan("transfer", plan)
+    result = unittest.TextTestRunner(verbosity=2, resultclass=TransferResult).run(suite)
+    phases = (("started", result.started), ("passed", result.passed), ("finished", result.finished))
+    if (not result.wasSuccessful() or result.skipped or result.expectedFailures
+            or not engine.ids_complete(plan, phases, "transfer")):
+        raise SystemExit("transfer: incomplete unittest run")
+    return plan
+
+
+def completion(role, plan):
+    return RESULT_PREFIX + json.dumps({"role": role, "selectors": SUITES[role], "plan": plan, "status": "passed"})
+
+
+def run_inside(role):
+    plan = run_transfer() if role == "transfer" else run_pytest(role)
+    print(completion(role, plan), flush=True)
+
+
 def run(role):
+    if role not in SUITES:
+        raise SystemExit(f"Unknown parity role: {role}")
     transfer = role == "transfer"
     cwd = "/repo/tests" if transfer else f"/repo/components/netops-{role}"
     paths = ["/repo/src"] + [f"/repo/components/netops-{name}/src" for name in ("core", "helper", "auditor", "admin")]
-    paths.append("/repo/components/netops-admin/tests" if transfer else cwd + "/tests")
+    if transfer:
+        paths.extend([cwd, "/repo/components/netops-admin/tests"])
+    else:
+        paths.append(cwd + "/tests")
     options = ["--user", "51000:51000"]
     if transfer:
         # Same bootstrap permissions as acceptance/upgrade-check.sh.
         options = ["--user", "0:0"]
         for capability in ("CHOWN", "DAC_OVERRIDE", "FOWNER", "SETUID", "SETGID", "SETPCAP"):
             options.extend(["--cap-add", capability])
-        args = ["unittest", "-v", *SUITES[role]]
-    else:
-        args = ["pytest", "-q", "-p", "no:cacheprovider", "--basetemp=/pytmp/pytest", "--tb=short"]
-        for test in SUITES[role]:
-            module, sep, name = test.partition("::")
-            args.append(f"tests/{module}.py{sep}{name}")
     prefix = os.environ.get("NONCE", f"parity-{os.getpid()}")
     command = [
         "bash", "release/run_engine_container.sh", "--name", f"{prefix}-{role}", *options,
         "-e", "TMPDIR=/pytmp", "-e", "HOME=/tmp", "-e", "PYTHONDONTWRITEBYTECODE=1",
         "-e", "PYTHONPATH=" + ":".join(paths), "-v", f"{ROOT}:/repo:ro", "-w", cwd,
-        "--entrypoint", "/testenv/bin/python", os.environ["ENGINE_IMAGE"], "-B", "-m", *args,
+        "--entrypoint", "/testenv/bin/python", os.environ["ENGINE_IMAGE"], "-B",
+        "/repo/release/tests/support/parity_kua.py", "--inside", role,
     ]
     print(f"--- {role} ---", flush=True)
     result = subprocess.run(command, cwd=ROOT, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    print(result.stdout, end="", flush=True)
-    if result.returncode or re.search(r"\b(?:skipped=|\d+ (?:skipped|xfailed|xpassed|deselected)\b)", result.stdout):
+    reports = []
+    for line in result.stdout.splitlines():
+        if line.startswith(RESULT_PREFIX):
+            reports.append(line)
+        else:
+            print(line)
+    if result.returncode or len(reports) != 1:
         raise SystemExit(f"{role}: incomplete parity run")
+    try:
+        report = json.loads(reports[0].removeprefix(RESULT_PREFIX))
+    except json.JSONDecodeError as error:
+        raise SystemExit(f"{role}: invalid parity result") from error
+    plan = report.get("plan") if isinstance(report, dict) else None
+    check_plan(role, plan)
+    # Require the canonical record, including the requested role, every selector and the final status.
+    if reports[0] != completion(role, plan):
+        raise SystemExit(f"{role}: mismatched parity result")
+    print(f"{role}: completed {len(plan)} tests", flush=True)
 
 
-if __name__ == "__main__":
+if __name__ == "__main__" and sys.argv[1:2] == ["--inside"]:
+    run_inside(sys.argv[2])
+elif __name__ == "__main__":
     inventory()
     for suite in sys.argv[1:] or SUITES:
         run(suite)

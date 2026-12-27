@@ -2,9 +2,11 @@
 
 from functools import partial
 
+from netops_core import api
 from netops_core.api import Capability, CapabilityKind as Kind
 from netops_core.domain import Role
 from netops_core.platforms import MANIFEST
+from netops_core.read.query import slot_contract
 
 
 def _catalogue():
@@ -17,9 +19,7 @@ def _query(name, resources, request):
     entry = _catalogue()[name]
     if request is None:
         return entry
-    if type(request).__name__ == "Slots":
-        from netops_core.read.query import slot_contract
-
+    if isinstance(request, api.Slots):
         return slot_contract(entry)
     raise TypeError("invalid Helper query request")
 

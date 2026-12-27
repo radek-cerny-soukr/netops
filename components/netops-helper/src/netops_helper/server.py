@@ -356,12 +356,26 @@ async def history_changes(
 async def config_backup(target: str, platform: str, auth_context: str = "",
                         redaction_context: list[str] | None = None, disclosure: Disclosure = "strict") -> ConfigBackupResult:
     """Store one complete redacted configuration capture of an enrolled target as a backup; returns its snapshot ID, not the text."""
+    from fastmcp.tools import ToolResult
+    from mcp.types import TextContent
+    from .audit import AuditPreflightError
+    from .backup.backup import RefusedBackup
     from .engine import config_backup as capture
 
     auth = _paged_auth(target, auth_context, redaction_context)
     deadline = time.monotonic() + tools.CONFIGURATION_CALL_SECONDS
-    result = await _cancellable(None, capture, deadline, auth, {"platform": platform}, _unpublished("config_backup"))
-    return config_visibility.config_backup(target, result)
+    try:
+        result = await _cancellable(None, capture, deadline, auth, {"platform": platform}, _unpublished("config_backup"))
+    except AuditPreflightError:
+        result = RefusedBackup(target=target, platform=platform, ok=False, status="failed",
+                               error_code=AuditPreflightError.error_code)
+    receipt = config_visibility.config_backup(target, result)
+    if isinstance(result, RefusedBackup):
+        # Preserve the published receipt and its disclosure projection, including the busy delay.
+        marker = {"tool": "config_backup", "reason": result["error_code"]}
+        return ToolResult(content=[TextContent(type="text", text=json.dumps(receipt))],
+                          structured_content=receipt, meta={"netops/capture_refusal": marker})
+    return receipt
 
 
 @mcp.tool
@@ -501,7 +515,8 @@ def _query_catalog_payload(platform="", query_prefix="", offset=0, limit=25) -> 
 @mcp.tool
 @_refusals
 def read_query_catalog(
-    platform: str = "", query_prefix: str = "",
+    platform: str = "",
+    query_prefix: Annotated[str, Field(json_schema_extra={"pattern": "^[a-z0-9_]*$", "maxLength": 64})] = "",
     offset: Annotated[int, Field(strict=True, ge=0, le=1073741824)] = 0,
     limit: Annotated[int, Field(strict=True, ge=1, le=100)] = 25, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
@@ -958,7 +973,9 @@ def main() -> None:
 
 
 # A new tool is served only with its implementation; until then it is neither listed nor callable.
-if hidden := tools.unpublished(packages=PACKAGES):
+if hidden := tools.registration_errors(PACKAGES):
+    for name, reason in sorted(hidden.items()):
+        print(f"Helper: hidden {name}: {reason}", file=sys.stderr)
     mcp.disable(names=set(hidden), components={"tool"})
 
 

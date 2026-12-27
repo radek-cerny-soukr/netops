@@ -305,6 +305,13 @@ def firmware_records() -> Mapping[str, object]:
     return getattr(firmware_extreme, "FIRMWARE_RECORDS", {})
 
 
+def lag_members() -> Mapping[str, object]:
+    """The member selectors of the aggregates of the family by OS (LAG_MEMBERS of the module below)."""
+    from .read import fabric_engine_tables
+
+    return fabric_engine_tables.LAG_MEMBERS
+
+
 def snapshot_parsers():
     """Extreme has no entries in the shared file parser registry."""
     return {}

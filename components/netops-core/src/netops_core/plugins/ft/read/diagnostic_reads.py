@@ -9,6 +9,7 @@ from typing import Any
 
 from netops_core import api
 from netops_core.host import HelperHost
+from netops_core.transport_read import sending
 from netops_core.transport_session import SessionError
 
 from ..disclosure import config_fortiadc
@@ -75,7 +76,7 @@ class _FortiosDiagnosticShell:
             exact_prompt=self.session._expected_prompt(command, navigate), keep_refusal=True,
         )
         try:
-            self.session._alive()
+            self.session._alive(reading=True)
             match = self.session._read_output(
                 output, time.monotonic() + timeout, timeout, self.session.max_transcript_bytes,
                 FORTINET_MAX_PAGES if page else None,
@@ -88,8 +89,8 @@ class _FortiosDiagnosticShell:
 
     def exec_text(self, command, timeout):
         initial = getattr(self.session, "_last_prompt", self.prompt).decode("ascii")
-        self.services.charge_command()
-        self.session.send(command)
+        with sending(self.services.charge_command):
+            self.session.send(command)
         try:
             raw, marker = self._expect_prompt(command, timeout, page=True)
         except Exception:
@@ -115,9 +116,9 @@ class _FortiosDiagnosticShell:
     def command(self, command, timeout=10):
         timeout = self.services.read_timeout(timeout)
         self.ready = False
-        self.services.charge_command()
         try:
-            self.session.send(command)
+            with sending(self.services.charge_command):
+                self.session.send(command)
         except SessionError:
             self.session.close()
             raise
@@ -126,8 +127,8 @@ class _FortiosDiagnosticShell:
     def navigate(self, command):
         start_context = getattr(self.session, "context", None)
         timeout = self.services.read_timeout(10)
-        self.services.charge_command()
-        self.session.send(command)
+        with sending(self.services.charge_command):
+            self.session.send(command)
         try:
             raw, marker = self._expect_prompt(command, timeout, navigate=True)
         except SessionError:

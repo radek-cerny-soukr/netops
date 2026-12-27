@@ -143,7 +143,7 @@ and check real refusal shapes on every profile.
 |---|---|
 | `ok` | Parser recognized the checked output; field gaps and a protected refusal-like data line can still make coverage incomplete |
 | `empty` | No output/records were returned |
-| `not_applicable` | Adapter establishes that the feature does not apply, including a protocol that is not configured (`% BGP not active`, Junos `BGP is not running`, `warning: lacp subsystem not running - not needed by configuration.`) |
+| `not_applicable` | Adapter establishes that the feature does not apply, including a protocol that is not configured (`% BGP not active`, Junos `BGP is not running`, `warning: lacp subsystem not running - not needed by configuration.`) and a whole-table read that NX-OS refuses because its feature is off ([exact replies](history.md#a-function-that-is-not-configured)); with an error on stderr such a reply is `unparsed` with `error_code: device_cli_error` |
 | `unsupported` | Device reports an unavailable command/feature: `% Incomplete command`, `% Ambiguous command`, NX-OS `% Invalid command`, `% Invalid input` on EOS, Junos `unknown command` |
 | `permission_denied` | Explicit CLI/AAA refusal (`% Authorization failed/denied`, `% Permission denied`, Junos `error: permission denied`, Switch Engine permission text), and on IOS/IOS XE the `% Invalid input` that a read-only view gives for a hidden command and `Line has invalid autocommand`; because an IOS/IOS XE image without the command (a router image without switching commands) answers the same way, such a result carries `hint`: the command was refused by the account or does not exist on this image |
 | `unparsed` | Output contains unknown lines (including protected refusal-like lines) or identity cannot be verified |

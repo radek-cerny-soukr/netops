@@ -41,7 +41,7 @@ RUNNER_HOST_KEY = b64encode(b"runner-host-key-material").decode("ascii")
 
 
 # Interpreter options of the proxy children of this module: they read the bytecode of this process instead of
-# compiling the proxy and its imports from source inside their fixed deadlines (empty outside pytest: `main()`).
+# compiling the proxy and its imports from source inside their fixed deadlines (empty outside pytest).
 CHILD_BYTECODE: list[str] = []
 
 
@@ -3258,10 +3258,6 @@ def test_dependency_free_proxy_contracts(tmp_path: Path) -> None:
     assert main(tmp_path) == 0
 
 
-if __name__ == "__main__":
-    raise SystemExit(main())
-
-
 def test_typed_query_authority_through_proxy(tmp_path: Path) -> None:
     from netops_helper import proxy
     check_query_authority_and_typed_pre_auth(proxy, tmp_path)
@@ -3666,3 +3662,7 @@ def test_proxy_keeps_the_ssh_read_input_and_role_hint():
             "target": "one", "interface": "invalid name", "src": "192.0.2.1",
             "dst": "192.0.2.2", "port": 443, "proto": "tcp"})
     assert rejected.value.data == {"field": "interface", "hint": proxy.ARGUMENT_HINTS["interface"]}
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

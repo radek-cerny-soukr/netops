@@ -135,14 +135,18 @@ class PendingUnit(TypedDict):
 
 
 class CaptureRetention(TypedDict):
-    """Snapshot files removed by this call and the use of the store."""
+    """Cleanup totals for this call and store usage measured after all writes."""
     __pydantic_config__ = _OPEN
 
     expired: Count
     pruned: Count
     deleted: Count
-    used_bytes: Annotated[Count | None, Field(description="null when this call stored nothing.")]
-    budget_bytes: Annotated[Count | None, Field(description="null when this call stored nothing.")]
+    ok: NotRequired[Annotated[bool, Field(description=(
+        "False if any cleanup or the final usage measurement failed. Absent when this call stored nothing."))]]
+    used_bytes: Annotated[Count | None, Field(description=(
+        "Bytes in use after the writes. Null when nothing was stored or measurement failed."))]
+    budget_bytes: Annotated[Count | None, Field(description=(
+        "Storage budget in bytes. Null when nothing was stored or measurement failed."))]
 
 
 class HistoryCaptureResult(_Reply):
@@ -194,4 +198,5 @@ class ConfigBackupResult(_Reply):
     error_code: NotRequired[Annotated[str, Field(description=(
         "Present when status is failed, for example capture_busy, history_not_retained, incomplete_output, "
         "redaction_unverifiable, device_cli_error or a transport failure."))]]
-    retry_after_seconds: NotRequired[RetryAfter]
+    retry_after_seconds: NotRequired[Annotated[int, Field(
+        strict=True, ge=0, le=120, description="Seconds to wait before retrying a busy backup. Defaults to 30.")]]

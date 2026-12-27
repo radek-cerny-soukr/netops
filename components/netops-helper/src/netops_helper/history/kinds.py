@@ -20,6 +20,7 @@ the rules of the other families.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from functools import cache
 import time
 from typing import Any, Callable
@@ -38,6 +39,14 @@ FORTINET = "fortinet"
 
 # The scope of a neighbor or route row is its VRF or VDOM label, otherwise ``default``.
 _SCOPE_FIELDS = ("vrf", "vdom")
+
+# Only the Linux IPv4 table reports these attributes for every path.
+ROUTE_FIELDS = ("metric", "linkdown", "dead")
+LINUX_ROUTE4 = replace(KINDS["route4"], multi=(*KINDS["route4"].multi, *ROUTE_FIELDS))
+
+
+def for_platform(name: str, platform: str) -> Kind:
+    return LINUX_ROUTE4 if platform == "linux" and name == "route4" else KINDS[name]
 
 
 def _plugin(name: str, platform: str, request: dict[str, Any]) -> Any:

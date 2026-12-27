@@ -14,9 +14,9 @@ PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 FILES = {
     "engine_triage": SOURCE / "engine_triage.py",
     "cisco": SOURCE / "family_cisco_triage.py",
-    "eos": SOURCE / "family_eos_triage.py",
+    "eos": PLUGINS / "ar/read/family_eos_triage.py",
     "fortinet": SOURCE / "family_fortinet_triage.py",
-    "junos": SOURCE / "family_junos_triage.py",
+    "junos": PLUGINS / "ju/read/family_junos_triage.py",
     "ruckus": PLUGINS / "ru/read/triage_run_ruckus.py",
     "exos": PLUGINS / "xt/read/triage_run_exos.py",
 }
@@ -66,7 +66,8 @@ def no_audit(monkeypatch):
 
 
 def _text(name):
-    path = FILES[name]
+    # EOS binds the port triage callback in hpage before passing it to the family step.
+    path = PLUGINS / "ar/read/hpage.py" if name == "eos" else FILES[name]
     return path.read_text(encoding="utf-8") if path.is_file() else ""
 
 

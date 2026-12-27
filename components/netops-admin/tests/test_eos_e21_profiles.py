@@ -16,9 +16,10 @@ import pytest
 
 import fake_eos
 from fake_eos import FakeEos
-from netops_admin import eos, execute
+from netops_admin import execute
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core.plugins.ar.plan import eos
 from test_eos import make_runtime, request
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_e21_profiles"
@@ -458,7 +459,7 @@ def test_snapshot_parsing_of_documented_lines():
     community = snapshot.entries("snmp-host")["192.0.2.70"]
     assert community.unsupported and "not-a-real-community" not in " ".join(community.unsupported)
     assert snapshot.entries("vrf")["BLUE"].attributes == {"description": "lab blue"}
-    from netops_admin import eos_forwarding_profiles
+    from netops_core.plugins.ar.plan import eos_forwarding_profiles
     assert {name for name in snapshot.entries("uplink-port") if eos_forwarding_profiles.uplink_kind(snapshot, name)} \
         == {"Ethernet1", "Ethernet2", "Ethernet3", "Ethernet4", "Ethernet5"}
     assert snapshot.entries("dhcp-snooping")["dhcp-snooping"].attributes == {}
@@ -470,7 +471,7 @@ def test_snapshot_parsing_of_documented_lines():
 
 def test_account_and_aaa_lines_stay_outside_every_e21_table():
     # E37 is refused by design: username/aaa lines belong to the account fingerprint, no E21 table owns them
-    from netops_admin import eos_access_profiles, eos_forwarding_profiles, eos_management_profiles
+    from netops_core.plugins.ar.plan import eos_access_profiles, eos_forwarding_profiles, eos_management_profiles
     lines = ["username netops-x role network-operator secret sha512 <REDIGOVANO>",
              "aaa authentication login default group tacacs+ local"]
     for module in (eos_access_profiles, eos_forwarding_profiles, eos_management_profiles):

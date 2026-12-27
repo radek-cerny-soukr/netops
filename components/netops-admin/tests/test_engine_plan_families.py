@@ -85,8 +85,8 @@ def test_foreign_field_cases_cover_the_plan_envelope():
         "junos_rstp_root", "exos_acl_file_sha256", "batch_steps", "batch_snapshots", "ios_batch_step", "oneshot",
         "host_key_fingerprint", "cisco_link_was_up", "cisco_account", "ruckus_community_tag", "ruckus_rest_bound",
         "ios_nat_vfr", "snmp_generated_notify", "exos_secret", "exos_aaa_rest_sha256", "exos_factory_sysname",
-        "junos_aaa", "junos_aaa_authorization", "junos_reboot_return_seconds", "eos_snmp_vault",
-        "ruckus_smart_roam_bound", "ruckus_user_login", "ruckus_user_password_tag", "exos_save_mode",
+        "junos_aaa", "junos_aaa_authorization", "junos_reboot_return_seconds", "junos_empty_bgp_group",
+        "eos_snmp_vault", "ruckus_smart_roam_bound", "ruckus_user_login", "ruckus_user_password_tag", "exos_save_mode",
         "security_modes", "secret_operation", "secret_refs", "secret_tags",
     }
     exercised = {key for fields, _ in FOREIGN_FIELDS for key in fields} - {"op"}

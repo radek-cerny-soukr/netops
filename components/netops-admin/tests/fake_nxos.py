@@ -383,13 +383,13 @@ class FakeNxos:
         if words[:1] == ["checkpoint"] and len(words) == 2:
             if words[1] in self.checkpoints:
                 # not measured on the lab node; the simulation refuses a second checkpoint of the same name
-                return "% Checkpoint %s already exists" % words[1]
+                return f"% Checkpoint {words[1]} already exists"
             self.checkpoints[words[1]] = self._config()
             self.checkpoint_times[words[1]] = self.now
             return fixture("checkpoint__done.txt")
         if words[:2] == ["no", "checkpoint"] and len(words) == 3:
             if self.checkpoints.pop(words[2], None) is None:
-                return "% Checkpoint %s does not exist" % words[2]
+                return f"% Checkpoint {words[2]} does not exist"
             self.checkpoint_times.pop(words[2], None)
             return fixture("no-checkpoint__done.txt")
         if words == ["copy", "running-config", "startup-config"]:

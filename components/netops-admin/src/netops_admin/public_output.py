@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from netops_admin import family_linux, plugin_host
 from netops.redaction import SECRET_CLASS_FIELDS, VAULT_REFERENCE, redact_secret_class_values
-from netops_admin import junos_aaa
+
 SECRET = plugin_host.exports("fortios_redact").SECRET
 
 
@@ -46,6 +46,7 @@ def project(value):
 def public_record(document):
     """The one output projection of a document of Admin: the undo envelope stays in the private journal
     (junos_aaa.public_document) and every string goes through public_text."""
+    junos_aaa = plugin_host.family_layer("junos", "plan.junos_aaa")
     return project(junos_aaa.public_document(document))
 
 

@@ -439,11 +439,12 @@ class SupportMatrixTest(unittest.TestCase):
                 continue
             # every system was measured on a virtual machine; an NTP record also names the time service
             machine, _, service = m["limits"].partition(", ")
-            self.assertEqual((machine, m["result"], m["release"]), ("Virtual machine", "limited", "1.0.27"), m["id"])
+            self.assertEqual((machine, m["result"]), ("Virtual machine", "limited"), m["id"])
+            self.assertIn(m["release"], ("1.0.27", "1.0.29"), m["id"])
             self.assertEqual(bool(service), m["function"] == "ntp-server", m["id"])
             operation = f"{m['function']}:{m['operation']}{services[service] if service else ''}"
-            measured.setdefault((m["device"]["version"], m["device"]["model"], operation), []).append(m["kind"])
-        self.assertEqual(set(measured), {(build, manager, operation) for (build, manager), operations
+            measured.setdefault((m["device"]["version"], m["device"]["model"], operation, m["release"]), []).append(m["kind"])
+        self.assertEqual({key[:3] for key in measured}, {(build, manager, operation) for (build, manager), operations
                                          in declared["ADMIN"].items() for operation in operations})
         self.assertEqual(set(map(tuple, measured.values())), {("write", "readback", "return")})
 
@@ -828,15 +829,15 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_admin_list_disagreement_is_reported(self):
         directory = self.check_tree()
-        admin = directory / "components/netops-admin"
-        admin.unlink()
-        shutil.copytree(ROOT / "components/netops-admin/src", admin / "src")
+        core = directory / "components/netops-core"
+        core.unlink()
+        shutil.copytree(ROOT / "components/netops-core/src", core / "src")
         original = (ROOT / sm.VERIFIED).read_text(encoding="utf-8")
         junos, (start, end) = sm.paragraph_starting(original, "- Juniper Junos:")
         self.assertIn("`poe`", junos)
         text = original[:start] + junos.replace("`poe`", "`no-such-table`", 1) + original[end:]
         (directory / sm.VERIFIED).write_text(text, encoding="utf-8")
-        profile = directory / "components/netops-admin/src/netops_admin/profiles/junos-security-zone.json"
+        profile = core / "src/netops_core/plugins/ju/plan/profiles/junos-security-zone.json"
         data = json.loads(profile.read_text(encoding="utf-8"))
         data["measured"] = True
         data["measured_evidence"] = {"platform": "vSRX", "build": "26.2R1.7"}

@@ -12,7 +12,7 @@ from netops_core.rules import (
     AuditContext, CatalogError, CheckError, Rule, section_missing,
 )
 
-from .platforms import PLATFORMS
+from .platforms import PLATFORMS, eos_audit, junos_audit
 from .plugin_host import capability, converting, lx_layer, native_registry, ru_layer, xt_layer
 
 CATALOG_DIR = Path(__file__).parent / "catalog"
@@ -44,22 +44,24 @@ def check(name, contextual=False, status=None, **options):
 def rule_engine():
     # The adapted modules declare checks via @check. Import them only after the
     # role's policy and check registration functions are available.
-    from . import (  # noqa: F401
-        checks_arista_eos, checks_cisco_ios, checks_cisco_nxos,
-        checks_juniper_junos, management,
-    )
+    from . import checks_cisco_ios, checks_cisco_nxos, management  # noqa: F401
 
     registry = native_registry()
     catalogs = {}
+    eos_catalog, eos_checks = eos_audit.catalog_checks()
+    junos_catalog, junos_checks = junos_audit.catalog_checks()
+    family_catalogs = {"arista-eos": eos_catalog, "juniper-junos": junos_catalog}
     # The Switch Engine (EXOS) and Fabric Engine (VOSS) checks, the management_exos_* checks included, are declared
     # by the audit layer of the Extreme plugin (through the registry), the Linux and Ruckus checks by the audit layers
     # of their plugins.
-    checks = [*xt_layer("audit.management_exos").declarations(), *_ADAPTED.values(),
+    checks = [*xt_layer("audit.management_exos").declarations(), *eos_checks, *_ADAPTED.values(), *junos_checks,
               *xt_layer("audit.checks_exos").checks(), *xt_layer("audit.checks_fabric_engine").checks(),
               *lx_layer("audit.checks_linux").checks(), *ru_layer("audit.checks_ruckus").checks()]
     for name in PLATFORMS:
         operation = Operation(Role.AUDITOR, name, "rule_engine")
-        if operation in registry.operations:
+        if name in family_catalogs:
+            catalogs[name] = family_catalogs[name]
+        elif operation in registry.operations:
             contribution = capability("rule_engine", name)
             catalogs[name] = contribution.catalogs[name]
             checks.extend(contribution.checks.values())

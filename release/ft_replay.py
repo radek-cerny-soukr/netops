@@ -1882,7 +1882,8 @@ def xt_identity(entry, inputs_root):
 
 def marks_without_pytest():
     """The scripted transports are defined in pytest modules. Where pytest is not installed (product image), only
-    the marks those modules apply on import are supplied; any other use of pytest still fails."""
+    the marks those modules apply on import and the parameter sets inside them are supplied; any other use of pytest
+    still fails."""
     try:
         import pytest  # noqa: F401
     except ModuleNotFoundError as exc:
@@ -1890,6 +1891,7 @@ def marks_without_pytest():
             raise
         marks = ModuleType("pytest")
         marks.mark = SimpleNamespace(parametrize=lambda *args, **kwargs: lambda test: test)
+        marks.param = lambda *values, **kwargs: values  # parametrize above drops its arguments
         sys.modules["pytest"] = marks
 
 

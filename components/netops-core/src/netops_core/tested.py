@@ -36,12 +36,9 @@ _ADAPTED_FIRMWARE = {
     "cisco_ios": ("15.9(3)M12", "15.2(20200924:215240)"),
     "cisco_xe": ("17.18.2",),
     "cisco_nxos": ("9.3(12)",),
-    "arista_eos": (("cEOSLab", "4.36.1F"), ("cEOSLab", "4.36.1F-48405728.4361F")),
-    "juniper_junos": ("26.2R1.7",),
-    "juniper_junos_els": ("26.2R1.7",),
 }
 # Systems of the families that became native after 1.0.25: they keep their released place behind the adapted ones.
-_NATIVE_LATER = ("ruckus_unleashed", "ruckus_zoneflex")
+_NATIVE_LATER = ("arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed", "ruckus_zoneflex")
 
 
 def _release_order(declared: dict) -> dict:
@@ -79,12 +76,18 @@ if __package__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 else:
     # Release tooling runs this file with runpy outside the package: it reads the plugin declarations as data.
+    import ast as _ast
     import runpy as _runpy
     from pathlib import Path as _Path
 
     _connections: dict = {}
     for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/tested_builds.py")):
         _connections.update(_runpy.run_path(str(_path))["CONNECTION"])
+    for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/ksys.py")):
+        _tree = _ast.parse(_path.read_bytes(), str(_path))
+        [_connection] = [node.value for node in _tree.body if isinstance(node, _ast.Assign)
+                         and any(isinstance(t, _ast.Name) and t.id == "CONNECTION" for t in node.targets)]
+        _connections.update(_ast.literal_eval(_connection))
     VERIFIED_FIRMWARE = _release_order(_connections)
 
 

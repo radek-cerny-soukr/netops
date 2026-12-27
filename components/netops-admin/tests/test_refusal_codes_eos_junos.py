@@ -8,8 +8,10 @@ from fake_junos import BASELINE
 from test_eos_eos_static_routing import SVI, FakeL3Eos
 from test_junos_junos_vlan_admin import COMPOSITE, fixture
 
-from netops_admin import eos, eos_l3, exec_junos, family_junos_undo, junos
-from netops_admin.errors import Rejected, without_own_code
+from netops_core.plugins.ar.plan import eos, eos_l3
+from netops_core.plugins.ju.adapter import exec_junos, family_junos_undo
+from netops_core.plugins.ju.plan import junos
+from netops_core.plugins.ju.adapter.exec_junos import Rejected, without_own_code
 
 VLAN = "junos-vlan-admin-data"
 

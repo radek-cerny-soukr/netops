@@ -60,6 +60,7 @@ def read_all_pages(auth, max_bytes=16000):
         pages.append(result)
         if not result.get('ok') or result['next_offset'] is None:
             return pages
+        assert type(result['next_offset']) is int and result['next_offset'] > offset, 'paging does not advance'
         offset, sha = result['next_offset'], result['content_sha256']
 
 

@@ -118,8 +118,14 @@ REPLACED = frozenset("""
 """.split())
 
 
+def _part(part):
+    packages = {"family_eos_engine": "netops_core.plugins.ar.read",
+                "family_junos_engine": "netops_core.plugins.ju.read"}
+    return importlib.import_module(packages.get(part, "netops_helper") + "." + part)
+
+
 def _tree(part):
-    return ast.parse((SOURCE / (part + ".py")).read_text(encoding="utf-8"))
+    return ast.parse(Path(_part(part).__file__).read_text(encoding="utf-8"))
 
 
 def _code(code):
@@ -144,12 +150,16 @@ def test_the_engine_keeps_exactly_its_names():
 
 @pytest.mark.parametrize("part", PARTS)
 def test_a_part_owns_its_functions_and_the_engine_only_hands_them_out(part):
-    module = importlib.import_module("netops_helper." + part)
+    module = _part(part)
     own = {node.name for node in _tree(part).body
            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
     if part == "engine_page":  # its steps are no names of the engine: engine_page.py calls them itself
         own = {name for name in own
                if name in NAMES or not (name.startswith("_page_") or name == "_family_step")}
+    if part == "engine_tables":
+        # The private step dispatcher was a lambda before it needed to bind services.
+        own.remove("_table_step")
+        assert not hasattr(engine, "_table_step")
     assert own and own <= NAMES
     assert [name for name in sorted(own) if getattr(engine, name) is not getattr(module, name)] == []
     kept = {node.name for node in _tree("engine").body
@@ -159,7 +169,7 @@ def test_a_part_owns_its_functions_and_the_engine_only_hands_them_out(part):
 
 @pytest.mark.parametrize("part", PARTS)
 def test_a_part_reads_replaceable_names_through_the_engine(part):
-    path = SOURCE / (part + ".py")
+    path = Path(_part(part).__file__)
     direct = {instruction.argval for code in _code(compile(path.read_text(encoding="utf-8"), str(path), "exec"))
               for instruction in dis.get_instructions(code) if instruction.opname == "LOAD_GLOBAL"}
     assert direct & REPLACED == set()

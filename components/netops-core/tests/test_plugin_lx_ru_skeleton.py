@@ -58,7 +58,7 @@ def test_the_package_has_the_six_layers(family):
 
 
 def test_linux_and_ruckus_are_native():
-    order = [Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS]
+    order = [Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER]
     assert registry.native_families() == set(order)
     assert [package.FAMILY for package in plugins.PACKAGES] == order
     assert not Family.LINUX.adapted and not Family.RUCKUS.adapted

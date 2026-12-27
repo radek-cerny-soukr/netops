@@ -7,9 +7,11 @@ upgrade-instruction  README.md, docs/quickstart-1.0.md and release/notes-X.Y.Z.m
                      re-enrollment instruction. Imports from 1.0.22 always require a fresh enrollment.
                      For earlier upgrades the instruction agrees with
                      enrollment_diff recomputed from the previous tag and the checked tree (re-enroll required:
-                     every document says so; not required: none says so).
+                     every document says so; not required: none says so). An unknown effect on an enrollment
+                     fails: neither instruction is proven until the snapshot and the report are renewed.
 enrollment-report    with --enrollment: the enrollment_diff result was computed from the same binding inputs
-                     (fingerprints of both sides) and gives the same verdict as the recomputation.
+                     (fingerprints of both sides) and gives the same verdict as the recomputation. A result whose
+                     re_enroll and re_enroll_state contradict each other is unreadable input.
 notes-immutable      release/notes-<V>.md of every retained tagged version V exists and is byte-identical with its approved
                      base, the tag vV or, for notes edited before this gate, the redacted content recorded in
                      LEGACY_NOTES; only appended dated sections "## Post-release update (YYYY-MM-DD)" are allowed.
@@ -146,9 +148,14 @@ def state(found):
     return kinds.pop() if len(kinds) == 1 else "contradictory"
 
 
+def enrollment_state(diff):
+    """yes, no or unknown. A result without re_enroll_state proves only a change."""
+    return "yes" if diff["re_enroll"] else diff.get("re_enroll_state", "unknown")
+
+
 def check_upgrade(tree, version, previous, diff):
     rows = []
-    required = diff["re_enroll"]
+    required, unknown = diff["re_enroll"], enrollment_state(diff) == "unknown"
     pair = "%s -> %s" % (previous, version)
     documents = {README: tree.text(README), QUICKSTART: tree.text(QUICKSTART), NOTES % version: tree.text(NOTES % version)}
     states = {}
@@ -175,9 +182,16 @@ def check_upgrade(tree, version, previous, diff):
                          "%s is %s about re-enrollment, but the upgrade %s requires `admin enroll` (%s); "
                          "the instruction is given at %s" % (path, current if current == "silent" else "'not required'",
                                                              pair, reasons, where("required"))))
-        elif not required and current == "required":
+        elif not required and not unknown and current == "required":
             rows.append(("FAIL", "upgrade-instruction",
                          "%s requires re-enrollment, but enrollment_diff %s finds the binding unchanged" % (path, pair)))
+    if unknown:
+        groups = ", ".join(label for group, label in enrollment_diff.GROUPS.items()
+                           if (diff.get("profile_impact") or {}).get(group) is None)
+        rows.append(("FAIL", "upgrade-instruction",
+                     "%s: the effect on the enrollment is unknown (%s), so no instruction can be confirmed; renew the "
+                     "binding snapshot (--write-snapshot) and the report (--output) with the current "
+                     "release/enrollment_diff.py" % (pair, groups)))
     if not any(r[0] == "FAIL" for r in rows):
         rows.append(("PASS", "upgrade-instruction", "%s: re-enroll %s in %s (%s)" % (
             pair, verdict, ", ".join(documents), where("required") if required else "no document requires it")))
@@ -332,6 +346,12 @@ def load_diff(path, previous, version):
     named = (diff.get("from", {}).get("version"), diff.get("to", {}).get("version"))
     if named != (previous, version):
         raise ValueError("%s compares %s -> %s, not %s -> %s" % (path, named[0], named[1], previous, version))
+    # A result of an older enrollment_diff has no re_enroll_state (enrollment_state).
+    if "re_enroll_state" in diff:
+        given = diff["re_enroll_state"]
+        if given not in ("yes", "no", "unknown") or (given == "yes") != diff["re_enroll"]:
+            raise ValueError("%s contradicts itself: re_enroll=%s, re_enroll_state=%s" % (
+                path, json.dumps(diff["re_enroll"]), json.dumps(given)))
     return diff
 
 
@@ -344,9 +364,9 @@ def check_report(report, computed):
         if given != computed[side]["binding"]:
             problems.append("the %s fingerprint %s is not the recomputed %s of %s" % (
                 side, given or "(missing)", computed[side]["binding"], computed[side].get("ref")))
-    if report.get("re_enroll") != computed["re_enroll"]:
+    if report["re_enroll"] != computed["re_enroll"] or enrollment_state(report) != enrollment_state(computed):
         problems.append("it says re-enroll=%s, the recomputation re-enroll=%s" % (
-            "yes" if report.get("re_enroll") else "no", "yes" if computed["re_enroll"] else "no"))
+            enrollment_state(report), enrollment_state(computed)))
     if problems:
         return [("FAIL", "enrollment-report", "the enrollment_diff result for %s was computed from other binding "
                  "inputs: %s; rerun enrollment_diff on the checked tree" % (pair, "; ".join(problems)))]

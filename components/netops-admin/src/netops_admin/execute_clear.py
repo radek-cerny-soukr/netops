@@ -8,7 +8,7 @@ from __future__ import annotations
 import hashlib
 
 import netops_admin
-from netops_admin import family_cisco_clear, family_eos_clear, family_junos_clear, plugin_host
+from netops_admin import family_cisco_clear, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.execute_values import PLAN_CHANGED
 
@@ -18,9 +18,11 @@ def _execute_save(runtime, access, record):
 
     plan = record["plan"]
     approved = plan["predicted"]["before"]
-    family = family_cisco_clear if plan["platform"] == "nxos" else family_eos_clear
+    family = (family_cisco_clear if plan["platform"] == "nxos"
+              else plugin_host.family_layer("eos", "adapter.family_eos_clear"))
+    reader = access if family is family_cisco_clear else plugin_host.as_api(access)
     try:
-        diff, current = family.read_save(access, approved)
+        diff, current = family.read_save(reader, approved)
         if diff != approved or current != plan["snapshot_sha256"]:
             raise Rejected([PLAN_CHANGED], reason_codes=["plan_changed"])
     except Rejected as exc:
@@ -34,7 +36,7 @@ def _execute_save(runtime, access, record):
             return netops_admin.execute._finish(runtime, record, "unknown", "save command acceptance unverified")
         netops_admin.execute._step(runtime, record, "change_applied")
         fresh_ssh_readback(access)
-        reason = family.unsaved(access, plan["predicted"]["after"])
+        reason = family.unsaved(reader, plan["predicted"]["after"])
         if reason is not None:
             return netops_admin.execute._finish(runtime, record, "unknown", reason)
         if family.save_digest(access.snapshot()) != plan["snapshot_sha256"]:
@@ -58,15 +60,26 @@ def _execute_clear(runtime, access, record, request) -> dict:
     target = netops_admin.execute._clear_target(platform, request)
     fortinet = plugin_host.family_layer("fortios", "adapter.clear_fortinet")
     extreme = plugin_host.xt_layer("adapter.clear_extreme")
+    run_clock = readback_clock = False
     if platform in fortinet.PLATFORMS:
         family = fortinet
     elif platform in extreme.PLATFORMS:
         family = extreme
     else:
-        family = {"junos": family_junos_clear, "eos": family_eos_clear}.get(platform, family_cisco_clear)
+        junos = plugin_host.family_layer("junos", "adapter.family_junos_dispatch")
+        eos = plugin_host.family_layer("eos", "adapter.family_eos_dispatch")
+        if platform in junos.clear_kinds():
+            family = plugin_host.family_layer(platform, "adapter.family_junos_clear")
+            run_clock = True
+        elif platform in eos.clear_kinds():
+            family = plugin_host.family_layer(platform, "adapter.family_eos_clear")
+            readback_clock = True
+        else:
+            family = family_cisco_clear
     traits = family.clear_traits(plan, target)
     if "own-run" in traits:
-        return family.run_clear(runtime, access, record, target, request)
+        options = {"now": netops_admin.execute.time.time} if run_clock else {}
+        return family.run_clear(runtime, access, record, target, request, **options)
     spec = netops_admin.execute._spec(record)
     if "recheck" in traits:
         refusal = family.recheck_clear(runtime, access, record, target)
@@ -121,8 +134,9 @@ def _execute_clear(runtime, access, record, request) -> dict:
     netops_admin.execute._step(runtime, record, "change_applied")
     try:
         fresh_ssh_readback(access)
-        matches, current_hash = family.read_back_clear(runtime, access, record, target, spec=spec, sent=sent,
-                                                       before=before)
+        options = {"now": netops_admin.execute.time.time} if readback_clock else {}
+        matches, current_hash = family.read_back_clear(runtime, plugin_host.as_api(access) if options else access,
+                                                       record, target, spec=spec, sent=sent, before=before, **options)
         if current_hash is None:
             current_hash = hashlib.sha256(access.snapshot().encode("utf-8")).hexdigest()
     except Exception as exc:

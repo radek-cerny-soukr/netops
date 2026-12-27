@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from copy import deepcopy
 from dataclasses import replace
 import importlib.util
@@ -29,6 +30,53 @@ def _load_renderer():
 
 
 RENDERER = _load_renderer()
+
+
+@pytest.fixture(scope="module")
+def catalog_schema():
+    from fastmcp import Client
+    from netops_helper import server
+
+    async def fetch():
+        async with Client(server.mcp) as client:
+            tools = await client.list_tools()
+            return next(tool.input_schema for tool in tools if tool.name == "read_query_catalog")
+
+    return asyncio.run(fetch())
+
+
+def test_query_prefix_declaration(catalog_schema) -> None:
+    prefix = catalog_schema["properties"]["query_prefix"]
+    assert prefix["default"] == ""
+    assert prefix.get("pattern") == "^[a-z0-9_]*$"
+    assert prefix.get("maxLength") == 64
+
+
+@pytest.mark.parametrize(("prefix", "valid"), [
+    ("", True), ("system_", True), ("a0_" * 21 + "z", True),
+    ("x" * 65, False), ("System_", False), ("systém_", False),
+])
+def test_query_prefix_schema_matches_public_call(catalog_schema, prefix, valid) -> None:
+    from jsonschema import Draft202012Validator
+    from netops import worker
+    from netops_helper import server
+
+    arguments = {"platform": "fortios", "query_prefix": prefix, "limit": 1}
+    result = asyncio.run(worker.HelperBridge().call(server.mcp, "read_query_catalog", arguments))
+    assert result["isError"] is not valid
+    if valid:
+        page = result["structuredContent"]
+        assert page == server._query_catalog_payload(**arguments)
+        if prefix == "":
+            assert page == server._query_catalog_payload(platform="fortios", limit=1)
+        if prefix == "system_":
+            assert page["returned"] == 1
+            assert next(iter(page["queries"]["fortinet"])).startswith(prefix)
+    else:
+        error = json.loads(result["content"][0]["text"])
+        assert error["code"] == -32602
+        assert error["data"]["field"] == "platform/query_prefix/offset/limit"
+    assert Draft202012Validator(catalog_schema).is_valid(arguments) is valid
 
 
 def _must_reject(function, *args) -> None:
@@ -398,21 +446,5 @@ def test_atomic_writer_preserves_a_target_when_stat_fails() -> None:
         assert list(output.parent.iterdir()) == [output]
 
 
-def main() -> int:
-    test_registry_has_exact_profile_and_composite_keysets()
-    test_generated_document_is_byte_for_byte_current()
-    test_document_drift_in_command_slot_volume_and_description_is_rejected()
-    test_missing_same_name_records_in_distinct_profiles_are_rejected()
-    test_unknown_missing_and_duplicate_source_ids_are_rejected()
-    test_duplicate_json_keys_and_unofficial_urls_are_rejected()
-    test_manual_document_edit_is_rejected()
-    test_atomic_writer_creates_a_regular_document()
-    test_atomic_writer_replaces_a_regular_document()
-    test_atomic_writer_rejects_a_nonregular_output()
-    test_atomic_writer_preserves_a_target_when_stat_fails()
-    print("query_catalog_docs_tests=passed")
-    return 0
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(pytest.main([__file__]))

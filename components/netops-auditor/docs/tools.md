@@ -4,7 +4,7 @@ The HTTPS MCP endpoint exposes Auditor tools for reading finished findings and r
 
 | Tool | Arguments | Current behavior |
 |---|---|---|
-| audit_status | optional `device`, optional `stale_after_hours` (positive number, default 26), `platform` | Per device: `state` `fresh`, `stale` (last run older than `stale_after_hours`), `never` (no run) or `incomplete` (last run not completely evaluated), `run_id`, finding counts per severity and per state, and rule status; without `device`, every device of the tenant |
+| audit_status | optional `device`, optional `stale_after_hours` (finite positive number, default 26), `platform` | Per device: `state` `fresh`, `stale` (last run older than `stale_after_hours` or dated in the future), `never` (no run) or `incomplete` (last run not completely evaluated), `run_id`, finding counts per severity and per state, and rule status. Omit `device` for every device of the tenant. |
 | list_rules | optional `platform` | Rules of the configured catalog with ID, version, class, severity, title and references |
 | rule_detail | `rule_id`, optional `platform` | One rule with remediation, evidence fields and known false positives |
 | list_findings | `device`, optional `severity`, `state`, `since`, `group_by` | Findings of the last run of the device with their state, `gone` entries and counts per state |
@@ -60,7 +60,7 @@ and devices without a run remain visible in unfiltered responses. There is no `s
 | `counts_after_filter` | The same counts for the matching entries only, before `limit` |
 | `suppressions_configured` | Whether the reader has a suppression file |
 
-Every state and severity key is always present, also with the value 0. Without a `rule_id` filter, the sum of `total_matching` over the devices equals the sum of `total` of `list_findings` with the same `severity` and `state` for each device. NetOps 1.0 has no supported way to supply a suppression file, so `suppressions_configured` is `false` and `suppressed` is always 0; a 0 there does not mean that nothing would be suppressed.
+Every state and severity key is present even when its count is zero. For the same devices and filters, without a `rule_id` filter, `total_matching` equals the sum of the per-device `list_findings` totals.
 
 <a id="delegated-fortios-and-fabric-engine-collection"></a>
 
@@ -131,9 +131,15 @@ Without identity metadata, or with the identity of another product, `fortiadc.sc
 
 ## Finding states
 
+`audit_status`, `list_findings` and `findings_summary` classify each fingerprint once per device using the time of the request. Each stored row in the latest run counts as one occurrence. Two rows with the same fingerprint share a state and retain both pieces of evidence in `list_findings`.
+
+In `audit_status`, `new` + `open-known` + `suppressed` equals `findings_total` and the sum of `severity_counts`. The separate `gone` count includes each missing fingerprint once. Listing and summary totals also include matching `gone` and historical `not-evaluated` entries.
+
+All three tools apply suppressions when the reader loads a suppression file for the tenant, including one restored by import. `suppressions_configured` reports whether a file is configured. Without a file, `suppressed` is zero.
+
 - `new`: in the last run, not in the accepted baseline of the device and without an active suppression. A finding stays `new` on later runs until a run or collect with `--baseline-accept` accepts it.
 - `open-known`: in the last run and in the accepted baseline of the device.
-- `suppressed`: an active suppression matches the fingerprint; this takes precedence over `open-known`. The NetOps 1.0 MCP reader is configured without a suppression file, so these tools do not report `suppressed`. The engine option `--suppressions` of `auditor run` and `collect` reports it in its own output, but NetOps 1.0 has no supported way to supply its file (see the [quickstart](../../../docs/quickstart-1.0.md#auditor-operator-workflows)).
+- `suppressed`: a suppression for this device matches the fingerprint and the request time is strictly before `expires`. This takes precedence over `open-known`. At expiry the finding returns to `open-known` or `new` according to the baseline.
 - `gone`: in the previous completely evaluated run but absent from the last run, which must itself be completely evaluated; listed under `gone`.
 - `not-evaluated`: a finding of an earlier evaluated run whose rule was not evaluated in the last run, for example because the snapshot lacked its section.
 

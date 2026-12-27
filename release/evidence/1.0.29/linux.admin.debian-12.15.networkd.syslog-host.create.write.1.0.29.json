@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "68e26c551619f7802e6f7bf0ecccd5f21f9e5dcb",
+  "controller": null,
+  "date": "2026-12-27",
+  "device": {
+    "build": null,
+    "model": "networkd",
+    "os": "linux",
+    "version": "debian 12.15"
+  },
+  "digest": "sha256:ffeade11d90dab2cad7a66ffb7feca0e0c174f3a1d9b7fc250ab8d9419142c11",
+  "digest_kind": "manifest",
+  "function": "syslog-host",
+  "id": "linux.admin.debian-12.15.networkd.syslog-host.create.write.1.0.29",
+  "index_digest": "sha256:26597e3620c5951f9640e17cba97dfc71e204e73489089972742974de8575579",
+  "kind": "write",
+  "limits": "Virtual machine",
+  "operation": "create",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.29",
+  "result": "limited",
+  "role": "Admin",
+  "run": "livel-20261227",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

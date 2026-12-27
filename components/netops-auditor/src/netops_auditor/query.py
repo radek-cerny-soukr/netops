@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timezone
 
 from netops_core.utc import valid_seconds
@@ -157,9 +158,16 @@ def _checked_now(now, name: str = "now") -> datetime:
 
 
 def _checked_hours(value) -> float:
-    if isinstance(value, bool) or not isinstance(value, (int, float)) or not value > 0:
-        raise QueryError("stale_after_hours must be a positive number, got %r" % (value,))
-    return float(value)
+    message = "stale_after_hours must be a positive number with a finite value"
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise QueryError(message)
+    try:
+        hours = value if type(value) is float else float(value)
+    except (OverflowError, TypeError, ValueError):
+        raise QueryError(message) from None
+    if not math.isfinite(hours) or hours <= 0:
+        raise QueryError(message)
+    return hours
 
 
 def _checked_choice(name: str, value, allowed):
@@ -196,7 +204,7 @@ def _checked_since(value):
         parsed = datetime.strptime(value, MOMENT_FORMAT)
     except ValueError:
         raise QueryError("since must be ISO 8601 UTC %s, got %r" % (MOMENT_FORMAT, value)) from None
-    if parsed.strftime(MOMENT_FORMAT) != value:
+    if parsed.isoformat(timespec="seconds") + "Z" != value:
         raise QueryError("since must be ISO 8601 UTC %s, got %r" % (MOMENT_FORMAT, value))
     return parsed.replace(tzinfo=timezone.utc)
 
@@ -252,8 +260,14 @@ def _severity_counts(findings) -> dict:
     return counts
 
 
-def _state_counts(result) -> dict:
-    return {name: result.counts[name] for name in STATES}
+def _state_counts(stored, result) -> dict:
+    # Each current evidence row inherits its fingerprint's single classification.
+    states = dict(result.states)
+    counts = dict.fromkeys(STATES, 0)
+    for item in stored:
+        counts[states[item["fingerprint"]]] += 1
+    counts[STATE_GONE] = len(result.gone)
+    return counts
 
 
 def _rule_state(statuses, stored, rule_id) -> dict:
@@ -341,7 +355,7 @@ def _selected_runs(store, tenant, names, platform):
             yield name, runs
 
 
-def _device_status(store, tenant, device, now, stale_after_hours, runs) -> dict:
+def _device_status(store, tenant, device, now, stale_after_hours, runs, suppressions) -> dict:
     if not runs:
         return {
             "device": device,
@@ -358,7 +372,7 @@ def _device_status(store, tenant, device, now, stale_after_hours, runs) -> dict:
     last = runs[0]
     stored = store.findings_for_run(tenant, last["id"])
     statuses = stored_statuses(store, tenant, last["id"])
-    result = _classified(store, tenant, device, stored, (), now, statuses, _history(store, tenant, runs))
+    result = _classified(store, tenant, device, stored, suppressions, now, statuses, _history(store, tenant, runs))
     age = (now - _moment(last["started_at"])).total_seconds() / 3600.0
     complete = evaluation_complete(stored, statuses)
     return {
@@ -371,7 +385,7 @@ def _device_status(store, tenant, device, now, stale_after_hours, runs) -> dict:
         "run_id": last["id"],
         "findings_total": len(stored),
         "severity_counts": _severity_counts(stored),
-        "state_counts": _state_counts(result),
+        "state_counts": _state_counts(stored, result),
     }
 
 
@@ -383,6 +397,7 @@ def audit_status(
     stale_after_hours=DEFAULT_STALE_AFTER_HOURS,
     suppressions_configured=None,
     platform=None,
+    suppressions=(),
 ) -> dict:
     _checked_text("tenant", tenant)
     moment = _checked_now(now)
@@ -392,7 +407,7 @@ def audit_status(
     else:
         names = (_checked_text("device", device),)
     devices = tuple(
-        _device_status(store, tenant, name, moment, hours, runs)
+        _device_status(store, tenant, name, moment, hours, runs, suppressions)
         for name, runs in _selected_runs(store, tenant, names, platform)
     )
     totals = {"devices": len(devices), STATUS_FRESH: 0, STATUS_STALE: 0, STATUS_NEVER: 0}

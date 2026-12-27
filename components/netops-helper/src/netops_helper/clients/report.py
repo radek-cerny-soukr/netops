@@ -1,15 +1,19 @@
 """Client inventory and coverage derived from authorized history records."""
 
-from ast import literal_eval
 from bisect import bisect_left
 from dataclasses import dataclass, field
 import ipaddress
+import re
 import statistics
 import time
 from typing import Any
 
+from netops_core.registry import lag_members
+
 from .. import plugin_host
 from ..history import changes, kinds, store
+from ..history.lag_members import decode_member
+from ..locate import physical
 from ..normalization import normalize_mac, normalize_port
 from . import oui
 
@@ -19,6 +23,8 @@ ATTRIBUTES = frozenset({"arp4", "nd6", "dhcp", "dhcp_binding", "user_devices"})
 SOURCE_KINDS = PRESENCE | LINKS | ATTRIBUTES
 UNKNOWN = "unknown"
 SINGLE_SAMPLE_INTERVAL = 900
+# The NX-OS MAC table names the peer link of a vPC pair instead of its port-channel, the port of the LAG table.
+VPC_PEER_LINK = "vPC Peer-Link"
 HISTORICAL_SECONDS = 3600
 
 
@@ -54,6 +60,15 @@ def _port(value):
         return normalize_port(value)["name"]
     except ValueError:
         return value
+
+
+def _aggregate(port):
+    if port == VPC_PEER_LINK:
+        return True
+    try:
+        return normalize_port(port)["aggregate"]
+    except ValueError:
+        return False
 
 
 def _mac(value):
@@ -162,31 +177,69 @@ def _remember(mapping, key, moment, value):
 
 
 def _members(row):
-    for member in row.get("members") or ():
-        if isinstance(member, str) and member.startswith("{"):
-            # The overview reader serializes normalized member objects as Python literals.
-            try:
-                member = literal_eval(member)
-            except (SyntaxError, ValueError):
-                yield None, UNKNOWN
-                continue
-        if isinstance(member, dict):
-            port = member.get("port")
-            if isinstance(port, str) and port:
-                yield _port(port), UNKNOWN if member.get("state") is None else "uplink"
-            else:
-                yield None, UNKNOWN
-        elif isinstance(member, str) and member:
-            yield _port(member), "uplink"
+    members = row.get("members")
+    if not isinstance(members, list):
+        yield None, UNKNOWN
+        return
+    for value in members:
+        member = decode_member(value)
+        if member is not None:
+            port, state = member["port"], member.get("state")
+            role = "uplink" if isinstance(state, str) and state.strip() else UNKNOWN
+        elif isinstance(value, str) and value not in {"None", "True", "False"}:
+            # Inventory also accepts bare names. Projected nulls and booleans are ambiguous.
+            port, role = value, "uplink"
+        else:
+            yield None, UNKNOWN
+            continue
+        if re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}", port):
+            yield physical(port), role
         else:
             yield None, UNKNOWN
 
 
+class _LagPorts(dict):
+    """Direct port roles and any member intervals in this snapshot, read by the selectors that the plugin declares."""
+
+    def __init__(self, selectors):
+        super().__init__()
+        self.selectors = selectors
+        self.ranges = []
+
+    def add_members(self, row):
+        for members in self.selectors.evidence(row):
+            if not isinstance(members, list):
+                self[None] = UNKNOWN
+                continue
+            for value in members:
+                bounds = self.selectors.bounds(value)
+                if bounds is None:
+                    self[None] = UNKNOWN
+                elif bounds[0] == bounds[1]:
+                    self[bounds[0]] = "uplink"
+                else:
+                    self.ranges.append(value)
+
+    def role(self, port):
+        if self.ranges and self.selectors.covers(self.ranges, port):
+            return "uplink"
+        if port not in self and _aggregate(port):
+            # The name alone proves a logical LAG port. The table can lack it: Junos reads LACP, not static aggregates.
+            return "uplink"
+        return self.get(port, self.get(None, "edge"))
+
+
 def _links(kind, record):
+    """Link evidence by physical port: Junos names a logical unit in the MAC table and its port in LLDP and LACP."""
     if kind == "lldp":
-        return {_port(row["local_port"]): "uplink" for row in record["rows"] if row.get("local_port")}
-    ports = {_port(row["name"]): "uplink" for row in record["rows"] if row.get("name")}
+        return {physical(row["local_port"]): "uplink" for row in record["rows"] if row.get("local_port")}
+    ports = _LagPorts(lag_members(record.get("platform")))
     for row in record["rows"]:
+        if row.get("name"):
+            ports[physical(row["name"])] = "uplink"
+        if ports.selectors is not None:
+            ports.add_members(row)
+            continue
         for port, role in _members(row):
             if role == "uplink" or port not in ports:
                 ports[port] = role
@@ -376,7 +429,8 @@ def _link_kind(mac_source, port, related, observed):
     aggregate = _matching_ports(related.get((target, serial, "lag")), observed, tolerance)
     if neighbors is None or aggregate is None:
         return UNKNOWN
-    return "uplink" if port in neighbors else aggregate.get(port, aggregate.get(None, "edge"))
+    port = physical(port)
+    return "uplink" if port in neighbors else aggregate.role(port)
 
 
 def _publication(mac, client, related, active, absence, continuity, vlan, since, as_of):

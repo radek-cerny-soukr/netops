@@ -24,6 +24,17 @@ from . import l1_linux
 SSH_STEPS = tuple(SSHStep(l1_linux.remote_command(name), section=name) for name in l1_linux.SOURCES)
 
 
+def _read_order(steps):
+    """Sample the clock after DNF metadata, keeping the approved steps and snapshot order intact."""
+    order = list(steps)
+    names = [step.section for step in order]
+    if "clock" in names and "dnf-lists" in names:
+        clock = order.pop(names.index("clock"))
+        names.remove("clock")
+        order.insert(names.index("dnf-lists") + 1, clock)
+    return order
+
+
 def _collect_linux(device, inventory_platform, steps, source, login, clock, execute, platform) -> tuple:
     """Run the fixed Linux reads and build a redacted snapshot (l1_linux).
 
@@ -31,9 +42,9 @@ def _collect_linux(device, inventory_platform, steps, source, login, clock, exec
     standard error, never its text. A refused required read creates no audit; a timeout or the
     byte budget leaves an incomplete snapshot.
     """
-    events, blocks = [], []
+    events, blocks = [], {}
     fedora = False
-    for step in steps:
+    for step in _read_order(steps):
         if step.section in l1_linux.FEDORA_SOURCES and not fedora:
             continue
         started = moment(clock)
@@ -68,10 +79,10 @@ def _collect_linux(device, inventory_platform, steps, source, login, clock, exec
         if l1_linux.has_marker(text):
             raise CollectError("%s: the answer holds a line that reads like a snapshot section header" % request,
                                event, events)
-        blocks.append(block)
+        blocks[step.section] = block
         if step.section == "os-release":
             fedora = l1_linux.os_release(text).get("ID") == "fedora"
-    text = l1_linux.compose(blocks)
+    text = l1_linux.compose(blocks[step.section] for step in steps if step.section in blocks)
     try:
         tree = l1_linux.parse(text)
     except l1_linux.ParseError as error:

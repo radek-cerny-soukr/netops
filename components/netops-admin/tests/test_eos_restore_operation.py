@@ -7,12 +7,16 @@ from pathlib import Path
 import pytest
 
 from netops.files import write_private
-from netops_admin import backup, backup_eos, eos, eos_maintenance as restore, execute, mcp_server
+from netops_admin import backup, execute, mcp_server, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.request import parse_request
 from test_eos import make_runtime
 from test_mcp_server import call
 from test_eos_boot_operation import BootDevice
+
+backup_eos = plugin_host.family_layer("eos", "adapter.backup_eos")
+eos = plugin_host.family_layer("eos", "plan.eos")
+restore = plugin_host.family_layer("eos", "adapter.eos_maintenance")
 
 ROOT = Path(__file__).parent / "fixtures" / "eos_e21_maintenance"
 ARCHIVE_KEY = bytes(range(32))
@@ -187,7 +191,7 @@ def test_terminal_restore_accepts_captured_configuration_comments(monkeypatch):
     from contextlib import nullcontext
     from types import SimpleNamespace
     from netops_admin.access import DeviceAccess
-    from netops_admin.exec_eos import prompt_spec
+    from netops_core.plugins.ar.adapter.exec_eos import prompt_spec
 
     label = "netops-restore-" + "0" * 12
     device = RestoreDevice()

@@ -127,9 +127,10 @@ def choose_audit(args):
             raise ValueError("Syslog port must be between 1 and 65535")
     audit.update({"budget_bytes": args.audit_budget, "segment_bytes": 16777216, "retention_seconds": 604800})
     if audit["mode"] == "local":
-        print("Audit budget: " + str(args.audit_budget) + " bytes. Local audit reserves half for read token records "
-              "and the rest for all other records. A segment rotates when a write would exceed "
-              "16 MiB or half the group's budget, whichever is smaller. Each write removes "
+        print("Audit budget: " + str(args.audit_budget) + " bytes. Local audit reserves half for the read token "
+              "and all delegated Auditor profiles together. Other records share the rest. "
+              "A segment rotates when a write would exceed 16 MiB or half the group's budget, "
+              "whichever is smaller. Each write removes "
               "rotated segments in that group older than seven days, then the oldest remaining "
               "rotated segments as needed to stay within budget. Measure workload before choosing capacity.")
     else:

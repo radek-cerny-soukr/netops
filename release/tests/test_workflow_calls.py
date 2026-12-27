@@ -1,6 +1,9 @@
 import glob
+import hashlib
+import json
 import os
 from pathlib import Path
+import platform
 import re
 import subprocess
 import sys
@@ -17,7 +20,7 @@ def invocations():
             text = stream.read().replace("\\\n", " ")
         for line in text.splitlines():
             # a manual CI run calls the scripts of the workflow revision from "$CI_TOOLS"
-            match = re.search(r"python3? -B (?:\"\$CI_TOOLS\"/)?(release/[\w/]+\.py)(.*)", line)
+            match = re.search(r'python3? -B (?:"\$CI_TOOLS"/|"\$GITHUB_WORKSPACE/)?(release/[\w/]+\.py)"?(.*)', line)
             if match:
                 found.append((os.path.basename(workflow), match.group(1), re.findall(r"(?<![\w-])(--[a-z][a-z0-9-]*)", match.group(2))))
     return found
@@ -49,6 +52,149 @@ def workflow_run_block(workflow, name):
     if not body or not any(line.strip() for line in body):
         raise ValueError("tooling run block is empty")
     return "\n".join(body) + "\n"
+
+
+class CandidateRuntime(unittest.TestCase):
+    """Run the two real steps in separate shells without Docker, SSH or a registry."""
+
+    def prepare_runtime(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.start = workflow_run_block("candidate.yml", "Start NetOps from the release files as the quickstart describes")
+        self.accept = workflow_run_block("candidate.yml", "Black-box, red-team, fail-closed, syslog and device acceptance")
+        (self.root / "release").symlink_to(Path(ROOT, "release"), target_is_directory=True)
+        self.release = self.root / "candidate/release"
+        self.release.mkdir(parents=True)
+        self.env_file = self.root / "github-env"
+        self.env_file.touch()
+        self.arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
+        self.other = "arm64" if self.arch == "amd64" else "amd64"
+        self.cid = "b" * 64
+        self.image = "registry.example.org/netops"
+        self.commit = "a" * 40
+        self.digests = {}
+        for arch in (self.arch, self.other):
+            config = "sha256:" + hashlib.sha256(arch.encode()).hexdigest()
+            self.digests[arch] = self.registry("manifest", config={"digest": config})
+        entries = [{"digest": value, "platform": {"os": "linux", "architecture": arch}}
+                   for arch, value in self.digests.items()]
+        self.index = self.registry("index", manifests=entries)
+        self.container = dict(id=self.cid, status="running", service="netops", project="netops",
+                              image=self.image + "@" + self.index, descriptor=entries[0])
+        platforms = {key: {"platform": "linux/" + key, "digest": value} for key, value in self.digests.items()}
+        self.candidate = dict(schema="netops-release-candidate/1", product="netops", source={"commit": self.commit},
+                              image={"name": self.image, "index_digest": self.index, "platforms": platforms},
+                              build={"workflow_run_id": "123", "workflow_run_attempt": "1"})
+        self.env = dict(os.environ, ARCH=self.arch, IMAGE=self.image, INDEX_DIGEST=self.index, GITHUB_SHA=self.commit,
+                        GITHUB_WORKSPACE=str(self.root), RUNNER_TEMP=str(self.root), GITHUB_ENV=str(self.env_file),
+                        GITHUB_JOB="runtime", GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2", VERSION="fixture",
+                        CID=self.cid, PATH=str(self.root) + os.pathsep + os.environ["PATH"])
+        self.env.pop("NETOPS_ACTIONS_PLATFORM_DIGEST", None)
+        example = f"NETOPS_IMAGE={self.image}@{self.index}\n".encode()
+        (self.release / "env.example").write_bytes(example)
+        (self.release / "compose.yaml").touch()
+        (self.release / "netops-fixture-SHA256SUMS").write_text(hashlib.sha256(example).hexdigest() + "  env.example\n")
+        docker = self.root / "docker"
+        docker.write_text(r"""#!/bin/bash
+set -eu
+case "$*" in
+    "compose up -d") echo up; touch "$RUNNER_TEMP/started" ;;
+    "compose ps -q netops") test -f "$RUNNER_TEMP/started"; echo "$CID" ;;
+    "compose run --rm -T netops token show") printf '%064d\n' 0 ;;
+    "compose "*) echo fixture ;;
+    "buildx imagetools inspect --raw $IMAGE@"*) cat "$RUNNER_TEMP/${5#*@}" ;;
+    "container inspect --format "*) test "$5" = "$CID"; cat "$RUNNER_TEMP/container" ;;
+    *) exit 98 ;;
+esac
+""")
+        docker.chmod(0o700)
+
+    def registry(self, kind, **fields):
+        raw = json.dumps(dict(schemaVersion=2, mediaType=f"application/vnd.oci.image.{kind}.v1+json", **fields)).encode()
+        digest = "sha256:" + hashlib.sha256(raw).hexdigest()
+        (self.root / digest).write_bytes(raw)
+        return digest
+
+    def start_instance(self, prefix=""):
+        (self.root / "container").write_text(json.dumps(self.container))
+        (self.release / "netops-fixture-manifest.json").write_text(json.dumps(self.candidate))
+        return subprocess.run(["bash", "-c", prefix + self.start], cwd=self.root, env=self.env,
+                              capture_output=True, text=True, timeout=30)
+
+    def test_bad_runtime_stops_before_export_or_first_report(self):
+        for fault, message in (("empty", ""), ("multiple", ""), ("index", "candidate index mismatch"),
+                               ("digest", "registry content digest mismatch"), ("arch", "native Linux architecture mismatch"),
+                               ("descriptor", "running image manifest mismatch"), ("malformed", "")):
+            with self.subTest(fault=fault):
+                self.prepare_runtime()
+                prefix = ""
+                if fault == "empty":
+                    self.env["CID"] = ""
+                elif fault == "multiple":
+                    self.env["CID"] += "\n" + self.cid
+                elif fault == "index":
+                    self.candidate["image"]["index_digest"] = self.digests[self.arch]
+                elif fault == "digest":
+                    (self.root / self.digests[self.arch]).write_bytes(b"changed")
+                elif fault == "arch":
+                    self.env["ARCH"] = self.other
+                elif fault == "descriptor":
+                    self.container["descriptor"]["platform"]["architecture"] = self.other
+                elif fault == "malformed":
+                    prefix = "python3() { echo invalid; }\n"
+                result = self.start_instance(prefix)
+                self.assertNotEqual(result.returncode, 0, result.stdout)
+                self.assertTrue((self.root / "started").exists())
+                if message:
+                    self.assertIn(message, result.stderr)
+                self.assertEqual(self.env_file.read_bytes(), b"")
+                self.assertFalse((self.root / "reports").exists())
+
+    def test_all_six_reports_receive_the_verified_native_digest_at_creation(self):
+        self.prepare_runtime()
+        result = self.start_instance()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        digest = self.digests[self.arch]
+        self.assertEqual(self.env_file.read_text(), f"NETOPS_ACTIONS_PLATFORM_DIGEST={digest}\n")
+        # Only GITHUB_ENV survives into the next step. Keep the actual report writers and CLI arguments.
+        self.env.update(line.split("=", 1) for line in self.env_file.read_text().splitlines())
+        (self.root / "writer.py").write_text("""import importlib, subprocess, sys
+from pathlib import Path
+from unittest.mock import Mock
+sys.argv.pop(0)
+sys.path.insert(0, str(Path(sys.argv[0]).resolve().parent))
+import blackbox, device_read, redteam, syslog_delivery
+blackbox.run = device_read.execute = Mock(return_value=blackbox.Result())
+redteam.Ctx.token = Mock(return_value="")
+for name in ("check_container_config", "check_processes", "check_setuid", "check_token_leaks",
+             "check_role_isolation", "check_redaction_and_escapes", "check_rotation_and_idempotence",
+             "check_startup_stop"):
+    setattr(redteam, name, Mock(return_value=""))
+syslog_delivery.pki = Mock()
+subprocess.run = Mock(return_value=subprocess.CompletedProcess([], 1, "", ""))
+sys.exit(importlib.import_module(Path(sys.argv[0]).stem).main())
+""")
+        fixture = """
+sudo() { return 0; }
+systemctl() { return 0; }
+python3() {
+    if [[ "$2" == release/report_gate.py ]]; then return 0; fi
+    command python3 -B writer.py "${@:2}"
+}
+"""
+        result = subprocess.run(["bash", "-c", fixture + self.accept], cwd=self.root, env=self.env,
+                                capture_output=True, text=True, timeout=30)
+        # Both separate Compose projects fail at init, and even their failure reports must carry the context.
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        expected = dict(architecture=self.arch, platform_digest=digest, candidate_image=self.index,
+                        candidate_commit=self.commit, workflow_run_id="123", workflow_run_attempt="2", job="runtime")
+        for name in ("token-output", "blackbox", "redteam", "device", "failclosed", "syslog"):
+            with self.subTest(name=name):
+                if name != "token-output":
+                    rc = int(name in ("failclosed", "syslog"))
+                    self.assertIn(f"[{name}] exit={rc}\n", result.stdout, result.stderr)
+                path = self.root / "reports" / f"acceptance-actions-{self.arch}-{name}.json"
+                report = json.loads(path.read_text())
+                self.assertEqual({key: report.get(key) for key in expected}, expected)
 
 
 class WorkflowCalls(unittest.TestCase):
@@ -415,12 +561,19 @@ sudo() { return 0; }
         self.assertIn(("release/unit_shards.py", ["--tests", "--shards", "--shard"]), calls)
         self.assertIn(("release/unit_shards.py", ["--tests", "--shards", "--shard", "--part"]), calls)
         self.assertIn(("release/unit_shards.py", ["--tests", "--list"]), calls)
+        for workflow in ("ci.yml", "candidate.yml"):
+            self.assertIn((workflow, "release/unit_completion.py",
+                           ["--units", "--logs", "--image", "--source", "--isolated", "--shard", "--shards"]), invocations())
+        self.assertIn(("candidate.yml", "release/acceptance/actions_context.py",
+                       ["--manifest", "--container", "--arch", "--image", "--index", "--commit"]), invocations())
 
     def test_every_flag_is_accepted_by_the_script(self):
         helps = {}
         for workflow, script, flags in invocations():
             if script not in helps:
-                proc = subprocess.run([sys.executable, "-B", os.path.join(ROOT, script), "--help"], capture_output=True, text=True, timeout=60)
+                subcommand = ["reconcile"] if script == "release/unit_completion.py" else []
+                proc = subprocess.run([sys.executable, "-B", os.path.join(ROOT, script), *subcommand, "--help"],
+                                      capture_output=True, text=True, timeout=60)
                 self.assertEqual(proc.returncode, 0, "%s --help failed: %s" % (script, proc.stderr))
                 helps[script] = proc.stdout
             for flag in flags:

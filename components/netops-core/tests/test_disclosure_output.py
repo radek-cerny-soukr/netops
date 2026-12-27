@@ -45,8 +45,12 @@ HOMES = {"gateway": (gateway_redaction, gateway_spans), "core": (core_redaction,
 # --- boundary --------------------------------------------------------------------------------------------------------
 
 def test_core_gate_passes_with_the_disclosure_package():
+    from test_role_boundaries import REVIEWED_COPIES
+
+    # The boundary tests pin the raw findings. The combined gate filters these exact EOS pairs.
+    assert gates.REVIEWED_COPIES == REVIEWED_COPIES
     results = gates.check(CORE)
-    assert "core_stdlib" in results
+    assert {"core_stdlib", "roles", "runtime"} <= results.keys()
     assert not any(results.values()), results
 
 

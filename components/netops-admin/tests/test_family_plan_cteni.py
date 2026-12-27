@@ -16,6 +16,9 @@ from test_port_inventory import FACTORY, TWELVE, plan as exos_plan
 VENDOR = ("fortios", "fortiadc", "ruckus", "exos", "ios", "iosxe", "nxos", "eos", "junos")
 PLUGINS = {"stored_fortinet": "fortios", "stored_ruckus": "ruckus", "stored_extreme": "exos"}
 FAMILIES = ("cisco", "eos", "junos")
+STORED = {"cisco": "netops_admin.family_cisco_stored",
+          "eos": "netops_core.plugins.ar.adapter.family_eos_stored",
+          "junos": "netops_core.plugins.ju.adapter.family_junos_stored"}
 SHA = "a" * 64
 # Fields that only one family knows, with a value that no family accepts, in the order in which the reader refuses them.
 REFUSALS = (
@@ -82,6 +85,9 @@ def test_the_reader_compares_no_platform_itself():
 def test_the_reader_takes_vendor_modules_only_as_stored_plan_checks():
     prefixes = tuple(name + "_" for name in (*VENDOR, "cisco", "family"))
     names = {alias.name for node in ast.walk(_reader()) if isinstance(node, ast.ImportFrom) for alias in node.names}
+    names.update(node.args[1].value.removeprefix("adapter.") for node in ast.walk(_reader())
+                 if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "family_layer"
+                 and isinstance(node.args[1], ast.Constant))
     assert {name for name in names if name in VENDOR or name.startswith(prefixes)} == {
         "family_%s_stored" % family for family in FAMILIES}
 
@@ -97,18 +103,18 @@ def test_the_foreign_fortinet_check_is_in_the_plugin(plan):
 def test_each_optional_field_has_one_owner():
     import importlib
 
-    owners = [importlib.import_module("netops_admin.family_%s_stored" % family) for family in FAMILIES]
+    owners = [importlib.import_module(STORED[family]) for family in FAMILIES]
     owners += [plugin_host.family_layer(platform, "plan." + name) for name, platform in PLUGINS.items()]
     fields = [name for owner in owners for name in owner.OPTIONAL_FIELDS]
     assert all(owner.OPTIONAL_FIELDS for owner in owners)
-    assert len(fields) == len(set(fields)) == 43
+    assert len(fields) == len(set(fields)) == 44
     assert set(fields) < engine._optional_plan_fields()
-    assert len(engine._optional_plan_fields()) == 62
+    assert len(engine._optional_plan_fields()) == 63
 
 
 @pytest.mark.parametrize("family", FAMILIES)
 def test_a_family_module_can_be_imported_first(family):
-    subprocess.run([sys.executable, "-B", "-c", "import netops_admin.family_%s_stored" % family], check=True, timeout=60)
+    subprocess.run([sys.executable, "-B", "-c", "import " + STORED[family]], check=True, timeout=60)
 
 
 def test_the_families_refuse_in_the_order_of_the_reader(plan):

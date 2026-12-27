@@ -37,9 +37,12 @@ def main():
     sys.path[:0] = [str(tree / "src"), str(tree / "components/netops-core/src"),
                     str(tree / "components/netops-helper/src")]
     from netops import __version__
-    from netops_helper.config_indented import EosStreamRedactor
     if __version__ != args.release:
         raise SystemExit("the tree is release %s" % __version__)
+    # Both historical releases shipped a complete decoder here. The current plugin grammar
+    # would freeze a different policy, so import only after checking the requested release.
+    from netops_helper.config_indented import EosStreamRedactor
+
     views = ({"v1.0.17": {"projection": True}, "v1.0.17-record": {}} if args.release == "1.0.17"
              else {"standard": {}})
     out = Path(args.out)

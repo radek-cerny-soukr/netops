@@ -2,6 +2,7 @@
 
 import pytest
 
+from netops_core.plugins.ft.read import history as fortinet_history
 from netops_helper import registry, tables
 from netops_helper.history import kinds
 from netops_helper.overview.model import Scope
@@ -110,6 +111,17 @@ def test_projection_keeps_zero_and_unmeasured_apart():
          "rx_octets": 12, "tx_octets": 34, "link_speed_bps": 1_000_000_000},
         {"port": "2", "rx_errors": None, "tx_errors": 0, "crc": 0, "discards_in": None, "discards_out": None,
          "rx_octets": None, "tx_octets": None, "link_speed_bps": None}]
+
+
+@pytest.mark.parametrize("project", [kinds.project, fortinet_history.project], ids=["helper", "fortinet"])
+def test_untagged_vlans_keep_numeric_order_and_unknown_separate_from_empty(project):
+    rows = project(kinds.KINDS["port_vlan"], [
+        {"port": "port1", "untagged_vlans": [4093, 100, 2]},
+        {"port": "port2", "untagged_vlans": []},
+        {"port": "port3", "untagged_vlans": None},
+        {"port": "port4"},
+    ])
+    assert [row["untagged_vlans"] for row in rows] == [[2, 100, 4093], [], None, None]
 
 
 def test_managed_switches_select_exactly_local_or_serials():
@@ -225,3 +237,24 @@ def test_an_unmeasured_compared_value_is_never_a_complete_snapshot():
     assert kinds.incomplete(lldp, {**fortilink, "sources": [{"query": "lldp_neighbors_detail"}]},
                             []) == "incomplete"
     assert set(kinds.compared(interface)) == {"name", "admin_status", "oper_status", "speed", "duplex", "mtu"}
+
+
+@pytest.mark.parametrize("name", ["route4", "route6"])
+def test_route_state_does_not_change_shared_route_kinds(name):
+    kind = kinds.KINDS[name]
+    assert kind.multi == ("next_hop", "interface")
+    prefix = "0.0.0.0/0" if name == "route4" else "::/0"
+    rows = kinds.project(kind, [dict(prefix=prefix, interface="eth0", metric=m, linkdown=True, dead=False)
+                                for m in (None, 0)])
+    assert rows == [dict(prefix=prefix, scope="default", next_hop=None, interface="eth0")] * 2
+    assert kinds.comparable(kind, kinds.keyed(kind, rows)[("default", prefix)]) == [[None, "eth0"]]
+
+
+def test_linux_route4_projection_distinguishes_paths_with_the_same_gateway():
+    kind = kinds.for_platform("route4", "linux")
+    assert kinds.for_platform("route6", "linux") is kinds.KINDS["route6"]
+    assert kinds.for_platform("route4", "exos") is kinds.KINDS["route4"]
+    rows = kinds.project(kind, [dict(prefix="0.0.0.0/0", interface="eth0", metric=m, linkdown=False, dead=False)
+                                for m in (None, 0, 0)])
+    entry = kinds.keyed(kind, rows)[("default", "0.0.0.0/0")]
+    assert kinds.comparable(kind, entry) == [[None, "eth0", 0, False, False], [None, "eth0", None, False, False]]

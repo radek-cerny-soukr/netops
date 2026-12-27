@@ -316,6 +316,9 @@ def main():
         report["candidate_commit"] = args.commit
     if args.image_digest:
         report["candidate_image"] = args.image_digest
+    if "NETOPS_ACTIONS_PLATFORM_DIGEST" in os.environ:
+        import actions_context
+        report.update(actions_context.report_fields(args))
     with open(args.output, "w", encoding="utf-8") as stream:
         json.dump(report, stream, indent=1)
         stream.write("\n")

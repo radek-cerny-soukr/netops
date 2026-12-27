@@ -39,7 +39,8 @@ from netops_core.disclosure import config_strict as strict
 from netops_core.disclosure.config_strict import (  # noqa: F401  (the public names of this module)
     BACKUP_FIELDS, CAPTURE_FIELDS, KIND, SECRET_FIELDS, STRICT_VIEW_EXPIRED, TEXT_FIELDS,
 )
-from netops_core.platforms import normalize as core_platform
+from netops_core.api import Family
+from netops_core.registry import layer
 
 from . import config_cisco_nxos_adapter, configuration, disclosure
 
@@ -49,13 +50,11 @@ SECTION_PLATFORMS = frozenset(("cisco_ios", "cisco_xe", "cisco_nxos"))
 # The frame of the NX-OS running configuration (the command of the adapter) that the grammar requires as its first
 # line.
 NXOS_FRAME = "!Command: " + config_cisco_nxos_adapter.COMMAND + "\n"
-JUNOS_PLATFORMS = frozenset(("juniper_junos", "juniper_junos_els"))
 # The line counts of a Junos comparison read from the device.
 DEVICE_COUNTS = ("added_lines", "removed_lines", "hidden_added_lines", "hidden_removed_lines", "unparsed_lines")
 _coverage = strict.coverage
 _project = strict.project
 _whole_text = strict.whole_text
-_device_counts = strict.device_counts
 
 
 def _strict_fields(projection) -> dict[str, Any]:
@@ -194,37 +193,6 @@ def _comparison_view(auth, refusals: list):
     return view
 
 
-def _device_comparison(result: dict[str, Any], limit: int) -> dict[str, Any]:
-    """A Junos comparison read from the device, projected with the comparison grammar; its counts are those of the
-    projected lines (a reply without a projected text has none)."""
-    from . import config_junos_adapter
-
-    response = {key: value for key, value in result.items() if key not in DEVICE_COUNTS}
-    text = result.get("untrusted_device_output")
-    if not isinstance(text, str):
-        return response
-    projection = disclosure_strict.project(core_platform(result["platform"]), "diff", text)
-    response["untrusted_device_output"] = projection.text
-    missing = None
-    if len(projection.text.encode("utf-8")) > min(limit, config_junos_adapter.DIFF_MAX_BYTES):
-        response.pop("untrusted_device_output")
-        missing = "difference_too_large"
-    elif projection.refused is not None:
-        # Every line is a marker without its sign: the projected lines do not say what changed.
-        response["strict_refused"] = projection.refused
-        missing = "difference_unverified"
-    else:
-        counts = _device_counts(projection)
-        changed = bool(counts["added_lines"] or counts["removed_lines"])
-        response.update(identical=not changed and not counts["unparsed_lines"],
-                        content_changed=changed or bool(counts["unparsed_lines"]), **counts)
-    if missing is not None:
-        for key in ("identical", "content_changed"):
-            response.pop(key, None)
-        response.update(comparison_complete=False, missing=[*response.get("missing", ()), missing])
-    return response
-
-
 def _strict_comparison(result: Any, platform: str, refusals: list, limit: int) -> Any:
     if not isinstance(result, dict):
         return result
@@ -234,8 +202,9 @@ def _strict_comparison(result: Any, platform: str, refusals: list, limit: int) -
     for name in CAPTURE_FIELDS:
         if isinstance(response.get(name), dict):
             response[name] = {key: value for key, value in response[name].items() if key != "unverified_fields"}
-    if stored in JUNOS_PLATFORMS and response.get("origin") == "device":
-        response = _device_comparison(response, limit)
+    rules = layer(Family.JUNIPER, "read.hcfg")
+    if rules._strict_comparison(stored, response):
+        response = rules._device_comparison(response, limit, DEVICE_COUNTS=DEVICE_COUNTS)
     elif refusals:
         if response.get("ok") is True:
             # Hidden lines and values are markers on both sides: equal views do not prove equal configurations.

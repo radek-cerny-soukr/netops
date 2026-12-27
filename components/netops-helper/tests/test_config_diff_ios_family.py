@@ -32,7 +32,8 @@ from netops_helper import audit as helper_audit, config_cisco_ios, configuration
 from netops_core.plugins.xt.disclosure import config_exos
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import EgressPolicy, TargetAuth
-from netops_helper.config_indented import EOS_MARKER, NXOS_MARKER
+from netops_core.plugins.ar.read.hcfg import EOS_MARKER
+from netops_helper.config_indented import NXOS_MARKER
 from conftest import HOST_KEY_BLOB, HOST_KEY_PIN
 from support import result_schema
 from test_proxy import DEVICE_PIN, _section

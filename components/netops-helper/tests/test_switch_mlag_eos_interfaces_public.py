@@ -61,7 +61,7 @@ def _ssh_read(contracts, gateway, index, platform="arista_eos", **arguments):
 
 
 def _summarize(text, capture_state="ok"):
-    from netops_helper import switch_mlag_eos_interfaces
+    from netops_core.plugins.ar.read import switch_mlag_eos_interfaces
     return switch_mlag_eos_interfaces.summarize(text, capture_state)
 
 
@@ -93,7 +93,7 @@ def test_public_unrecognized_output_is_unparsed(tmp_path, monkeypatch):
 
 
 def test_empty_output_is_unparsed_and_the_public_path_reports_no_member_key(tmp_path, monkeypatch):
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     for text in ("", "\n", "  \r\n"):
         assert switch_mlag_eos.payload("arista_eos", "mlag_interfaces", text, "ok") == {
             "mlag_members": {"state": "unparsed", "members": [], "missing_fields": ["table", "members"]}}
@@ -116,7 +116,7 @@ def test_public_mlag_detail_keeps_only_mlag_and_mlag_interfaces_only_mlag_member
 
 
 def test_public_other_profile_gets_no_mlag_members(tmp_path, monkeypatch):
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     nxos = (NXOS_DIR / "vpc_status.txt").read_text()
     contracts, gateway, _ = _gateway(tmp_path, monkeypatch, {"show vpc brief": nxos}, platform="cisco_nxos",
                                      queries=("version", "vpc_status"))

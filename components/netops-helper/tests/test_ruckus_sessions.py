@@ -14,10 +14,12 @@ import pytest
 from conftest import _calls, _write_client
 from history_support import exos, history, structured  # noqa: F401
 from netops_core import security_modes
+from netops_core.plugins.ru.read import table_read_ruckus
 from netops_core.transport_read import PlannedCommands, PlannedCostExceeded
 from netops_helper import disclosure, engine
-from netops_helper.auth import EgressPolicy
+from netops_helper.auth import EgressPolicy, PolicyScopeError
 from netops_helper.overview.runner import Budget
+from netops_helper.sources import session_scope, source
 from test_network_overview_linux import h5  # noqa: F401
 from test_network_overview_ruckus import FIXTURES, device as overview_target
 from test_wireless_mesh_ruckus import QUERIES as HEALTH, capture
@@ -319,3 +321,27 @@ def test_the_connection_lane_is_held_by_the_login_and_released_with_it(unit):
         engine._pty_read(target, "ruckus_unleashed", "show ethinfo")
         assert lane.locked()
     assert not lane.locked()
+
+
+def test_the_planned_identity_is_evidence_only_after_the_unit_answered_it(unit):
+    prepare, seen = unit
+    target = ruckus_target("system_info", "clients")
+    identity = session_scope(source("ruckus_unleashed", "system_info"))
+
+    def planned(*allowed):
+        used = []
+        token = engine._PLANNED_SOURCES.set((list(allowed), used))
+        try:
+            table_read_ruckus.planned_identity(engine, target, "ruckus_unleashed", "system_info")
+        except (PolicyScopeError, TimeoutError) as refusal:
+            return used, type(refusal)
+        finally:
+            engine._PLANNED_SOURCES.reset(token)
+        return used, None
+
+    prepare(health_answers())
+    assert planned() == ([], PolicyScopeError) and seen() == []
+    prepare(health_answers(), busy=BUSY)
+    assert planned(identity) == ([], TimeoutError) and seen() == ["login", "closed"]
+    prepare(health_answers())
+    assert planned(identity) == ([identity], None)

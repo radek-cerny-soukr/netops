@@ -13,7 +13,7 @@ from conftest import _target
 from netops_helper import engine, proxy
 from netops_helper.auth import TargetAuth
 from netops_helper.read_policy import render_read_query
-from netops_helper.triage_health import eos_ntp_status
+from netops_core.plugins.ar.read.hdiag import eos_ntp_status
 from test_proxy_contracts import DEVICE_SECRET, _assert_policy_error, _configure, _device, _inventory, _request, _section, _write
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures"

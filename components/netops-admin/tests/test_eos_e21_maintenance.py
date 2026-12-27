@@ -6,9 +6,12 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import backup_eos, eos_maintenance
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from test_backup_eos import KEY, RUNNING, operator, wire  # noqa: F401 - pytest fixtures of the measured backup
+
+backup_eos = plugin_host.family_layer("eos", "adapter.backup_eos")
+eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_e21_maintenance"
 MEASURED = Path(__file__).parent / "fixtures" / "eos_4_36_1F"

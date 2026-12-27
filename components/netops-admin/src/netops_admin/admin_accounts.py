@@ -10,6 +10,7 @@ from netops_admin.errors import DEVICE_STATE_CHANGED, OPERATION_UNFINISHED, Reje
 fortios = plugin_host.exports("fortios")
 fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
 _fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
+_eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
 
 
 @dataclass(frozen=True)
@@ -23,7 +24,7 @@ def observe(runtime, adapter, access, device, text):
     if device.platform in _fortinet.tagged_accounts:
         return Fingerprints(*_fortinet.account_fingerprints(adapter, access, device, text,
                                                             runtime.store.secret_tag_key()))
-    if device.platform in ("ios", "iosxe", "nxos", "eos"):
+    if device.platform in ("ios", "iosxe", "nxos") or _eos_accounts.admin_accounts__observe(device):
         baseline = runtime.store.baseline_document(device.name)
         expected = cisco_accounts.inventory(device, baseline)
         present = cisco_accounts.names(cisco_accounts.load(device.platform, text, device.firmware))
@@ -161,7 +162,7 @@ def check_baseline(runtime, device, observed, *, preview=False, reconcile=True):
                 if known["accounts"] == plan["accounts_fp"] and known["trust"] == plan["trust_after"]:
                     finalize(runtime, record)
         return
-    if reconcile and device.platform in ("ios", "iosxe", "nxos", "eos"):
+    if reconcile and (device.platform in ("ios", "iosxe", "nxos") or _eos_accounts.admin_accounts__check_baseline(device)):
         changed = cisco_accounts.transition(runtime, device, known, observed)
         if changed is not None:
             if not preview:

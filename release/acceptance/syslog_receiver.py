@@ -61,6 +61,7 @@ listener = socket.socket()
 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 listener.bind(("0.0.0.0", 6514))
 listener.listen(16)
+print("NETOPS_SYSLOG_LISTENING", flush=True)
 while True:
     raw, _ = listener.accept()
     threading.Thread(target=serve, args=(raw,), daemon=True).start()

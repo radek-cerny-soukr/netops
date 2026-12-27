@@ -7,12 +7,13 @@ from dataclasses import dataclass, field, replace
 import time
 
 from netops_core.firmware_warnings import firmware_context
+from netops_core.read import overview as core
 
 from .. import engine, plugin_host, progress, sources
 from ..auth import PolicyScopeError, TargetAuth
 from ..history import kinds, store
 from ..overview import adapter, model
-from ..overview.runner import _alias_lane, _transport_result
+from ..overview.runner import _alias_lane, _refusal, _skipped, _transport_result
 from .plan import redundancy_specs, snapshot_kind, unavailable
 
 COMPLETE = {"ok", "empty"}
@@ -85,6 +86,14 @@ def _result_reason(result):
     return plugin_host.plugin_call("history.result_reason", FORTINET, dict(result=result, reasons=model.REASONS))
 
 
+def _redundancy_reason(result):
+    """The overview's reason of a refused answer, so that its adapters recognize the same answers here."""
+    if result.get("ok"):
+        return None
+    reason, _ = _refusal(result)
+    return reason if reason in model.REASONS else _result_reason(result)
+
+
 def _complete_table(kind, result):
     coverage = result["coverage"]
     if kind == "port_vlan" and INCOMPLETE_VLAN.intersection(result.get("warnings", ())):
@@ -99,10 +108,17 @@ def _complete_table(kind, result):
             and not result["unparsed"] and not coverage.get("warnings"))
 
 
+def _not_configured(result):
+    """The reader confirmed the whole reply as the statement that the function is not configured."""
+    return (result.get("ok") is True and result["status"] == "not_applicable"
+            and (result.get("coverage") or {}).get("complete") is True)
+
+
 def _mark_read(node, spec, kind, result, started, sessions, reason):
     node.reads.append({"id": spec["id"], "kind": kind, "status": "incomplete" if reason else result["status"],
                        "commands_reserved": spec["cost"], "sessions": sessions,
-                       "duration_ms": max(0, int((time.monotonic() - started) * 1000))})
+                       "duration_ms": max(0, int((time.monotonic() - started) * 1000)),
+                       **({"reason": "not_applicable"} if not reason and result.get("reason") == "not_applicable" else {})})
     if reason:
         node.miss(kind, reason, read_id=spec["id"])
 
@@ -119,7 +135,11 @@ def _live_read(node, auth, spec, kind, cancelled, deadline, budget, redundancy):
             # The overview adapter recognizes exact unsupported replies for some hardware.
             # The raw text remains in memory while assembling these facts.
             redundancy[spec["id"].split(":", 1)[1]] = (result, when)
-            reason = None if result.get("ok") else _result_reason(result)
+            reason = _redundancy_reason(result)
+        elif _not_configured(result):
+            # A complete table without rows, shown like a redundancy read that does not apply.
+            result = {**result, "status": "empty", "reason": "not_applicable"}
+            rows, reason = [], None
         elif not result.get("ok") or result["status"] not in COMPLETE:
             reason = _result_reason(result)
         elif kind == "edp":
@@ -152,21 +172,74 @@ def _live_read(node, auth, spec, kind, cancelled, deadline, budget, redundancy):
     _mark_read(node, spec, kind, result, started, budget.sessions - initial_sessions, reason)
 
 
+def _revise_read(node, name, status, reason=None):
+    """Replace the preliminary state of a redundancy read by the one its adapter established."""
+    read_id = f"redundancy:{name}"
+    for read in node.reads:
+        if read["id"] == read_id:
+            read["status"] = status
+            if reason is not None:
+                read["reason"] = reason
+    preliminary = {"kind": f"red_{name}", "reason": "unparsed", "read_id": read_id}
+    node.missing = [item for item in node.missing if item != preliminary]
+    if status == "incomplete":
+        node.missing.append(preliminary)
+
+
+def _redundancy_gaps(node, declared, usable, gaps, incomplete):
+    """Admit what the adapter could not establish about redundancy; gaps of other overview fields stay out."""
+    lowered = set()
+    for name in declared:
+        # A read that serves more fields is incomplete here only when redundancy is among the unparsed ones.
+        unparsed = {gap["field"] for gap in gaps if gap.get("read_id") == name and gap["reason"] == "unparsed"}
+        if name in incomplete and (not unparsed or "redundancy" in unparsed):
+            _revise_read(node, name, "incomplete")
+            lowered.add(name)
+    for gap in gaps:
+        name = gap.get("read_id")
+        if gap["field"] != "redundancy" or gap["reason"] == "not_applicable":
+            continue
+        if name is None:
+            node.miss("redundancy", gap["reason"])
+        elif name in usable and not (name in lowered and gap["reason"] == "unparsed"):
+            # A read without a usable answer already carries its own reason.
+            node.miss("redundancy", gap["reason"], read_id=f"redundancy:{name}")
+
+
 def _live_redundancy(node, auth, inputs):
     scope = sources.scope_for(auth)
     specs = redundancy_specs(scope)
     adapter_module = adapter(scope.platform)
     when = max(value[1] for value in inputs.values())
-    reads = {}
+    # The adapters interpret a complete overview plan. A read that topology does not make, or that gave no
+    # answer here, enters as not run: unmeasured, never an absent key and never a statement about redundancy.
+    planned = model.with_identity(scope, adapter_module.plan(scope))
+    reads = {spec.id: _skipped(spec, "source_limit") for spec in planned}
     for name, (result, observed) in inputs.items():
         state = result.get("status")
-        reason = None if result.get("ok") else _result_reason(result)
+        reason = _redundancy_reason(result)
         reads[name] = model.ReadResult(specs[name], state if state in COMPLETE else "failed",
                                       observed_at=observed, reason=reason, text=result.get("text"), rc=result.get("rc"))
-    facts = adapter_module.assemble(scope, reads)
-    for row in facts.fields.get("redundancy") or []:
+    fields, gaps, _, incomplete, answers = core.validated(adapter_module.assemble(scope, reads), reads)
+    core.answered(reads, answers, incomplete)
+    # A refused reply is evidence only when the adapter recognized it as a valid answer without data, or as the
+    # statement that the device has no such redundancy.
+    recognized = {name for name, (result, _) in inputs.items() if not result.get("ok")
+                  and (reads[name].reason == "not_applicable"
+                       or reads[name].status == "empty" and reads[name].reason is None)}
+    usable = recognized | {name for name, (result, _) in inputs.items() if result.get("ok")}
+    for name in recognized:
+        _revise_read(node, name, "empty", reads[name].reason)
+    declared = [spec.id for spec in planned if "redundancy" in spec.fields]
+    _redundancy_gaps(node, [name for name in declared if name in usable], usable, gaps, incomplete)
+    # A failed detail read keeps its own gap, even when the prerequisite already proved redundancy absent.
+    causes = {gap["reason"] for gap in gaps if gap["field"] == "redundancy"}
+    causes.update("unparsed" if name in incomplete else reads[name].reason for name in declared
+                  if not core.prerequisites_not_applicable(reads[name], reads))
+    absent = not fields.get("redundancy") and causes - {None} == {"not_applicable"}
+    for row in fields.get("redundancy") or []:
         names = row.get("read_ids", ())
-        if not names or any(name not in inputs or not inputs[name][0].get("ok") for name in names):
+        if not names or not usable.issuperset(names):
             continue
         proof = [item for name in names for item in inputs[name][0]["source_scope"]]
         # A device-wide FortiOS value from a multi-VDOM session is not usable here.
@@ -177,16 +250,34 @@ def _live_redundancy(node, auth, inputs):
             continue
         evidence = Evidence("redundancy", when, engine._overview_redact([row], auth), proof, scope_key)
         node.evidence[f"redundancy:{len(node.evidence)}"] = evidence
-    if not any(key.startswith("redundancy:") for key in node.evidence):
+    if (not absent and not any(key.startswith("redundancy:") for key in node.evidence)
+            and {"kind": "redundancy", "reason": "source_limit"} not in node.missing):
         node.miss("redundancy", "source_limit")
+
+
+def _latest_attempt(entries):
+    """Keep the start of a failed read as an ordering bound if the clock went backwards."""
+    from ..history.capture import completion_id
+
+    by_id = {entry.snapshot_id: entry for entry in entries}
+    for entry in reversed(entries):
+        if entry.complete:
+            return entry
+        completion = by_id.get(completion_id(entry.snapshot_id))
+        if completion is None:
+            return entry
+        if not completion.complete:
+            # Read and authorize the actual failure even if its timestamp precedes an older success.
+            return completion
+        # A successful completion stands on its own timestamp, as in history.
+    return None
 
 
 def _snapshot_read(node, auth, spec, kind, budget, now, max_age):
     try:
-        entries = store.entries(auth, auth.ssh_platform, kind, node.serial)
-        if not entries:
+        latest = _latest_attempt(store.entries(auth, auth.ssh_platform, kind, node.serial))
+        if latest is None:
             return node.miss(kind, "kind_not_captured")
-        latest = entries[-1]
         age = now - store.parse_utc(latest.captured_at)
         if age < 0:
             return node.miss(kind, "store_unreadable")
@@ -206,6 +297,12 @@ def _snapshot_read(node, auth, spec, kind, budget, now, max_age):
             return node.miss(kind, "store_unreadable")
         if not kind.startswith("red_") and _fortinet().outside_scope(scope, rows):
             raise PolicyScopeError("stored row VDOM does not match its source scope")
+        lost = store.unrecorded(auth, auth.ssh_platform, kind, node.serial)
+        if lost is None:
+            return node.miss(kind, "store_unreadable")
+        if (latest.captured_at < (lost.discarded_through or "")
+                or any(moment > latest.captured_at for moment in lost.times)):
+            return node.miss(kind, "attempt_unrecorded")
         node.evidence[kind] = Evidence(kind, latest.captured_at, rows, proof, scope, latest.snapshot_id)
     except store.StoreError as error:
         node.miss(kind, error.reason)
@@ -261,7 +358,11 @@ def _target(row, auth, source, cancelled, deadline, budget, now, max_age):
                 for node, spec, kind in pending:
                     node.miss(kind, "timeout", read_id=spec["id"])
         if redundancy:
-            _live_redundancy(parent, auth, redundancy)
+            try:
+                _live_redundancy(parent, auth, redundancy)
+            except Exception:
+                # The neighbors and ports of this target are already read and admitted; only redundancy is lost.
+                parent.miss("redundancy", "internal_error")
 
     return list(nodes.values())
 

@@ -12,6 +12,8 @@ import sys
 import tempfile
 import unittest
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT.parent / "netops-core" / "src"))
@@ -1271,10 +1273,6 @@ class PolicyParityTests(unittest.TestCase):
         self.assertIs(proxy_module.helper_inventory.section, helper_inventory.section)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 def test_overview_catalog_composition_keeps_public_names_and_linux_identity():
     from netops_helper.query_catalog import READ_QUERIES, compose
     from netops_helper.query_catalog.model import NO_SLOTS, Query
@@ -1293,3 +1291,7 @@ def test_overview_catalog_composition_keeps_public_names_and_linux_identity():
             assert "duplicate" in str(refusal)
         else:
             raise AssertionError(f"{name} must remain reserved")
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

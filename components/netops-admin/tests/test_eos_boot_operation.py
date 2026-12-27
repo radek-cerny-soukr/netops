@@ -5,9 +5,10 @@ import json
 import pytest
 
 from fake_eos import FakeEos
-from netops_admin import eos_maintenance as boot, execute, mcp_server
+from netops_admin import execute, mcp_server
 from netops_admin.access import AccessError
 from netops_admin.request import parse_request
+from netops_core.plugins.ar.adapter import eos_maintenance as boot
 from test_eos import make_runtime
 from test_mcp_server import call
 from test_eos_e21_maintenance import IMAGE, SHA, fixture

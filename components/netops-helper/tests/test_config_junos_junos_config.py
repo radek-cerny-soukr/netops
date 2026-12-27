@@ -23,13 +23,16 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
+from netops_core.plugins.ju.read import config_junos_adapter as adapter
 from netops_helper import audit as helper_audit, configuration, engine, server
-from netops_helper import config_junos_adapter as adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
-from netops_helper.config_junos_adapter import MASK as M, JunosSetRedactor
+from netops_helper.config_indented import bind_redactor
 from netops_helper.configuration import ConfigurationRedactionError, ConfigurationRefusedError
 from test_proxy import DEVICE_PIN, _section
+
+M = adapter.MASK
+JunosSetRedactor = bind_redactor(adapter.JunosSetRedactor)
 
 FIX = Path(__file__).parent / 'fixtures' / 'real' / 'juniper_junos_els' / 'junos_config_vjunosswitch_26.2R1.7'
 VERSION = (FIX / 'version_admin.out').read_text()

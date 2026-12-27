@@ -402,3 +402,36 @@ def test_a_late_prompt_of_a_read_does_not_answer_for_a_write(fake):
         shell.run("show software")
         time.sleep(0.3)
         assert shell.execute("save config").refusal == "device_cli_error"
+
+
+@pytest.mark.parametrize(("start", "enable"), [(USER, ["enable"]), (PRIV, [])])
+def test_every_command_line_is_charged_when_it_is_sent(fake, start, enable):
+    charged = []
+    steps = [*([_step("enable", b"", PRIV)] if enable else []), _step("show software", capture("software"), PRIV)]
+    with fake(steps, start=start, charge_command=lambda: charged.append("sent")) as shell:
+        shell.enable()
+        shell.run("show software")
+        assert len(charged) == len(enable) + 1
+    # The logout is a command line of its own; a closed session sends none.
+    assert len(charged) == len(enable) + 2
+    shell.logout()
+    assert len(charged) == len(enable) + 2
+
+
+def test_a_lost_session_is_closed_without_a_charged_logout(fake):
+    charged = []
+    with pytest.raises(SessionError):
+        with fake([(b"show software", [])], start=PRIV, logout=None,
+                  charge_command=lambda: charged.append("sent")) as shell:
+            shell.run("show software")
+    assert charged == ["sent"]
+
+
+def test_a_spent_limit_stops_the_logout_before_it_is_sent(fake):
+    def spent():
+        raise RuntimeError("spent")
+
+    shell = fake([(b"nothing", [])], start=PRIV, logout=None, charge_command=spent)
+    with pytest.raises(RuntimeError, match="spent"):
+        shell.logout()
+    assert shell._terminal._closed

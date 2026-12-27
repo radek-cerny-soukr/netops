@@ -10,20 +10,6 @@ import re
 # Measured on cEOS 4.36.1F. These single catalogue reads include structured fields and redacted device output.
 EOS_SEVERITIES = ("emergencies", "alerts", "critical", "errors", "warnings", "notifications", "informational",
                   "debugging")
-_EOS_LOG_LINE = re.compile(r"([A-Z][a-z]{2} [ \d]\d \d\d:\d\d:\d\d) (\S+) ([^\s:]+): (.*)")
-_EOS_LOG_TAG = re.compile(r"%([A-Z0-9_]+)-([0-7])-([A-Z0-9_]+): ?(.*)")
-_EOS_LOG_INTERFACE = (
-    r"((?:Ethernet|Port-Channel|Management|Recirc-Channel)\d+(?:/\d+){0,2}(?:\.\d+)?"
-    r"|(?:Vlan|Loopback|Vxlan|Tunnel)\d+)(?![\w/-]|\.\d)")
-# Match local interface fields in the EOS message formats, keeping neighbor-supplied text out of the captures.
-_EOS_LOG_LOCAL_FIELDS = {
-    "ETH": re.compile(r"Failed to (?:poll link status|set pause parameters) on interface " + _EOS_LOG_INTERFACE),
-    "LAG": re.compile(r"Interface " + _EOS_LOG_INTERFACE + r" has (?:joined|left) " + _EOS_LOG_INTERFACE),
-    "LINEPROTO": re.compile(r"Line protocol on Interface " + _EOS_LOG_INTERFACE),
-    "LLDP": re.compile(r'LLDP neighbor with chassisId \S+ and portId "(?:[^"\\]|\\.)*" '
-                       r"(?:added|timed out) on interface " + _EOS_LOG_INTERFACE),
-    "SPANTREE": re.compile(r"(?:Interface |MSTP region border detected on )" + _EOS_LOG_INTERFACE),
-}
 _HELPER_NOTE = re.compile(r"\[netops-helper: [^\]]*\]")
 
 
@@ -169,109 +155,6 @@ def xe_log_history(text, parameters, clock, capture_state, *, profile="cisco_xe"
         "selected_messages": selected_count, "dropped_messages": 0, "by_severity": by_severity,
     }
     return "".join(line + "\n" for line in selected), coverage
-
-
-def _eos_log_local_interfaces(tag):
-    pattern = _EOS_LOG_LOCAL_FIELDS.get(tag[1]) if tag else None
-    match = pattern.match(tag[4]) if pattern else None
-    return match.groups() if match else ()
-
-
-class EosUnreadableLines(int):
-    """The count of unreadable EOS log lines that also carries their (already redacted) text.
-
-    `eos_filter_log_interface` keeps its `(text, count)` result for `engine.py`; the lines reach
-    `eos_log_summary` through the same count, so they appear only in the coverage (`unparsed_lines_text`).
-    """
-
-    lines: tuple[str, ...]
-
-    def __new__(cls, lines):
-        count = super().__new__(cls, len(lines))
-        count.lines = tuple(lines)
-        return count
-
-
-def eos_filter_log_interface(text, interface):
-    """Select complete messages whose local interface fields identify the requested interface.
-
-    Returns the selected text and the count of unreadable lines; the count is an `EosUnreadableLines`
-    carrying those lines, which the filter removes from the text.
-    """
-    selected, unreadable = [], []
-    for raw in text.splitlines(keepends=True):
-        line = raw.rstrip("\r\n")
-        if not line.strip():
-            continue
-        found = _EOS_LOG_LINE.fullmatch(line)
-        if not found:
-            unreadable.append(line)
-            continue
-        tag = _EOS_LOG_TAG.fullmatch(found[4])
-        if interface in _eos_log_local_interfaces(tag):
-            selected.append(raw)
-    return "".join(selected), EosUnreadableLines(unreadable)
-
-
-def eos_log_summary(text, start, end, parameters=None, *, dropped_lines=0, unreadable=0):
-    """Summarize `show logging last|time-range ... threshold <severity>` (cEOS 4.36.1F).
-
-    One message per line `<Mon dd hh:mm:ss> <host> <process>: %<FACILITY>-<severity>-<MNEMONIC>: <text>`, oldest
-    first, no header. Counts cover all selected lines across pages. Entries are those whose line
-    starts in [start, end) of the page. Truncation and unrecognized lines make the state incomplete. A timestamped
-    line without a %FACILITY-n-MNEMONIC tag is kept with severity null. Empty output is a valid empty selection.
-    `unparsed_lines_text` lists the unreadable lines that the interface filter removed from the text; unreadable
-    lines of the text itself stay in the text and are only counted.
-    """
-    unparsed_text = list(getattr(unreadable, "lines", ()))
-    unreadable = int(unreadable)
-    total, untagged, position = 0, 0, 0
-    by_severity = {name: 0 for name in EOS_SEVERITIES}
-    by_interface, entries = {}, []
-    first = last = None
-    for raw in text.splitlines(keepends=True):
-        line_start, position = position, position + len(raw.encode("utf-8"))
-        line = raw.rstrip("\r\n")
-        if not line.strip() or _HELPER_NOTE.fullmatch(line.strip()):
-            continue
-        found = _EOS_LOG_LINE.fullmatch(line)
-        if not found:
-            unreadable += 1
-            continue
-        total += 1
-        first = first or found[1]
-        last = found[1]
-        tag = _EOS_LOG_TAG.fullmatch(found[4])
-        severity = int(tag[2]) if tag else None
-        if tag:
-            by_severity[EOS_SEVERITIES[severity]] += 1
-        else:
-            untagged += 1
-        message = tag[4] if tag else found[4]
-        interfaces = sorted(set(_eos_log_local_interfaces(tag)))
-        for name in interfaces:
-            item = by_interface.setdefault(name, {"interface": name, "messages": 0, "first_time": found[1],
-                                                  "last_time": None, "most_severe": None})
-            item["messages"] += 1
-            item["last_time"] = found[1]
-            if severity is not None and (item["most_severe"] is None
-                                         or severity < EOS_SEVERITIES.index(item["most_severe"])):
-                item["most_severe"] = EOS_SEVERITIES[severity]
-        if start <= line_start < end:
-            entries.append({"time": found[1], "host": found[2], "process": found[3],
-                            "facility": tag[1] if tag else None, "severity": EOS_SEVERITIES[severity] if tag else None,
-                            "mnemonic": tag[3] if tag else None, "interfaces": interfaces, "text": message})
-    state = "incomplete" if unreadable or dropped_lines else "ok" if total else "empty"
-    window = {key: value for key, value in (parameters or {}).items()
-              if key in ("minutes", "severity", "begin_date", "begin_time", "end_date", "end_time", "interface")}
-    return {"state": state, "window": window, "total_messages": total, "unreadable_lines": unreadable,
-            "unparsed_lines_text": unparsed_text, "dropped_lines": dropped_lines,
-            "messages_without_severity": untagged, "first_time": first, "last_time": last,
-            "by_severity": by_severity,
-            "by_interface": sorted(by_interface.values(), key=lambda item: (-item["messages"], item["interface"])),
-            "entries": entries,
-            "time_note": "Times are the EOS device clock as printed, without a year; the window was applied by the "
-                         "switch in its own clock and time zone."}
 
 
 _NXOS_LOG_ENTRY = re.compile(

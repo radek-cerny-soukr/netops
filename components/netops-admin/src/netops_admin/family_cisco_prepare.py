@@ -10,7 +10,7 @@ from dataclasses import dataclass
 import re
 
 import netops_admin
-from netops_admin import cisco_bgp_profiles, cisco_capture_profiles, cisco_routing, engine, eos_identity, nxos_clear
+from netops_admin import cisco_bgp_profiles, cisco_capture_profiles, cisco_routing, engine, nxos_clear, plugin_host
 from netops_admin.errors import SNAPSHOT_FIRMWARE_MISMATCH, Rejected
 from netops_admin.execute_values import CYCLE_KINDS
 
@@ -278,7 +278,11 @@ def undoes_account(undo_plan) -> bool:
     """An undo that has to find the account of the original operation."""
     from netops_admin import cisco_accounts
 
-    return bool(undo_plan) and undo_plan["table"] in (cisco_accounts.USER, eos_identity.KEY)
+    if not undo_plan:
+        return False
+    table = undo_plan["table"]
+    return (table == cisco_accounts.USER
+            or plugin_host.family_layer("eos", "adapter.acs").family_cisco_prepare__undoes_account(table))
 
 
 def require_same_account(runtime, original, undo_plan, before_text) -> None:

@@ -3,14 +3,46 @@ from __future__ import annotations
 
 import re
 
-from . import plugin_host
+from netops_core.api import Family
+from netops_core.registry import layer
+from . import deferred, plugin_host
 
-CAMPUS = frozenset({'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos'})
+
+@deferred.once
+def _ar():
+    return layer(Family.ARISTA, "read.hport")
+
+
+@deferred.once
+def _ju():
+    return layer(Family.JUNIPER, "read.hport")
+
+
+_CISCO_CAMPUS = frozenset({'cisco_ios', 'cisco_xe', 'cisco_nxos'})
+
+
+@deferred.once
+def _campus():
+    return frozenset({*_CISCO_CAMPUS, *_ar().CAMPUS})
+
+
 IOS_VOICE_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
 SWITCHPORT = 'interface_switchport'
-BINDINGS = {**dict.fromkeys(CAMPUS, 'interfaces_trunk'),
-            'juniper_junos_els': 'ethernet_switching_interfaces',
+
+
+@deferred.once
+def _bindings():
+    return {**dict.fromkeys(_campus(), 'interfaces_trunk'),
+            **_ju().port_vlan_BINDINGS,
             'exos': 'vlan_detail'}
+
+
+@deferred.once
+def _status_joins():
+    return {**dict.fromkeys(_CISCO_CAMPUS, ('interfaces', 'port_vlan')),
+            **_ar().port_vlan_read, **_ju().port_vlan_read}
+
+
 # Platforms whose membership parser is a layer of their plugin.
 PLUGIN_LAYERS = {'exos': 'read.port_vlan_exos'}
 FIELDS = ('port', 'mode', 'access_vlan', 'native_vlan', 'tagged_vlans', 'oper_status')
@@ -122,63 +154,17 @@ def trunks(text):
     return list(ports.values()), unknown
 
 
-def junos(text):
-    from . import tables
-    ports = {}
-    starts, current, in_legend = None, None, False
-
-    def handle(raw, value):
-        nonlocal starts, current, in_legend
-        if value.startswith('Logical Interface flags ('):
-            in_legend = True
-            return []
-        if in_legend:
-            if value.endswith(')'):
-                in_legend = False
-            return []
-        if value.startswith('Routing') and 'Tagging' in value:
-            starts = tables.columns(raw, 'Logical', 'Vlan', 'TAG', 'MAC', 'STP', 'Logical          Tagging')
-            return []
-        if value.startswith('Instance') and 'interface' in value:
-            return []
-        if starts is None:
-            return None
-        name = raw[starts[0]:starts[1]].strip()
-        if name:
-            current = row(tables.port(name), tagged=[], status='down' if re.search(r'\bDN\b', raw) else 'up')
-            ports[current['port']] = current
-        if current is None:
-            return None
-        tagging = raw.split()[-1]
-        if tagging not in ('tagged', 'untagged'):
-            return None
-        tag = raw[starts[2]:starts[3]].strip()
-        if tag:
-            number = tables.vlan(tag)
-            if number is None:
-                return None
-            if tagging == 'tagged':
-                current['tagged_vlans'].append(number)
-            else:
-                current['access_vlan'] = number
-        current['mode'] = 'trunk' if current['mode'] == 'trunk' or tagging == 'tagged' or current['tagged_vlans'] else 'access'
-        if current['mode'] == 'trunk' and current['access_vlan'] is not None:
-            current['native_vlan'], current['access_vlan'] = current['access_vlan'], None
-        return []
-
-    _, unknown = tables.scan(text, handle)
-    for item in ports.values():
-        item['tagged_vlans'] = sorted(set(item['tagged_vlans']))
-    return list(ports.values()), unknown
-
-
 def parse(profile, query, text):
     if profile in IOS_VOICE_PROFILES and query == SWITCHPORT:
         return access_switchport(text)
-    if profile in CAMPUS:
+    if profile in _ar().CAMPUS:
+        return _ar().port_vlan_parse(query, text, campus_interfaces=campus_interfaces, trunks=trunks)
+    if profile in _campus():
         return campus_interfaces(text) if query == 'interfaces' else trunks(text)
-    if profile == 'juniper_junos_els':
-        return junos(text)
+    if profile in _ju().port_vlan_BINDINGS:
+        from . import tables
+        return _ju().port_vlan_parse(profile, text, columns=tables.columns, port=tables.port, vlan=tables.vlan,
+                                   scan=tables.scan, row=row)
     if (family := _family(profile)) is not None:
         from . import tables
         return family.exos(text, tables=tables, row=row)
@@ -214,17 +200,20 @@ def read(auth, read_query, interface=None):
     """Combine sources before filtering/paging; never enable an additional query."""
     from . import tables
     profile = auth.ssh_platform
-    query = BINDINGS.get(profile)
+    query = _bindings().get(profile)
     if query is None:
         return tables.parse(profile, 'port_vlan', None, '', status='unsupported')
     result = read_query(query, 'port_vlan') if query in auth.enabled_queries else tables.parse(
         profile, 'port_vlan', query, '', status='permission_denied')
     family = _family(profile)
-    secondary = 'interfaces' if profile in CAMPUS else family.STATUS_QUERY if family is not None else None
+    if family is not None:
+        secondary, table = family.STATUS_QUERY, 'interface'
+    else:
+        secondary, table = _status_joins()[profile]
     joined = not secondary
     if secondary:
         if secondary in auth.enabled_queries:
-            other = read_query(secondary, 'port_vlan' if profile in CAMPUS else 'interface')
+            other = read_query(secondary, table)
             ports = {item['port']: item for item in result['records']}
             for item in other['records']:
                 if family is not None:
@@ -366,3 +355,6 @@ def join_interfaces(auth, result, read_query):
     if not result['coverage']['missing_fields']:
         result['warnings'] = [w for w in result['warnings'] if w != 'fields_absent_in_catalogue_output']
     return result
+
+
+__getattr__ = deferred.attributes(__name__, CAMPUS=_campus, BINDINGS=_bindings, _STATUS_JOINS=_status_joins)

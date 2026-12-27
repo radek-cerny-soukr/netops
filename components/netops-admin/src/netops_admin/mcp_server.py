@@ -31,11 +31,10 @@ except ModuleNotFoundError:
 from netops_core.firmware_warnings import with_firmware_warnings
 
 from netops_admin import (
-    __version__, approval, changeset, execute, family_cisco_cli, family_eos_cli, family_junos_cli, gate, ios,
-    ios_cycle, public_output,
+    __version__, approval, changeset, execute, family_cisco_cli, gate, ios, ios_cycle, public_output,
 )
 from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios
-from netops_admin.cli import build_runtime
+from netops_admin.cli import _cycle_adapter, build_runtime
 from netops_admin.config import load_config, summary as configuration_summary
 from netops_admin.errors import DeviceBusy, OPERATION_RUNNING, Rejected, StateUnreadable, require_current_plan
 from netops_admin.request import parse_request
@@ -43,10 +42,12 @@ from netops_admin.slots import SECRET_REMOVE
 from netops_admin.state import APPLY_SUBMISSION_TOOLS, REQUEST_NAME, SUBMISSION_FINGERPRINT_PREFIX
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
-# The parts of the plugin families, through the registry; Cisco, EOS and Junos have theirs in the role.
+# Cisco keeps its command-line adapter in the role.
 cli_extreme = plugin_host.xt_layer("adapter.cli_extreme")
 cli_fortinet = plugin_host.family_layer("fortios", "adapter.cli_fortinet")
 cli_ruckus = plugin_host.ru_layer("adapter.cli_ruckus")
+family_eos_cli = plugin_host.family_layer("eos", "adapter.family_eos_cli")
+family_junos_cli = plugin_host.family_layer("junos", "adapter.family_junos_cli")
 CYCLE_FAMILIES = (family_eos_cli, cli_fortinet, family_junos_cli, family_cisco_cli)
 fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
 parse_schema_request = plugin_host.exports("schema_request").parse
@@ -399,6 +400,8 @@ def _cycle(runtime, body):
         return None, None
     module = {**dict.fromkeys(cli_fortinet.CYCLE_PLATFORMS, exec_fortios), **family_eos_cli.cycle_modules(),
               **family_junos_cli.cycle_modules(), **family_cisco_cli.cycle_modules()}.get(target.platform)
+    if target.platform in (*family_eos_cli.CYCLE_PLATFORMS, *family_junos_cli.CYCLE_PLATFORMS):
+        module = _cycle_adapter(target.platform, module)
     if target.platform in ios.PLATFORMS:
         module = ios_cycle
     if module is not None:

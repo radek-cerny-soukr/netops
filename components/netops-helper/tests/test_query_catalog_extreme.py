@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Dependency-free contract tests for the Extreme query catalogue."""
+"""Contract tests for the Extreme query catalogue."""
 
 from __future__ import annotations
 
 import re
+
+import pytest
 
 from netops_helper import plugin_host
 from netops_helper.query_catalog.model import Query
@@ -354,15 +356,5 @@ def test_sharing_is_not_renderable_for_either_exos_profile() -> None:
             raise AssertionError("unsupported sharing query was rendered")
 
 
-def main() -> None:
-    test_sharing_is_not_renderable_for_either_exos_profile()
-    test_scoped_diagnostic_inventory_boundaries()
-    test_exact_catalogue_contract()
-    test_commands_are_narrow_read_only_cli()
-    test_vlan_summary_has_no_inventory_slot()
-    test_descriptions_are_present_and_ascii()
-    print("extreme query catalogue tests: ok")
-
-
 if __name__ == "__main__":
-    main()
+    raise SystemExit(pytest.main([__file__]))

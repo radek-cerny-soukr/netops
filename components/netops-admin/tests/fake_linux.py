@@ -273,10 +273,21 @@ class FakeLinux:
         return "%s ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFakeLinuxHostKey" % address
 
     def install(self, monkeypatch):
-        from netops_admin import access
+        from netops_admin import access, plugin_host
 
+        # Plugin adapters can retain the original cached host supplier across tests.
+        undo = monkeypatch.undo
+
+        def restore_transport():
+            try:
+                undo()
+            finally:
+                plugin_host.host.cache_clear()
+
+        monkeypatch.setattr(monkeypatch, "undo", restore_transport)
         monkeypatch.setattr(access.ssh, "run_command", self.run_command)
         monkeypatch.setattr(access.hostkey, "scan", self.scan)
+        plugin_host.host.cache_clear()
 
     def linux_command(self, command, *, check=False):
         """A direct command of one account through the same transport (test reads only)."""

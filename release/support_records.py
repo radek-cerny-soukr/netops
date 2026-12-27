@@ -120,6 +120,9 @@ def format_json(value, path=()):
 # output, target, account, session identifier or file supplied by the device.
 FIELDS = set("id origin date release commit digest run kind result limits cause device controller "
              "role function operation scope".split())
+IMAGE_FIELDS = ("digest_kind", "architecture", "os", "index_digest")
+LIVE_FIELDS = FIELDS.union(IMAGE_FIELDS)
+DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 IDENTITY = {"os", "model", "version", "build"}
 SCOPE = ("permissions", "vdom", "ha", "access")
 SCOPE_VALUES = {
@@ -139,6 +142,28 @@ def privacy_rules():
     return check_source.legacy(ROOT)
 
 
+def validate_image(row):
+    """Check the image identity recorded by the live measurement runner."""
+    if not isinstance(row["commit"], str) or not re.fullmatch(r"[0-9a-f]{40}", row["commit"]):
+        raise ValueError("expected full measured commit")
+    run = row["run"]
+    if not isinstance(run, str) or run != run.strip() or run.lower() in ("", "unknown", MISSING):
+        raise ValueError("expected measurement run ID")
+    if row["os"] != "linux" or row["architecture"] not in ("amd64", "arm64"):
+        raise ValueError("unsupported image platform")
+    if row["digest"] is None:
+        raise ValueError("missing image digest")
+    index = row["index_digest"]
+    if row["digest_kind"] == "config":
+        if index is not None:
+            raise ValueError("local configuration cannot have an index digest")
+    elif row["digest_kind"] == "manifest":
+        if not isinstance(index, str) or not DIGEST.fullmatch(index) or index == row["digest"]:
+            raise ValueError("expected distinct platform manifest and index digests")
+    else:
+        raise ValueError("unknown image digest kind")
+
+
 def receipt(row):
     """Validate before storage and hash exactly the public UTF-8 bytes."""
     # A later withdrawal belongs to the review history, outside the measured bytes.
@@ -147,16 +172,21 @@ def receipt(row):
         if row.pop("invalidated") not in ("selection changed", "command changed", "parser changed",
                                           "permissions changed", "scope changed", "superseded"):
             raise ValueError("invalid withdrawal reason")
-    if set(row) != FIELDS or set(row["scope"]) != set(SCOPE):
+    if not isinstance(row.get("release"), str) or not matrix.RELEASE.fullmatch(row["release"]):
+        raise ValueError("invalid evidence release")
+    live = row.get("origin") == "device" and matrix._release_key(row["release"]) >= (1, 0, 29)
+    if set(row) != (LIVE_FIELDS if live else FIELDS) or set(row["scope"]) != set(SCOPE):
         raise ValueError("unexpected evidence fields")
-    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["id"]) or not matrix.RELEASE.fullmatch(row["release"]):
-        raise ValueError("invalid evidence identifier or release")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9._-]*", row["id"]):
+        raise ValueError("invalid evidence identifier")
     if row["date"]:
         date.fromisoformat(row["date"])
-    if row["commit"] and not matrix.COMMIT.fullmatch(row["commit"]):
-        raise ValueError("invalid commit")
-    if row["digest"] is not None and not re.fullmatch(r"sha256:[0-9a-f]{64}", row["digest"]):
+    if row["digest"] is not None and (not isinstance(row["digest"], str) or not DIGEST.fullmatch(row["digest"])):
         raise ValueError("invalid image digest")
+    if live:
+        validate_image(row)
+    elif row["commit"] and not matrix.COMMIT.fullmatch(row["commit"]):
+        raise ValueError("invalid commit")
     kind = row["kind"]
     if kind not in ("synthetic", "archive", "read", "preview", "write", "readback", "return"):
         raise ValueError("unknown measurement kind")
@@ -306,6 +336,9 @@ def audit_rules(catalog):
     elif catalog in ("exos", "fabric-engine"):
         # the audit layer of the Extreme plugin (1025-p-xt-u2, 1025-p-xt-u4)
         path = ROOT / "components/netops-core/src/netops_core/plugins/xt/audit/catalog" / (catalog + ".json")
+    elif catalog in ("arista-eos", "juniper-junos"):
+        family = "ar" if catalog == "arista-eos" else "ju"
+        path = ROOT / f"components/netops-core/src/netops_core/plugins/{family}/audit/catalog" / (catalog + ".json")
     elif catalog == "linux":
         # the audit layer of the Linux plugin
         path = ROOT / "components/netops-core/src/netops_core/plugins/lx/audit/catalog/linux.json"
@@ -371,6 +404,7 @@ def outcome(row, key):
 def evaluate(rows, decisions, directory=HERE):
     """Resolve current claims. A write, its readback and its return are distinct observations."""
     by_id, states, runs, claims = {}, {}, {}, {}
+    run_images, digest_kinds, image_identities = {}, {}, {}
     for row in rows:
         verify_receipt(row, directory)
         rid = row["id"]
@@ -378,7 +412,20 @@ def evaluate(rows, decisions, directory=HERE):
             raise ValueError(f"duplicate measurement {rid}")
         by_id[rid] = row
         key = support_key(row)
-        runs[rid] = (key, row["release"], row["commit"], row["digest"], row["run"])
+        image = (row["release"], row["commit"], row["digest"])
+        if "digest_kind" in row:
+            image += tuple(row[field] for field in IMAGE_FIELDS)
+            if run_images.setdefault(row["run"], image) != image:
+                raise ValueError(f"inconsistent image for measurement {rid}")
+            # The same index may select different platforms, but its digest
+            # cannot also identify a platform manifest or a configuration.
+            for digest, kind in ((row["digest"], row["digest_kind"]), (row["index_digest"], "index")):
+                if digest is not None and digest_kinds.setdefault(digest, kind) != kind:
+                    raise ValueError(f"inconsistent digest kind for measurement {rid}")
+            identity = (row["os"], row["architecture"], row["commit"])
+            if image_identities.setdefault(row["digest"], identity) != identity:
+                raise ValueError(f"inconsistent image identity for measurement {rid}")
+        runs[rid] = (key, image, row["run"])
         states[rid] = outcome(row, key)
     verified = {runs[rid] for rid, r in by_id.items()
                 if r["kind"] == "readback" and states[rid] == SUPPORTED}

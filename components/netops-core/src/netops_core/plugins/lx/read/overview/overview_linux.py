@@ -17,6 +17,8 @@ DMI = "overview_dmi_model"
 PROC_UPTIME = "overview_proc_uptime"
 PROC_STAT = "overview_proc_stat"
 LINK_STATISTICS = "overview_link_statistics"
+# Facts that a Linux host does not have. No read can supply them, so topology does not miss them either.
+NOT_APPLICABLE = ("redundancy", "licenses", "fortiguard", "managed")
 # Names commonly used for automatic kernel interfaces. The heuristic can also
 # hide an explicitly created interface with the same name until it has an attachment.
 DEFAULT_KERNEL_LINKS = {"bond0", "dummy0", "gre0", "gretap0", "erspan0", "ifb0", "ifb1",
@@ -170,7 +172,7 @@ def _brief(text, *, normalization, load_tables):
 def assemble(scope, reads, *, normalization, load_tables):
     fields = {}
     unavailable = [missing(field, "source_limit") for field in ("temperatures", "fans", "power", "poe")]
-    unavailable.extend(missing(field, "not_applicable") for field in ("redundancy", "licenses", "fortiguard", "managed"))
+    unavailable.extend(missing(field, "not_applicable") for field in NOT_APPLICABLE)
     incomplete = set()
 
     def text(read_id):

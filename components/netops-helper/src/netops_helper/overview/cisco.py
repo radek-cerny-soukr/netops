@@ -613,6 +613,7 @@ def _nxos_environment(facts, virtual):
 # this switch. Only the same virtual image and exit status are recognized: on another model the same
 # syntax error is not a measured statement about vPC and the read stays unparsed.
 _NO_VPC_FEATURE = ["Syntax error while parsing 'show vpc brief'", "Cmd exec error."]
+_NO_VPC_KEEPALIVE = ["Syntax error while parsing 'show vpc peer-keepalive'", "Cmd exec error."]
 _NO_VPC_FEATURE_RC = 16
 _KEEPALIVE_LINE = re.compile(r"^(vPC keep-alive status|--Send status|--Receive status)\s*:\s*(\S.*?)\s*$")
 _KEEPALIVE_UP = "peer is alive"
@@ -685,6 +686,10 @@ def _nxos_redundancy(facts, virtual):
     vpc = facts.reads.get("vpc_status")
     if virtual and vpc is not None and vpc.rc == _NO_VPC_FEATURE_RC and model.refused_lines(vpc) == _NO_VPC_FEATURE:
         facts.answered["vpc_status"] = "not_applicable"
+        keepalive = facts.reads.get("vpc_peer_keepalive")
+        if (keepalive is not None and keepalive.rc == _NO_VPC_FEATURE_RC
+                and model.refused_lines(keepalive) == _NO_VPC_KEEPALIVE):
+            facts.answered["vpc_peer_keepalive"] = "not_applicable"
     if read := _usable(facts.reads, "vpc_status"):
         from .. import switch_vpc
 

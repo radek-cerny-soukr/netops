@@ -398,6 +398,15 @@ _AUDITOR = "components/netops-auditor/src/netops_auditor/"
 _ADMIN = "components/netops-admin/src/netops_admin/"
 _CORE = "components/netops-core/src/netops_core/"
 
+# The EOS modules already shared these lines with Cisco before moving into Core.
+# Keep the raw findings visible to the boundary tests. Only the combined gate accepts
+# these different-name pairs at their reviewed percentages, never an entire role file.
+REVIEWED_COPIES = (
+    (_HELPER + "config_cisco_ios_adapter.py", _CORE + "plugins/ar/read/config_arista_eos_adapter.py", 44),
+    (_HELPER + "config_cisco_xe_adapter.py", _CORE + "plugins/ar/read/config_arista_eos_adapter.py", 42),
+    (_ADMIN + "ios_cycle.py", _CORE + "plugins/ar/adapter/eos_cycle.py", 55),
+)
+
 # No provisional Extreme imports remain.
 XT_INTERIM = ()
 XT_ORDER = tuple("1025-p-xt-" + step for step in
@@ -1050,7 +1059,7 @@ def copies(repo: Path, core: Path):
     return found
 
 
-def violations(core: Path):
+def violations(core: Path, *, reviewed_copies=()):
     """Rule 1-5 violations after the exact V4 import check, before file-wide exceptions."""
     repo = core.parents[1]
     plugins = _plugin_names(core)
@@ -1107,14 +1116,17 @@ def violations(core: Path):
                 elif package != LAUNCHER and owner[1] != package:
                     found.append((source.relative, 3, f"{where} role imports or names another role: {name}"))
     for relative, other, ratio, same in copies(repo, core):
+        percent = round(100 * ratio)
+        if not same and (relative, other, percent) in reviewed_copies:
+            continue
         kind = "same name" if same else "another name"
-        found.append((relative, 5, f"{relative} copies {other} ({round(100 * ratio)} % of lines, {kind})"))
+        found.append((relative, 5, f"{relative} copies {other} ({percent} % of lines, {kind})"))
     return found
 
 
-def gate_boundaries(core: Path, exceptions=EXCEPTIONS) -> list:
+def gate_boundaries(core: Path, exceptions=EXCEPTIONS, *, reviewed_copies=()) -> list:
     repo = core.resolve().parents[1]
-    found = violations(core.resolve())
+    found = violations(core.resolve(), reviewed_copies=reviewed_copies)
     wide = [entry for entry in exceptions if not _v4(entry)]
     excepted = {(file, rule) for file, rule, _, _ in wide}
     errors = [f"rule {rule}: {message}" for file, rule, message in found if (file, rule) not in excepted]
@@ -1467,7 +1479,6 @@ XT_ADAPTER_PLACES = {
     _ADMIN + "engine_state.py": (4, 0),
     _ADMIN + "engine_verify.py": (1, 1),
     _ADMIN + "enrollment.py": (1, 2),
-    _ADMIN + "eos_cycle.py": (1, 0),
     _ADMIN + "execute_adapters.py": (5, 4),
     _ADMIN + "execute_apply.py": (0, 4),
     _ADMIN + "execute_change.py": (1, 0),
@@ -1626,15 +1637,14 @@ def gate_xt_adapter_places(core, limits=XT_ADAPTER_PLACES):
 COMMON_STEPS = {
     _HELPER + "engine.py": {
         "_exec_command": (("exos",), "the planned Switch Engine session belongs to the shared connection"),
-        "read_from_device": (("arista_eos",), "EOS has no transport file that could declare its capture"),
         "recipe_known": (("fortiadc",), "the recipe lists come from the read catalogue of the plugin"),
     },
     _HELPER + "engine_page.py": {
         "_page_query": (("exos", "exos", "exos", "fortiadc", "fortiadc", "fortinet", "fortinet"),
                         "flags of the shared page state, filled from the query lists of the plugins"),
-        "_page_refusal": (("arista_eos", "cisco_nxos", "exos", "exos"),
+        "_page_refusal": (("cisco_nxos", "exos", "exos"),
                           "one decision over the refusals of several vendors, whose order chooses the error code"),
-        "_page_response": (("arista_eos", "arista_eos", "cisco_ios", "cisco_ios", "cisco_nxos", "cisco_xe", "cisco_xe",
+        "_page_response": (("cisco_ios", "cisco_ios", "cisco_nxos", "cisco_xe", "cisco_xe",
                             "ruckus_unleashed"), "the order of the parts is the order of the public reply"),
     },
     _HELPER + "engine_triage.py": {},
@@ -1817,7 +1827,8 @@ def check(root: Path, exceptions=EXCEPTIONS, xt_complete=(), with_pending=False)
         results = {name: gate(root) for name, gate in GATES.items()}
         results["runtime"].extend(gate_declarations(root))
         xt_errors, pending = xt_removal(root, xt_complete)
-        results["roles"] = (results["roles"] + gate_boundaries(root, exceptions) + removal_errors(root)
+        results["roles"] = (results["roles"] + gate_boundaries(root, exceptions, reviewed_copies=REVIEWED_COPIES)
+                            + removal_errors(root)
                             + xt_errors + family_removal(root)[0] + gate_xt_adapter_places(root)
                             + gate_common_steps(root) + gate_refusal_codes(root))
     return (results, pending) if with_pending else results

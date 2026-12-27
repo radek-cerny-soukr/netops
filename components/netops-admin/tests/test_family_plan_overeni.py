@@ -48,13 +48,29 @@ def test_a_moved_function_is_only_in_the_plugin(platform, layer, name):
 
 @pytest.mark.parametrize("module", ROLE_STEPS)
 def test_a_family_without_a_plugin_has_its_steps_in_the_role(module):
-    found = importlib.import_module("netops_admin." + module)
+    platform = module.split("_")[1]
+    found = (plugin_host.family_layer(platform, "adapter." + module) if platform in ("eos", "junos")
+             else importlib.import_module("netops_admin." + module))
     assert all(callable(getattr(found, name)) for name in ROLE_STEPS[module])
 
 
 def test_the_shared_steps_name_no_module_and_no_platform_of_a_family():
-    nodes = [node for name in ("verify", "_verify") for node in ast.walk(_function(name))]
-    literals = {node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    steps = [_function("verify"), _function("_verify")]
+    nodes = [node for step in steps for node in ast.walk(step)]
+    # Only the three direct lookups replacing the former imports may name these platforms.
+    lookups = {}
+    for step in steps:
+        for statement in step.body:
+            match statement:
+                case ast.Assign(targets=[ast.Name(id=target)], value=ast.Call(
+                    func=ast.Attribute(value=ast.Name(id="plugin_host"), attr="family_layer"),
+                    args=[ast.Constant(value=platform) as key, ast.Constant(value=layer)], keywords=[],
+                )) if platform in ("eos", "junos"):
+                    assert target == f"family_{platform}_verify" and layer == "adapter." + target
+                    lookups[key] = (step.name, platform)
+    assert sorted(lookups.values()) == [("_verify", "eos"), ("_verify", "junos"), ("verify", "eos")]
+    literals = {node.value for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                and node not in lookups}
     assert not literals & {"exos", "ruckus", "junos", "eos", "ios", "iosxe", "nxos", "fortiadc"}
     names = {node.id for node in nodes if isinstance(node, ast.Name)}
     assert not names & {"exos", "exos_g46", "exos_services", "junos", "junos_g140", "eos", "eos_maintenance",
@@ -71,7 +87,8 @@ def _current(plan):
     ({"platform": "ios", "table": "snmp-user"}, "cisco"),
     ({"platform": "nxos", "table": "snmp-user"}, "cisco")])
 def test_a_plan_that_a_configuration_cannot_show_is_refused(plan, code):
-    from netops_admin import cisco_snmp_profile, eos_snmp_user
+    from netops_admin import cisco_snmp_profile
+    eos_snmp_user = plugin_host.family_layer("eos", "plan.eos_snmp_user")
 
     table, expected = ((eos_snmp_user.TABLE, eos_snmp_user.UNVERIFIED) if code == "eos"
                        else (cisco_snmp_profile.USER, "secret_readback_unverified"))

@@ -12,10 +12,13 @@ from legacy_cycle import legacy_cycle
 from fake_junos import BASELINE, FIRMWARE, FakeJunos, fixture_junos_port_maintenance
 from test_junos import CHANGE, NAME, make_runtime as _make_runtime, request, steps
 
-from netops_admin import execute, junos, junos_cycle
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan
 from netops_admin.errors import Rejected
 from approved_apply import approved_apply
+
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
 make_runtime = partial(_make_runtime, simulate_unmeasured_profiles=True)
 
@@ -214,13 +217,17 @@ def test_a_bounce_whose_link_does_not_return_is_reported(tmp_path):
     device.up_ports = {"ge-0/0/0", "ge-0/0/1", PORT}
     runtime = make_runtime(tmp_path, device)
     preview = junos_cycle.preview(runtime, NAME, junos_cycle.BOUNCE, cycle_request(junos_cycle.BOUNCE, endpoint_impact=PORT))
-    assert preview["cycle_state"]["link"] == "up" if "cycle_state" in preview else True
+    assert preview["result"] == "ready"
+    terse = "show interfaces %s terse" % PORT
+    before = junos.interface_row(device.check_query(terse), PORT)
+    assert before is not None and before["link"] == "up"
+    if "cycle_state" in preview:
+        assert preview["cycle_state"]["link"] == before["link"]
     original = device._interface_query
 
     def link_stays_down(command):
         answer = original(command)
-        if command == "show interfaces %s terse" % PORT and device.history[0]["comment"] and \
-                device.history[0]["comment"] == "netops-port-action":
+        if command == terse and device.history[0]["comment"] == "netops-port-action":
             return answer.replace("up    up", "up    down", 1)
         return answer
     device._interface_query = link_stays_down

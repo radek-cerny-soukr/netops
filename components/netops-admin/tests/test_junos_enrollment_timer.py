@@ -7,8 +7,11 @@ from approved_apply import approved_apply
 from fake_junos import FakeJunos
 from test_junos import NAME, make_runtime, request, steps
 
-from netops_admin import audit, enrollment, exec_junos, execute, junos
+from netops_admin import audit, enrollment, execute, plugin_host
 from netops_admin.errors import Rejected
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 BASE = datetime.datetime(2026, 12, 1, 12, 0, 0)
 PORT = "ge-0/0/2"

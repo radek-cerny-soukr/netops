@@ -3,6 +3,7 @@ import importlib.util
 import math
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import subprocess
@@ -16,10 +17,10 @@ spec = importlib.util.spec_from_file_location("unit_shards", ROOT / "release" / 
 shards = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(shards)
 
-UNIT_DOCKER = ("docker run --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL "
+UNIT_DOCKER = ("docker run -i --rm --network none --read-only --tmpfs /tmp:rw,nosuid,nodev,noexec,size=64m --memory 2g --cap-drop ALL "
                "-e NETOPS_TEST_PART -e NETOPS_TEST_PARTS "
                "--security-opt no-new-privileges --user 51000:51000 --workdir /opt/netops/tests --entrypoint python \"$ref\" "
-               "-B -m unittest -v \"$module\"")
+               '-B - run "$1" > "test-logs/unit/$1.log" 2>&1 < "$CI_TOOLS"/release/unit_completion.py')
 
 CANDIDATE = WORKFLOW.with_name("candidate.yml")
 DOCKERFILE = ROOT / "Dockerfile"
@@ -586,14 +587,19 @@ class Workflow(unittest.TestCase):
         self.assertIn('xargs -r -a "$RUNNER_TEMP/unit-parallel" -n1 -P "$(nproc)" bash -c "$run_module" _ || status=$?', block)
         self.assertIn('bash -c "$run_module" _ "$module" || status=1\ndone 3< "$RUNNER_TEMP/unit-serial"', block)
         self.assertLess(block.index("xargs -r -a"), block.index('done 3< "$RUNNER_TEMP/unit-serial"'))
-        self.assertEqual(block.count("docker run --rm"), 1)
+        self.assertEqual(block.count("docker run -i --rm"), 2)
         self.assertIn('test "$installed" = "$(python3 -B "$CI_TOOLS"/release/unit_shards.py --tests tests/v1 --list)"', block)
         self.assertIn('-B - --tests /opt/netops/tests --list < "$CI_TOOLS"/release/unit_shards.py', block)
         for job in ("tooling", "unit"):
             with self.subTest(job=job):
                 self.assertIn("      CI_TOOLS: ${{ github.event_name == 'workflow_dispatch' && 'ci-tools' || '.' }}\n",
                               job_bodies(text)[job])
-        self.assertIn(" ".join(UNIT_DOCKER.split()), " ".join(block.replace("\\\n", " ").split()))
+        commands = " ".join(block.replace("\\\n", " ").split())
+        self.assertIn(UNIT_DOCKER, commands)
+        self.assertIn('python3 -B "$CI_TOOLS"/release/unit_completion.py reconcile '
+                      '--units "$RUNNER_TEMP/unit-modules" --logs test-logs/unit --image "$ref" '
+                      '--source "$GITHUB_WORKSPACE" --isolated "$CI_TOOLS"/release/run_isolated_unit.sh '
+                      '--shard "$SHARD" --shards "$UNIT_SHARDS" | tee test-logs/unit/summary.txt || status=1', commands)
         self.assertNotIn("unittest discover -s /opt/netops/tests", text)
         self.assertNotIn("--privileged", text)
 
@@ -676,13 +682,101 @@ class Workflow(unittest.TestCase):
         self.assertLess(body.index("Pull the pushed arm64 image by digest"), body.index("Run the installed product unit tests"))
         self.assertNotIn("unittest discover", candidate)
 
-    def check_unit_pipeline(self, failing, tools_directory=".", failing_module="test_a", names=("test_a", "test_b", "test_c")):
+    @staticmethod
+    def write_unit_modules(root, replacements):
+        tests = root / "tests/v1"
+        tests.mkdir(parents=True)
+        for module in ("test_a", "test_b", "test_c"):
+            (tests / (module + ".py")).write_text("""import os, unittest
+class Cases(unittest.TestCase):
+    def test_one(self):
+        if __name__ == "test_a" and os.environ["FAULT"] == "skip":
+            self.skipTest("unavailable")
+    def test_two(self): pass
+    def test_three(self): pass
+
+def load_tests(loader, suite, pattern):
+    part = os.getenv("NETOPS_TEST_PART")
+    if part is None:
+        return suite
+    method = ("test_one", "test_two", "test_three")[int(part)]
+    return unittest.TestSuite([Cases(method)])
+""", encoding="utf-8")
+        if replacements:
+            (tests / "test_capture_operator.py").write_text("""import os, unittest
+class CaptureOperator(unittest.TestCase):
+    def test_existing_gateway_lock_is_reused_after_privilege_drop(self):
+        if os.getpid() != 1:
+            self.skipTest("requires the container bootstrap capabilities")
+""", encoding="utf-8")
+            (tests / "test_redaction_secret_class_values.py").write_text("""import unittest
+class SecretClassValues(unittest.TestCase):
+    def test_the_record_copy_is_current(self):
+        self.skipTest("the product image holds tests/v1 without components/")
+""", encoding="utf-8")
+            (tests.parent / "test_installed_test_sources.py").write_text("""import os, unittest
+class InstalledSkipsRunInTheSource(unittest.TestCase):
+    def id(self):
+        return super().id() + ("_other" if os.environ["FAULT"] == "wrong-id" else "")
+    def test_the_record_copy_is_current(self): pass
+""", encoding="utf-8")
+
+    @staticmethod
+    def write_unit_docker(docker):
+        # Run the actual Python passed to Docker, simulating only the image, mounts and PID namespace.
+        docker.write_text(r"""#!/bin/bash
+set -eu -o pipefail
+if [[ "$1 $2" == "image inspect" ]]; then
+    echo "$5 $IMAGE_ARCH"
+    exit
+fi
+call="$*"
+while [[ "$1" != "$ref" ]]; do shift; done
+shift
+case "$3" in
+    --tests|identity) exec python3 "$@" ;;
+    source)
+        [[ "$call" == *"--volume $GITHUB_WORKSPACE:/repo:ro --workdir /repo/tests "* ]]
+        cd tests
+        exec python3 "$@" ;;
+    serve)
+        [[ "$call" == *"--user 0:0 "* ]]
+        cd tests/v1
+        if [[ "$FAULT" == missing ]]; then exit 0; fi
+        exec python3 -B -c 'import os, sys
+os.getpid = lambda: 1
+os.geteuid = lambda: 0
+exec(sys.stdin.read())' "${@:3}" ;;
+esac
+unit="${@: -1}"
+printf '%s\nenvironment=%s/%s\n' "$call" "${NETOPS_TEST_PART-unset}" "${NETOPS_TEST_PARTS-unset}" > "$CALLS/$unit"
+echo "start $unit" >> "$EVENTS"
+echo "fixture output $unit"
+cd tests/v1
+code=0
+if [[ "$FAULT" == truncated && "$unit" == test_a ]]; then
+    python3 "$@" 2>&1 | sed '/^NETOPS-UNIT \["end"/d' || code=$?
+else
+    python3 "$@" || code=$?
+fi
+echo "end $unit" >> "$EVENTS"
+if [[ "$unit" == "$FAIL_MODULE" && "$FAIL_CODE" != 0 ]]; then exit "$FAIL_CODE"; fi
+exit "$code"
+""", encoding="utf-8")
+        docker.chmod(0o700)
+
+    def check_unit_pipeline(self, failing=0, tools_directory=".", failing_module="test_a",
+                            names=("test_a", "test_b", "test_c"), workflow=WORKFLOW, fault=""):
         with tempfile.TemporaryDirectory(prefix="unit-pipeline-") as directory:
-            root = Path(directory)
-            # a manual run keeps the shard tool of the workflow revision in ci-tools/, the tested tree has none
-            (root / tools_directory / "release").mkdir(parents=True)
+            root = Path(directory).resolve()
+            release = root / tools_directory / "release"
+            release.mkdir(parents=True)
+            for script in ("unit_completion.py", "run_isolated_unit.sh"):
+                shutil.copyfile(ROOT / "release" / script, release / script)
+            replacements = "test_capture_operator" in names
+            self.write_unit_modules(root, replacements)
             # the last unit (test_c) is the time-sensitive module of the shard; a unit <module>@<K>of<N> is a part
-            (root / tools_directory / "release" / "unit_shards.py").write_text(
+            (release / "unit_shards.py").write_text(
                 "import sys\n"
                 "names = %r\n"
                 "if '--list' in sys.argv:\n"
@@ -697,47 +791,63 @@ class Workflow(unittest.TestCase):
             tools.mkdir()
             calls = root / "calls"
             calls.mkdir()
-            docker = tools / "docker"
-            docker.write_text(
-                "#!/bin/bash\n"
-                "module=\"${@: -1}${NETOPS_TEST_PART:+@${NETOPS_TEST_PART}of${NETOPS_TEST_PARTS}}\"\n"
-                "if [[ \"$*\" == *\"--tests /opt/netops/tests --list\"* ]]; then printf 'test_a\\ntest_b\\ntest_c\\n'; exit 0; fi\n"
-                "printf '%s\\nenvironment=%s/%s\\n' \"$*\" \"${NETOPS_TEST_PART-unset}\" \"${NETOPS_TEST_PARTS-unset}\" > \"$CALLS/$module\"\n"
-                "printf 'start %s\\n' \"$module\" >> \"$EVENTS\"\n"
-                "sleep 0.3\n"
-                "printf 'fixture output %s\\n' \"$module\"\n"
-                "printf 'Ran 2 tests in 0.1s\\n' >&2\n"
-                "printf 'end %s\\n' \"$module\" >> \"$EVENTS\"\n"
-                "if [ \"$module\" = \"$FAIL_MODULE\" ]; then exit \"$FAIL_CODE\"; fi\n", encoding="utf-8")
-            docker.chmod(0o700)
+            self.write_unit_docker(tools / "docker")
             if failing == 255:
                 (tools / "nproc").write_text("#!/bin/sh\nprintf '1\\n'\n", encoding="utf-8")
                 (tools / "nproc").chmod(0o700)
+            arch = {"x86_64": "amd64", "aarch64": "arm64"}[platform.machine()]
             environment = dict(os.environ, RUNNER_TEMP=str(temp), SHARD="1", UNIT_SHARDS="1", CALLS=str(calls),
                                CI_TOOLS=tools_directory, EVENTS=str(root / "events"), FAIL_MODULE=failing_module,
-                               FAIL_CODE=str(int(failing)),
+                               FAIL_CODE=str(int(failing)), GITHUB_WORKSPACE=str(root), FAULT=fault,
+                               IMAGE_ARCH="other" if fault == "arch" else arch,
                                GITHUB_EVENT_NAME="workflow_dispatch" if tools_directory != "." else "push",
                                PATH=str(tools) + os.pathsep + os.environ.get("PATH", os.defpath))
-            result = subprocess.run(["bash", "-c", run_block("Run the installed product unit tests")], cwd=root,
-                                    env=environment, capture_output=True, text=True, timeout=60)
+            block = run_block("Run the installed product unit tests", workflow.read_text(encoding="utf-8"))
+            result = subprocess.run(["bash", "-c", block], cwd=root, env=environment,
+                                    capture_output=True, text=True, timeout=60)
             diagnostic = result.stdout + result.stderr
-            self.assertEqual(result.returncode != 0, bool(failing), diagnostic)
+            self.assertEqual(result.returncode != 0, bool(failing or fault), diagnostic)
             self.assertEqual(sorted(os.listdir(calls)), sorted(names), diagnostic)
+            logs = root / "test-logs/unit"
             for name in names:
                 with self.subTest(module=name):
                     call = (calls / name).read_text(encoding="utf-8")
                     module, _, part = name.partition("@")
-                    # the container runs the module; only a part gets its part and the number of parts
-                    self.assertIn(" -m unittest -v %s\n" % module, call)
+                    self.assertIn(" -B - run %s\n" % name, call)
                     self.assertIn("environment=%s\n" % ("/".join(part.split("of")) if part else "unset/unset"), call)
                     self.assertIn("--network none --read-only", call)
                     self.assertIn("--cap-drop ALL", call)
                     self.assertIn("--security-opt no-new-privileges --user 51000:51000", call)
-                    log = (root / "test-logs" / "unit" / (name + ".log")).read_text(encoding="utf-8")
+                    log = (logs / (name + ".log")).read_text(encoding="utf-8")
                     self.assertIn("fixture output " + name, log)
-                    self.assertIn("[%s] exit=%d" % (name, int(failing) if name == failing_module else 0), result.stdout)
-            self.assertIn("shard 1/1: %d units (1 alone after the parallel part), %d tests" % (len(names), 2 * len(names)),
-                          result.stdout, diagnostic)
+                    if part:
+                        method = ("one", "two", "three")[int(part.split("of")[0])]
+                        self.assertIn(f'["success", "{module}.Cases.test_{method}"]', log)
+                    code = int(failing) if name == failing_module else 0
+                    if fault == "skip" and name == "test_a":
+                        code = 1
+                        self.assertIn("Ran 3 tests", log)
+                    self.assertIn("[%s] exit=%d" % (name, code), result.stdout)
+            summary = (logs / "summary.txt").read_text(encoding="utf-8")
+            if fault:
+                self.assertEqual(summary, "")
+                reason = {"skip": "missing or unacceptable result", "truncated": "incomplete plan",
+                          "arch": "image ID or architecture mismatch", "wrong-id": "replacement IDs differ",
+                          "missing": "serve: missing or malformed plan"}
+                self.assertIn(reason[fault], result.stderr)
+            else:
+                passed = sum(1 if "@" in name else 3 for name in names if name.split("@")[0] in ("test_a", "test_b", "test_c"))
+                skipped = 2 if replacements else 0
+                total = passed + skipped
+                self.assertIn(f"shard 1/1: {len(names)} units, {total} planned, {total} started, {passed} passed, "
+                              f"{skipped} skipped, {int(replacements)} source and {int(replacements)} isolated "
+                              f"replacements, {total} completed", summary)
+                self.assertIn(summary, result.stdout)
+                if replacements:
+                    for mode, name in (
+                            ("source", "test_installed_test_sources.InstalledSkipsRunInTheSource.test_the_record_copy_is_current"),
+                            ("serve", "test_capture_operator.CaptureOperator.test_existing_gateway_lock_is_reused_after_privilege_drop")):
+                        self.assertIn(f'["success", "{name}"]', (logs / f"replacement-{mode}.log").read_text())
             # the serial module starts only after all parallel units ended, and nothing runs beside it
             events = (root / "events").read_text(encoding="utf-8").splitlines()
             self.assertEqual(events[-2:], ["start test_c", "end test_c"], events)
@@ -750,11 +860,23 @@ class Workflow(unittest.TestCase):
             with self.subTest(tools=tools):
                 self.check_unit_pipeline(failing=False, tools_directory=tools)
 
+    def test_unit_pipeline_requires_complete_logs_and_the_native_image(self):
+        for fault in ("skip", "truncated", "arch"):
+            with self.subTest(fault=fault):
+                self.check_unit_pipeline(fault=fault)
+
+    def test_unit_pipeline_replaces_only_the_exact_skipped_ids_in_the_tested_tree(self):
+        names = ("test_capture_operator", "test_redaction_secret_class_values", "test_c")
+        for workflow, tools in ((WORKFLOW, "."), (WORKFLOW, "ci-tools"), (CANDIDATE, ".")):
+            for fault in ("", "wrong-id", "missing"):
+                with self.subTest(workflow=workflow.name, tools=tools, fault=fault):
+                    self.check_unit_pipeline(tools_directory=tools, workflow=workflow, names=names, fault=fault)
+
     def test_unit_pipeline_failure_propagates_after_other_modules_finish(self):
-        for tools in (".", "ci-tools"):
+        for workflow, tools in ((WORKFLOW, "."), (WORKFLOW, "ci-tools"), (CANDIDATE, ".")):
             for code in (1, 125, 255):
-                with self.subTest(tools=tools, code=code):
-                    self.check_unit_pipeline(failing=code, tools_directory=tools)
+                with self.subTest(workflow=workflow.name, tools=tools, code=code):
+                    self.check_unit_pipeline(failing=code, tools_directory=tools, workflow=workflow)
 
     def test_unit_pipeline_runs_every_part_of_a_split_module_with_its_part(self):
         names = ("test_a", "test_b@0of3", "test_b@2of3", "test_b@1of3", "test_c")

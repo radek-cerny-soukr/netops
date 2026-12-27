@@ -17,10 +17,12 @@ from test_fortios_plan_values_upgrade import (FIXTURE, RECORD_CODE, RECORD_COMME
                                               RECORD_ROUTING_KEY, RECORD_TOKEN)
 
 import netops_admin
-from netops_admin import cli, config, engine, junos_aaa, public_output
+from netops_admin import cli, config, engine, public_output
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_admin.cli import main
 from netops_admin.errors import Rejected
+
+junos_aaa = plugin_host.family_layer("junos", "plan.junos_aaa")
 
 # Synthetic probes are split so secret scanners do not flag them.
 _DISCORD_WEBHOOK_BASE = "".join(('discord.com', '/api/webhooks/'))

@@ -8,8 +8,9 @@ import sqlite3
 
 import pytest
 
-from netops_auditor import cli, engine, family_junos, l1_junos, mcp_server
+from netops_auditor import cli, engine, mcp_server
 from netops_auditor.platforms import AuditContext, SectionVisibility, SnapshotMetadata
+from netops_core.plugins.ju.audit import family_junos, l1_junos
 from test_channel_events_on_failure import LOGIN
 from test_multiplatform_collect import DEVICE, FIXTURES, TENANT, Transport, invoke
 

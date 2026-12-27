@@ -12,10 +12,12 @@ from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos
 from test_junos import NAME, make_runtime, steps
 
-from netops_admin import execute, junos
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junos_junos_firewall_filters"
 ROUTING = Path(__file__).parent / "fixtures" / "junos_26_2R1_7" / "junos-system-services"

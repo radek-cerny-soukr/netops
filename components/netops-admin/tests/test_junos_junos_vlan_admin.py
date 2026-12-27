@@ -11,12 +11,15 @@ import pytest
 from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos, fixture
 
-from netops_admin import exec_junos, execute, junos
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan, plan_digest, verify
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from test_junos import CHANGE, COMPARE, EMPTY, ENTER, LEAVE, NAME, PROBE, SCREEN, make_runtime, steps
 from approved_apply import approved_apply
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 COMPOSITE = fixture("show-configuration-display-set__junos_vlan_admin-composite.txt")
 LONG = fixture("show-configuration-interfaces-ge-0-0-2-display-set__junos_vlan_admin-access-voice-utf8.txt").split(

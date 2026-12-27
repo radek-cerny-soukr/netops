@@ -7,12 +7,16 @@ from pathlib import Path
 import pytest
 
 from fake_junos import fixture as cli_fixture
-from netops_admin import cli, config, exec_junos, junos, mcp_server
+from netops_admin import cli, config, mcp_server, plugin_host
 from netops_admin.access import AccessError
+from netops_core import api, registry
 from test_cli import run
 from test_junos import NAME, make_runtime
 from test_junos_junos_static_routing import FakeL3
 from test_mcp_server import call
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junos_junos_interface_recovery"
 PORT, VLAN, IRB = "ge-0/0/4", "NETOPS-PORT-3923", "irb.3923"
@@ -255,7 +259,7 @@ def test_batch_rename_preview_projects_igmp_configuration(tmp_path, monkeypatch)
         snapshots.append(projected)
         return projected
 
-    monkeypatch.setattr(junos, "snapshot_after", capture)
+    monkeypatch.setattr(registry.layer(api.Family.JUNIPER, "plan.junos"), "snapshot_after", capture)
     result = call("admin_preview", batch({
         "table": "vlan", "op": "update", "key": "10", "changes": {"name": "junos-vlan-admin-renamed"},
     }, DESCRIBE))

@@ -10,14 +10,16 @@ import shutil
 import sys
 import tempfile
 from threading import Lock
+import time
 from types import SimpleNamespace
 
 import pytest
 
 from netops_admin import audit_gate, cli, config, enrollment, execute, mcp_server
 from netops_admin import readiness
-# The transaction in the plugin reads these two modules directly, so the tests replace their names there.
-from netops_core.plugins.xt.adapter import backup_fabric_engine as backup_module, fabric_engine_restore as restore_module
+# The transaction in the plugin reads these modules directly, so the tests replace their names there.
+from netops_core.plugins.xt.adapter import (backup_fabric_engine as backup_module, fabric_engine_restore as restore_module,
+                                            transaction_fabric_engine as transaction_module)
 from netops_core.plugins.xt.plan import fabric_engine_fabric
 from netops_admin.access import AccessError, FabricEngineAdminShell
 from netops_admin import plugin_host
@@ -58,6 +60,8 @@ class Wire:
         self.startup = fixture("startup-derived")
         self.running = fixture("running-changed-derived")
         self.armed = False
+        self.clock = time.time()
+        self.deadline = None
         self.credential = object()
         self.checker_running = None
         self.primary = b"/intflash/config.cfg"
@@ -68,6 +72,33 @@ class Wire:
         self.configure_account = None
         self.account_present = False
         self.account_login = True
+
+    def advance(self, seconds):
+        self.clock += seconds
+
+    def use_clock(self, monkeypatch, runtime):
+        """Keep the executor and the polling loop on the clock of the simulated countdown."""
+        create = transaction_module._fabric_engine_executor
+
+        def executor(*args, **kwargs):
+            created = create(*args, **kwargs)
+            created.clock = runtime.monotonic
+            return created
+
+        runtime.monotonic = lambda: self.clock
+        runtime.sleep = self.advance
+        monkeypatch.setattr(transaction_module, "_fabric_engine_executor", executor)
+
+    def software(self):
+        if not self.armed:
+            return fixture("software-idle")
+        if self.deadline is None:
+            # A test set armed itself: a foreign timer that shows the full interval.
+            return fixture("software-armed")
+        minutes, seconds = divmod(int(self.deadline - self.clock), 60)
+        armed = fixture("software-armed")
+        assert armed.count(b"1 minute and 0 seconds") == 1
+        return armed.replace(b"1 minute and 0 seconds", b"%d minutes and %d seconds" % (minutes, seconds))
 
     def fabric_engine_account_login(self, login, password):
         return login == ACCOUNT and bool(password) and self.account_present and self.account_login
@@ -89,7 +120,7 @@ class Wire:
                 wire.commands.append((self.login, command))
                 replies = {
                     fe.SYS_INFO: fixture("sys-info"),
-                    fe.SOFTWARE: fixture("software-armed" if wire.armed else "software-idle"),
+                    fe.SOFTWARE: wire.software(),
                     fe.BOOT_FLAGS: fixture("boot-flags"),
                     fe.CLI_INFO: b"more : true\nscreen-lines : 23\n",
                     exec_fabric_engine.UPTIME: wire.uptime,
@@ -116,7 +147,7 @@ class Wire:
                 wire.commands.append((self.login, command))
                 if command == "reset -cancel":
                     assert wire.armed
-                    wire.armed = False
+                    wire.armed, wire.deadline = False, None
                     if wire.ambiguous_cancel:
                         raise session.SessionError("connection closed", code="disconnected")
                     return fabric_engine_ssh.Result(0, fixture("canceled"), "", "t0", "t1", prompt=PRIVILEGED)
@@ -127,6 +158,7 @@ class Wire:
             def arm_reset(self, minutes):
                 assert not check and not wire.armed and minutes == 1
                 wire.armed = True
+                wire.deadline = wire.clock + minutes * 60
                 wire.writes.append("reset -in 1")
                 wire.commands.append((self.login, "reset -in 1"))
                 return fabric_engine_ssh.Result(0, b"", "", "t0", "t1", prompt=PRIVILEGED)
@@ -200,6 +232,7 @@ def admin(tmp_path, monkeypatch):
     source.write_text(json.dumps(cfg), encoding="utf-8")
     wire = Wire()
     runtime = execute.Runtime(config.load_config(source), lambda _: wire, require_export=False)
+    wire.use_clock(monkeypatch, runtime)
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     monkeypatch.setattr(cli, "build_runtime", lambda *_args, **_kwargs: runtime)
     return runtime, wire, source
@@ -675,6 +708,34 @@ def applied_vlan(runtime, wire):
     plan = execute.preview(runtime, "example", request)
     result = execute.apply(runtime, "example", request, expected_plan_sha256=plan["plan_sha256"])
     return request, plan, result
+
+
+@pytest.mark.parametrize("delay, foreign", [(2.51, False), (2.69, False), (2.51, True)])
+def test_fabric_engine_countdown_after_a_slow_write(admin, delay, foreign):
+    runtime, wire, _ = admin
+    wire.running = fixture("running-derived")
+    started = wire.clock
+
+    def slow_write(command):
+        result = configure_vlan(wire, command)
+        wire.advance(delay)
+        if foreign:
+            # A replacement timer shows the full interval again after the write.
+            wire.deadline = wire.clock + 60
+        return result
+
+    wire.configure_profile = slow_write
+    enrollment.run(runtime, "example", None, fabric_engine=True)
+    plan = mcp_server.admin_preview(**vlan_body())
+    result = mcp_server.admin_apply(**vlan_body(), expected_plan_sha256=plan["plan_sha256"])
+    assert wire.clock == started + delay
+    if foreign:
+        assert (result["result"], result["reason_codes"]) == ("unknown", ["fabric_engine_timer_ownership_unknown"])
+        assert wire.armed and "reset -cancel" not in wire.writes
+    else:
+        assert result["result"] == "confirmed", result.get("reason_codes")
+        assert not wire.armed and wire.writes == ["reset -in 1", *plan["plan"]["commands"], "reset -cancel"]
+    assert runtime.store.operation(result["change_id"])["fabric_engine_transaction"]["arming_started"] == started
 
 
 def test_fabric_engine_repeated_request_id_checks_the_recorded_hash(admin):

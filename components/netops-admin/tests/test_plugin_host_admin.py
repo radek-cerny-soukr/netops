@@ -315,11 +315,16 @@ def test_preview_kinds_and_fortinet_profile_manifest():
         "undo", "unblock", "save", "fabric-engine-pair"}
     manifest = enrollment.profile_manifest()
     files = list(plugin_host.profile_files())
-    assert {platform for _, platform, _, _ in files} == {"fortios", "fortiadc"}
+    assert {platform for _, platform, _, _ in files} == {"fortios", "fortiadc", None}
+    assert sum(platform is None for _, platform, _, _ in files) == 48 + 53
+    assert sum(platform is not None for _, platform, _, _ in files) == 54
     for name, platform, table, entry in files:
         raw = entry.read_bytes()
         assert manifest[name] == hashlib.sha256(raw).hexdigest()
-        assert plugin_host.native("profile:" + table, platform) == json.loads(raw)
+        if platform is None:
+            assert table is None
+        else:
+            assert plugin_host.native("profile:" + table, platform) == json.loads(raw)
 
 
 @pytest.mark.parametrize("load", [fortios.Snapshot, fortios.load])

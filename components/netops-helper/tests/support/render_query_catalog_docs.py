@@ -42,6 +42,9 @@ RECORDED_CATALOGUES = {
     "exos": "extreme_exos_catalogue",
     "fabric_engine": "fabric_engine_catalogue",
     "linux": "linux_catalogue",
+    "arista_eos": "arista_eos_catalogue",
+    "juniper_junos": "juniper_junos_catalogue",
+    "juniper_junos_els": "juniper_junos_els_catalogue",
     "ruckus_unleashed": "ruckus_unleashed_catalogue",
     "ruckus_zoneflex": "ruckus_zoneflex_catalogue",
 }

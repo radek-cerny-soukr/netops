@@ -9,31 +9,41 @@ from typing import Any
 
 from netops_core import api
 from netops_core.read import sources as core_sources
-from netops_core.transport_read import EMPTY_READ_STDERR_ERROR as _EMPTY_READ_STDERR_ERROR
+from netops_core.transport_read import (
+    EMPTY_READ_STDERR_ERROR as _EMPTY_READ_STDERR_ERROR, NOT_CONFIGURED_STDERR_ERROR as _NOT_CONFIGURED_STDERR_ERROR,
+)
 
 from . import engine as _engine
-from . import plugin_host
+from . import deferred, plugin_host
 from . import progress
 from .auth import TargetAuth
-from . import family_cisco_tables, family_eos_tables, family_fortinet_tables, family_junos_tables
+from . import family_cisco_tables, family_fortinet_tables
 from . import normalization
 
 _audit_device_call = _engine._audit_device_call
 
 # The families whose steps live in their own files: a file of the role by its PLATFORMS, a module of a plugin by its
 # platform here. STEPS of a family lists the platforms that each of its steps serves. The order of the steps stays here.
-_ROLE_STEPS = {platform: family for family in (
-    family_cisco_tables, family_eos_tables, family_fortinet_tables, family_junos_tables) for platform in family.PLATFORMS}
+_role_steps = deferred.once(lambda: {platform: family for family in (
+    family_cisco_tables, plugin_host.ar_page()._TABLE_STEPS, family_fortinet_tables, plugin_host.ju_page()._TABLE_STEPS)
+    for platform in family.PLATFORMS})
 _PLUGIN_STEPS = {"exos": "read.table_read_extreme", "fabric_engine": "read.table_read_extreme"}
 # Lambdas, because every function defined in a part is a name that engine.py hands out.
 _family = lambda platform: (  # noqa: E731
-    plugin_host.family_layer(platform, _PLUGIN_STEPS[platform]) if platform in _PLUGIN_STEPS else _ROLE_STEPS.get(platform))
+    plugin_host.family_layer(platform, _PLUGIN_STEPS[platform]) if platform in _PLUGIN_STEPS else _role_steps().get(platform))
 # What the family of the platform does at this point of the read, or None.
 _family_step = lambda platform, name: (  # noqa: E731
     getattr(family, name) if (family := _family(platform)) is not None and platform in family.STEPS.get(name, ()) else None)
 # The answer of a table hook of the family, or None.
-_table_step = lambda name, s, ask, *args: (  # noqa: E731
-    None if (run := _family_step(ask.profile, name)) is None else run(_engine, s, ask, *args))
+def _table_step(name, s, ask, *args):
+    run = _family_step(ask.profile, name)
+    if run is None:
+        return None
+    if run is plugin_host.ar_page()._TABLE_STEPS.preflight:
+        return plugin_host.ar_page().preflight(ask, policy_scope_error=_engine.PolicyScopeError)
+    if run is plugin_host.ju_page()._TABLE_STEPS.join_late:
+        return run(None, None, ask, *args)
+    return run(_engine, s, ask, *args)
 
 
 @_audit_device_call
@@ -42,12 +52,15 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
     from . import tables
     profile, command, _ = _engine._ssh_read_state(auth, platform, query, parameters)
     # The state of this read, handed to the steps of the family.
+    services = plugin_host.junos_table_services() if profile in plugin_host.ju_page().PLATFORMS else None
     p = SimpleNamespace(auth=auth, profile=profile, table=table, query=query, command=command, parameters=parameters,
-                        tables=tables)
+                        tables=services.tables if services else tables)
 
     def step(name, *args):
         run = _family_step(profile, name)
-        return None if run is None else run(_engine, p, *args)
+        if run is None:
+            return None
+        return run(services or _engine, p, *args)
 
     if (answer := step("session_table")) is not None:
         return answer
@@ -89,6 +102,11 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
         if unexpected_stderr and (not p.cleaned.strip() or result['status'] == 'empty'):
             result = tables.parse(profile, table, query, p.cleaned, rc=p.rc, status='unparsed', command=command)
             return dict(result, error_code='device_cli_error', error=_EMPTY_READ_STDERR_ERROR)
+        if (p.holder.get('not_configured_stderr') and result['status'] == 'not_applicable'
+                and result['coverage']['complete']):
+            # "Not configured" is a complete answer only without an error next to it.
+            result = tables.parse(profile, table, query, p.cleaned, rc=p.rc, status='unparsed', command=command)
+            return dict(result, error_code='device_cli_error', error=_NOT_CONFIGURED_STDERR_ERROR)
         if unexpected_stderr and refused and not result['ok']:
             result['error_code'] = 'device_cli_error'
         firmware = step("firmware")
@@ -167,8 +185,9 @@ def _switch_table_data(auth: TargetAuth, table: str, vlan_id: str | None = None,
                                               baseline, summary, vr, vrf, address_family, s=services)
     except api.PolicyScopeError as exc:
         error = _engine.PolicyScopeError(str(exc))
-        if hasattr(exc, "planned_commands"):
-            error.planned_commands = exc.planned_commands
+        for spent in ("planned_commands", "planned_sessions"):
+            if hasattr(exc, spent):
+                setattr(error, spent, getattr(exc, spent))
         raise error from None
 
 
@@ -200,8 +219,10 @@ _ROLE_TABLE_FAMILY = SimpleNamespace(
 def check_intent(plan_name, plans, read_switch):
     """Compare declared checks against normalized switch_read results for one invocation."""
     from . import port_vlan, switch_pages, tables
+    from .history.lag_members import lacp_only
 
     return _engine._planned_ft("check_intent", plan_name=plan_name, plans=plans, read_switch=read_switch,
                        steps=lambda total: progress.Steps("check_intent", total=total),
                        normalize_port=normalization.normalize_port, membership=port_vlan.membership,
-                       lag_flags=tables.LAG_FLAGS, max_bytes=switch_pages.MAX_BYTES, max_limit=switch_pages.MAX_LIMIT)
+                       lag_flags=tables.LAG_FLAGS, max_bytes=switch_pages.MAX_BYTES, max_limit=switch_pages.MAX_LIMIT,
+                       lacp_only=lacp_only)

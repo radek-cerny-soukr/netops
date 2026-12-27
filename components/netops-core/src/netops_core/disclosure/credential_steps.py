@@ -19,6 +19,20 @@ from .sanitize_rules import LOG_PRIVATE_PEM
 from .tracked_spans import edits, sub
 
 
+def _juniper_masking():
+    from ..api import Family
+    from ..registry import layer
+
+    return layer(Family.JUNIPER, "disclosure.kmask")
+
+
+def _arista_masking():
+    from ..api import Family
+    from ..registry import layer
+
+    return layer(Family.ARISTA, "disclosure.kmask")
+
+
 def redact_labeled_values(value):
     """The value after routing_key, service_key or activation-code that Core classifies as a secret (1.0.19,
     netops_core.secret_classes.labeled_redaction_spans: plain and escaped JSON, free text), as the gateway and the

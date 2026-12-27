@@ -14,8 +14,10 @@ from importlib import resources
 from netops_admin.errors import ACTION_UNSUPPORTED, Rejected
 from netops_core import platforms, tested
 
-from netops_admin import eos_identity, eos_snmp_user, live_admin_builds
-from netops_admin import family_cisco_profile_rules, family_eos_profile_rules, family_junos_profile_rules
+from netops_admin import family_cisco_profile_rules, live_admin_builds
+
+_eos = plugin_host.family_layer("eos", "plan.areq")
+_junos = plugin_host.family_layer("junos", "plan.areq")
 
 fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
 
@@ -37,7 +39,8 @@ def family_rule(platform, name, default=None):
     if not _FAMILY_RULES:
         modules = (plugin_host.family_layer("fortios", "plan.profile_rules_fortinet"),
                    plugin_host.xt_layer("plan.profile_rules_extreme"), plugin_host.ru_layer("plan.profile_rules_ruckus"),
-                   family_cisco_profile_rules, family_eos_profile_rules, family_junos_profile_rules)
+                   family_cisco_profile_rules, plugin_host.family_layer("eos", "adapter.family_eos_profile_rules"),
+                   plugin_host.family_layer("junos", "adapter.family_junos_profile_rules"))
         _FAMILY_RULES.update({served: rules for rules in modules for served in rules.PLATFORMS})
     return getattr(_FAMILY_RULES.get(platform), name, default)
 
@@ -66,9 +69,9 @@ ATTRIBUTE_TYPES = ("ipv4-network", "ipv4-address", "ipv4-interface", "mac-addres
 # the values a secret may take: printable ASCII 0x21-0x7E without the characters FortiOS CLI quoting would escape
 # (", \, ?); wpa-passphrase also takes exactly 64 hexadecimal digits (a WPA2 PSK); otherwise secret_value_unsupported
 SECRET_ALPHABETS = {
-    "junos-token": re.compile(r"[A-Za-z0-9][A-Za-z0-9._~+@!#%^&*:=/-]*"),
+    **_junos.profiles__SECRET_ALPHABETS,
     "cisco-token": re.compile(r"[A-Za-z0-9_-]+"),
-    "eos-ed25519-key": eos_identity.PUBLIC_KEY,
+    **_eos.profiles__SECRET_ALPHABETS(),
     "fortios-printable": re.compile(r'[!#-/0-9:->@-\[\]-~]+'),
     "wpa-passphrase": re.compile(r'[!#-/0-9:->@-\[\]-~]{8,63}|[0-9A-Fa-f]{64}'),
     # ExtremeXOS CLI word: no space, quote, backslash, ? (help), # or $ (comment and script expansion forms)
@@ -280,7 +283,7 @@ def secret_value_valid(attribute: Attribute, value) -> bool:
         return False
     minimum, maximum = attribute.length
     return (minimum <= len(value) <= maximum and SECRET_ALPHABETS[attribute.alphabet].fullmatch(value) is not None
-            and (attribute.alphabet != "eos-ed25519-key" or eos_identity.public_key(value)))
+            and _eos.profiles__secret_value_valid(attribute, value))
 
 
 def _evidence_date(date) -> bool:
@@ -381,7 +384,7 @@ def parse_profile(data) -> Profile:
     _require(key_pattern.pattern.startswith("^") and key_pattern.pattern.endswith("$"),
              "key_pattern must be anchored")
     attributes_data = data["attributes"]
-    attribute_free = (save_profile or (data["platform"], data["table"]) == ("eos", "syslog-host")
+    attribute_free = (save_profile or _eos.profiles__parse_profile(data)
                       or (data["platform"] in ("ios", "iosxe") and data["table"] in ("ntp-server", "syslog-host")))
     key_only = data["table"] in KEY_ONLY_TABLES.get(data["platform"], ())
     _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else
@@ -389,11 +392,11 @@ def parse_profile(data) -> Profile:
              "attribute-free operations need empty attributes" if attribute_free else
              "attributes must be a non-empty object")
     account = cisco_accounts.supports(data["platform"], data["table"]) and data["table"] in (
-        cisco_accounts.USER, eos_identity.KEY)
+        cisco_accounts.USER, _eos.profiles__account_key())
     account_slot = cisco_accounts.secret_slot(data["platform"], data["table"], "update")
-    eos_snmp = (data["platform"], data["table"]) == ("eos", eos_snmp_user.TABLE)
+    secret_update = _eos.profiles__secret_update(data)
     attributes = {name: _attribute(name, value, secret_update=(family_has(data["platform"], "SECRET_UPDATE")
-                                                              or eos_snmp or account and name == account_slot + "-ref"))
+                                                              or secret_update or account and name == account_slot + "-ref"))
                   for name, value in attributes_data.items()}
     fixed = data["fixed"]
     _require(isinstance(fixed, dict) and all(isinstance(v, str) for v in fixed.values()),
@@ -420,14 +423,12 @@ def parse_profile(data) -> Profile:
     provisional = data.get("provisional", False)
     _require(all(isinstance(flag, bool) for flag in (exact, scoped, provisional)),
              "exact_versions, table_scoped_key and provisional must be true or false")
-    junos_target = family_answer(data["platform"], "aaa_target", data["platform"], data["table"])
+    aaa_target = _junos.profiles__parse_profile(data, family_answer)
     snmp_slots = family_answer(data["platform"], "snmp_user_slots", data["platform"], data["table"])
-    _require(family_has(data["platform"], "VAULT_PROFILES") or snmp_slots is not None or account or junos_target
+    _require(family_has(data["platform"], "VAULT_PROFILES") or snmp_slots is not None or account or aaa_target
              or all(item.type != SECRET_REF for item in attributes.values()),
              "secret-ref attributes require a supported vault-backed profile")
-    if junos_target:
-        _require({item.writes for item in attributes.values() if item.type == SECRET_REF} == {"secret"},
-                 "Junos AAA targets require one secret slot")
+    _junos.profiles__check_target(aaa_target, attributes, SECRET_REF, _require)
     if snmp_slots is not None:
         _require({item.writes for item in attributes.values() if item.type == SECRET_REF}
                  == set(snmp_slots), "SNMPv3 users require both secret slots")
@@ -493,8 +494,6 @@ def profile_sources():
 
 def check_secret_profiles(profiles: dict) -> None:
     """Check secret-ref write slots against the owning platform's registry."""
-    from netops_admin import junos_aaa
-
     RegistryError = family_rule("fortios", "RegistryError")
     for (platform, table), profile in profiles.items():
         writes = family_rule("fortios", "secret_writes")(profile)
@@ -504,18 +503,14 @@ def check_secret_profiles(profiles: dict) -> None:
             if writes != tuple(sorted(cisco_snmp_profile.USER_SLOTS)):
                 raise RegistryError("Cisco SNMPv3 users require both secret slots")
             continue
-        if (platform, table) == ("eos", eos_snmp_user.TABLE):
-            if writes != tuple(sorted(eos_snmp_user.SLOTS)):
-                raise RegistryError("EOS SNMPv3 users require both secret slots")
+        if _eos.profiles__check_secret_profiles(platform, table, writes, RegistryError):
             continue
         if cisco_accounts.supports(platform, table):
             slot = cisco_accounts.secret_slot(platform, table, "update")
             if writes != ((slot,) if slot else ()):
                 raise RegistryError("local identity profile disagrees with its secret slots")
             continue
-        if platform == "junos" and table in junos_aaa.TARGETS:
-            if writes != ("secret",):
-                raise RegistryError("Junos AAA targets require one secret slot")
+        if _junos.profiles__check_secret_profiles(platform, table, writes, RegistryError):
             continue
         if writes:
             raise RegistryError("profile %s %r: a secret-ref attribute needs a registered FortiOS table"
@@ -529,17 +524,13 @@ def _role_directory():
 
 def _check_role_profiles(profiles):
     """Only installations shipping the role catalog must include its Cisco and Junos tables."""
-    from netops_admin import cisco_routing, junos, junos_aaa
+    from netops_admin import cisco_routing
 
     missing = cisco_routing.profile_keys() - profiles.keys()
     if missing:
         raise ProfileError("missing scoped Cisco profiles: %s" % sorted(missing))
 
-    for table, obj in {**junos.ADMIN_PROFILES, junos.srx.VPN: junos.srx.VPN_OBJECT}.items():
-        profile = profiles.get(("junos", table))
-        expected = set(obj.leaves) | ({junos_aaa.REF} if table in junos_aaa.TARGETS else set())
-        if profile is None or profile.attributes.keys() != expected or profile.implicit_keys != obj.implicit:
-            raise ProfileError("Junos profile %s disagrees with its configuration leaves" % table)
+    _junos.profiles__check_role_profiles(profiles, ProfileError)
 
 
 def load_profiles() -> dict:

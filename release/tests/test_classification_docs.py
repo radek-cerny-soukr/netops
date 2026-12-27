@@ -13,7 +13,7 @@ class ClassificationDocumentation(unittest.TestCase):
     def test_fixed_boundaries_are_documented(self):
         current = ('components/netops-helper/docs/tools.md', 'components/netops-helper/docs/normalization.md')
         historical = ('docs/changelog-archive.md',)
-        catalog = ROOT / 'components/netops-helper/src/netops_helper/query_catalog/junos.py'
+        catalog = ROOT / 'components/netops-core/src/netops_core/plugins/ju/read/query_catalog/junos.py'
         commands = dict(re.findall(
             r'"(log_messages|log_interactive_commands)": Query\("show log [\w-]+ (\| last \d+ \| no-more)"',
             catalog.read_text(),

@@ -129,6 +129,8 @@ def identify(results) -> System:
     found = re.fullmatch(r"([0-9]+)\.[0-9]+\n?", text) if rc == 0 else None
     if found is None or found.group(1) != major:
         return _unknown("/etc/debian_version does not name a point release of the Debian version in /etc/os-release")
+    if not _same_version(release, major):
+        return _unknown("VERSION and VERSION_ID in /etc/os-release contradict each other")
     debian = text.strip()
     package = _package(results.get("pve_manager", unread))
     if package is None:

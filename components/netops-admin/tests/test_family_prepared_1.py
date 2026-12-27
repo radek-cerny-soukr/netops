@@ -43,7 +43,9 @@ def test_the_shared_steps_hold_no_rule_of_a_plugin_family():
 
 @pytest.mark.parametrize("module", ["family_cisco_prepare", "family_eos_prepare", "family_junos_prepare"])
 def test_every_adapter_belongs_to_one_family(module):
-    from netops_admin import family_cisco_prepare, family_eos_prepare, family_junos_prepare
+    from netops_admin import family_cisco_prepare
+    family_eos_prepare = plugin_host.family_layer("eos", "adapter.family_eos_prepare")
+    family_junos_prepare = plugin_host.family_layer("junos", "adapter.family_junos_prepare")
 
     families = {"family_cisco_prepare": family_cisco_prepare, "family_eos_prepare": family_eos_prepare,
                 "family_junos_prepare": family_junos_prepare}

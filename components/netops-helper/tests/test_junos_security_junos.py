@@ -1,13 +1,15 @@
 """JUNOS-SECURITY public SSH reads over anonymized lab and Juniper CLI reference output."""
 from dataclasses import replace
 from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
 from netops_helper import engine
 from netops_helper.auth import EgressPolicy, PolicyScopeError, TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
-from netops_helper.query_catalog.junos import FILTER_BINDING_QUERY, SRX_QUERIES
+from netops_core.plugins.ju.read.query_catalog.junos import FILTER_BINDING_QUERY, SRX_QUERIES
 from netops_helper.read_policy import render_read_query
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -52,6 +54,79 @@ def replay(monkeypatch, command, output, profile=JUNOS, *, policy_count=(0, "Cou
     monkeypatch.setattr(engine, "_exec_read", cli)
     monkeypatch.setattr(engine, "record", lambda *a, **kw: None)
     return target(profile), calls
+
+
+@pytest.mark.parametrize("first", ["cold", "unbound", "concurrent"])
+def test_security_policies_through_host_before_table_registration(first):
+    script = """
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Barrier
+from netops_core.api import Family
+from netops_core.registry import layer
+from netops_helper import normalization, plugin_host
+
+first, fixture = sys.argv[1:]
+body = Path(fixture).read_text()
+assert "netops_helper.tables" not in sys.modules
+assert "netops_core.plugins.ju.read.hdiag" not in sys.modules
+if first == "unbound":
+    layer(Family.JUNIPER, "read.hdiag")
+
+original = normalization.response_envelope
+def envelope(*args, **kwargs):
+    return {**original(*args, **kwargs), "captured_at": "2026-01-02T03:04:05+00:00"}
+normalization.response_envelope = envelope
+
+def read():
+    rules = plugin_host.family_layer("juniper_junos", "read.htab")
+    result = rules.junos_firewall_diagnostics("juniper_junos", "security_policies", body, "ok", {})
+    assert len(result["diagnostics"]["records"]) == 2
+    assert result["normalized"]["coverage"]["complete"]
+    assert result["normalized"]["captured_at"] == "2026-01-02T03:04:05+00:00"
+
+if first == "concurrent":
+    start = Barrier(4)
+    def run(action):
+        start.wait()
+        action()
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        list(pool.map(run, (read, read, plugin_host.ju_page, plugin_host.ju_diagnostics)))
+else:
+    read()
+assert "netops_helper.tables" not in sys.modules
+"""
+    subprocess.run([sys.executable, "-B", "-c", script, first, str(VENDOR / "security_policies.out")],
+                   check=True, timeout=60)
+
+
+def test_security_policies_before_table_registration():
+    # Normal log classification can import tables as a side effect. Exercise the
+    # actual structured page step first, with only the device transport replayed.
+    script = """
+import sys
+from types import SimpleNamespace
+from netops_helper import engine, engine_page
+from test_junos_security_junos import JUNOS, POLICY_COUNT, VENDOR, replay
+from pytest import MonkeyPatch
+
+body = (VENDOR / "security_policies.out").read_text()
+with MonkeyPatch.context() as patch:
+    auth, calls = replay(patch, "show security policies detail", body)
+    page = SimpleNamespace(auth=auth, normalized=JUNOS, query="security_policies", cleaned=body,
+                           capture_state="ok", parameters=None, offset=0, page={"next_offset": None},
+                           junos_security=True, junos_platform=False, identity_response=None)
+    assert "netops_helper.tables" not in sys.modules
+    engine_page._page_structured(page)
+assert calls == [POLICY_COUNT]
+assert page.diagnostics["diagnostics"]["complete"]
+assert len(page.diagnostics["diagnostics"]["records"]) == 2
+normalized = page.diagnostics["normalized"]
+assert normalized["status"] == "ok" and normalized["coverage"]["complete"]
+assert normalized["captured_at"] and normalized["sources"][0]["query"] == "security_policies"
+"""
+    subprocess.run([sys.executable, "-B", "-c", script], cwd=Path(__file__).parent, check=True, timeout=120)
 
 
 CASES = [

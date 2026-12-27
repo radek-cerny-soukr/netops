@@ -47,7 +47,7 @@ CHECKS = (checks_exos, checks_fortios, checks_fortiadc, checks_fabric_engine)
 # actions. A platform outside the table adds nothing.
 READINESS_LAYERS = {"fortios": "adapter.readiness_fortinet", "fortiadc": "adapter.readiness_fortinet",
                     "exos": "adapter.readiness_extreme", "fabric_engine": "adapter.readiness_extreme",
-                    "linux": "adapter.readiness_linux",
+                    "linux": "adapter.readiness_linux", "junos": "adapter.family_junos_readiness",
                     "ruckus": "adapter.readiness_ruckus", "ruckus_zoneflex": "adapter.readiness_ruckus"}
 _fortinet = plugin_host.family_layer("fortios", READINESS_LAYERS["fortios"])
 _extreme = plugin_host.xt_layer("adapter.readiness_extreme")
@@ -85,10 +85,6 @@ class Incomplete(Rejected):
 
 def family(platform):
     """The module that adds to the shared steps for the platform, or None."""
-    if platform == "junos":
-        from netops_admin import family_junos_readiness
-
-        return family_junos_readiness
     return plugin_host.family_layer(platform, READINESS_LAYERS[platform]) if platform in READINESS_LAYERS else None
 
 

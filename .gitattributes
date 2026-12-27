@@ -1,6 +1,14 @@
-# The fingerprint of the strict disclosure tables (tests/test_extract_strict_allowlists.py) hashes their bytes:
-# check them out with LF on every platform and under any core.autocrlf.
-components/netops-core/src/netops_core/disclosure_strict/tables/*.py text eol=lf
-components/netops-core/src/netops_core/plugins/ft/disclosure/tables/*.py text eol=lf
-components/netops-core/src/netops_core/plugins/xt/disclosure/tables/*.py text eol=lf
-components/netops-core/src/netops_core/plugins/ru/disclosure/tables/*.py text eol=lf
+# Nested fixture suites can also contain source and JSON with explicit LF below.
+**/fixtures/** -text
+
+# Keep source, disclosure tables, profiles and catalogs stable across checkouts.
+*.py   text eol=lf
+*.json text eol=lf
+*.tsv  text eol=lf
+
+# Captures and evidence are byte-exact inputs, including original CRLF.
+*.conf               -text
+*.out                -text
+*.txt                -text
+**/tests/fixtures/** -text !eol
+release/evidence/**  -text !eol

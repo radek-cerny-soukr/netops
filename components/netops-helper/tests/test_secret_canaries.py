@@ -21,6 +21,8 @@ import tempfile
 import threading
 from urllib.parse import quote, quote_plus
 
+import pytest
+
 # Synthetic probes are split so secret scanners do not flag them.
 _PEM_BEGIN = '-----BEGIN'
 
@@ -138,11 +140,7 @@ def collect_files(directory: Path, label: str, excluded: tuple[Path, ...] = ()) 
 
 
 def _skip(test: str, reason: str) -> None:
-    if "pytest" in sys.modules:
-        import pytest
-
-        pytest.skip(reason)
-    print("skipped %s: %s" % (test, reason))
+    pytest.skip("%s: %s" % (test, reason))
 
 
 def _free_port() -> int:
@@ -1251,14 +1249,6 @@ def check_the_scanner_finds_every_encoding() -> None:
     assert not find_leaks({"sink": b"<REDACTED>"}, canaries)
 
 
-def main() -> int:
-    check_the_scanner_finds_every_encoding()
-    with tempfile.TemporaryDirectory(prefix="netops-canary-") as raw:
-        check_no_canary_leaves_the_helper(Path(raw))
-    print("secret_canary_tests=passed")
-    return 0
-
-
 def test_the_scanner_finds_every_encoding() -> None:
     check_the_scanner_finds_every_encoding()
 
@@ -1309,4 +1299,4 @@ def test_log_credentials_are_masked_in_all_helper_outputs(tmp_path: Path) -> Non
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(pytest.main([__file__]))

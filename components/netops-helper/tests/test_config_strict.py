@@ -472,10 +472,13 @@ def _config_exos_adapter_1_0_19():
 
 def assert_readable_by_1_0_19(auth, path, platform, *, history=True):
     """The record file is read by the 1.0.19 decoder, and the 1.0.19 encoder writes the same bytes for it."""
+    from netops_core.plugins.ju.read import config_junos_adapter
+
     encode, decode = _codec_1_0_19()
     raw = path.read_bytes()
     target = path.parent.name if history else path.stem
     with mock.patch.dict(sys.modules, {"netops_helper.config_fortios": _config_fortios_1_0_19(),
+                                       "netops_helper.config_junos_adapter": config_junos_adapter,
                                        # The 1.0.19 module path of the EXOS adapter, which V3 point 1025-p-xt-d1 moved
                                        # into P/xt (emulation of the 1.0.19 environment for its verbatim decoder).
                                        "netops_helper.config_exos_adapter": _config_exos_adapter_1_0_19()}):

@@ -14,8 +14,10 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import engine, eos_save, exec_nxos, ios_save
+from netops_admin import engine, exec_nxos, ios_save, plugin_host
 from netops_admin.errors import Rejected
+
+eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
 
 R = "<REDACTED>"
 IOS = (Path(__file__).parent / "fixtures" / "ios_ios_system_services" / "iosv-base.txt").read_text()

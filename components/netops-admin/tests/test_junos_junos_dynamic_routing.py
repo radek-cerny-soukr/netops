@@ -5,10 +5,12 @@ import re
 import pytest
 
 from fake_junos import FakeJunos
-from netops_admin import engine, exec_junos_g140, execute
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_junos import FIRMWARE, NAME, make_runtime, request, steps
+
+exec_junos_g140 = plugin_host.family_layer("junos", "adapter.exec_junos_g140")
 
 
 PATH = Path(__file__).parent / "fixtures" / "junos_junos_dynamic_routing"

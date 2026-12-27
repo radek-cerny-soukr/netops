@@ -8,6 +8,8 @@ import sys
 import tomllib
 from urllib.parse import unquote, urlsplit
 
+import pytest
+
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -657,21 +659,5 @@ def test_zoneflex_reference_matches_fixed_catalogue_and_public_sources() -> None
     assert "Field labels and blank values stay visible" in text
 
 
-def main() -> int:
-    test_index_keys_and_vendor_links()
-    test_source_documents_cover_profiles_sections_urls_and_catalog_link()
-    test_registry_resolves_every_vendor_composite_to_its_narrative()
-    test_fortinet_and_extreme_tables_match_catalogue_and_registry()
-    test_mutations_cannot_remove_query_tokens_or_change_source_ids()
-    test_mutations_cannot_introduce_foreign_or_insecure_urls()
-    test_only_this_release_repository_links_are_accepted_besides_vendors()
-    test_a_login_only_source_may_not_invent_a_public_url()
-    test_fortiadc_sources_name_one_exact_version_with_its_public_provenance()
-    test_fortiadc_ha_traffic_text_keeps_only_recorded_statements()
-    test_zoneflex_reference_matches_fixed_catalogue_and_public_sources()
-    print("vendor_reference_tests=passed")
-    return 0
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(pytest.main([__file__]))

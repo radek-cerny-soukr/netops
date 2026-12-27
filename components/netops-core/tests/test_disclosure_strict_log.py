@@ -12,10 +12,11 @@ import pytest
 from netops_core import failed_login, pseudonym
 from netops_core.disclosure_strict import Layer, markers, project, strict_layer
 from netops_core.disclosure_strict.grammars import (
-    arista_eos, cisco_ios, cisco_nxos, log_arista_eos, log_cisco_ios, log_cisco_nxos, log_common,
+    cisco_ios, cisco_nxos, log_cisco_ios, log_cisco_nxos, log_common,
 )
 from netops_core.disclosure_strict.projection import default_layer, split_lines
 from netops_core.disclosure_strict.subset import assert_projection, assert_subset
+from netops_core.plugins.ar.disclosure.disclosure_strict.grammars import arista_eos, log_arista_eos
 
 COMPONENTS = Path(__file__).resolve().parents[2]
 REAL = COMPONENTS / "netops-helper/tests/fixtures/real"

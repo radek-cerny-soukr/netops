@@ -132,7 +132,7 @@ a data interface that netplan and networkd keep up.
 | Table | Key | Changes | Own file | Check account reads |
 |---|---|---|---|---|
 | `ip-address` | `INTERFACE:ADDRESS/PREFIX` (IPv4) | none | of the network manager, see below | `ip -j addr show` |
-| `vlan` | `PARENT.ID` (ID 1–4094, name up to 15 characters) | none | of the network manager | `ip -j -d link show` (kind, ID and parent) |
+| `vlan` | `PARENT.ID` (parent name 1–10 characters, ID 1–4094 without leading zeros, at most 15 characters including the dot) | none | of the network manager | `ip -j -d link show` (kind, ID and parent) |
 | `static-route` | `DESTINATION/PREFIX` (IPv4) | `via`, `interface` on create | of the network manager | `ip -j route show` |
 | `ntp-server` | IPv4 address or host name | none | of the running time service, see [NTP servers](#ntp-servers) | the configured servers of that service |
 | `syslog-host` | IPv4 address | `port` (514), `protocol` (`udp` or `tcp`) | `/etc/rsyslog.d/90-netops.conf` | `systemctl is-active rsyslog` and the forwarding line in the configuration the service loads; delivery is not read |
@@ -148,6 +148,16 @@ drop-in under a directory it cannot search (for example `/etc/netplan` with mode
 entry; any other unreachable file is an unproven read. Removing the last NTP server or the last NetOps syslog host
 needs `endpoint_impact` naming it.
 
+Before removing the last address whose subnet contains the gateway of a NetOps route on that interface, remove
+or move the route. This also applies to an older route with an unusable gateway. Acknowledging `endpoint_impact`
+does not bypass this check. Admin also refuses to assign a NetOps route's gateway address to any interface on
+the host. An approved `undo` can restore a previously assigned address.
+
+For netplan, the check account must see the parent interface to verify VLAN removal. With netplan, networkd
+and ifupdown2, an empty list from `ip -j route show` after route removal triggers a second read with
+`ip -4 -j route show table all`. It must show at least one route and every route must explicitly name a table
+other than the main table. Two empty lists or conflicting results leave the removal unverified.
+
 ### NTP servers
 
 The running time service decides. Exactly one of systemd-timesyncd and chrony must be active. When both or none run, or
@@ -156,8 +166,8 @@ when the state of one cannot be read, the change is refused (`linux_family_unsup
 | Time service | Own file | Restarted service | Check account reads |
 |---|---|---|---|
 | systemd-timesyncd | `/etc/systemd/timesyncd.conf.d/netops.conf` | `systemd-timesyncd` | `timedatectl show-timesync -p SystemNTPServers` |
-| chrony on Ubuntu, Debian and Proxmox VE | `/etc/chrony/conf.d/90-netops.conf` | `chrony.service` | `/usr/sbin/chronyd -p` and `/etc/chrony/sources.d/*.sources` |
-| chrony on Fedora | `/etc/chrony.d/90-netops.conf` | `chronyd.service` | `/usr/sbin/chronyd -p` |
+| chrony on Ubuntu, Debian and Proxmox VE | `/etc/chrony/conf.d/90-netops.conf` | `chrony.service` | `/usr/sbin/chronyd -p` and `/etc/chrony/sources.d/*.sources` when loaded |
+| chrony on Fedora | `/etc/chrony.d/90-netops.conf` | `chronyd.service` | `/usr/sbin/chronyd -p` and `/etc/chrony/sources.d/*.sources` when loaded |
 
 Admin never edits the main chrony file. That file must load the directory of the own file with a `confdir` line, otherwise
 the change is refused with `linux_chrony_include_missing`. On Fedora prepare it once:
@@ -170,10 +180,16 @@ sudo systemctl restart chronyd
 
 On the other systems the line is `confdir /etc/chrony/conf.d` in `/etc/chrony/chrony.conf`.
 
-A server that the chrony files of the administrator already name, also in `/etc/chrony/sources.d`, is refused as
-`linux_object_exists`. Servers from DHCP are not counted. Both accounts must read the same servers
-(`linux_read_incomplete`). When you add the same server to your own files after Admin did, a later `delete` through
-Admin cannot be verified and the safeguard returns it (`linux_verification_failed`).
+`chronyd -p` lists source directories but omits their contents. Both accounts check every path on every `sourcedir`
+line during planning. The check account repeats the read after the change. Trailing slashes are accepted.
+Admin reads `server`, `pool` and `peer` entries from `*.sources` in `/etc/chrony/sources.d` when listed.
+This is the only persistent source directory covered by the transaction digest. Admin ignores servers supplied by
+`/run/chrony-dhcp`. If both directories appear on one line, their `*.sources` file names must be distinct.
+
+Admin refuses the change before writing (`linux_read_incomplete`) if another directory is listed, file precedence
+is unclear or the accounts read different servers. A server already named in the persistent configuration blocks
+`create` (`linux_object_exists`). If you later add a duplicate to your own files, Admin cannot verify its removal
+on `delete`. The safeguard restores the NetOps file (`linux_verification_failed`) and leaves your files untouched.
 
 ### Syslog hosts
 
@@ -458,9 +474,12 @@ Admin still reads the host and reports `reverted` only when the earlier state is
 <a id="unreadable-state"></a>**The check account cannot read the state.** The safeguard returned the change, or Admin confirmed it, but
 the read that proves it failed. The change stays open and nothing more is removed. Run the read of the changed object as
 the check account and repair what it reports: `timedatectl show-timesync -p SystemNTPServers` or
-`/usr/sbin/chronyd -p` for an NTP server, `/usr/sbin/rsyslogd -N1 -f FILE -o /dev/stdout` for a syslog host,
+`/usr/sbin/chronyd -p` and the [loaded source files](#ntp-servers) for an NTP server,
+`/usr/sbin/rsyslogd -N1 -f FILE -o /dev/stdout` for a syslog host,
 `ip -j addr show`, `ip -j -d link show` or `ip -j route show` for the network, and the rule in `sudo -n -l` for a file or an
-account that it reads through sudo. Then run `admin recover`: it repeats the read and ends the change as `reverted` or
+account that it reads through sudo. If `ip -j route show` returns `[]` after removing a route with netplan, networkd
+or ifupdown2, also check `ip -4 -j route show table all` as the check account.
+Then run `admin recover`. It repeats the read and ends the change as `reverted` or
 `confirmed`. When the read works and shows another state, the result is `unknown` and the device is blocked.
 
 **The return failed (`revert-failed`).** Admin removes the safeguard from the host, and the device stays blocked. Repair
@@ -918,10 +937,19 @@ of NetOps 1.0.26, the **new directory** that of NetOps 1.0.27. Do these steps in
 
 ### Objects from an earlier instance
 
-The Admin journal does not move to a new instance, so the new instance cannot undo an earlier change. Admin continues with
-the existing objects, and every [operation](#operations) works on them. This applies to addresses, VLANs and routes with
+The Admin journal does not move to a new instance, so the new instance cannot undo an earlier change. Admin can still
+manage existing objects with the [operations](#operations) above. This applies to addresses, VLANs and routes with
 every supported network manager, and to NTP servers, syslog hosts, firewall rules, local users and SSH keys. Do not create
 an existing object again (`linux_object_exists`).
+
+NetOps 1.0.28 could write two NTP names that differ only in case. Admin now compares names case-insensitively
+and refuses an ambiguous deletion even if you enter the exact spelling. Before the new instance records a change
+to that file, finish any pending changes and back up the [time service's NetOps file](#ntp-servers) outside its
+configuration directories. As root, keep one spelling and remove only the duplicate word on the `NTP=` line
+for systemd-timesyncd or the duplicate `server` line for chrony. Preserve the header, format and permissions.
+Restart the service listed above and verify the configured servers with the command in the same table.
+If verification fails, restore the backup and restart the service. Manual edits to a file already tracked by
+the current journal trigger `linux_dropin_changed`.
 
 A VLAN of NetworkManager whose keyfile was edited beyond the settings of Admin stays foreign
 (`linux_nm_connection_foreign`); manage it by hand or replace it. NetOps 1.0.27 refused every such VLAN of an earlier

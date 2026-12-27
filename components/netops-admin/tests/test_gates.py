@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("admin_check_gates", ROOT / "tests" / "support" / "check_gates.py")
 gates = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gates)
+CORE_SRC = ROOT.parent / "netops-core/src"
+MOVED = gates.SWITCHES.PATHS
 
 @pytest.fixture
 def tree(tmp_path) -> Iterator[Path]:
@@ -18,6 +20,10 @@ def tree(tmp_path) -> Iterator[Path]:
     copy.mkdir()
     try:
         shutil.copytree(ROOT / "src", copy / "src")
+        for relative in MOVED.values():
+            destination = tmp_path / "netops-core/src" / relative
+            destination.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copy2(CORE_SRC / relative, destination)
         shutil.copy2(ROOT / "pyproject.toml", copy / "pyproject.toml")
         yield copy
     finally:
@@ -65,7 +71,11 @@ def test_a_plain_import_of_another_role_in_a_rule_is_reported(tree, monkeypatch,
 
 
 def _new_import_errors(tree, name, line):
-    module = tree / "src" / "netops_admin" / name
+    if name in MOVED:
+        # Exercise the real plugin file and its exact path rule, keeping the released test IDs.
+        module = tree.parent / "netops-core/src" / MOVED[name]
+    else:
+        module = tree / "src" / "netops_admin" / name
     before = set(gates.import_errors(tree))
     text = module.read_text(encoding="utf-8") if module.exists() else ""
     module.write_text(text + "\n" + line, encoding="utf-8")
@@ -87,6 +97,8 @@ def test_import_gate_reuses_unchanged_analysis_and_reports_edits(tmp_path, monke
         return real_parse(source, filename, *args, **kwargs)
 
     with monkeypatch.context() as patch:
+        # This synthetic tree consists of exactly two role files.
+        patch.setattr(gates.SWITCHES, "PATHS", {})
         patch.setattr(gates.ast, "parse", parse)
         assert gates.import_errors(tmp_path) == []
         edited.write_text("import socket\n", encoding="utf-8")
@@ -115,8 +127,12 @@ def test_access_allows_dns_resolution_without_opening_socket_transport(tree):
 # The modules that may import netops_core.platforms, with the files that the division of one of them creates.
 PLATFORMS_ADMITTED = {"access.py", "gate.py", "profiles.py"}
 PLATFORMS_ADMITTED |= {part for part, originals in gates.ORIGINS.items() if PLATFORMS_ADMITTED & set(originals)}
+# Four former parts of access and profiles inherited the platforms allowance. Check them separately below.
+FORMER_PARTS = {f"family_{family}_{part}.py" for family in ("eos", "junos")
+                for part in ("device_access", "profile_rules")}
 OTHER_ADMIN_MODULES = sorted(
     ({path.name for path in (ROOT / "src" / "netops_admin").rglob("*.py")} | set(gates.FILE_RULES) | {"unlisted_module.py"}
+     | (MOVED.keys() - FORMER_PARTS)
      | {"exos_access_profiles.py"}  # Still reject its former Admin path after the last caller moved.
      | {name.partition(".")[2] + ".py" for name in gates._registry_layers() if name.startswith(("adapter.", "plan."))})
     - PLATFORMS_ADMITTED
@@ -126,8 +142,12 @@ def test_the_platforms_admission_check_covers_existing_listed_and_unlisted_modul
     assert {"cli.py", "engine.py", "execute.py", "exec_exos.py", "unlisted_module.py"} <= set(OTHER_ADMIN_MODULES)
     assert set(gates.FILE_RULES) - PLATFORMS_ADMITTED <= set(OTHER_ADMIN_MODULES)
     assert not PLATFORMS_ADMITTED & set(OTHER_ADMIN_MODULES)
+    assert len(MOVED) == len(set(MOVED.values())) == 99
+    assert MOVED.keys() - FORMER_PARTS <= set(OTHER_ADMIN_MODULES)
 
 def test_platforms_is_admitted_for_gate_and_profiles_only_by_name(tree):
+    for name in sorted(FORMER_PARTS):
+        assert _new_import_errors(tree, name, "from netops_core import platforms")
     for name in ("gate.py", "profiles.py"):
         assert _new_import_errors(tree, name, "from netops_core import platforms\n") == []
         assert _new_import_errors(tree, name, "from netops_core import transport\n")
@@ -137,6 +157,36 @@ def test_legacy_adapter_admits_only_core_and_rejects_other_roles_and_plugins(tre
     for line in ("from netops_helper import config_fortios\n", "import netops_auditor\n",
                  "from netops_core.registry import Other\n", "from netops_plugins import x\n"):
         assert _new_import_errors(tree, "legacy.py", line), line
+
+@pytest.mark.parametrize(("name", "statement"), [
+    ("legacy.py", "from netops_core.api import AdminDisclosure, Apply, Plan, Preview, Undo"),
+    ("legacy.py", "from netops_core.host import operation_context"),
+    ("legacy.py", "from netops_core.platforms import MANIFEST"),
+    ("plugin_host.py", "from netops_core.host import CycleMargin, EosBackup, EosConfiguration, "
+                       "EosExecution, JunosExecution, SwitchAccess"),
+])
+def test_native_binding_imports_require_the_exact_role_path(name, statement):
+    assert not gates._file_import_errors("src/netops_admin/" + name, statement, frozenset())
+    assert gates._file_import_errors("src/netops_admin/subpackage/" + name, statement, frozenset())
+
+
+def test_native_bindings_do_not_grant_transport_or_direct_layer_access():
+    forbidden = {
+        "legacy.py": ("from netops_core.host import SwitchAccess", "from netops_core.platforms import device_identity"),
+        "plugin_host.py": ("import datetime", "import fcntl", "import os", "from netops_core import hostkey",
+                           "from netops_core import ssh", "from netops_core import transport_access",
+                           "from netops_core.disclosure import secret_syntax_cisco", "from netops_core.vault import Credential",
+                           'xt_layer("plan.exos_poe")', "def _bind_eos(): layer()", "def profile_files(): layer()"),
+        "cli.py": ("from netops_core import hostkey", "from netops_core import session", "from netops_core import ssh"),
+        "execute_prepare.py": ("from netops_core.domain import Role",
+                               'plugin_host.xt_layer("adapter.prepare_extreme").clear_target'),
+        "eos_cycle.py": ('plugin_host.xt_layer("plan.exos_poe")',),
+    }
+    for name, statements in forbidden.items():
+        for statement in statements:
+            assert gates._file_import_errors("src/netops_admin/" + name, statement, frozenset()), (name, statement)
+    assert gates._file_import_errors(MOVED["eos_cycle.py"], 'xt_layer("plan.exos_poe")', frozenset())
+
 
 @pytest.mark.parametrize("name", OTHER_ADMIN_MODULES)
 def test_core_platforms_import_is_rejected_outside_access_gate_and_profiles(tree, name):
@@ -203,6 +253,8 @@ def test_the_fabric_engine_shell_stays_in_access(tree):
 def test_eos_backup_only_admits_the_reviewed_ssh_transport(tree):
     ssh = "from netops_core import hostkey, ssh"
     assert _new_import_errors(tree, "backup_eos.py", ssh) == []
+    assert _new_import_errors(tree, "backup_eos.py", "from netops_admin import access")
+    assert _new_import_errors(tree, "backup_eos.py", "from ...ju import adapter")
     assert len(_new_import_errors(tree, "backup.py", ssh)) == 2
     for statement, fragment in (
         ("import socket", "imports socket"),
@@ -245,9 +297,17 @@ def test_fortiadc_snmp_only_admits_the_reviewed_read_probe(tree):
 def test_junos_aaa_admits_only_os_randomness_for_sealing(tree):
     assert _new_import_errors(tree, "junos_aaa.py", "from os import urandom") == []
     assert _new_import_errors(tree, "junos_aaa.py", "from os import open")
+    assert _new_import_errors(tree, "junos_aaa.py", "import os")
+    relative = MOVED["junos_aaa.py"]
+    (tree.parent / "netops-core/src" / relative).unlink()
+    assert f"missing Admin plugin module: {relative}" in gates.import_errors(tree)
 
 
 def test_same_named_eos_backup_in_subpackage_has_no_import_exception(tree):
+    ssh = "from netops_core import hostkey, ssh"
+    relative = Path(MOVED["backup_eos.py"])
+    for other in (relative.parent / "subpackage" / relative.name, Path("src/netops_admin") / relative.name):
+        assert len(gates._file_import_errors(other.as_posix(), ssh, frozenset())) == 2
     path = "subpackage/backup_eos.py"
     package = tree / "src" / "netops_admin" / "subpackage"
     package.mkdir()
@@ -418,7 +478,8 @@ def test_the_gate_checks_every_xt_layer_call_of_the_tree(monkeypatch):
     calls = {}
     for path in sorted((ROOT / "src" / "netops_admin").rglob("*.py")):
         for node in gates.ast.walk(gates.ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, gates.ast.Call) and getattr(node.func, "attr", None) == "xt_layer":
+            if isinstance(node, gates.ast.Call) and (getattr(node.func, "attr", None) == "xt_layer"
+                                                    or getattr(node.func, "id", None) == "xt_layer"):
                 calls.setdefault(path.relative_to(ROOT).as_posix(), []).append(node.lineno)
     # A divided module may leave its calls to its parts, which exist only after the division.
     for caller in {caller for caller, _, _ in gates.XT_WRITE_IMPORTS}:

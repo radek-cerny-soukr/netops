@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "68e26c551619f7802e6f7bf0ecccd5f21f9e5dcb",
+  "controller": null,
+  "date": "2026-12-27",
+  "device": {
+    "build": null,
+    "model": "cEOSLab",
+    "os": "arista_eos",
+    "version": "4.36.1F"
+  },
+  "digest": "sha256:ffeade11d90dab2cad7a66ffb7feca0e0c174f3a1d9b7fc250ab8d9419142c11",
+  "digest_kind": "manifest",
+  "function": "interface",
+  "id": "ceoslab-4.36.1f.admin.interface.update.readback",
+  "index_digest": "sha256:2b02f8417f799f0d13f904d73bd502e11c2b6bc61dc824aa36c4e60786a2dd05",
+  "kind": "readback",
+  "limits": null,
+  "operation": "update",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.29",
+  "result": "success",
+  "role": "Admin",
+  "run": "ceoslab-20261227-r2",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

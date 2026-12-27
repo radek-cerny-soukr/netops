@@ -10,7 +10,7 @@ import fnmatch
 import ipaddress
 import json
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from netops_core.rules import EVALUATED, NOT_EVALUATED, Check, section_missing
 
@@ -814,8 +814,54 @@ def _keyed(tree, name):
     return values
 
 
+@dataclass(frozen=True)
+class _TimeSources:
+    daemon: str
+    servers: tuple[str, ...] = ()
+    selected_name: str = ""
+    selected_address: str = ""
+    local_clocks: tuple[str, ...] = ()
+
+
+CHRONY_HEADER = "MS Name/IP address Stratum Poll Reach LastRx Last sample"
+CHRONY_SAMPLE = r"\d+(?:[num]?s|\.\ds|[mhdy])"
+CHRONY_ROW = re.compile(
+    r"(?P<mode>[\^=#])[*+?x~-]\s+(?P<source>\S+)\s+"
+    r"(?:[0-9]|1[0-6])\s+-?\d+\s+[0-3]?[0-7]{1,2}\s+"  # Stratum, Poll, octal Reach
+    r"(?:-|\d+[mhdy]?)\s+"  # LastRx
+    rf"[+-]{CHRONY_SAMPLE}\[\s*[+-]{CHRONY_SAMPLE}\]\s+\+/-\s+{CHRONY_SAMPLE}\s*",
+    re.ASCII,
+)
+
+
+def _chrony_sources(lines):
+    """Only a complete chronyc -n sources table can prove presence or absence."""
+    if lines and lines[0].startswith("210 "):
+        # Older chronyc reports the number of sources before the column header.
+        if lines[0].strip() != f"210 Number of sources = {len(lines) - 3}":
+            return None
+        lines = lines[1:]
+    if len(lines) < 2 or " ".join(lines[0].split()) != CHRONY_HEADER or lines[1].strip() != "=" * 79:
+        return None
+    servers, clocks = [], []
+    for line in lines[2:]:
+        row = CHRONY_ROW.fullmatch(line)
+        if not row:
+            return None
+        source = row["source"]
+        if row["mode"] == "#":
+            if not re.fullmatch(r"[!-~]{1,4}", source):
+                return None
+            clocks.append(source)
+        else:
+            if _address(source) is None:
+                return None
+            servers.append(source)
+    return _TimeSources("chrony", tuple(servers), local_clocks=tuple(clocks))
+
+
 def _time_sources(tree):
-    """(daemon, configured sources) or a gap."""
+    """Keep the current selection separate from the configured sources."""
     gap = _gap(tree, "running")
     if gap:
         return gap, None
@@ -824,16 +870,10 @@ def _time_sources(tree):
         gap = _gap(tree, "chrony")
         if gap:
             return gap, None
-        lines = tree.source("chrony").lines
-        # chronyc prints the header also without a source; an answer without it is not an empty list
-        if not any(line.startswith("MS Name/IP address") for line in lines):
+        found = _chrony_sources(tree.source("chrony").lines)
+        if found is None:
             return "unproven: chronyc sources", None
-        sources = []
-        for line in lines:
-            match = re.match(r"([\^=#])([*+\-?x~ ])\s+(\S+)", line)
-            if match and match[1] in "^=":
-                sources.append(match[3])
-        return "", ("chrony", sources)
+        return "", found
     if "systemd-timesyncd.service" in running:
         gap = _gap(tree, "timesync")
         if gap:
@@ -841,11 +881,14 @@ def _time_sources(tree):
         values = _keyed(tree, "timesync")
         if not {"SystemNTPServers", "FallbackNTPServers"} <= values.keys():
             return "unproven: timesyncd servers", None
-        servers = values["SystemNTPServers"].split() + values.get("LinkNTPServers", "").split()
-        return "", ("timesyncd", servers or values["FallbackNTPServers"].split())
+        primary = ("SystemNTPServers", "LinkNTPServers", "RuntimeNTPServers")
+        servers = tuple(item for key in primary for item in values.get(key, "").split())
+        # With primary servers, only a fallback actually selected by timesyncd matters.
+        return "", _TimeSources("timesyncd", servers or tuple(values["FallbackNTPServers"].split()),
+                                values.get("ServerName", ""), values.get("ServerAddress", ""))
     if running & NTP_OTHER:
         return "unproven: NTP daemon", None
-    return "", ("", [])
+    return "", _TimeSources("")
 
 
 @_register("no_ntp_source")
@@ -853,10 +896,10 @@ def no_ntp_source(tree, context):
     gap, found = _time_sources(tree)
     if gap:
         return Result(gap)
-    daemon, sources = found
+    daemon = found.daemon
     if not daemon:
         return Result(hits=(_hit(tree, "running", "time-service", state="no-time-service"),))
-    if not sources:
+    if not found.servers and not found.local_clocks:
         return Result(hits=(_hit(tree, daemon if daemon == "chrony" else "timesync", daemon, state="no-source"),))
     return Result()
 
@@ -879,12 +922,55 @@ def _address(value):
         return None
 
 
+def _server_ids(items):
+    """Deduplicate by name or address, keeping the first spelling for findings."""
+    names, addresses = {}, {}
+    for item in items:
+        if not item:
+            continue
+        address = _address(item)
+        if address is None:
+            names.setdefault(item.lower(), item)
+        else:
+            addresses.setdefault(address, item)
+    return names, addresses
+
+
+def _timesyncd_unexpected(found, expected):
+    names, addresses = _server_ids((*found.servers, found.selected_name, found.selected_address))
+    allowed_names, allowed_addresses = _server_ids(expected)
+    unexpected = []
+
+    # Only the selected DNS name and its reported address are known to be one server.
+    # An IP literal in ServerName must not hide a different ServerAddress.
+    name = found.selected_name.lower()
+    address = _address(found.selected_address)
+    if name in names and address in addresses:
+        item = names.pop(name)
+        addresses.pop(address)
+        if name not in allowed_names and address not in allowed_addresses:
+            unexpected.append(item)
+
+    unresolved = False
+    for servers, allowed, alternatives in ((names, allowed_names, allowed_addresses),
+                                           (addresses, allowed_addresses, allowed_names)):
+        unmatched = servers.keys() - allowed.keys()
+        if unmatched and alternatives:
+            unresolved = True
+        else:
+            unexpected.extend(servers[key] for key in unmatched)
+    # A proven violation stands even if another source would require a DNS lookup.
+    if unresolved and not unexpected:
+        return None
+    return sorted(unexpected)
+
+
 @_register("unexpected_server", applies=_intent("ntp_servers"))
 def unexpected_server(tree, context):
     gap, found = _time_sources(tree)
     if gap:
         return Result(gap)
-    daemon, sources = found
+    daemon, sources = found.daemon, found.servers
     expected = context.intent["ntp_servers"]
     if daemon == "chrony":
         # chronyc -n prints addresses; a name in the intent cannot be compared offline.
@@ -893,37 +979,478 @@ def unexpected_server(tree, context):
         allowed = {_address(item) for item in expected}
         unexpected = sorted({item for item in sources if _address(item) not in allowed})
     else:
-        # timesyncd prints the configured text: names as names, addresses compared as addresses.
-        allowed = {item.lower() for item in expected} | {_address(item) for item in expected} - {None}
-        unexpected = sorted({item for item in sources if item.lower() not in allowed
-                             and (_address(item) is None or _address(item) not in allowed)})
+        unexpected = _timesyncd_unexpected(found, expected)
+        if unexpected is None:
+            return Result("unproven: timesyncd name and address comparison")
     source = "chrony" if daemon == "chrony" else "timesync"
     return Result(hits=tuple(_hit(tree, source, item, state="unexpected-server") for item in unexpected))
 
 
 # --- logging --------------------------------------------------------------------------------------
 
-REMOTE_ACTION = re.compile(r'(?:^|[\s;])@@?\(?[^\s@]|type\s*=\s*"om(?:fwd|relp)"|:om(?:fwd|relp):', re.I)
-INCLUDE = re.compile(r'(?i)^\$IncludeConfig\s+(\S+)|include\s*\(\s*file\s*=\s*"([^"]+)"')
 RSYSLOG_MAIN = "/etc/rsyslog.conf"
 RSYSLOG_FILE = re.compile(r"(/etc/rsyslog\.conf|/etc/rsyslog\.d/[^:]+):(.*)")
+# The preprocessor strips indentation on continuation lines before the lexer
+# sees them. Match a selector only at the start of the resulting logical line.
+RSYSLOG_PRIORITY = r"[\w*,]+\.!?=?[\w*]+"
+RSYSLOG_FILTER = re.compile(
+    rf"^[ \t]*(?:({RSYSLOG_PRIORITY}(?:[;,]{RSYSLOG_PRIORITY})*;?)(?=\s|[{{@:/&~])"
+    r'|:\$?[\w-]+[ \t]*,[ \t]*!?\w+[ \t]*,[ \t]*"(?:\\.|[^"\\])*")', re.M)
+RSYSLOG_DIRECTIVE = re.compile(r"(\$[a-zA-Z][^\n]*)")
+RSYSLOG_TOKEN = re.compile(
+    r'''"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`'''
+    r"|#[^\n]*|/\*.*?\*/|/\*|\n|[^\S\n]+"
+    r"|(?:@@?(?:\([^()\s]*\))?|:om\w+:)[^\s#{}]*"
+    r'''|[^\s#(){}="'`\\&;/]+|.''', re.S | re.M | re.I)
+RSYSLOG_TARGET = r"(?:[\w-]+(?:\.[\w-]+)*\.?|\[[\da-fA-F:]+\])"
+RSYSLOG_FORWARD = re.compile(
+    rf"(?:@@?(?:\([^()\s]*\))?|:om(?:fwd|relp):){RSYSLOG_TARGET}(?::\d+)?(?:;\S+)?", re.I)
+# These names can be separated from their opening parenthesis by a newline.
+RSYSLOG_OBJECTS = frozenset({
+    "main_queue", "timezone", "parser", "global", "template", "ruleset", "property", "constant",
+    "input", "module", "lookup_table", "dyn_stats", "percentile_stats", "include", "action",
+    "reload_lookup_table", "ratelimit",
+})
+RSYSLOG_EXPRESSIONS = {"if": "then", "foreach": "do", "set": ";", "reset": ";",
+                       "unset": ";", "call_indirect": ";"}
 
 
-def _glob(pattern, path):
-    """glob(3) as rsyslog uses it: one directory level, a leading dot only when the pattern has it."""
-    folder, _, name = path.rpartition("/")
-    pattern_folder, _, pattern_name = pattern.rpartition("/")
-    if folder != pattern_folder:
+def _rsyslog_source(lines):
+    pieces = []
+    continued = False
+    for line in lines:
+        line = line.rstrip()
+        if continued:
+            line = line.lstrip()
+        continued = line.endswith("\\")
+        pieces.append(line[:-1] if continued else line + "\n")
+    return "".join(pieces)
+
+
+def _rsyslog_commands(lines):
+    """Separate expressions, object calls and line-oriented legacy actions."""
+    words = []
+    depth = 0
+    end = ""
+    pending = False
+    source = _rsyslog_source(lines)
+    pos = 0
+    while pos < len(source):
+        if not words and not end:
+            directive = RSYSLOG_DIRECTIVE.match(source, pos)
+            if directive:
+                # A path such as /var/log/app/*.log cannot open a block comment here.
+                yield directive[1].partition("#")[0].split()
+                pos = directive.end()
+                continue
+            selector = RSYSLOG_FILTER.match(source, pos)
+            if selector:
+                yield ["<filter>", selector[1] or "property"]
+                pos = selector.end()
+                pending = True
+                continue
+        item = RSYSLOG_TOKEN.match(source, pos)
+        pos = item.end()
+        token = item[0]
+        if token in ('"', "'", "`", "\\", "/*"):
+            yield None
+            return
+        if token != "\n" and (token.isspace() or token.startswith(("#", "/*"))):
+            continue
+        key = token.lower()
+        if token == "\n":
+            if depth or end or not words:
+                continue
+            if len(words) == 1 and (words[0].lower() in RSYSLOG_OBJECTS or words[0].lower() == "call"):
+                continue
+            yield words
+            words = []
+            continue
+        if token in ("{", "}"):
+            if depth or end or (pending and token == "}"):
+                yield None
+                return
+            if words:
+                yield words
+                words = []
+            yield [token]
+            pending = False
+            continue
+        if not words:
+            if key in ("else", "&"):
+                yield ["<filter>", key]
+                pending = True
+                continue
+            pending = False
+            end = RSYSLOG_EXPRESSIONS.get(key, "")
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            if not depth:
+                # An unmatched closing delimiter cannot consume a later action.
+                yield None
+                words = []
+                end = ""
+                continue
+            depth -= 1
+        if end and not depth and key == end:
+            if len(words) == 1:
+                yield None
+                return
+            pending = end != ";"
+            if pending:
+                yield ["<filter>", end]
+            if words[0].lower() == "call_indirect":
+                yield words
+            words = []
+            end = ""
+            continue
+        words.append(token)
+        if not end and not depth and (token == ")" or key in ("stop", "continue", "~")
+                                      or (len(words) == 2 and words[0].lower() == "call")):
+            yield words
+            words = []
+    if depth or end or pending or words:
+        yield None
+
+
+def _rsyslog_statements(lines):
+    """Only commit evidence inside a block once its outermost brace closes."""
+    block = []
+    depth = 0
+    for words in _rsyslog_commands(lines):
+        if words == ["{"]:
+            depth += 1
+        if depth:
+            block.append(words)
+            if words == ["}"]:
+                depth -= 1
+                if not depth:
+                    yield from block
+                    block.clear()
+        elif words == ["}"]:
+            yield None
+        else:
+            yield words
+    if depth:
+        yield None
+
+
+def _rsyslog_parameters(words):
+    """Keep backtick delimiters to distinguish expansions from literal strings."""
+    if len(words) < 3 or words[1] != "(" or words[-1] != ")":
+        return None
+    fields = iter(words[2:-1])
+    params = {}
+    for key in fields:
+        key = key.lower()
+        if key in params or not re.fullmatch(r"[\w.-]+", key) or next(fields, None) != "=":
+            return None
+        value = next(fields, "")
+        if value == "[":
+            values = []
+            while True:
+                item = next(fields, "")
+                if not item.startswith(("'", '"', "`")):
+                    return None
+                values.append(item if item.startswith("`") else item[1:-1])
+                separator = next(fields, None)
+                if separator == "]":
+                    break
+                if separator != ",":
+                    return None
+            params[key] = values
+        elif value.startswith(("'", '"')):
+            params[key] = value[1:-1]
+        elif value.startswith("`"):
+            params[key] = value
+        else:
+            return None
+    return params
+
+
+def _rsyslog_forwarding(params):
+    module = params.get("type")
+    if not isinstance(module, str) or not re.fullmatch(r"[\w-]+", module):
+        return None
+    if module.lower() not in ("omfwd", "omrelp"):
         return False
-    if not pattern_name:
-        return True  # an include of a directory loads its files
-    if name.startswith(".") and not pattern_name.startswith("."):
-        return False
-    return fnmatch.fnmatchcase(name, pattern_name)
+    target = params.get("target", "")
+    targets = [target] if isinstance(target, str) else target
+    for item in targets:
+        # Backticks are config-time strings. Never run or expand them in the auditor.
+        if item.startswith(("`echo ", "`cat ")) and item.endswith("`") and item[1:-1].partition(" ")[2].strip():
+            continue
+        if not re.fullmatch(RSYSLOG_TARGET, item) and _address(item) is None:
+            return None
+    return True
+
+
+def _rsyslog_uncertain(words):
+    """An opaque, bounded command matters only if it could conceal a forwarding operation."""
+    for word in words:
+        key = word.lower()
+        if key.startswith(("@", ":omfwd:", ":omrelp:", "$includeconfig")):
+            return True
+        if key in ("call", "call_indirect", "include") or key.strip("\"'") in ("omfwd", "omrelp"):
+            return True
+    return False
+
+
+_RSYSLOG_DEFAULT = "rsyslog_defaultruleset"
+_RSYSLOG_SYNTAX = "unproven: rsyslog syntax"
+# In 8.2504 the first group emits messages itself. The others supply a
+# default binding for input instances which have no explicit ruleset.
+_RSYSLOG_PRODUCERS = {"impstats", "imklog", "immark"}
+_RSYSLOG_LISTENERS = {"imdtls", "imkafka", "imrelp"}
+
+
+class _RsyslogFiles:
+    """Expand includes in place, keeping a single active path through the files."""
+
+    def __init__(self, files):
+        self.files = files
+        self.sizes = {}
+        self.root = {}
+        self.gap = ""
+        for path, lines in files.items():
+            self.sizes[path] = len(path) + sum(len(line) + 1 for line in lines)
+            directory = self.root
+            *folders, name = path.split("/")[1:]
+            for folder in folders:
+                directory = directory.setdefault(folder, {})
+                if not isinstance(directory, dict):
+                    self.gap = "unproven: rsyslog file names"
+                    return
+            if name in directory:
+                self.gap = "unproven: rsyslog file names"
+                return
+            directory[name] = path
+        # Bound repeated inclusions and distinct wildcard scans by the size of
+        # the snapshot. Never infer absence from a partially expanded script.
+        self.budget = 8 * sum(self.sizes.values())
+
+    def _children(self, directory, part):
+        if not any(c in part for c in "*?["):
+            if part in directory:
+                yield directory[part]
+            return
+        self.budget -= len(directory) * (len(part) + 1)
+        if self.budget < 0:
+            return
+        for name in sorted(directory):
+            self.budget -= len(name)
+            if self.budget < 0:
+                return
+            if name.startswith(".") and not part.startswith("."):
+                continue
+            if fnmatch.fnmatchcase(name, part):
+                yield directory[name]
+
+    def matches(self, pattern):
+        """Glob components in load order. A matched directory includes its visible children."""
+        parts = pattern.rstrip("/").split("/")[1:]
+        pending = [iter([self.root])]
+        while pending:
+            node = next(pending[-1], None)
+            index = len(pending) - 1
+            if node is None:
+                pending.pop()
+            elif isinstance(node, dict):
+                part = parts[index] if index < len(parts) else "*"
+                pending.append(self._children(node, part))
+            elif index > len(parts) or (index == len(parts) and not pattern.endswith("/")):
+                yield node
+
+    def statements(self):
+        active = set()
+        pending = [(None, iter([RSYSLOG_MAIN]))]
+        while pending:
+            path, stream = pending[-1]
+            item = next(stream, False)
+            if self.budget < 0:
+                return
+            if item is False:
+                pending.pop()
+                if path:
+                    active.remove(path)
+            elif path is None:
+                if item in active or item not in self.files:
+                    continue
+                self.budget -= self.sizes[item]
+                if self.budget < 0:
+                    return
+                active.add(item)
+                pending.append((item, _rsyslog_statements(self.files[item])))
+            else:
+                command = item[0].lower() if item else ""
+                params = _rsyslog_parameters(item) if command in RSYSLOG_OBJECTS else None
+                enabled = (params or {}).get("config.enabled", "on")
+                if not isinstance(enabled, str) or enabled.startswith("`"):
+                    # Configuration-time expressions are never executed here.
+                    self.gap = _RSYSLOG_SYNTAX
+                    return
+                if enabled != "on":
+                    yield ["<disabled>", command], None
+                    continue
+                if command == "$includeconfig":
+                    pattern = item[1] if len(item) == 2 else None
+                elif command == "include":
+                    pattern = (params or {}).get("file")
+                else:
+                    yield item, params
+                    continue
+                if not isinstance(pattern, str) or not pattern:
+                    yield None, None
+                elif any(char in pattern for char in "$`\\") or ".." in pattern.split("/"):
+                    yield ["<gap>", "unproven: rsyslog include path"], None
+                elif pattern not in (RSYSLOG_MAIN, "/etc/rsyslog.d") and not pattern.startswith("/etc/rsyslog.d/"):
+                    yield ["<gap>", "unproven: rsyslog include outside /etc/rsyslog.d"], None
+                else:
+                    pending.append((None, self.matches(pattern)))
+
+
+@dataclass(eq=False)
+class _RsyslogScope:
+    """Calls preceding the first unconditional stop or proven forwarding action."""
+    calls: list[tuple[str, bool]] = field(default_factory=list)
+    remote: bool = False
+    stopped: bool = False
+    queued: bool = False
+    gap: str = ""
+
+    def read(self, command, words, params, conditional):
+        if self.stopped or self.remote:
+            return
+        if command in ("stop", "~"):
+            self.stopped = not conditional
+        elif command in ("call", "call_indirect"):
+            if len(words) == 2 and (command == "call" or words[1].startswith(('"', "'"))):
+                self.calls.append((words[1].strip("\"'").lower(), conditional))
+            else:
+                self.gap = _RSYSLOG_SYNTAX
+        elif command == "action":
+            found = _rsyslog_forwarding(params or {})
+            if found is None:
+                self.gap = _RSYSLOG_SYNTAX
+            else:
+                self.remote = found
+        elif command.startswith(("@", ":omfwd:", ":omrelp:")):
+            if len(words) == 1 and RSYSLOG_FORWARD.fullmatch(command):
+                self.remote = True
+            else:
+                self.gap = _RSYSLOG_SYNTAX
+        elif command == "<gap>":
+            self.gap = words[1]
+        elif not words or (not command.startswith("$") and command not in RSYSLOG_OBJECTS
+                           and _rsyslog_uncertain(words)):
+            self.gap = _RSYSLOG_SYNTAX
+
+
+def _rsyslog_scripts(files):
+    """Legacy selection is global across file boundaries. Braces have lexical scope."""
+    scope = _RsyslogScope()
+    rules = {_RSYSLOG_DEFAULT: scope}
+    default = _RSYSLOG_DEFAULT
+    bindings = set()
+    modules = {}
+    parents = []
+    definition = None
+    conditional = pending = previous = False
+    for words, params in files.statements():
+        command = words[0].lower() if words else ""
+        if definition is not None and command != "{":
+            scope.gap = _RSYSLOG_SYNTAX
+            definition = None
+        if command == "<filter>":
+            pending |= previous if words[1] == "&" else words[1].rstrip(";") != "*.*"
+            continue
+        previous = pending
+        pending = False
+        if command == "{":
+            parents.append((scope, conditional, previous))
+            conditional |= previous
+            if definition is not None:
+                scope = definition
+                definition = None
+        elif command == "}":
+            scope, conditional, previous = parents.pop()
+        elif command == "<disabled>":
+            if words[1] == "ruleset":
+                definition = _RsyslogScope()
+        elif command == "ruleset":
+            name = (params or {}).get("name")
+            if isinstance(name, str) and name and not name.startswith("`"):
+                definition = rules.setdefault(name.lower(), _RsyslogScope())
+                definition.queued = any(key.startswith("queue.") for key in params)
+            else:
+                scope.gap = _RSYSLOG_SYNTAX
+                definition = _RsyslogScope()
+        elif command == "$ruleset" and len(words) == 2:
+            scope = rules.setdefault(words[1].lower(), _RsyslogScope())
+        elif command == "$defaultruleset" and len(words) == 2:
+            name = words[1].lower()
+            if name in rules:
+                default = name
+            else:
+                scope.gap = _RSYSLOG_SYNTAX
+        elif command.startswith("$") and command.endswith("bindruleset") and len(words) == 2:
+            bindings.add(words[1].lower())
+        elif command in ("module", "input"):
+            if params is None:
+                scope.gap = _RSYSLOG_SYNTAX
+                continue
+            module = str(params.get("load" if command == "module" else "type", "")).lower()
+            name = params.get("ruleset", modules.get(module))
+            if name is None:
+                continue
+            if not isinstance(name, str) or not name:
+                scope.gap = _RSYSLOG_SYNTAX
+            elif command == "input" or module in _RSYSLOG_PRODUCERS:
+                bindings.add(name.lower())
+            elif module in _RSYSLOG_LISTENERS:
+                modules[module] = name
+        else:
+            scope.read(command, words, params, conditional or previous)
+    if definition is not None:
+        scope.gap = _RSYSLOG_SYNTAX
+    return rules, bindings | {default}
+
+
+def _rsyslog_reachable(rules, roots):
+    """A synchronous call can stop its caller. Traverse each script once, including cycles."""
+    seen = set()
+    gap = ""
+    for name in roots:
+        if name not in rules:
+            gap = _RSYSLOG_SYNTAX
+            continue
+        stack = [(rules[name], 0)]
+        while stack:
+            scope, index = stack[-1]
+            seen.add(scope)
+            if index < len(scope.calls):
+                target, conditional = scope.calls[index]
+                child = rules.get(target)
+                if child is not None and child not in seen:
+                    stack.append((child, 0))
+                    continue
+                if child is None:
+                    gap = _RSYSLOG_SYNTAX
+                elif child.stopped and not conditional and not child.queued:
+                    scope.stopped = True
+                    stack.pop()
+                    continue
+                stack[-1] = scope, index + 1
+            else:
+                if scope.remote:
+                    return "", True
+                gap = scope.gap or gap
+                stack.pop()
+    return (gap, None) if gap else ("", False)
 
 
 def _rsyslog(tree):
-    """(loaded lines) or a gap. Lines of files that no include loads (50-remote.conf.disabled) do not count."""
     files, unnamed = {}, []
     for line in tree.source("rsyslog").lines:
         match = RSYSLOG_FILE.fullmatch(line)
@@ -932,26 +1459,22 @@ def _rsyslog(tree):
         else:
             unnamed.append(line)
     if unnamed:
-        # Without file names a line is loaded or not; only the absence of any remote action is certain.
-        if any(REMOTE_ACTION.search(line) for line in unnamed) or files:
+        if files:
             return "unproven: rsyslog file names", None
-        return "", unnamed
-    loaded, pending, lines = set(), [RSYSLOG_MAIN], []
-    while pending:
-        path = pending.pop(0)
-        if path in loaded:
-            continue
-        loaded.add(path)
-        for line in files.get(path, ()):
-            lines.append(line)
-            include = INCLUDE.search(line.strip())
-            if include is None:
-                continue
-            pattern = include[1] or include[2]
-            if not pattern.startswith(("/etc/rsyslog.d/", RSYSLOG_MAIN)):
-                return "unproven: rsyslog include outside /etc/rsyslog.d", None
-            pending.extend(sorted(name for name in files if _glob(pattern, name)))
-    return "", lines
+        files[RSYSLOG_MAIN] = unnamed
+
+    source = _RsyslogFiles(files)
+    if source.gap:
+        return source.gap, None
+    rules, roots = _rsyslog_scripts(source)
+    if source.gap:
+        return source.gap, None
+    if source.budget < 0:
+        return "unproven: rsyslog include expansion", None
+    gap, remote = _rsyslog_reachable(rules, roots)
+    if unnamed and (gap or remote):
+        return "unproven: rsyslog file names", None
+    return gap, remote
 
 
 @_register("no_remote")
@@ -966,10 +1489,10 @@ def no_remote(tree, context):
         gap = _gap(tree, "rsyslog")
         if gap:
             return Result(gap)
-        gap, lines = _rsyslog(tree)
+        gap, remote = _rsyslog(tree)
         if gap:
             return Result(gap)
-        if any(REMOTE_ACTION.search(line) for line in lines):
+        if remote:
             return Result()
         return Result(hits=(_hit(tree, "rsyslog", "rsyslog", state="no-remote-target"),))
     if "syslog-ng.service" in running:
@@ -1182,7 +1705,7 @@ def rp_filter(tree, context):
     return Result(hits=tuple(hits))
 
 
-# --- updates (Debian family) ----------------------------------------------------------------------
+# --- updates (Debian family and Fedora) -----------------------------------------------------------
 
 def _debian(tree):
     return "" if tree.identity.family == FAMILY_DEBIAN else "unproven: distribution family"
@@ -1192,23 +1715,31 @@ def _fedora(tree):
     return tree.identity.distribution == "fedora"
 
 
+def _package_list_gap(tree, source):
+    lists = [_number(line.strip()) for line in tree.source(source).lines]
+    now = _number(next(iter(tree.source("clock").lines), "").strip())
+    if not lists or None in lists or now is None or (source == "apt-lists" and len(lists) != 1):
+        return "unproven: package list age"
+    # DNF may retain older caches. The newest timestamp also exposes any future date.
+    age = now - max(lists)
+    if age < 0:
+        return "unproven: package list age"
+    if age > APT_LIST_MAX_AGE_SECONDS:
+        return "unproven: package lists older than 7 days"
+    return ""
+
+
 def _dnf_security(tree):
-    gap = _gap(tree, "dnf-security", "dnf-lists", "clock")
+    gap = _gap(tree, "dnf-security", "dnf-lists", "clock") or _package_list_gap(tree, "dnf-lists")
     if gap:
         return Result(gap)
-    lists = [_number(line.strip()) for line in tree.source("dnf-lists").lines]
-    now = _number(next(iter(tree.source("clock").lines), "").strip())
-    if not lists or None in lists or now is None:
-        return Result("unproven: package list age")
-    if now - max(lists) > APT_LIST_MAX_AGE_SECONDS:
-        return Result("unproven: package lists older than 7 days")
     try:
         rows = json.loads(tree.source("dnf-security").text)
     except (ValueError, RecursionError):
         rows = None
     # One row per advisory and package; without --updates dnf5 lists only the updates that are available.
     if not isinstance(rows, list) or not all(
-            isinstance(row, dict) and all(isinstance(row.get(key), str) and row[key]
+            isinstance(row, dict) and all(isinstance(row.get(key), str) and row[key].strip()
                                           for key in ("name", "type", "severity", "nevra"))
             and row["type"] == "security" for row in rows):
         return Result("unproven: dnf-security format")
@@ -1216,23 +1747,44 @@ def _dnf_security(tree):
     return Result(hits=(_hit(tree, "dnf-security", "security", count=count),) if count else ())
 
 
+def _update_timer_state(tree, names):
+    """Return None for an absent unit and 'unknown' for inconclusive timer data."""
+    states = {}
+    saw_timer = False
+    for line in tree.source("unit-files").lines:
+        name, *columns = line.split()
+        if not name.endswith(".timer"):
+            continue
+        saw_timer = True
+        if name not in names:
+            continue
+        if not columns or (name in states and states[name] != columns[0]):
+            return "unknown"
+        states[name] = columns[0]
+    if not states:
+        return None if saw_timer else "unknown"
+    # An alias has no state of its own. The remaining rows must agree.
+    actual = set(states.values()) - {"alias"}
+    if len(actual) != 1:
+        return "unknown"
+    state = actual.pop()
+    return state if state in ("enabled", "disabled", "masked", "masked-runtime") else "unknown"
+
+
 def _dnf_automatic(tree):
     config = tree.source("dnf-automatic")
     gap = section_missing("dnf-automatic") if config is None else _gap(tree, "unit-files")
     if gap:
         return Result(gap)
-    timers = [line.split() for line in tree.source("unit-files").lines if line.split()[0].endswith(".timer")]
-    if not timers:
+    state = _update_timer_state(tree, DNF_TIMERS)
+    if state == "unknown":
         return Result("unproven: unit-files timers")
-    states = [state for name, state in (words[:2] for words in timers if len(words) > 1) if name in DNF_TIMERS]
-    if not states:
+    if state is None:
         return Result(hits=(_hit(tree, "unit-files", "dnf-automatic", state="not-installed"),))
     lines = [line.strip() for line in config.lines]
     if config.state != CONTENT or not lines or not re.fullmatch(r"read=[1-9][0-9]*", lines[-1]):
         return Result("unproven: dnf-automatic")
-    if "enabled" not in states:
-        # One timer is an alias of the other, which carries the state.
-        state = next((state for state in states if state != "alias"), "alias")
+    if state != "enabled":
         return Result(hits=(_hit(tree, "unit-files", "timer", state="timer-" + state),))
     values = [line.partition("=")[2].strip().lower() for line in lines[:-1]]
     if not values or values[-1] in DNF_OFF:
@@ -1256,15 +1808,10 @@ def _dnf_reboot(tree):
 def security_updates(tree, context):
     if _fedora(tree):
         return _dnf_security(tree)
-    gap = _debian(tree) or _gap(tree, "apt-upgradable", "apt-lists", "clock")
+    gap = (_debian(tree) or _gap(tree, "apt-upgradable", "apt-lists", "clock")
+           or _package_list_gap(tree, "apt-lists"))
     if gap:
         return Result(gap)
-    lists = _number(next(iter(tree.source("apt-lists").lines), "").strip())
-    now = _number(next(iter(tree.source("clock").lines), "").strip())
-    if lists is None or now is None:
-        return Result("unproven: package list age")
-    if now - lists > APT_LIST_MAX_AGE_SECONDS:
-        return Result("unproven: package lists older than 7 days")
     count = 0
     for line in tree.source("apt-upgradable").lines:
         if line.strip() in APT_LISTING:
@@ -1290,20 +1837,24 @@ def no_auto_updates(tree, context):
         match = re.fullmatch(r'APT::Periodic::(Unattended-Upgrade|Enable) "([^"]*)";', line.strip())
         if match:
             periodic[match[1]] = match[2]
-    installed = any(line.split()[:1] == ["unattended-upgrades.service"] and "masked" not in line.split()[1:2]
-                    for line in tree.source("unit-files").lines)
-    if not installed:
+    service = {tuple(fields[1:2]) for fields in (line.split() for line in tree.source("unit-files").lines)
+               if fields[0] == "unattended-upgrades.service"}
+    if () in service or len(service) > 1:
+        return Result("unproven: unattended-upgrades.service")
+    if not service or service.pop()[0] in ("masked", "masked-runtime"):
         return Result(hits=(_hit(tree, "apt-config", "unattended-upgrade", state="not-installed"),))
     # APT::Periodic::Enable "0" stops apt.systemd.daily, and with it every periodic APT task.
     if periodic.get("Enable") == "0":
         return Result(hits=(_hit(tree, "apt-config", "periodic", state="disabled"),))
     if periodic.get("Unattended-Upgrade") in (None, "", "0"):
         return Result(hits=(_hit(tree, "apt-config", "unattended-upgrade", state="disabled"),))
-    # The timer is listed when unit-files includes timers; a snapshot without the line proves nothing.
-    timer = next((line.split() for line in tree.source("unit-files").lines
-                  if line.split()[:1] == [APT_UPGRADE_TIMER]), None)
-    if timer is not None and timer[1:2] in (["disabled"], ["masked"]):
-        return Result(hits=(_hit(tree, "unit-files", "timer", state="timer-" + timer[1]),))
+    state = _update_timer_state(tree, (APT_UPGRADE_TIMER,))
+    if state == "unknown":
+        return Result("unproven: unit-files timers")
+    if state is None:
+        return Result(hits=(_hit(tree, "unit-files", "timer", state="not-installed"),))
+    if state != "enabled":
+        return Result(hits=(_hit(tree, "unit-files", "timer", state="timer-" + state),))
     return Result()
 
 

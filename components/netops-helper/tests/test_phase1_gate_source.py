@@ -32,9 +32,13 @@ def _session_source(tmp_path, relative):
     source = tmp_path / "src/netops_helper"
     source.mkdir(parents=True)
     (source / "server.py").write_text("")
-    target = source / relative
+    if relative.startswith("netops-core/"):
+        target = tmp_path.parent / relative
+        original = (ROOT.parent / relative).read_text()
+    else:
+        target = source / relative
+        original = (ROOT / "src/netops_helper" / relative).read_text()
     target.parent.mkdir(parents=True, exist_ok=True)
-    original = (ROOT / "src/netops_helper" / relative).read_text()
     target.write_text(original)
     return target, original
 
@@ -83,11 +87,15 @@ def test_cisco_projection_gate_only_accepts_the_fixed_commands(tmp_path):
 ])
 def test_startup_diff_gate_requires_exact_literals_and_locations(tmp_path, relative, name, command, pattern):
     gate = _load_gate()
+    tmp_path = tmp_path / "netops-helper"
+    if relative == "config_arista_eos_adapter.py":
+        relative = "netops-core/src/netops_core/plugins/ar/read/" + relative
     target, original = _session_source(tmp_path, relative)
     assert gate._phase1_surface_errors(tmp_path) == []
     declaration = f"{name} = {command!r}"
     assert declaration in original
-    finding = f"src/netops_helper/{relative}: {pattern}"
+    location = relative if relative.startswith("netops-core/") else f"src/netops_helper/{relative}"
+    finding = f"{location}: {pattern}"
     for changed in (original.replace(declaration, f"{name} = {command + ' | json'!r}"),
                     original.replace(declaration, f"OTHER = {command!r}"),
                     original + f"\nEXTRA = {command!r}\n"):
@@ -171,7 +179,7 @@ def test_session_summary_policy_accepts_only_nxos():
 
 
 FILTER_COMMAND = "show configuration interfaces {interface} family inet filter | no-more"
-FILTER_SOURCE = "query_catalog/junos.py"
+FILTER_SOURCE = "netops-core/src/netops_core/plugins/ju/read/query_catalog/junos.py"
 
 
 @pytest.mark.parametrize("command", [
@@ -184,6 +192,7 @@ def test_junos_filter_leaf_gate_and_policy_refuse_broader_variants(tmp_path, com
     from netops_helper.read_policy import _validate_query_command
 
     gate = _load_gate()
+    tmp_path = tmp_path / "netops-helper"
     target, original = _session_source(tmp_path, FILTER_SOURCE)
     assert gate._phase1_surface_errors(tmp_path) == []
     target.write_text(original.replace(FILTER_COMMAND, command))
@@ -194,6 +203,7 @@ def test_junos_filter_leaf_gate_and_policy_refuse_broader_variants(tmp_path, com
 
 def test_junos_filter_leaf_gate_allows_only_the_reviewed_assignment(tmp_path):
     gate = _load_gate()
+    tmp_path = tmp_path / "netops-helper"
     target, original = _session_source(tmp_path, FILTER_SOURCE)
     target.write_text(original + f'\nEXTRA = "{FILTER_COMMAND}"\n')
     assert any(f"{FILTER_SOURCE}: show configuration" in error for error in gate._phase1_surface_errors(tmp_path))
@@ -208,6 +218,7 @@ def test_junos_management_gate_accepts_only_reviewed_leaves(tmp_path, replacemen
     from netops_helper.read_policy import _validate_query_command
 
     gate = _load_gate()
+    tmp_path = tmp_path / "netops-helper"
     target, original = _session_source(tmp_path, FILTER_SOURCE)
     reviewed = "show configuration system radius-server | display xml | no-more"
     assert gate._phase1_surface_errors(tmp_path) == []

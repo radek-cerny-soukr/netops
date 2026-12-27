@@ -18,7 +18,7 @@ from types import SimpleNamespace
 from fake_fortios import DeviceRefused
 
 from netops_admin.access import AccessError
-from netops_admin.eos import hardware_speeds as eos_speeds
+from netops_core.plugins.ar.plan.eos import hardware_speeds as eos_speeds
 
 FIRMWARE = "4.36.1F"
 HOSTNAME = "host01"

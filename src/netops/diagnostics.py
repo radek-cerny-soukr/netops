@@ -171,6 +171,72 @@ def operation_message(error):
         error = error.__cause__
     return None
 
+class GatewayStartupError(RuntimeError):
+    """The gateway failed before completing its mandatory lifespan startup."""
+
+class RoleStartupError(RuntimeError):
+    """Only bootstrap worker names and gateway readiness outcomes are public."""
+    messages = {
+        (role, reason): role + " " + detail
+        for role in ("helper", "auditor", "admin")
+        for reason, detail in (("exited", "exited during startup"), ("timeout", "readiness timed out during startup"))
+    }
+
+    def __init__(self, role, reason):
+        if type(role) is not str or type(reason) is not str or (role, reason) not in self.messages:
+            raise ValueError("Invalid startup role or reason")
+        super().__init__(role, reason)
+
+def startup_message(error):
+    if type(error) is GatewayStartupError:
+        return "Gateway startup failed"
+    if type(error) is RoleStartupError and all(type(part) is str for part in error.args):
+        return RoleStartupError.messages.get(error.args, GENERAL_OPERATION_FAILURE)
+    # Admission checks also use plain ValueError. Keep their fixed guidance
+    # without echoing arbitrary text from a worker, parser or library.
+    if type(error) is ValueError and len(error.args) == 1 and type(error.args[0]) is str:
+        from .audit import RECOVER_HINT
+        from .certificates import ROTATE_HINT
+        from .init import TRUSTED_SOURCES_HINT
+        message = error.args[0]
+        for known in (
+            "An existing instance is using this state; stop it before starting",
+            "Unsafe stale worker socket",
+            "Unsafe state directory ownership or permissions",
+            "Unsafe shared target lock directory",
+            "Initialization and the short start bootstrap require the declared container user and capabilities",
+            "State must be a real directory",
+            "State contains data outside the NetOps 1.x layout; 0.x volumes are not migrated or modified",
+            "State and runtime must be real directories",
+            "Invalid audit disk budget or retention",
+            "Invalid rejection summary",
+            "Unsafe audit directory ownership or permissions",
+            "Incomplete final audit record; " + RECOVER_HINT,
+            "Instance CA expires within 7 days and cannot renew the server certificate; " + ROTATE_HINT,
+            "Instance CA or server certificate files are missing or do not match, "
+            "for example after an interrupted CA rotation; " + ROTATE_HINT,
+        ):
+            if message == known:
+                return known
+        if message.startswith(TRUSTED_SOURCES_HINT):
+            # The parser includes a truncated value in its exception. Locate
+            # the first bad field with the same parser, including empty slots
+            # in the count, without using that value in the diagnostic.
+            import os
+            from .init import trusted_sources
+            for index, item in enumerate(os.environ.get("NETOPS_TRUSTED_SOURCES", "").split(","), 1):
+                try:
+                    trusted_sources(item)
+                except ValueError:
+                    return TRUSTED_SOURCES_HINT + f"; invalid item {index}"
+            return TRUSTED_SOURCES_HINT
+        if message.startswith("NETOPS_SERVER_NAME is "):
+            return "NETOPS_SERVER_NAME differs from the name fixed at init. Restore the previous value."
+        if message.startswith("Instance CA key cannot be opened: "):
+            return ("Instance CA key cannot be opened; start NetOps through its compose.yaml "
+                    "with the key directory of this instance mounted")
+    return type(error).__name__
+
 class RoleConfigurationError(ValueError):
     pass
 

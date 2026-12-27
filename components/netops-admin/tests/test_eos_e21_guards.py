@@ -11,10 +11,15 @@ from __future__ import annotations
 import pytest
 
 from fake_eos import FakeEos
-from netops_admin import eos, eos_access_profiles, eos_forwarding_profiles, eos_maintenance, execute
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
 from test_eos import make_runtime, request
 from test_eos_e21_profiles import DEVICE, E21Device, run_change
+
+eos = plugin_host.family_layer("eos", "plan.eos")
+eos_access_profiles = plugin_host.family_layer("eos", "plan.eos_access_profiles")
+eos_forwarding_profiles = plugin_host.family_layer("eos", "plan.eos_forwarding_profiles")
+eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
 
 PEER = "192.0.2.36"  # SSH source of the writer and the check account in the fake
 

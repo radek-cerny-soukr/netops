@@ -29,8 +29,8 @@ from test_policy_parity import REPRESENTATIVE_SLOT_VALUES, unchecked_section
 
 
 # The systems declared by a plugin instead of the adapter, with their query catalogue.
-NATIVE = {"exos": "exos", "fabric_engine": "fabric_engine", "linux": "linux",
-          "ruckus_unleashed": "ruckus_unleashed", "ruckus_zoneflex": "ruckus_zoneflex"}
+MIGRATED = ("arista_eos", "juniper_junos", "juniper_junos_els")
+NATIVE = {name: name for name in ("exos", "fabric_engine", "linux", "ruckus_unleashed", "ruckus_zoneflex", *MIGRATED)}
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +79,8 @@ def test_exact_helper_bindings_and_order(view):
     assert actual == expected
     native = [op for op in view.operations if op.os in NATIVE]
     assert not NATIVE.keys() & core.helper(READ_QUERIES).keys()
-    assert len(native) == 226 + 19 + 36 and len(actual) + len(native) == 1108 + 12
+    assert len(native) == 226 + 19 + 36 + 333
+    assert len(actual) == 506 and len(actual) + len(native) == 1108 + 12
     for os, profile in NATIVE.items():
         assert [op.name for op in native if op.os == os] == ["disclosure", *READ_QUERIES[profile]]
         for name, entry in READ_QUERIES[profile].items():
@@ -103,12 +104,18 @@ def result(function, *args):
         return type(error), error.args
 
 
+def query_service(view, op, request):
+    if op.os in MIGRATED:
+        return plugin_host.plugin_call(op.name, op.os, request)
+    return invoke(view, op, request)
+
+
 def test_every_query_matches_slots_rendering_errors_and_costs(view):
     catalogs = core.helper(READ_QUERIES)
     for op, (cap,) in view.operations.items():
-        if cap.kind != CapabilityKind.QUERY or view.systems[op.os].role_keys.helper not in catalogs:
-            continue
         profile = view.systems[op.os].role_keys.helper
+        if cap.kind != CapabilityKind.QUERY or (profile not in catalogs and op.os not in MIGRATED):
+            continue
         query = READ_QUERIES[profile][op.name]
         assert cap.slots == tuple(query.slots)
         assert invoke(view, op, legacy.Slots()) == slot_contract(query)
@@ -124,16 +131,16 @@ def test_every_query_matches_slots_rendering_errors_and_costs(view):
                 inventory.setdefault(slot.inventory, []).append(value)
         enrolled = {key: tuple(values) for key, values in inventory.items()}
         expected = read_policy.render_read_query(profile, op.name, parameters, enrolled)
-        assert invoke(view, op, legacy.Render(parameters, enrolled)) == expected
+        assert query_service(view, op, legacy.Render(parameters, enrolled)) == expected
         for args, items in (({"extra": "x"}, enrolled), ({}, enrolled), (parameters, {})):
-            assert result(invoke, view, op, legacy.Render(args, items)) == result(
+            assert result(query_service, view, op, legacy.Render(args, items)) == result(
                 read_policy.render_read_query, profile, op.name, args, items), op
-        assert result(invoke, view, op, legacy.OverviewCost(parameters, enrolled)) == result(
+        assert result(query_service, view, op, legacy.OverviewCost(parameters, enrolled)) == result(
             read_policy.overview_read_cost, profile, op.name, parameters, enrolled), op
         for offset in (0, 100):
             args = {"target": "target", "platform": profile, "query": op.name,
                     "parameters": parameters, "offset": offset}
-            assert invoke(view, op, legacy.RateCost(args, None)) == Proxy._rate_cost("ssh_read", None, None, args)
+            assert query_service(view, op, legacy.RateCost(args, None)) == Proxy._rate_cost("ssh_read", None, None, args)
 
 
 @pytest.mark.parametrize("system", ["exos", "cisco_ios"])
@@ -190,7 +197,9 @@ def test_one_table_call_preserves_the_whole_envelope(view, os, table, filename):
     for output, options in ((text, {}), (text + "\nNEW UNRECOGNIZED OUTPUT\n", {}),
                             (text, {"status": "truncated"}), ("", {"rc": 1, "refused": True})):
         expected = tables.parse(os, table, query, output, **options)
-        actual, _ = invoke_observed(view, op, legacy.ParseTable(table, output, **options), tables.parse)
+        request = legacy.ParseTable(table, output, **options)
+        actual, returned, unchanged, _ = observed(lambda: query_service(view, op, request), tables.parse)
+        assert actual is returned and actual == unchanged
         assert actual == {**expected, "captured_at": actual["captured_at"]}
         if options or output != text:
             assert not actual["coverage"]["complete"]

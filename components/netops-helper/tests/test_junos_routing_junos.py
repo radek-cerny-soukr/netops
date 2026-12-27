@@ -11,7 +11,7 @@ import pytest
 
 from netops_helper import engine, tables
 from netops_helper.auth import EgressPolicy, TargetAuth
-from netops_helper.query_catalog.junos import ELS_QUERIES
+from netops_core.plugins.ju.read.query_catalog.junos import ELS_QUERIES
 from netops_helper.read_policy import _validate_query_command, render_read_query
 
 REAL = Path(__file__).parent / 'fixtures/real/juniper_junos_els/junos_routing_vjunosswitch_26.2R1.7'

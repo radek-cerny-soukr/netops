@@ -13,7 +13,7 @@ import pytest
 from fake_eos import FakeEos
 from fake_junos import FakeJunos
 from enrollment_helpers import certify
-from netops_admin import endpoint_neighbors, eos_cycle, exec_eos, exec_nxos, execute, ios_cycle, junos_cycle, profiles
+from netops_admin import endpoint_neighbors, exec_nxos, execute, ios_cycle, oneshot, plugin_host, profiles
 from netops_admin.errors import Rejected
 from oneshot_endpoint_replay import (GATEWAY, HARDWARE, STP_ROOT, capture, ios_route, nx_macs, nx_route, refused,
                                      replay, replay_check, safety_answers)
@@ -22,6 +22,10 @@ from test_ios_ios_port_maintenance import PORT as IOS_PORT, cycle, device_with, 
 from test_ios_xe_port_maintenance import Switch, make_runtime as xe_runtime
 from test_junos_junos_port_maintenance import NAME as JUNOS_NAME, PORT as JUNOS_PORT, cycle_request, make_runtime as junos_runtime
 from test_nxos_oneshot_endpoints import KEY as NX_PORT, bounce_request, configured, endpoint_switch
+
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
+junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
 
 PLATFORMS = ("eos", "ios", "iosxe", "junos", "nxos")
@@ -471,7 +475,8 @@ def test_exos_replays_the_full_fdb_and_per_vr_routes():
 
 
 def test_removed_path_checks_are_gone():
-    from netops_admin import exec_ios, exec_junos, exec_nxos, plugin_host
+    from netops_admin import exec_ios, exec_nxos, plugin_host
+    exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
     exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     for name in ("check_downstream", "check_forwarding", "cli_root_ports", "cli_port_macs", "resolve_route_hops",
@@ -488,7 +493,7 @@ def test_action_link_reads_the_port_link_with_the_check_account(monkeypatch, pla
     """legatus-21 finding 13: the link that ReturnWatch needs is read by the check account (show interfaces N
     status through check_query), for a bounce from the state the check account read, for a PoE cycle separately."""
     if platform == "eos":
-        switch, module, port = FakeEos(), eos_cycle, EOS_PORT
+        switch, module, port = FakeEos(), oneshot.action_adapter("eos"), EOS_PORT
     else:
         switch, module, port = device_with("switchport mode access"), ios_cycle, IOS_PORT
     reads = []

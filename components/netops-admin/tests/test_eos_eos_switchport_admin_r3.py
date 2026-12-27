@@ -7,7 +7,8 @@ from fake_eos import eos_switchport_admin
 from test_eos import make_runtime, request, steps
 from test_eos_eos_switchport_admin_r2 import PORT, STALE_PHONE, _real_check_answers_before_the_write, measured_lines, port, prepared
 
-from netops_admin import engine, eos, execute
+from netops_admin import engine, execute
+from netops_core.plugins.ar.plan import eos
 
 
 def test_combined_access_vlan_and_disabled_dot1x_keep_leftover_pae(tmp_path):

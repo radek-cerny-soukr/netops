@@ -13,7 +13,8 @@ from netops_core.platforms import ADMIN_PROFILES
 UNKNOWN = "another_os"
 MODULES = {
     "fortinet": "netops_core.plugins.ft.adapter.clear_fortinet", "extreme": "netops_core.plugins.xt.adapter.clear_extreme",
-    "junos": "netops_admin.family_junos_clear", "eos": "netops_admin.family_eos_clear",
+    "junos": "netops_core.plugins.ju.adapter.family_junos_clear",
+    "eos": "netops_core.plugins.ar.adapter.family_eos_clear",
     "cisco": "netops_admin.family_cisco_clear",
 }
 CLEARS = {"fortios": "fortinet", "fortiadc": "fortinet", "exos": "extreme", "junos": "junos", "eos": "eos",

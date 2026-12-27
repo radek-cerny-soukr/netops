@@ -522,8 +522,8 @@ def test_port_without_neighbor_is_decided_on_the_management_path_the_platform_re
     Management0 allows the empty access port; a failed reading of the route refuses it."""
     from fake_eos import FakeEos
     from test_eos_eos_port_maintenance import PORT, bounce, make_runtime
-    from netops_admin import eos_cycle
     from netops_admin.access import AccessError
+    eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 
     device = FakeEos()
     runtime = make_runtime(tmp_path, device)

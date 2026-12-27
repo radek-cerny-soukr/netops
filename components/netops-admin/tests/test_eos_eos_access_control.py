@@ -14,8 +14,9 @@ from fake_eos import FakeEos, fixture
 from enrollment_helpers import certify
 from test_eos import make_runtime, request, steps
 
-from netops_admin import eos_acl, execute
+from netops_admin import execute
 from netops_admin.access import AccessError, DeviceAccess
+from netops_core.plugins.ar.plan import eos_acl
 
 FIXTURES = Path(__file__).parent / "fixtures" / "eos_eos_access_control"
 PORT = "Ethernet5"

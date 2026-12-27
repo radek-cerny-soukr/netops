@@ -7,9 +7,10 @@ from pathlib import Path
 import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project
-from netops_core.disclosure_strict.grammars import arista_eos, cisco_nxos
+from netops_core.disclosure_strict.grammars import cisco_nxos
 from netops_core.disclosure_strict.projection import default_layer, split_lines
 from netops_core.disclosure_strict.tables.indented import TABLES as INDENTED
+from netops_core.plugins.ar.disclosure.disclosure_strict.grammars import arista_eos
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "arista_eos"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))

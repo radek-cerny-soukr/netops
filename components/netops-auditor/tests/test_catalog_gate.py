@@ -302,6 +302,20 @@ def test_real_domain_in_a_fixture_is_rejected(tmp_path):
         expected in detail and NTP_DOMAIN_SAMPLE in detail for detail in details
     ), details
 
+@pytest.mark.parametrize("filename", ["units.conf", "units.json"])
+def test_only_exact_apt_timer_unit_names_are_exempt_from_domain_checks(tmp_path, filename):
+    root = _tree(tmp_path)
+    units = ("apt-daily.timer", "apt-daily-upgrade.timer")
+    rejected = ("other.timer", "host." + units[0], units[1] + ".org", "n" + units[0], NTP_DOMAIN_SAMPLE)
+    text = _text(("UNIT FILE", *units, *rejected))
+    if filename.endswith(".json"):
+        text = json.dumps({"unit-files": text})
+    (root / "tests" / "fixtures" / filename).write_text(text, encoding="utf-8")
+    result = _run(root)
+    _only_gate_failed(result, "fixtures_synthetic")
+    details = _details(result, "fixtures_synthetic")
+    assert [detail.rsplit(": ", 1)[-1] for detail in details] == list(rejected)
+
 def test_allowed_documentation_domains_pass(tmp_path):
     root = _tree(tmp_path)
     identifier = _rule_identifiers()[0]

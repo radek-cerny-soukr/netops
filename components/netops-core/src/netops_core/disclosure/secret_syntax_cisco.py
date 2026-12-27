@@ -43,6 +43,8 @@ to ``quit``): they are copied unchanged and no command rule reads their lines.
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from functools import cache
 import re
 
 REDACTED = '<REDACTED>'
@@ -68,54 +70,65 @@ _NO = _r(r'no\s+')
 # Free text: returned unchanged except for the masks that apply everywhere.
 _FREE_TEXT = _r(r'(?:!|description\b|remark\b|snmp-server\s+(?:location|contact)\b)')
 
-# (label, pattern over the statement, extent). The extent of the value: 'token' (one token or quoted
-# string), 'rest' (to the end of the command) or 'rest-ios' (to the end on IOS / IOS XE, a token else).
-# The first rule that matches a statement decides it; the fallback runs only when none does.
-_RULES = (
-    ('enable', _r(r'^enable\s+(?:algorithm-type\s+\S+\s+)?(?:secret|password)(?:\s+level\s+\d+)?'
-                  r'(?:\s+(?:[0-9]|sha512))?\s+' + _V), 'rest-ios'),
-    ('username', _r(r'^username\s+\S+\s+(?:\S+\s+)*?(?:secret|password)(?:\s+(?:[0-9]|sha512))?\s+' + _V),
-     'rest-ios'),
-    ('snmp-community', _r(r'^snmp-server\s+community\s+' + _V), 'token'),
-    ('snmp-community-label', _r(r'^community\s+(?:name|index|securityname)\s*:\s*' + _V), 'token'),
-    ('snmp-host', _r(r'^snmp-server\s+host\s+\S+(?:\s+(?:vrf\s+\S+|informs|traps|version\s+(?:1|2c|v2c)))*\s+' + _V),
-     'token'),
-    ('aaa-server-key', _r(r'^(?:tacacs|radius)-server\b(?:.*?\s)?key' + _T + r'\s+' + _V), 'rest-ios'),
-    ('server-private', _r(r'^server-private\s(?:.*?\s)?key' + _T + r'\s+' + _V), 'rest-ios'),
-    ('server-key', _r(r'(?:^|\s)server-key' + _T + r'\s+' + _V), 'rest-ios'),
-    ('config-key', _r(r'^key\s+config-key\s+password-encrypt\s+' + _V), 'rest'),
-    # EOS ``mac security`` / ``profile P`` / ``key <ckn> [0|7|8a] <cak>``: the CKN is an identifier, the CAK the value.
-    ('macsec-key', _r(r'^key\s+[0-9a-f]+\s+(?:[0-9]|8a)\s+' + _V), 'token'),
-    ('key', _r(r'^(?:pac\s+)?key\s+(?!chain\b|config-key\b)(?:(?P<t>[0-9]|8a)\s+(?=\S))?' + _V), 'rest-ios'),
-    ('fhrp-md5', _r(r'(?:^|\s)authentication\s+(?:ietf-)?md5\s+key-string' + _T + r'\s+' + _V), 'token'),
-    ('fhrp-text', _r(r'(?:^|\s)authentication\s+text' + _T + r'\s+' + _V), 'token'),
-    ('key-string', _r(r'(?:^|\s)key-string' + _T + r'\s+' + _V), 'rest-ios'),
-    # NX-OS ``key chain KC macsec`` / ``key 1000`` / ``key-octet-string [0|7] <cak> cryptographic-algorithm A``.
-    ('key-octet-string', _r(r'(?:^|\s)key-octet-string' + _T + r'\s+' + _V), 'token'),
-    # EOS IS-IS: ``isis authentication [key-id N algorithm A [rfc-5310]] key [0|7|8a] <key> [level-N]`` on an
-    # interface, ``authentication … key …`` under ``router isis``.
-    ('isis-key', _r(r'(?:^|\s)(?:isis\s+)?authentication\s+(?:key-id\s+\d+\s+algorithm\s+\S+\s+(?:rfc-5310\s+)?)?'
-                    r'key' + _T + r'\s+' + _V), 'token'),
-    # IKEv2 profile: ``authentication local|remote pre-share key [0|6] <psk>``.
-    ('ikev2-psk', _r(r'(?:^|\s)authentication\s+(?:local|remote)\s+pre-share\s+key' + _T + r'\s+' + _V), 'rest-ios'),
-    ('fhrp', _r(r'^(?:standby|vrrp|glbp)(?:\s+\d+)?\s+authentication\s+(?!(?:text|(?:ietf-)?md5|key-chain)\b)' + _V),
-     'token'),
-    ('ntp-key', _r(r'^ntp\s+authentication-key\s+\d+\s+\S+(?:\s+(?:[0-9]|8a)(?=\s))?\s+' + _V), 'token'),
-    ('msdp-password', _r(r'(?:^|\s)msdp\s+password\s+peer\s+\S+' + _T + r'\s+' + _V), 'rest-ios'),
-    ('authentication-key', _r(r'(?:^|\s)authentication-key' + _T + r'\s+' + _V), 'rest-ios'),
-    ('message-digest-key', _r(r'(?:^|\s)message-digest-key\s+\d+\s+md5' + _T + r'\s+' + _V), 'rest-ios'),
-    ('neighbor-password', _r(r'(?:^|\s)neighbor\s+\S+\s+password' + _T + r'\s+' + _V), 'rest-ios'),
-    ('password', _r(r'^password' + _T + r'\s+' + _V), 'rest-ios'),
-    ('nhrp', _r(r'(?:^|\s)nhrp\s+authentication\s+' + _V), 'token'),
-    ('isakmp-key', _r(r'^crypto\s+isakmp\s+key(?:\s+[06])?\s+' + _V), 'token'),
-    ('psk-address', _r(r'(?:^|\s)pre-shared-key\s+address\s(?:.*?\s)?key\s+' + _V), 'rest-ios'),
-    ('psk', _r(r'(?:^|\s)pre-shared-key\s+(?:(?:local|remote)\s+)?(?:[06]\s+)?' + _V), 'rest-ios'),
-    ('wpa-psk', _r(r'(?:^|\s)(?:wpa-psk|set-key)\s+(?:ascii|hex)' + _T + r'\s+' + _V), 'rest-ios'),
-    ('isis-password', _r(r'(?:^|\s)isis\s+password' + _T + r'\s+' + _V), 'token'),
-    ('area-password', _r(r'^(?:area|domain)-password' + _T + r'\s+' + _V), 'token'),
-    ('token', _r(r'^token\s+' + _V), 'rest'),
-    ('cvauth-key', _r(r'-cvauth=key,(?P<v>[^\s,]+)'), 'token'),
-)
+
+# Supplied by the disclosure package without importing a registry or role here.
+_dialect_rules: Callable
+
+
+@cache
+def _rules():
+    macsec, isis = _dialect_rules(_r, _T, _V)
+    # (label, pattern over the statement, extent). The extent of the value: 'token' (one token or quoted
+    # string), 'rest' (to the end of the command) or 'rest-ios' (to the end on IOS / IOS XE, a token else).
+    # The first rule that matches a statement decides it; the fallback runs only when none does.
+    return (
+        ('enable', _r(r'^enable\s+(?:algorithm-type\s+\S+\s+)?(?:secret|password)(?:\s+level\s+\d+)?'
+                      r'(?:\s+(?:[0-9]|sha512))?\s+' + _V), 'rest-ios'),
+        ('username', _r(r'^username\s+\S+\s+(?:\S+\s+)*?(?:secret|password)(?:\s+(?:[0-9]|sha512))?\s+' + _V),
+         'rest-ios'),
+        ('snmp-community', _r(r'^snmp-server\s+community\s+' + _V), 'token'),
+        ('snmp-community-label', _r(r'^community\s+(?:name|index|securityname)\s*:\s*' + _V), 'token'),
+        ('snmp-host', _r(r'^snmp-server\s+host\s+\S+(?:\s+(?:vrf\s+\S+|informs|traps|version\s+(?:1|2c|v2c)))*\s+' + _V),
+         'token'),
+        ('aaa-server-key', _r(r'^(?:tacacs|radius)-server\b(?:.*?\s)?key' + _T + r'\s+' + _V), 'rest-ios'),
+        ('server-private', _r(r'^server-private\s(?:.*?\s)?key' + _T + r'\s+' + _V), 'rest-ios'),
+        ('server-key', _r(r'(?:^|\s)server-key' + _T + r'\s+' + _V), 'rest-ios'),
+        ('config-key', _r(r'^key\s+config-key\s+password-encrypt\s+' + _V), 'rest'),
+        macsec,
+        ('key', _r(r'^(?:pac\s+)?key\s+(?!chain\b|config-key\b)(?:(?P<t>[0-9]|8a)\s+(?=\S))?' + _V), 'rest-ios'),
+        ('fhrp-md5', _r(r'(?:^|\s)authentication\s+(?:ietf-)?md5\s+key-string' + _T + r'\s+' + _V), 'token'),
+        ('fhrp-text', _r(r'(?:^|\s)authentication\s+text' + _T + r'\s+' + _V), 'token'),
+        ('key-string', _r(r'(?:^|\s)key-string' + _T + r'\s+' + _V), 'rest-ios'),
+        # NX-OS ``key chain KC macsec`` / ``key 1000`` / ``key-octet-string [0|7] <cak> cryptographic-algorithm A``.
+        ('key-octet-string', _r(r'(?:^|\s)key-octet-string' + _T + r'\s+' + _V), 'token'),
+        isis,
+        # IKEv2 profile: ``authentication local|remote pre-share key [0|6] <psk>``.
+        ('ikev2-psk', _r(r'(?:^|\s)authentication\s+(?:local|remote)\s+pre-share\s+key' + _T + r'\s+' + _V), 'rest-ios'),
+        ('fhrp', _r(r'^(?:standby|vrrp|glbp)(?:\s+\d+)?\s+authentication\s+(?!(?:text|(?:ietf-)?md5|key-chain)\b)' + _V),
+         'token'),
+        ('ntp-key', _r(r'^ntp\s+authentication-key\s+\d+\s+\S+(?:\s+(?:[0-9]|8a)(?=\s))?\s+' + _V), 'token'),
+        ('msdp-password', _r(r'(?:^|\s)msdp\s+password\s+peer\s+\S+' + _T + r'\s+' + _V), 'rest-ios'),
+        ('authentication-key', _r(r'(?:^|\s)authentication-key' + _T + r'\s+' + _V), 'rest-ios'),
+        ('message-digest-key', _r(r'(?:^|\s)message-digest-key\s+\d+\s+md5' + _T + r'\s+' + _V), 'rest-ios'),
+        ('neighbor-password', _r(r'(?:^|\s)neighbor\s+\S+\s+password' + _T + r'\s+' + _V), 'rest-ios'),
+        ('password', _r(r'^password' + _T + r'\s+' + _V), 'rest-ios'),
+        ('nhrp', _r(r'(?:^|\s)nhrp\s+authentication\s+' + _V), 'token'),
+        ('isakmp-key', _r(r'^crypto\s+isakmp\s+key(?:\s+[06])?\s+' + _V), 'token'),
+        ('psk-address', _r(r'(?:^|\s)pre-shared-key\s+address\s(?:.*?\s)?key\s+' + _V), 'rest-ios'),
+        ('psk', _r(r'(?:^|\s)pre-shared-key\s+(?:(?:local|remote)\s+)?(?:[06]\s+)?' + _V), 'rest-ios'),
+        ('wpa-psk', _r(r'(?:^|\s)(?:wpa-psk|set-key)\s+(?:ascii|hex)' + _T + r'\s+' + _V), 'rest-ios'),
+        ('isis-password', _r(r'(?:^|\s)isis\s+password' + _T + r'\s+' + _V), 'token'),
+        ('area-password', _r(r'^(?:area|domain)-password' + _T + r'\s+' + _V), 'token'),
+        ('token', _r(r'^token\s+' + _V), 'rest'),
+        ('cvauth-key', _r(r'-cvauth=key,(?P<v>[^\s,]+)'), 'token'),
+    )
+
+
+def __getattr__(name):
+    if name == "_RULES":
+        return _rules()
+    raise AttributeError(name)
+
 
 # SNMPv3: the value follows the algorithm, with any number of algorithm tokens (review A2).
 _SNMP_USER = _r(r'^snmp-server\s+user\s')
@@ -197,7 +210,7 @@ def _rule_spans(statement, dialect):
     ipsec = _IPSEC_KEYS.search(statement)
     if ipsec is not None:
         return _ipsec_spans(statement, ipsec.end()), True
-    for label, pattern, extent in _RULES:
+    for label, pattern, extent in _rules():
         match = pattern.search(statement)
         if match is None:
             continue

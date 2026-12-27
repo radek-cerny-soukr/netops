@@ -47,6 +47,12 @@ def _metadata(item):
             raise ValueError("invalid " + key)
 
 
+def fingerprint_map(value):
+    """True for a nonempty {profile file: SHA-256} map. A profile that a side lacks has no key there, never null."""
+    return isinstance(value, dict) and bool(value) and all(
+        _text(name) and isinstance(v, str) and re.fullmatch("[0-9a-f]{64}", v) for name, v in value.items())
+
+
 def _behavior(items):
     required = {"operation", "aspect", "before", "after", "reason"}
     seen = set()
@@ -57,6 +63,10 @@ def _behavior(items):
         if not _text(item["reason"]) or any(isinstance(item[k], str) and not _text(item[k])
                                              for k in ("before", "after")):
             raise ValueError("expected a reason and concrete values")
+        if (item["operation"], item.get("point")) == ("admin_enroll", "fingerprint") and not (
+                fingerprint_map(item["before"]) and fingerprint_map(item["after"])
+                and item["before"].keys() == item["after"].keys()):
+            raise ValueError("the fingerprint record needs before and after SHA-256 maps of the same profiles")
         before, after = (json.dumps(item[k], sort_keys=True, allow_nan=False) for k in ("before", "after"))
         if before == after:
             raise ValueError("unchanged behavior")

@@ -12,17 +12,34 @@ from __future__ import annotations
 
 import ipaddress
 import re
+
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.read.ip_interfaces import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     TABLE, gateways, masks,
 )
 from netops_core.read.ip_interfaces import address as _address
 
-from . import plugin_host
+from . import deferred, plugin_host
+
+
+@deferred.once
+def _ar():
+    return layer(Family.ARISTA, "read.hport")
+
+
+@deferred.once
+def _ju():
+    return layer(Family.JUNIPER, "read.hport")
+
 
 # The catalogue output each profile reads for the table.
-QUERIES = {'cisco_ios': 'ip_interfaces', 'cisco_xe': 'ip_interfaces', 'cisco_nxos': 'ip_interfaces',
-           'arista_eos': 'ip_interfaces', 'exos': 'ipconfig', 'juniper_junos': 'interfaces',
-           'juniper_junos_els': 'interfaces', 'fortinet': 'system_interfaces'}
+@deferred.once
+def _queries():
+    return {'cisco_ios': 'ip_interfaces', 'cisco_xe': 'ip_interfaces', 'cisco_nxos': 'ip_interfaces',
+            **_ar().QUERIES, 'exos': 'ipconfig', **_ju().QUERIES, 'fortinet': 'system_interfaces'}
+
+
 # Profiles whose `interface` table comes from `ip_interfaces` on a target declared as router (not switch).
 ROUTER_INTERFACES = ('cisco_ios', 'cisco_xe')
 SVI = re.compile(r'(?:Vlan|Vl|vlan|irb\.)([0-9]+)')
@@ -88,20 +105,20 @@ def nxos(table, text):
     return t.scan(text, handle)
 
 
-def eos(table, text):
-    """EOS `show ip interface brief`: the address carries its prefix length."""
-    from . import tables as t
+def _ip_parsers(parsers, *, logical=False):
+    # Bind once per parser, including profiles that share the same parser.
+    def bind(parser):
+        def parse(table, text):
+            from . import tables as t
 
-    def handle(raw, value):
-        if value == 'Address' or re.fullmatch(r'Interface\s+IP Address\s+Status\s+Protocol\s+MTU(?:\s+Owner)?', value):
-            return []
-        m = re.fullmatch(r'(\S+)\s+(\S+)\s+(up|down|admin down)\s+(\S+)\s+\d+(?:\s+\S+)?', value)
-        if not m:
-            return None
-        row = {'interface': name(m[1]), 'admin_status': 'down' if m[3] == 'admin down' else 'up',
-               'oper_status': 'up' if m[4] == 'up' else 'down'}
-        return [] if m[2] == 'unassigned' else address(row, m[2])
-    return t.scan(text, handle)
+            if logical:
+                return parser(table, text, scan=t.scan, address=address, name=name, record=t.record,
+                              JUNOS_NAME=layer(Family.JUNIPER, 'read.htab').JUNOS_NAME)
+            return parser(table, text, scan=t.scan, address=address, name=name)
+        return parse
+
+    bound = {parser: bind(parser) for parser in set(parsers.values())}
+    return {profile: bound[parser] for profile, parser in parsers.items()}
 
 
 def exos(table, text):
@@ -110,56 +127,14 @@ def exos(table, text):
     return plugin_host.xt_layer('read.ip_interfaces_exos').exos(table, text, tables=t, address=address, name=name)
 
 
-JUNOS_FAMILIES = r'inet6?|iso|mpls|eth-switch|tnp|multiservice|vpls|ccc|bridge|aenet'
-JUNOS_ADDRESS = re.compile(r'([0-9a-fA-Fx:.]+(?:/\d+)?)?(?:\s*-->\s*\S+)?')
-
-
-def junos(table, text):
-    """Junos `show interfaces terse`: the `inet` addresses of each logical interface, continuation lines included."""
-    from . import tables as t
-
-    state = {'row': None, 'family': None}
-    family = 'inet6' if table == 'ip_interface_v6' else 'inet'
-
-    def addresses(cell):
-        if not cell:
-            return []
-        m = JUNOS_ADDRESS.fullmatch(cell)
-        if not m:
-            raise ValueError('not an address')
-        if state['family'] != family or not m[1]:
-            return []
-        if family == 'inet':
-            return [address(state['row'], m[1])]
-        interface = ipaddress.IPv6Interface(m[1])
-        return [t.record(table, **state['row'], ip=str(interface.ip), address_family='ipv6',
-                         prefix_length=interface.network.prefixlen if '/' in m[1] else None)]
-
-    def handle(raw, value):
-        if re.match(r'Interface\s+Admin\s+Link\s+Proto\s+Local\s+Remote', value):
-            return []
-        if raw[:1].isspace():
-            if state['row'] is None:
-                return None
-            m = re.fullmatch(r'(' + JUNOS_FAMILIES + r')(?:\s+(.*))?', value)
-            if m:
-                state['family'] = m[1]
-                return addresses(m[2])
-            return addresses(value)
-        m = re.fullmatch(r'(' + t.JUNOS_NAME + r')\s+(up|down)\s+(up|down)(?:\s+(' + JUNOS_FAMILIES + r')(?:\s+(.*))?)?', value)
-        if not m:
-            return None
-        state.update(row={'interface': name(m[1]), 'admin_status': m[2], 'oper_status': m[3]}, family=m[4])
-        return addresses(m[5])
-    return t.scan(text, handle)
-
-
 def fortinet(table, text):
     return plugin_host.family_layer('fortinet', 'read.ip_interfaces_fortinet').fortinet(table, text, plugin_host=plugin_host)
 
 
-PARSERS = {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, 'arista_eos': eos, 'exos': exos,
-           'juniper_junos': junos, 'juniper_junos_els': junos, 'fortinet': fortinet}
+@deferred.once
+def _parsers():
+    return {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, **_ip_parsers(_ar().PARSERS), 'exos': exos,
+            **_ip_parsers(_ju().PARSERS, logical=True), 'fortinet': fortinet}
 
 
 def tags(rows, vlans):
@@ -320,43 +295,6 @@ def ios_addresses(table, text):
     return rows, unknown
 
 
-def junos_ospfv3(table, text):
-    """Pair each router ID with its IPv6 Neighbor-address continuation."""
-    from . import tables as t
-
-    pending = None
-    rows, unknown = [], []
-    for number, raw in enumerate(text.splitlines(), 1):
-        value = raw.strip()
-        if not value or re.fullmatch(r'ID\s+Interface\s+State\s+Pri\s+Dead', value):
-            continue
-        evidence = {'line': number, 'text': raw}
-        row = re.fullmatch(
-            r'(\d+\.\d+\.\d+\.\d+)\s+(\S+)\s+(Down|Attempt|Init|2Way|ExStart|Exchange|Loading|Full)\s+\d+\s+\d+',
-            value,
-        )
-        if row:
-            if pending:
-                unknown.append(pending[1])
-            pending = (row, evidence)
-            continue
-        address = re.fullmatch(r'Neighbor-address\s+([a-fA-F0-9:.]+)', value)
-        if address and pending:
-            peer, previous = pending
-            try:
-                rows.append(t.record(table, neighbor_id=str(ipaddress.IPv4Address(peer[1])),
-                                     address=str(ipaddress.IPv6Address(address[1])), interface=name(peer[2]),
-                                     state=peer[3].lower()) | {'address_family': 'ipv6'})
-            except ValueError:
-                unknown.extend((previous, evidence))
-            pending = None
-            continue
-        unknown.append(evidence)
-    if pending:
-        unknown.append(pending[1])
-    return rows, unknown
-
-
 NXOS_ADDRESS_TABLES = {'ip_interface_addresses': 'ip_address_inventory',
                        'ip_interface_v6_addresses': 'ipv6_address_inventory'}
 NXOS_ADDRESS_HEADING = re.compile(r'(IP|IPv6) Interface Status for VRF "([^"]+)"(?:\(\d+\))?')
@@ -408,3 +346,6 @@ def nxos_address_inventory(table, text):
     if not header:
         unknown.append({'line': 1, 'text': 'NX-OS interface address heading is missing'})
     return rows, unknown
+
+
+__getattr__ = deferred.attributes(__name__, QUERIES=_queries, PARSERS=_parsers)

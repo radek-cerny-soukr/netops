@@ -954,6 +954,27 @@ class SharedProductBoundaries(unittest.TestCase):
         for path in (role, plugin):
             self.assertTrue(any(path.name in error for error in errors), errors)
 
+    def test_reviewed_copy_does_not_exempt_the_role_file_or_a_changed_ratio(self):
+        helper = self.root / "components/netops-helper/src/netops_helper/config_cisco_ios_adapter.py"
+        plugin = self.root / "components/netops-core/src/netops_core/plugins/ar"
+        (plugin / "read").mkdir(parents=True)
+        (plugin / "__init__.py").touch()
+        reviewed = plugin / "read/config_arista_eos_adapter.py"
+        other = plugin / "read/other.py"
+
+        def lines(shared):
+            return "".join(f"{'common' if i < shared else 'local'}_{i} = {i}\n" for i in range(50))
+
+        helper.write_text(lines(50))
+        reviewed.write_text(lines(22))
+        other.write_text(lines(20))
+        prefix = f"rule 5: {helper.relative_to(self.root).as_posix()} copies "
+        threshold = prefix + f"{other.relative_to(self.root).as_posix()} (40 % of lines, another name)"
+        self.assertEqual(gate.import_boundary_errors(self.root), [threshold])
+        reviewed.write_text(lines(23))
+        changed = prefix + f"{reviewed.relative_to(self.root).as_posix()} (46 % of lines, another name)"
+        self.assertCountEqual(gate.import_boundary_errors(self.root), [threshold, changed])
+
     def test_source_gate_runs_plugin_startup(self):
         plugin = self.root / "components/netops-core/src/netops_core/plugins/example.py"
         plugin.parent.mkdir()

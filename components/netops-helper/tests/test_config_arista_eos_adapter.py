@@ -4,7 +4,7 @@ Identity: ``show version`` is the immutable REAL capture
 ``fixtures/real/arista_eos/ceos_4.36.1F/version.txt``; every other identity text is DERIVED by editing it
 (or, for the foreign-vendor case, the REAL ``fixtures/real/cisco_xe/iolxe_17.18.2/version.txt``).
 The running-config fed to the consumer below is SYNTHETIC.  verification: the redaction profile is the
-indentation-based ``config_indented.EosStreamRedactor`` (no longer the IOS line consumer).
+indentation-based ``ar.read.hcfg.EosStreamRedactor`` (no longer the IOS line consumer).
 """
 
 import copy
@@ -14,11 +14,12 @@ import pathlib
 
 import pytest
 
-from netops_helper import config_arista_eos_adapter as ad
+from netops_core.plugins.ar.read import config_arista_eos_adapter as ad
+from netops_core.plugins.ar.read.hcfg import EOS_MARKER, EosStreamRedactor
 from netops_helper import config_cisco_ios_adapter as ios_ad
 from netops_helper import config_cisco_xe_adapter as xe_ad
 from netops_helper import config_cisco_ios
-from netops_helper.config_indented import EOS_MARKER, EosStreamRedactor
+from netops_helper.config_indented import bind_redactor
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'real'
 CEOS = (FIXTURES / 'arista_eos' / 'ceos_4.36.1F' / 'version.txt').read_text()
@@ -207,7 +208,7 @@ def test_assess_does_not_mutate_and_keeps_honesty():
 
 def test_real_consumer_summary_feeds_assess():
     # SYNTHETIC EOS style running-config through the EOS indentation consumer of the profile.
-    redactor = EosStreamRedactor((), 'all')
+    redactor = bind_redactor(EosStreamRedactor)((), 'all')
     try:
         redactor.feed(b'! Command: show running-config\n!\nhostname ceos1\n!\ninterface Ethernet1\n'
                       b'   description uplink\n   ip ospf authentication-key 7 0207165218120E\n!\nend\n')

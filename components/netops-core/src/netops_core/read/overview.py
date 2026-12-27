@@ -71,6 +71,8 @@ class Budget:
         self.end = deadline
         self.cancelled = cancelled
         self.sessions = 0
+        # The planned step that ran last: its command counter and the number of sessions before it.
+        self.step = None
         # Whether a client disconnect also stops a running SSH read or Fortinet session in Core. network_overview
         # keeps its reads running to the deadline; the planned reads of the history and backup tools stop them.
         self.cancel_io = False
@@ -252,6 +254,12 @@ def validated(facts, reads):
     return fields, entries[0], entries[1], tuple(incomplete), dict(answered)
 
 
+def prerequisites_not_applicable(read, reads):
+    """Whether every prerequisite of a dependent read is known to be inapplicable."""
+    return bool(read.spec.requires) and all(
+        reads[required].reason == "not_applicable" for required in read.spec.requires)
+
+
 def answered(reads, answered, incomplete):
     """Apply adapter-recognized device answers to reads the frame left unparsed."""
     for key, answer in answered.items():
@@ -262,8 +270,7 @@ def answered(reads, answered, incomplete):
     for key, read in reads.items():
         # An inapplicable prerequisite makes a skipped dependent read inapplicable even under a tight budget.
         if (read.status == "not_run" and read.reason in {"unparsed", "read_limit", "rate_limited", "timeout"}
-                and read.spec.requires
-                and all(reads[required].reason == "not_applicable" for required in read.spec.requires)):
+                and prerequisites_not_applicable(read, reads)):
             reads[key] = replace(read, reason="not_applicable")
 
 

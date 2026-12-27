@@ -1,16 +1,20 @@
 {
   "source": "release/ft_replay.py --list --root . --family all counted by fixture_family; xt from --family xt",
-  "commit": "f174eadc70404b4f403ac8615e5042d0e85249c1",
-  "included": "release/tests/fixtures/replay-families.json plus the 1.0.25, 1.0.26 and 1.0.27 transfer manifests and provenance",
+  "commit": "c9c3724d55790f95df4d2224334c4cf3ec59e3d0",
+  "included": "Helper catalogues for arista_eos, juniper_junos and juniper_junos_els plus d8e13f6379f544e0af15f1a23f60b77d6c8af58c (rsyslog example added, two retired Helper parity lists removed) and the 1.0.28 transfer manifest with its provenance",
+  "paths_sha256": {
+    "all": "f1acd90988ab9c8c5d302d3440d3d6db2c731bf4bc6cd4a97a3a7eb7b97db962",
+    "xt": "988b13b80578b701b36e86cdf204adf993e5cd2d98a60a32c7dfaf8503edea82"
+  },
   "families": {
-    "ar": 710,
+    "ar": 711,
     "cs": 2516,
     "ft": 1999,
-    "ju": 610,
+    "ju": 612,
     "lx": 215,
     "mixed:xt+cs": 4,
     "ru": 226,
-    "unclassified": 386,
+    "unclassified": 387,
     "xt": 1724
   },
   "xt": [

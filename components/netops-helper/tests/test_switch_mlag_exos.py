@@ -513,7 +513,7 @@ def test_public_x435_refusal_keeps_the_original_gate_and_has_no_mlag(tmp_path, m
 
 
 def test_public_other_query_and_other_platform_get_no_exos_mlag(tmp_path, monkeypatch):
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     temperature = (REAL_DIR / "temperature.txt").read_text()
     contracts, gateway, _ = _gateway(tmp_path, monkeypatch, {"show temperature": temperature})
     answer = _ssh_read(contracts, gateway, 1, query="temperature", offset=0)

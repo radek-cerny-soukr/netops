@@ -44,7 +44,7 @@ def test_session_expect_selects_earliest_match_and_retains_following_bytes(
 ):
     from netops_core.session import Session
     handle = object.__new__(Session)
-    monkeypatch.setattr(handle, "_alive", lambda: None)
+    monkeypatch.setattr(handle, "_alive", lambda **options: None)
     handle._pending = buffer
     assert handle.expect(patterns, 1) == (index, consumed)
     assert handle.expect((remainder,), 1) == (0, remainder)

@@ -427,12 +427,12 @@ def _existing(writer, last_known, rows, name):
     return data, _parse_own(data, name)
 
 
-def _route_owners(writer, last_known, rows, destination):
+def _owned_routes(writer, last_known, rows, *, skip=None):
     for row in rows.values():
         if not row.path.startswith(PREFIX) or not row.path.endswith(SUFFIX):
             continue
         name = row.path[len(PREFIX):-len(SUFFIX)]
-        if row.uuid != _uuid(name) or not common.VLAN_NAME.fullmatch(name):
+        if name == skip or row.uuid != _uuid(name) or not common.VLAN_NAME.fullmatch(name):
             continue
         recorded, known = last_known(row.path)
         if known and recorded is None:
@@ -448,17 +448,7 @@ def _route_owners(writer, last_known, rows, destination):
             continue
         settings = _parse_own(data, name)
         for target, gateway in settings.routes:
-            if target == destination:
-                yield name, ipaddress.IPv4Address(gateway)
-
-
-def _reachable(gateway, addresses):
-    if any(gateway == ipaddress.IPv4Interface(address).ip for address in addresses):
-        return False
-    subnets = (ipaddress.IPv4Interface(address).network for address in addresses)
-    return any(gateway in subnet and (subnet.prefixlen >= 31 or
-                                      gateway not in (subnet.network_address, subnet.broadcast_address))
-               for subnet in subnets)
+            yield name, target, gateway
 
 
 def plan(device, writer, checker, release, request, last_known, *, undo=None):
@@ -485,7 +475,8 @@ def plan(device, writer, checker, release, request, last_known, *, undo=None):
         common._protected(device, ROUTE, key)
         if target.prefixlen == 0:
             raise refuse("linux_default_route", "Admin never changes the default route")
-        owners = list(_route_owners(writer, last_known, rows, key))
+        owners = [(owner, ipaddress.IPv4Address(gateway))
+                  for owner, target_key, gateway in _owned_routes(writer, last_known, rows) if target_key == key]
         if op == "create":
             values = common.route_changes(changes)
             name, via = values["interface"], values["via"]
@@ -521,7 +512,11 @@ def plan(device, writer, checker, release, request, last_known, *, undo=None):
         if not _kernel_matches(_expect(name, previous), links, addresses, routes, routes6):
             raise refuse("linux_object_changed", "the running VLAN differs from the owned keyfile")
         checks.append("active NetOps VLAN keyfile: " + path)
-        settings, inverse, impact = _edit(facts, previous, op, table, key, parsed, via, name)
+        settings, inverse, impact = _edit(facts, previous, op, table, key, parsed, via, name,
+                                           restoring=undo is not None)
+        if table == ADDRESS and op == "create" and undo is None:
+            gateways = (gateway for _, _, gateway in _owned_routes(writer, last_known, rows, skip=name))
+            common.reject_gateway_address(parsed["address"], gateways)
     if impact and request.endpoint_impact != key:
         raise Rejected(["removing %s %s affects its users; endpoint_impact must name it" % (table, key)],
                        reason_codes=["endpoint_impact_required"])
@@ -539,7 +534,7 @@ def plan(device, writer, checker, release, request, last_known, *, undo=None):
                          checks, reload, impact, restore_reload=reload)
 
 
-def _edit(facts, previous, op, table, key, parsed, via, name):
+def _edit(facts, previous, op, table, key, parsed, via, name, *, restoring=False):
     addresses, routes = previous.addresses, previous.routes
     if table == VLAN:
         if addresses or routes:
@@ -552,18 +547,19 @@ def _edit(facts, previous, op, table, key, parsed, via, name):
             if any(item.get("family") == "inet" and item.get("local") == str(address.ip)
                    for link in facts.addresses for item in link["addr_info"]):
                 raise refuse("linux_object_exists", "the address is already assigned")
+            if not restoring:
+                common.reject_gateway_address(address, (gateway for _, gateway in routes))
             return Settings((*addresses, str(address)), routes), {}, False
         if str(address) not in addresses:
             raise refuse("linux_not_owned", "the address is absent from the owned keyfile")
         remaining = tuple(item for item in addresses if item != str(address))
-        if any(not _reachable(ipaddress.IPv4Address(gateway), remaining) for _, gateway in routes):
-            raise refuse("linux_nm_address_in_use", "an owned route still needs the connected address")
+        common.require_route_gateways(common.connected_addresses(addresses), address,
+                                      (gateway for _, gateway in routes), "linux_nm_address_in_use")
         return Settings(remaining, routes), {}, True
     if op == "create":
         if common._kernel_route(facts, parsed["to"]) is not None:
             raise refuse("linux_object_exists", "a route for the destination already exists")
-        if not _reachable(via, addresses):
-            raise refuse("linux_gateway_unreachable", "the gateway is outside the VLAN's connected subnets")
+        common.require_gateway(facts, via, common.connected_addresses(addresses), restoring=restoring)
         return Settings(addresses, (*routes, (key, str(via)))), {}, False
     return Settings(addresses, tuple(route for route in routes if route[0] != key)), {
         "via": str(via), "interface": name}, True

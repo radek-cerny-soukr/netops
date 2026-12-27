@@ -11,12 +11,15 @@ import pytest
 from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos, fixture
 
-from netops_admin import audit_gate, config as config_module, exec_junos, execute, junos
+from netops_admin import audit_gate, config as config_module, execute, plugin_host
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply, plan_hash
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 ACCOUNTS = ("netops-admin", "netops-ro")
 SECRET_TEXT = "k7c Junos Vb8Wn"
@@ -702,9 +705,11 @@ def test_configuration_needs_the_junos_timer_and_margin():
 def test_device_access_gives_junos_reads_and_commit_lines_longer_limits(monkeypatch):
     from types import SimpleNamespace
 
-    from netops_admin import access, family_junos_device_access
+    from netops_admin import access
+    from netops_admin.fortinet_execution import PromptSpec
     from netops_core import session_steps
 
+    family_junos_device_access = plugin_host.family_layer("junos", "adapter.family_junos_device_access")
     handle = access.DeviceAccess.__new__(access.DeviceAccess)
     handle.device = SimpleNamespace(name="fixture", legacy_ssh=None, address="192.0.2.56", port=22, platform="junos")
     handle._host_key_lines, handle.credential, timeouts = {"192.0.2.56": "192.0.2.56 ssh-ed25519 AAAA"}, object(), []
@@ -721,7 +726,7 @@ def test_device_access_gives_junos_reads_and_commit_lines_longer_limits(monkeypa
     spec = exec_junos.prompt_spec("host01")
     assert access._line_seconds(spec, CHANGE) == exec_junos.COMMIT_LINE_SECONDS == 420
     assert access._line_seconds(spec, SCREEN) == exec_junos.LINE_SECONDS
-    assert access._line_seconds(exec_junos.PromptSpec(anchor=b"x", ends=(), continuation=None, error=None),
+    assert access._line_seconds(PromptSpec(anchor=b"x", ends=(), continuation=None, error=None),
                                 "x") == session_steps.LINE_TIMEOUT_SECONDS
 
 

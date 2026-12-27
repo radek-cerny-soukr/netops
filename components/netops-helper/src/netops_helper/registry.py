@@ -4,8 +4,8 @@ One table drives the proxy (planning, authorization, accounting, deadlines, canc
 gateway worker and the server, so a branch that names a tool cannot forget a sibling of the same kind.
 
 The six tools added for history, backups, topology and clients are implemented by their packages. A tool is
-published (listed by tools/list and accepted by the proxy) only when its package maps the name to the
-implementation in its TOOLS table; until then the tool is neither visible nor callable.
+published (listed by tools/list and accepted by the proxy) only when the implementation and all required
+scope planners accept the positional arguments below.
 
 Implementation signatures:
     multi-target and disk tools: TOOLS[name](plan, arguments, cancelled, deadline) -> dict
@@ -29,9 +29,10 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from netops_core.tools import DISK_TOOLS, MULTI_TARGET, PlanArgumentError  # noqa: F401
-
-from netops_core import progress_tools
+from netops_core import progress_tools, tools
+from netops_core.tools import (  # noqa: F401 (shared registration tables and planner error)
+    CONFIGURATION_TOOLS, DISK_TOOLS, MULTI_TARGET, NEW_TOOLS, SCOPE_PLANNERS, PlanArgumentError,
+)
 
 from . import backup, clients, history, topology
 
@@ -46,19 +47,23 @@ def _extreme() -> Any:
     return plugin_host.family_layer("exos", "read.topology_exos")
 
 
+def _juniper() -> Any:
+    from . import plugin_host
+
+    return plugin_host.family_layer("juniper_junos", "read.hproxy")
+
+
 def multi_target_command_cap(tool: str, platform: str) -> int:
-    return _extreme().command_cap(tool, platform) or MULTI_TARGET[tool]
+    return (_extreme().command_cap(tool, platform) or _juniper().command_cap(tool, platform)
+            or MULTI_TARGET[tool])
 
 
-# Single-target configuration tools and the existing tool whose authorization they reuse.
-CONFIGURATION_TOOLS = {"config_backup": "config_read", "config_drift": "config_diff"}
 SNMP_TOOLS = frozenset({"snmp_get", "snmp_walk"})
 PACKAGES = {
     "history_capture": history, "history_changes": history,
     "config_backup": backup, "config_drift": backup,
     "topology": topology, "client_inventory": clients,
 }
-NEW_TOOLS = frozenset(PACKAGES)
 # Store-backed multi-target tools: the proxy plans and authorizes every selected target, the server reads the store.
 DISK_SELECTION_TOOLS = frozenset({"history_changes", "client_inventory"})
 # Tools whose public input schema refuses undeclared properties in the proxy and in the gateway worker.
@@ -104,32 +109,19 @@ _SNAPSHOT_ID = re.compile(SNAPSHOT_ID_PATTERN)
 
 
 def implementation(tool: str) -> Any:
-    """The implementation of a new tool, or None while its package does not provide one."""
-    package = PACKAGES.get(tool)
-    return None if package is None else package.TOOLS.get(tool)
-
-
-# The planner that lists the authorized reads of one target for a selection tool. The store-backed tools are
-# scoped by the reads that history_capture would make now: a stored snapshot outside them is withheld.
-SCOPE_PLANNERS = {"history_capture": "history_capture", "history_changes": "history_capture",
-                  "client_inventory": "client_inventory", "topology": "topology"}
+    return tools.implementation(tool, PACKAGES)
 
 
 def planner(tool: str) -> Any:
-    """The planner that scopes `tool`, or None while the package that plans it does not provide one."""
-    name = SCOPE_PLANNERS.get(tool)
-    package = PACKAGES.get(name) if name is not None else None
-    return None if package is None else getattr(package, "PLANNERS", {}).get(name)
+    return tools.planner(tool, PACKAGES)
 
 
 def published() -> frozenset[str]:
-    """The new tools that this build serves: implemented, and planned where the tool selects targets."""
-    return frozenset(tool for tool in NEW_TOOLS if implementation(tool) is not None
-                     and (tool not in SCOPE_PLANNERS or planner(tool) is not None))
+    return tools.published(PACKAGES)
 
 
 def unpublished() -> frozenset[str]:
-    return NEW_TOOLS - published()
+    return tools.unpublished(PACKAGES)
 
 
 def disk_mode(tool: str, arguments: dict[str, Any]) -> bool:

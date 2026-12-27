@@ -1,4 +1,4 @@
-"""Junos dialect rules of secret values (netops_core.disclosure.secret_syntax_junos).
+"""Junos dialect rules of secret values (netops_core.plugins.ju.disclosure.disclosure.secret_syntax_junos).
 
 The dialect cases are synthetic one-line statements and texts.  The Helper config_read/config_diff/config_backup
 paths that use the rules are tested in the Helper suite (test_config_junos_secret_syntax.py).  Every value is
@@ -8,7 +8,7 @@ import re
 
 import pytest
 
-from netops_core.disclosure import secret_syntax_junos as junos
+from netops_core.plugins.ju.disclosure.disclosure import secret_syntax_junos as junos
 from netops_core.secret_classes import BY_ID, CLASSES
 
 # Synthetic probes are split so secret scanners do not flag them.

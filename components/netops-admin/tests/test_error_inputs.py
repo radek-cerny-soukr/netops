@@ -1,15 +1,19 @@
 """Device rows and configuration values must not appear in refusal messages."""
 import pytest
 
-from netops_admin import (
-    engine, eos, eos_access_profiles as access, eos_forwarding_profiles as forwarding, eos_maintenance,
-    exec_junos, ios, ios_port_guard, junos, nxos,
-)
+from netops_admin import engine, ios, ios_port_guard, nxos
 from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from netops_core import plan_state
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_core.plugins.ft.plan import fortios
+
+eos = plugin_host.family_layer("eos", "plan.eos")
+access = plugin_host.family_layer("eos", "plan.eos_access_profiles")
+forwarding = plugin_host.family_layer("eos", "plan.eos_forwarding_profiles")
+eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 exos = plugin_host.xt_layer("plan.exos")
 

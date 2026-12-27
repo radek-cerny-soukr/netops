@@ -410,15 +410,44 @@ class AdminShards(unittest.TestCase):
     def setUp(self):
         root = SOURCE.parents[1]
         self.distribution = root / "components/netops-admin"
-        self.partitions = ENGINE.admin_partitions(self.distribution)
 
     def test_partitions_cover_every_admin_module_once(self):
         expected = {path.relative_to(self.distribution).as_posix() for path in
                     (self.distribution / "tests").rglob("*.py")
                     if path.name.startswith("test_") or path.name.endswith("_test.py")}
-        self.assertEqual(len(self.partitions), ENGINE.ADMIN_SHARDS)
-        self.assertTrue(all(self.partitions))
-        self.assertCountEqual([name for shard in self.partitions for name in shard], expected)
+        with patch("sys.stderr", new_callable=io.StringIO) as stderr:
+            partitions = ENGINE.admin_partitions(self.distribution)
+        self.assertEqual(len(partitions), ENGINE.ADMIN_SHARDS)
+        self.assertTrue(all(partitions))
+        self.assertCountEqual([name for shard in partitions for name in shard], expected)
+        self.assertFalse(ENGINE.ADMIN_WEIGHTS.keys() - expected)
+        defaults = sorted(expected - ENGINE.ADMIN_WEIGHTS.keys())
+        self.assertIn(", ".join(defaults), stderr.getvalue())
+
+    def test_missing_weighted_modules_are_rejected(self):
+        stale = {"tests/test_gone.py": 17, "tests/old_test.py": 12}
+        with patch.dict(ENGINE.ADMIN_WEIGHTS, stale), patch("sys.stderr", new_callable=io.StringIO):
+            with self.assertRaises(ENGINE.ShardError) as caught:
+                ENGINE.admin_partitions(self.distribution)
+        for path in stale:
+            self.assertIn(path, str(caught.exception))
+
+    def test_new_module_uses_reported_default_and_first_shard_gets_two_shares(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tests").mkdir()
+            default = ENGINE.ADMIN_DEFAULT_WEIGHT
+            weights = {f"tests/test_{n}.py": default for n in range(2 * ENGINE.ADMIN_SHARDS - 1)}
+            weights["tests/test_heavy.py"] = 2 * default
+            for name in [*weights, "tests/new_test.py"]:
+                (root / name).touch()
+            with (patch.object(ENGINE, "ADMIN_WEIGHTS", weights),
+                  patch("sys.stderr", new_callable=io.StringIO) as stderr):
+                partitions = ENGINE.admin_partitions(root)
+        loads = [sum(weights.get(name, default) for name in shard) for shard in partitions]
+        self.assertEqual(loads, [4 * default] + [2 * default] * (ENGINE.ADMIN_SHARDS - 1))
+        self.assertIn("tests/new_test.py", stderr.getvalue())
+        self.assertNotIn("tests/test_heavy.py", stderr.getvalue())
 
     def test_no_workflow_runs_the_engine_regression(self):
         # The engine regression of the four roles runs outside GitHub Actions on the amd64 image

@@ -190,7 +190,9 @@ These checks run on each version before the comparison, so two equally wrong rep
 
 - FortiGate identity: one `Version` line with the expected build, one `Current HA mode` and a serial number.
 - HA: one health state, model and mode, exactly two members, both in sync, and the roles `Primary` and
-  `Secondary` held by these two different members.
+  `Secondary` held by these two different members. Each member must appear once with an `HA cluster index`
+  and once with an `HA operating index`. Each set of indices must be unique. A member's cluster and operating
+  indices may differ.
 - Interface and counter tables: `parsed_records` is an integer equal to the number of rows, every port has a
   name and no name repeats. `coverage.complete` is false for FortiOS interface tables, because the device prints no
   trunk and no VLAN there; the reply must then name exactly `trunk` and `vlan_id` as missing. No line is unparsed.

@@ -1897,6 +1897,30 @@ def test_an_exos_defect_is_reported_over_the_command_line(tmp_path, capsys):
     assert [item["rule_id"] for item in report["findings"]] == [EXOS_TELNET_RULE]
 
 
+@pytest.mark.parametrize("command", ["run", "collect"])
+def test_duplicate_evidence_counts_rows_and_one_gone_fingerprint(tmp_path, capsys, command):
+    text = exos_positive_text("exos.snmp.default-community")
+    line = next(line for line in text.splitlines(keepends=True) if line.startswith("configure snmp add community "))
+    path = write_config(tmp_path, text.replace(line, line * 2))
+    database = tmp_path / "audit.sqlite"
+    argv = (run_args(path, platform="exos", device=EXOS_DEVICE, store=database) if command == "run" else
+            collect_args(exos_inventory(tmp_path, path), device=EXOS_DEVICE, store=database))
+    code, out, _ = invoke(capsys, argv + ["--json"])
+    assert code == 0
+    report = json.loads(out)
+    rows = len(report["findings"])
+    distinct = len({item["fingerprint"] for item in report["findings"]})
+    assert rows == distinct + 1
+    assert report["states"]["new"] == rows
+    code, out, _ = invoke(capsys, argv)
+    assert code == 0 and f"states: new {rows}," in out and f"state new: {rows}" in out
+    path.write_text(exos_clean_text(), encoding="utf-8")
+    code, out, _ = invoke(capsys, argv + ["--json"])
+    assert code == 0
+    after = json.loads(out)
+    assert after["states"]["gone"] == len(after["gone"]) == distinct
+
+
 def test_an_exos_configuration_is_not_parsed_by_the_fortios_parser(tmp_path, capsys):
     path = write_config(tmp_path, exos_clean_text(), name="switch.conf")
     code, out, _ = audit(capsys, path, as_json=True, device=EXOS_DEVICE)
@@ -2378,3 +2402,25 @@ def test_recorded_defaults_to_standard_disclosure(tmp_path):
     cli._recorded(args, record, snapshot, "fortios:0:example", (), (), {}, {})
     with Store(args.store) as store:
         assert store.last_run(args.tenant, record.name)["disclosure_at_capture"] == DEFAULT_DISCLOSURE
+
+
+@pytest.mark.parametrize("hours", ["inf", "1e999", "nan", "0", "-1"])
+def test_status_invalid_hours_fail_before_opening_store(tmp_path, capsys, monkeypatch, hours):
+    monkeypatch.setattr(cli, "_store_path", lambda *args: pytest.fail("unexpected store access"))
+    code, out, err = invoke(capsys, status_args(tmp_path / "audit.sqlite", hours=hours))
+    assert code == cli.EXIT_ERROR and out == ""
+    assert "--stale-after-hours" in err
+
+
+def test_status_accepts_large_finite_hours(tmp_path, capsys):
+    database = tmp_path / "audit.sqlite"
+    seed_run(database, moment(1))
+    code, out, err = invoke(capsys, status_args(database, hours="1e308", as_json=True))
+    assert code == cli.EXIT_OK and err == ""
+    assert json.loads(out)["stale_after_hours"] == 1e308
+
+
+@pytest.mark.parametrize("hours", [True, "6", pytest.param(10**5000, id="overflow")])
+def test_status_handler_rejects_invalid_hours_like_audit_status(hours):
+    with pytest.raises(cli.Failure, match="--stale-after-hours"):
+        cli._command_status(SimpleNamespace(stale_after_hours=hours))

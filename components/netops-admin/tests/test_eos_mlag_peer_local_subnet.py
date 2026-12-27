@@ -13,7 +13,8 @@ import re
 
 import pytest
 
-from netops_admin import eos, execute
+from netops_admin import execute
+from netops_core.plugins.ar.plan import eos
 from test_eos import make_runtime
 from test_eos_eos_mlag_admin import FIXTURES, LabEOS, change, oob_management, round_trip
 

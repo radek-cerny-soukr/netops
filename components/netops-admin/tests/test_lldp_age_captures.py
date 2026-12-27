@@ -21,8 +21,12 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import endpoint_neighbors, exec_eos, exec_junos, plugin_host
+from netops_admin import endpoint_neighbors, plugin_host
 from netops_admin.errors import Rejected
+from netops_core import api
+
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 
 exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
@@ -147,6 +151,19 @@ class Reader:
         return text
 
 
+def exception_chain(error):
+    """Include implicit contexts even when an explicit cause hides them."""
+    pending = [error]
+    seen = set()
+    while pending:
+        current = pending.pop()
+        if current is None or id(current) in seen:
+            continue
+        seen.add(id(current))
+        yield current
+        pending.extend((current.__cause__, current.__context__))
+
+
 def test_junos_lldp_detail_is_delivered_processed_and_each_outcome_is_told_apart():
     key, bridge = junos_vjunos(bridge=True)
     detail = exec_junos.lldp_detail_command(key)
@@ -165,7 +182,8 @@ def test_junos_lldp_detail_is_delivered_processed_and_each_outcome_is_told_apart
     with pytest.raises(Rejected) as refused:
         exec_junos.port_neighbors(reader, key)
     assert refused.value.reason_codes == reason and detail in reader.delivered
-    assert refused.value.__cause__ is None and not isinstance(refused.value.__context__, KeyError)
+    assert isinstance(refused.value.__cause__, api.Rejected)
+    assert not any(isinstance(error, KeyError) for error in exception_chain(refused.value))
 
     # missing answer: the detail was asked for and not delivered; the rejection carries the same reason code, so
     # only the delivery record proves that the read failed rather than the neighbor being refused

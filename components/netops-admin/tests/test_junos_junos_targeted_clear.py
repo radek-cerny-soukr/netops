@@ -13,11 +13,13 @@ import pytest
 from conftest import request_bytes
 from fake_junos import FIRMWARE, FakeJunos
 
-from netops_admin import engine, execute, junos_clear
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from test_junos import NAME, make_runtime, steps
+
+junos_clear = plugin_host.family_layer("junos", "adapter.junos_clear")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junos_junos_targeted_clear"
 COUNTER = iter(range(1, 10000))

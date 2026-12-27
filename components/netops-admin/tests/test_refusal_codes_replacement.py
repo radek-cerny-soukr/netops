@@ -4,7 +4,9 @@ from types import SimpleNamespace
 import pytest
 from test_family_stavba_3 import switch_plan
 
-from netops_admin import engine, errors, exec_eos, exec_ios, exec_nxos, plugin_host
+from netops_admin import engine, errors, exec_ios, exec_nxos, plugin_host
+
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 
 

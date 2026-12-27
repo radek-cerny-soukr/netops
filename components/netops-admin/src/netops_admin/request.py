@@ -7,8 +7,7 @@ import re
 from netops_admin import plugin_host
 from netops_admin.errors import Rejected, STATE_UNREADABLE, VALUE_INVALID, shown
 from netops_admin.jsontext import loads
-from netops_admin.junos_access_profiles import DHCP as JUNOS_DHCP_SECURITY
-from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS, family_answer, family_rule
+from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS, _eos, _junos, family_answer, family_rule
 from netops_core.profile_request import ProfileBatch, Request
 
 REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
@@ -28,9 +27,7 @@ ATTRIBUTE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 TEXT_VALUE = re.compile(r'^[\x20-\x21\x23-\x5b\x5d-\x7e]*$')
 QUOTED_TEXT_VALUE = re.compile(r'^[\x20-\x7e]*$')
 QUOTED_TEXT_PLATFORMS = ("fortios",)
-# eos switchport admin: EOS stores a port description literally with any printable character, diacritics included
-# (measured on cEOS 4.36.1F); '?' opens the CLI help and is refused like control characters and outer spaces
-UNICODE_TEXT = {("eos", "description")}
+UNICODE_TEXT = _eos.request__UNICODE_TEXT
 MAC_ADDRESS = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"
 MAC_RANGE = re.compile(rf"({MAC_ADDRESS})(?:-({MAC_ADDRESS}))?", re.IGNORECASE)
 OBJECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}")
@@ -46,7 +43,7 @@ def inverse_profile_changes(op, before, after):
 
 
 def endpoint_impact_scope(table, key):
-    return key.partition("@")[0] if table == JUNOS_DHCP_SECURITY else key
+    return _junos.request__endpoint_impact_scope(table, key)
 
 
 def fabric_engine_restore_request(device, candidate, reason, user_request, request_id):
@@ -64,7 +61,7 @@ def profile_undo_request(profile, op, key, changes, *, before, device, impact, c
             for other in values.get(value, ()):
                 changes.setdefault(other, before.get(other))
     policy = family_answer(profile.platform, "undo_policy", profile)
-    if profile.table == JUNOS_DHCP_SECURITY and impact == key:
+    if _junos.request__profile_undo_request(profile, impact, key):
         # Older journals recorded the group key. Bind their undo preview to the entire VLAN.
         impact = endpoint_impact_scope(profile.table, key)
     if restore := family_rule(profile.platform, "restored_changes"):
@@ -173,7 +170,7 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
         raise Rejected(["request_id must match %s" % REQUEST_ID.pattern], reason_codes=[VALUE_INVALID])
     impact = data.get("endpoint_impact")
     if impact is not None and (not isinstance(impact, str) or impact != endpoint_impact_scope(table, key)):
-        target = "the entire VLAN (the VLAN part of VLAN@GROUP)" if table == JUNOS_DHCP_SECURITY else (
+        target = _junos.request__parse_request(table) or (
             "the affected object (the request key)")
         raise Rejected(["endpoint_impact must explicitly name " + target], reason_codes=[VALUE_INVALID])
     return Request(
@@ -209,21 +206,17 @@ def canonical_value(attribute, value, platform: str) -> str:
     address = family_answer(platform, "canonical_address", platform, name, value)
     if address is not None:
         return address
-    if platform == "junos" and name in ("name-servers", "ntp-source-address"):
-        # junos port ownership: addresses in the form Junos shows them; name-servers is an ordered list
-        from netops_admin.junos import canonical_address, canonical_addresses
-        return canonical_addresses(value) if name == "name-servers" else canonical_address(value)
-    if platform in ("ios", "iosxe", "eos", "nxos") and name == "allowed-vlans":
+    address = _junos.request__address(platform, name, value)
+    if address is not None:
+        return address
+    if _eos.request__allowed_vlans(platform, name):
+        from netops_admin.ios import vlan_numbers, vlan_text
+        return _eos.request__canonical_value(value, vlan_numbers, vlan_text)
+    if platform in ("ios", "iosxe", "nxos") and name == "allowed-vlans":
         from netops_admin.ios import vlan_numbers, vlan_text
         return vlan_text(vlan_numbers(value))
     if attribute.type == "name-list":
-        if platform == "junos" and name == "members":
-            from netops_admin.junos import PHYSICAL
-            if (not isinstance(value, list) or len(value) > 128
-                    or not all(isinstance(item, str) and PHYSICAL.fullmatch(item) for item in value)
-                    or len(value) != len(set(value))):
-                raise Rejected(["Junos members must be a list of distinct physical Ethernet ports"],
-                               reason_codes=[VALUE_INVALID])
+        if _junos.request__canonical_value(platform, name, value):
             return " ".join(sorted(value))
         names = family_answer(platform, "canonical_name_list", platform, name, value)
         if names is not None:
@@ -341,10 +334,8 @@ def canonical_value(attribute, value, platform: str) -> str:
         if not value.isprintable() or "?" in value or value != value.strip():
             raise Rejected(["attribute %s may hold printable characters only, without '?' and without leading or "
                             "trailing spaces" % name], reason_codes=[VALUE_INVALID])
-    elif attribute.type == "text" and platform == "junos" and name == "description":
-        # junos vlan admin JP17: Junos stores a quoted description as UTF-8 text, diacritics included (measured)
-        from netops_admin.junos import text_value
-        text_value(value)
+    elif _junos.request__description(attribute, platform, name):
+        _junos.request__text_value(value)
     elif attribute.type == "text" and platform in QUOTED_TEXT_PLATFORMS:
         if not QUOTED_TEXT_VALUE.fullmatch(value):
             raise Rejected(["attribute %s may hold printable ASCII only" % name], reason_codes=[VALUE_INVALID])

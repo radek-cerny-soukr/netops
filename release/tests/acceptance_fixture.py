@@ -7,6 +7,7 @@ stand-ins for the omitted release files (the privacy checks treat a file name th
 list mentions as an asset name only when the file is present), lets a test replace or add reports and rewrites the acceptance manifest and the checksum list so that they cover the
 changed reports, as the collector does before signing.
 """
+import copy
 import hashlib
 import json
 import os
@@ -143,6 +144,124 @@ def install_cases(version, digest):
         else:
             audit["rc"] = value
         yield "audit rc missing" if value is DELETE else f"audit rc {value}", report, 1
+
+
+def install_rc_cases(report):
+    """One change at a time, keeping the expected HTTP 401 and TEST signature branch."""
+    for i, check in enumerate(report["checks"]):
+        for value in (4, False, 0.0, DELETE):
+            checks = [dict(item) for item in report["checks"]]
+            if value is DELETE:
+                del checks[i]["rc"]
+            else:
+                checks[i]["rc"] = value
+            yield check["check"], "missing" if value is DELETE else repr(value), dict(report, checks=checks)
+
+
+def install_field_cases(report):
+    """Each replacement contradicts the otherwise successful installation."""
+    invalid = {
+        "schema": ["netops-acceptance-blind-install/1"], "host.os": ["Fedora"], "host.os_version": [" ", 13],
+        "host.architecture": [["amd64"]], "host.docker_mode": ["rootless", "other"], "host.docker_version": [False],
+        "step3.branch": ["rootless", "unknown"], "step5.branch": ["download", "unknown"],
+        "version": [report["version"] + "\u200b"],
+        "step5.signature": ["release", "TEST"], "step5.release_rc": [0, False, 1.0, "1", 2**63, -2**63 - 1],
+        "signature_scope": [" ", 1], "step6.branch": ["unknown"],
+        "compose.state": ["exited", ["running"]], "compose.health": ["unhealthy", True],
+        "healthz.http_code": [200.0, "200", 503], "healthz.body.status": ["degraded", []],
+        "healthz.body.version": ["1.0.28", 29], "digest_check.method": ["other", {}],
+        "digest_check.result": [["MATCH"], "MISMATCH"], "digest_check.expected": [None],
+        "digest_check.running": [True], "selftest.status": ["FAIL"], "selftest.failed": [False, 0.0],
+    }
+    for session in ("tty", "no_tty"):
+        prefix = f"step3.new_session.{session}."
+        invalid[prefix + "server_version"] = [None, " ", 1]
+        invalid[prefix + "docker_group"] = [False, 1]
+        invalid[prefix + "rc"] = [1, False, 0.0]
+    for step in ("step3", "step5", "step6"):
+        invalid[step + ".rc"] = [4, False, 0.0, "0"]
+    for path, values in invalid.items():
+        *parents, key = path.split(".")
+        for value in [DELETE, *values]:
+            changed = copy.deepcopy(report)
+            target = changed
+            for parent in parents:
+                target = target[parent]
+            if value is DELETE:
+                del target[key]
+            else:
+                target[key] = value
+            yield path, "missing" if value is DELETE else repr(value), changed
+
+
+ACTION_SUITES = ("blackbox", "redteam", "device", "failclosed", "syslog", "token-output")
+
+
+def actions_sample(commit, index, platforms, build):
+    """Use the published suites and add the runtime identity recorded from 1.0.29."""
+    reports = {}
+    for arch, digest in platforms.items():
+        for suite in ACTION_SUITES:
+            row = f"actions-{arch}-{suite}"
+            report = json.loads(Path(FIXTURE, f"acceptance-{row}.json").read_text())
+            report.update(candidate_commit=commit, candidate_image=index, architecture=arch,
+                          platform_digest=digest, job="runtime", **build)
+            reports[row] = report
+    return reports
+
+
+def report_key_cases(report):
+    """PowerShell rejects empty names and ordinal case collisions at any depth."""
+    yield "empty top-level key", {**report, "": 1}, False
+    for keys, valid in (
+            ({"": 1}, False), ({"ß": 1, "ss": 2}, True), ({"ı": 1, "I": 2}, True),
+            ({"K": 1, "K": 2}, True), ({"ſ": 1, "S": 2}, True), ({"σ": 1, "ς": 2}, False),
+            ({"ᾀ": 1, "ᾈ": 2}, False), ({"𐐀": 1, "𐐨": 2}, False),
+            ({"\u019b": 1, "\ua7dc": 2}, True), ({"\U00010d70": 1, "\U00010d50": 2}, True)):
+        yield repr(keys), dict(report, metadata=keys), valid
+        yield ("nested", repr(keys)), dict(report, metadata=[{"data": keys}]), valid
+
+
+def actions_cases(reports, *, valid=False):
+    """Invalid replacements by default, with separate positive controls for both signing gates."""
+    row = "actions-amd64-device"
+    for label, changed, accepted in report_key_cases(reports[row]):
+        if accepted == valid:
+            yield "device", label, {row: changed}
+    if valid:
+        return
+    for suite in ACTION_SUITES:
+        row, other = (f"actions-{arch}-{suite}" for arch in ("amd64", "arm64"))
+        report = reports[row]
+        yield suite, "swapped", {row: reports[other], other: report}
+        for key, value in (("architecture", "arm64"), ("platform_digest", reports[other]["platform_digest"]),
+                           ("workflow_run_id", str(int(report["workflow_run_id"]) + 1)), ("job", "build"),
+                           ("workflow_run_attempt", str(int(report["workflow_run_attempt"]) + 1)),
+                           ("schema", "netops-acceptance-probe/1"), ("summary", {"FAIL": len(report["checks"])})):
+            yield suite, key, {row: dict(report, **{key: value})}
+            yield suite, "missing " + key, {row: {k: v for k, v in report.items() if k != key}}
+    row = "actions-arm64-token-output"
+    for summary in ({}, {"PASS": 2}, {"PASS": True}, {"PASS": 1.0}, {"PASS": 1, "FAIL": 0},
+                    {"PASS": 1, "unknown": 0}, {"PASS": "1"}, None, []):
+        yield "token-output", repr(summary), {row: dict(reports[row], summary=summary)}
+    row = "actions-amd64-device"
+    report = reports[row]
+    for key in ("checks", "candidate_commit", "candidate_image", "schema", "summary", "architecture",
+                "platform_digest", "workflow_run_id", "workflow_run_attempt", "job"):
+        changed = report.copy()
+        changed[key.capitalize()] = changed.pop(key)
+        yield "device", key.capitalize(), {row: changed}
+    for key in ("check", "status"):
+        changed = copy.deepcopy(report)
+        first = changed["checks"][0]
+        first[key.capitalize()] = first.pop(key)
+        yield "device", key.capitalize(), {row: changed}
+    for value in ("FAIL", None, ["PASS"]):
+        yield "device", f"status {value!r}", {row: dict(report, status=value)}
+    checks = report["checks"] + [dict(check="", status="PASS")]
+    yield "device", "empty name", {row: dict(report, checks=checks, summary={"PASS": len(checks)})}
+    yield "device", "duplicate summary", {row: dict(report, Summary=report["summary"])}
+    yield "device", "nested collision", {row: dict(report, metadata=[{"data": {"id": 1, "ID": 1}}])}
 
 
 def probe(arch, **changes):
@@ -335,10 +454,10 @@ class AcceptanceDir:
 
 # The first scoped release and the current release use the published predecessor manifests.
 SCOPED_VERSION = "1.0.24"
-NEXT_VERSION = "1.0.28"
+NEXT_VERSION = "1.0.29"
 SCOPED_SOURCE = ("1.0.23", "486e505bd2154ee15f73da0628362705b5ebad63",
                  "ghcr.io/radek-cerny-soukr/netops@sha256:b280759d579232ccdc2f3c2b112b284e0ed303e0b32a41f80b2e54f96b8c79d9")
-_previous = json.loads(Path(HERE, "fixtures/release-1.0.27/netops-1.0.27-manifest.json").read_text())
+_previous = json.loads(Path(HERE, "fixtures/release-1.0.28/netops-1.0.28-manifest.json").read_text())
 NEXT_SOURCE = (_previous["version"], _previous["source"]["commit"],
                _previous["image"]["name"] + "@" + _previous["image"]["index_digest"])
 
@@ -367,6 +486,21 @@ def transfer_tree(root, version):
     return release
 
 
+def runtime_tree(root):
+    """Stage an isolated 1.0.28 to 1.0.29 pair for the first runtime context tests."""
+    release = transfer_tree(root, "1.0.29")
+    fixtures = release / "tests/fixtures"
+    previous = json.loads((fixtures / "release-1.0.27/netops-1.0.27-manifest.json").read_text())
+    previous["version"] = "1.0.28"
+    path = fixtures / "release-1.0.28/netops-1.0.28-manifest.json"
+    path.parent.mkdir(exist_ok=True)
+    path.write_text(json.dumps(previous))
+    order = [dict(version="1.0.28", manifest_sha256=sha256(path.read_bytes())), dict(version="1.0.29")]
+    (fixtures / "transfer-order.json").write_text(json.dumps(order))
+    image = previous["image"]
+    return release, ("1.0.28", previous["source"]["commit"], image["name"] + "@" + image["index_digest"])
+
+
 SHORT_CHECKS = [
     "client-version", "server-listen", "tls-instance-ca", "container-pre-client", "image-inspect",
     "client-positive-exit", "client-bad-token-exit", "audit-append-only", "audit-request-response-correlation",
@@ -378,12 +512,16 @@ SHORT_CHECKS = [
 EXTENDED = ["clients-full", "probe", "task-review", "collection-rehearsal", "text-review", "live-scenario"]
 
 
-def scoped_sample(commit, index, platforms, steps, version=SCOPED_VERSION):
+def scoped_sample(commit, index, platforms, steps, version=SCOPED_VERSION, *, source=None):
     """Derived from the published client reports and the installation, transfer and probe fixtures."""
     scope = dict(mode="extended" if steps else "standard", candidate_commit=commit, steps=list(steps))
-    source = NEXT_SOURCE if version == NEXT_VERSION else SCOPED_SOURCE
+    if source is None:
+        source = NEXT_SOURCE if version == NEXT_VERSION else SCOPED_SOURCE
     receipt = transfer(commit, index, source=source, version=version)
     reports = {"transfer-amd64": receipt}
+    if tuple(map(int, version.split("."))) >= (1, 0, 29):
+        build = json.loads(Path(FIXTURE, f"netops-{VERSION}-manifest.json").read_text())["build"]
+        reports.update(actions_sample(commit, index, platforms, build))
     for row in ("codex-cli-e2e", "claude-code-e2e"):
         with open(os.path.join(FIXTURE, f"acceptance-{row}.json"), encoding="utf-8") as stream:
             client = json.loads(stream.read().replace(INDEX, index))

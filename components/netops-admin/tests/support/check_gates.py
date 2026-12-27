@@ -28,6 +28,7 @@ def _family_gates(name):
 
 LINUX = _family_gates("gates_linux")
 RUCKUS = _family_gates("gates_ruckus")
+SWITCHES = _family_gates("gates_switches")
 OTHER_ROLES = ("netops_auditor", "netops_helper")
 PLANNING_MODULES = frozenset((
     "__future__", "argparse", "dataclasses", "hashlib", "ipaddress", "json", "pathlib", "re", "sys",
@@ -54,7 +55,6 @@ XT_FABRIC_PLANNERS = {XT + ".plan": frozenset(("fabric_engine_l2", "fabric_engin
 # The write layers that a module or one of its parts takes, by name.
 XT_WRITE_IMPORTS = (
     ("cli.py", "plan", ("exos_poe",)),
-    ("eos_cycle.py", "plan", ("exos_poe",)),
     ("ios_cycle.py", "plan", ("exos_poe",)),
     ("engine.py", "plan", ("exos", "fabric_engine_admin")),
     ("legacy.py", "plan", ("fabric_engine_fabric",)),
@@ -64,26 +64,15 @@ XT_WRITE_IMPORTS = (
 # Files that the division of a shared module or a later plan point creates: (originals, files). Each new file has the
 # import rules of the files it comes from, also before it exists.
 PARTS = (
-    (("access.py",), (
-        "family_cisco_device_access.py", "family_eos_device_access.py", "family_junos_device_access.py",
-    )),
-    (("cli.py", "mcp_server.py",), (
-        "family_cisco_cli.py", "family_eos_cli.py", "family_junos_cli.py",
-    )),
-    (("config.py", "profiles.py", "request.py",), (
-        "family_cisco_profile_rules.py", "family_eos_profile_rules.py", "family_junos_profile_rules.py",
-    )),
+    (("access.py",), ("family_cisco_device_access.py",)),
+    (("cli.py", "mcp_server.py"), ("family_cisco_cli.py",)),
+    (("config.py", "profiles.py", "request.py"), ("family_cisco_profile_rules.py",)),
     (("engine.py",), (
         "engine_build.py", "engine_build_commands.py", "engine_build_document.py", "engine_build_input.py",
         "engine_build_state.py", "engine_digest.py", "engine_operations.py", "engine_read.py", "engine_state.py",
         "engine_values.py", "engine_verify.py", "family_cisco_build_commands.py", "family_cisco_build_document.py",
         "family_cisco_build_input.py", "family_cisco_build_state.py", "family_cisco_operations.py",
         "family_cisco_state.py", "family_cisco_stored.py", "family_cisco_verify.py",
-        "family_eos_build_commands.py", "family_eos_build_document.py", "family_eos_build_input.py",
-        "family_eos_build_state.py", "family_eos_operations.py", "family_eos_state.py", "family_eos_stored.py",
-        "family_eos_verify.py", "family_junos_build_commands.py", "family_junos_build_document.py",
-        "family_junos_build_input.py", "family_junos_build_state.py", "family_junos_operations.py",
-        "family_junos_state.py", "family_junos_stored.py", "family_junos_verify.py",
     )),
     (("execute.py",), (
         "execute_adapters.py", "execute_apply.py", "execute_change.py", "execute_clear.py",
@@ -92,13 +81,6 @@ PARTS = (
         "execute_return.py", "execute_unblock.py", "execute_undo.py", "execute_values.py", "execute_wait.py",
         "family_cisco_apply.py", "family_cisco_change.py", "family_cisco_clear.py", "family_cisco_dispatch.py",
         "family_cisco_prepare.py", "family_cisco_recover.py", "family_cisco_return.py", "family_cisco_undo.py",
-        "family_eos_apply.py", "family_eos_change.py", "family_eos_clear.py", "family_eos_dispatch.py",
-        "family_eos_prepare.py", "family_eos_recover.py", "family_eos_undo.py", "family_junos_apply.py",
-        "family_junos_change.py", "family_junos_clear.py", "family_junos_dispatch.py", "family_junos_prepare.py",
-        "family_junos_recover.py", "family_junos_return.py", "family_junos_undo.py",
-    )),
-    (("readiness.py",), (
-        "family_junos_readiness.py",
     )),
 )
 ORIGINS = {part: originals for originals, files in PARTS for part in files}
@@ -159,16 +141,6 @@ FILE_RULES = {
             "InvalidParameter", "_observed", "_remedy", "check_parameter", "parse",
         )),
     }),
-    # The adapter of the Admin role to the Core registry (1.0.24): the role imports Core, never the reverse; no I/O.
-    "legacy.py": (PLANNING_MODULES, {
-        "collections.abc": frozenset(("Callable", "Mapping")),
-        "types": frozenset(("MappingProxyType",)),
-        "netops_core": frozenset(("legacy",)),
-        "netops_core.profile_request": frozenset(("BATCH", "ProfileBatch", "Request")),
-        "netops_core.api": frozenset(("CapabilityKind", "MissingOperation", "PluginResources")),
-        "netops_core.domain": frozenset(("Operation", "Role")),
-        "netops_core.registry": frozenset(("Registry",)),
-    }),
     # The port check of a one-shot action (1.0.19): the facts of the prechecks of one plan in a context variable; no I/O.
     "port_guard.py": (PLANNING_MODULES, {
         "contextlib": frozenset(("contextmanager",)),
@@ -224,12 +196,6 @@ FILE_RULES = {
         "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
         "netops.files": frozenset(("read_private", "sync_directory", "write_private")),
     }),
-    # Operator-only Junos export and restore (JUNOS-CONFIG): pinned SSH exec reads and one interactive configuration session.
-    "backup_junos.py": (PLANNING_MODULES | {"os", "secrets", "time"}, {
-        "hmac": frozenset(("compare_digest",)),
-        "netops.files": frozenset(("write_private",)),
-        "netops_core": frozenset(("hostkey", "session", "ssh", "tested", "vault")),
-    }),
     "notify.py": (EXECUTION_MODULES | {"ssl", "urllib.error", "urllib.request", "subprocess"}, {**INPUTS, **VALIDATION}),
     # firmware_warnings: the in-process observation of the firmware read by the same call (no I/O), as in
     # access.py and mcp_server.py; the core redaction of the secret classes (pure text rules, as in fortios_redact.py)
@@ -253,9 +219,7 @@ FILE_RULES = {
                                              "_without_defaults", "is_isolated_plan", "tracks_policy_uuid")),
     }),
     "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
-    "exec_eos.py": (EXECUTION_MODULES, {}),
     "exec_ios.py": (EXECUTION_MODULES, {}),
-    "exec_junos.py": (EXECUTION_MODULES, {"netops_core.port_protection": frozenset(("vlan_identifier",))}),
     # The NX-OS save diff masks secret values with the shared Cisco dialect rules (pure text rules).
     # firmware_warnings: the release that the snapshot of the same call names (no I/O)
     "exec_nxos.py": (EXECUTION_MODULES, {"netops_core": frozenset(("firmware_warnings",)),
@@ -318,6 +282,20 @@ FILE_RULES = {
     }),
 }
 PATH_RULES = {
+    # The adapter of the Admin role to the Core registry (1.0.24): the role imports Core, never the reverse; no I/O.
+    "src/netops_admin/legacy.py": (PLANNING_MODULES, {
+        "collections.abc": frozenset(("Callable", "Mapping")),
+        "types": frozenset(("MappingProxyType",)),
+        "netops_core": frozenset(("legacy",)),
+        "netops_core.profile_request": frozenset(("BATCH", "ProfileBatch", "Request")),
+        "contextlib": frozenset(("contextmanager", "nullcontext")),
+        "netops_core.api": frozenset(("AdminDisclosure", "Apply", "CapabilityKind", "MissingOperation", "Plan",
+                                      "PluginResources", "Preview", "Undo")),
+        "netops_core.host": frozenset(("operation_context",)),
+        "netops_core.platforms": frozenset(("MANIFEST",)),
+        "netops_core.domain": frozenset(("Operation", "Role")),
+        "netops_core.registry": frozenset(("Registry",)),
+    }),
     # Preview identifiers and character categories in approval reasons.
     "src/netops_admin/approval.py": (PLANNING_MODULES | {"secrets", "unicodedata"}, {
         # secrets in the warnings and the service outage of a stored summary
@@ -349,7 +327,8 @@ PATH_RULES = {
         "netops_core": frozenset(("api", "rules")),
         "netops_core.api": frozenset(("PluginResources",)),
         "netops_core.domain": frozenset(("Operation", "Role")),
-        "netops_core.host": frozenset(("AdminHost", "ConvertingObject", "bind_group", "converting_errors",
+        "netops_core.host": frozenset(("AdminHost", "ConvertingObject", *SWITCHES.HOST_SERVICES,
+                                      "bind_group", "converting_errors",
                                       "operation_context", "role_service")),
         "netops_core.registry": frozenset(("Registry", "layer", "role_family")),
         "cryptography.exceptions": frozenset(("InvalidTag",)),
@@ -373,23 +352,6 @@ PATH_RULES = {
     }),
     "src/netops_admin/cisco_forwarding_guard.py": (PLANNING_MODULES, {
         "netops_core.port_protection": frozenset(("port_protected",)),
-    }),
-    "src/netops_admin/eos_identity.py": (PLANNING_MODULES, {
-        "base64": frozenset(("b64decode",)), "hmac": frozenset(("compare_digest",)),
-    }),
-    "src/netops_admin/eos_maintenance.py": (PLANNING_MODULES, {"math": frozenset(("isfinite",))}),
-    "src/netops_admin/eos_snmp_user.py": (PLANNING_MODULES, {"hmac": frozenset(("compare_digest",))}),
-    # Junos checks public-key encoding and VLAN selectors without opening a transport.
-    "src/netops_admin/junos_management_profiles.py": (PLANNING_MODULES | {"base64", "binascii"}, {}),
-    "src/netops_admin/junos_platform_profiles.py": (PLANNING_MODULES, {
-        "netops_core.port_protection": frozenset(("vlan_identifier",)),
-    }),
-    # Junos AAA seals the encrypted state for undo and binds its identity to the journal.
-    "src/netops_admin/junos_aaa.py": (PLANNING_MODULES | {"hmac"}, {
-        "cryptography.exceptions": frozenset(("InvalidTag",)),
-        "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
-        "os": frozenset(("urandom",)),
-        "types": frozenset(("SimpleNamespace",)),
     }),
     # Only the registered execution adapters use the ADC probe and certificate libraries.
     "src/netops_admin/fortinet_execution.py": (PLANNING_MODULES, {
@@ -425,14 +387,9 @@ PATH_RULES = {
         "netops_core": frozenset(("api", "readiness")),
         "netops_core.disclosure_strict.reporting": frozenset(("disclosure_report",)),
     }),
-    # IOS save computes a configuration diff in memory. The IOS and EOS save previews mask secret values with the
-    # shared Cisco dialect rules (pure text rules) and name their redaction version.
+    # IOS save computes a configuration diff in memory, masks secret values and names its redaction version.
     "src/netops_admin/ios_save.py": (PLANNING_MODULES, {
         "difflib": frozenset(("SequenceMatcher",)),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_core.disclosure": frozenset(("secret_syntax_cisco",)),
-    }),
-    "src/netops_admin/eos_save.py": (PLANNING_MODULES, {
         "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
         "netops_core.disclosure": frozenset(("secret_syntax_cisco",)),
     }),
@@ -441,14 +398,6 @@ PATH_RULES = {
         "hmac": frozenset(("compare_digest",)),
         "netops_core": frozenset(("hostkey", "legacy_ssh", "ssh", "tested", "vault")),
         "netops.files": frozenset(("write_private",)),
-    }),
-    # Operator-only EOS export uses the pinned SSH client and the shared private archive helpers.
-    "src/netops_admin/backup_eos.py": (PLANNING_MODULES | {"datetime", "fcntl", "os"}, {
-        "hmac": frozenset(("compare_digest",)),
-        "uuid": frozenset(("uuid4",)),
-        "netops_core": frozenset(("hostkey", "ssh")),
-        "netops_core.vault": frozenset(("Credential", "VaultError")),
-        "netops.files": frozenset(("read_private", "sync_directory", "write_private")),
     }),
     # Operator-only NX-OS export uses pinned SSH and shared private file helpers.
     "src/netops_admin/backup_nxos.py": (PLANNING_MODULES | {"fcntl", "os"}, {
@@ -464,6 +413,7 @@ PATH_RULES = {
         "netops.files": frozenset(("write_private",)),
     }),
 }
+PATH_RULES.update(SWITCHES.path_rules(PLANNING_MODULES))
 for _family in (LINUX, RUCKUS):
     FILE_RULES.update(_family.file_rules(PLANNING_MODULES, EXECUTION_MODULES, ACLI_ERROR))
     PATH_RULES.update(_family.path_rules(PLANNING_MODULES, EXECUTION_MODULES))
@@ -827,10 +777,11 @@ def _layer_errors(relative: str, tree: ast.AST, allowed_from: dict, accessor: st
 
 
 def _registry_layer_errors(relative: str, tree: ast.Module) -> list:
-    """Only the module-level host lookups (ACCESSORS, family_layer, _error_class) may import and call the registry's layer function."""
+    """Only the reviewed module-level host lookups may use the registry layer function."""
     errors = []
     body = {statement for node in tree.body if isinstance(node, ast.FunctionDef)
-            and node.name in (*ACCESSORS, "family_layer", "_error_class") for statement in node.body}
+            and node.name in (*ACCESSORS, "family_layer", "_error_class")
+            for statement in node.body}
 
     def visit(node, inside=False):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
@@ -854,10 +805,11 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
     errors = []
     modules, allowed_from = _rules(relative)
     tree = ast.parse(source, filename=relative)
+    plugin = relative.startswith("netops_core/plugins/")
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                if alias.name not in modules and not _own(alias.name):
+                if alias.name not in modules and (plugin or not _own(alias.name)):
                     errors.append("%s:%d imports %s" % (relative, node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
@@ -869,7 +821,9 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
                                  "the Extreme plugin" if accessor == "xt_layer" else "the plugin", accessor)
                               for alias in node.names)
                 continue
-            if node.level or _own(module) or module in modules:
+            if plugin and node.level > 2:
+                errors.append(f"{relative}:{node.lineno} imports outside its plugin")
+            if node.level or (not plugin and _own(module)) or module in modules:
                 continue
             allowed = allowed_from.get(module, set())
             for alias in node.names:
@@ -894,9 +848,17 @@ def import_errors(root: Path = ROOT) -> list:
     package = root / "src" / PACKAGE
     host = package / "plugin_host.py"
     pairs, errors = _error_pairs(host.read_text(encoding="utf-8")) if host.exists() else (frozenset(), ())
-    return role_rule_errors() + list(errors) + [error for path in sorted(package.rglob("*.py"))
-                           for error in _file_import_errors(path.relative_to(root).as_posix(),
-                                                            path.read_text(encoding="utf-8"), pairs)]
+    result = role_rule_errors() + list(errors)
+    for path in sorted(package.rglob("*.py")):
+        result.extend(_file_import_errors(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"), pairs))
+    core = root.parent / "netops-core/src"
+    for relative in sorted(SWITCHES.PATHS.values()):
+        path = core / relative
+        if not path.is_file():
+            result.append(f"missing Admin plugin module: {relative}")
+            continue
+        result.extend(_file_import_errors(relative, path.read_text(encoding="utf-8"), pairs))
+    return result
 
 
 def profile_errors(root: Path = ROOT) -> list:

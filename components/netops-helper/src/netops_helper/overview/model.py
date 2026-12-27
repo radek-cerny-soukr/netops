@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import re
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.domain_schema import (  # noqa: F401
     DeviceFacts, ReadResult, ReadSpec, Scope, expiry_state, missing, refused_lines,
 )
@@ -16,6 +18,8 @@ from netops_core.read.overview import (  # noqa: F401
     FACT_FIELDS, MAX_DETAILS, MAX_OUTPUT, MAX_TARGETS, READ_SECONDS, REASONS, TARGET_SECONDS, blank_device,
     encoded_size, utc_now,
 )
+
+from .. import deferred
 
 MAX_MESSAGE = 4 * 1024 * 1024
 DEFAULT_TIMEOUT = 45
@@ -27,23 +31,28 @@ ALIAS_PATTERN = r"^[^\x00-\x20\x7f]+$"
 
 ARGUMENTS = frozenset({"targets", "groups", "inventory_groups", "limit", "after", "timeout_seconds"})
 
-IDENTITY_QUERIES = {
-    "linux": "kernel", "fortinet": "system_status", "fortiadc": "system_status",
-    "ruckus_unleashed": "system_info", "fabric_engine": "version",
-    **dict.fromkeys(("exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
-                     "juniper_junos", "juniper_junos_els"), "version"),
-}
+
+@deferred.once
+def _identity_queries():
+    return {
+        "linux": "kernel", "fortinet": "system_status", "fortiadc": "system_status",
+        "ruckus_unleashed": "system_info", "fabric_engine": "version",
+        **dict.fromkeys(("exos", "cisco_ios", "cisco_xe", "cisco_nxos"), "version"),
+        **layer(Family.ARISTA, "read.hdiag").IDENTITY_QUERIES,
+        **layer(Family.JUNIPER, "read.hdiag").IDENTITY_QUERIES,
+    }
+
+
 REST_TOOLS = {
     "switch_status": "fortiswitch_overview", "switch_health": "fortiswitch_overview",
     "managed_ap": "wifi_aps_live", "ap_status": "wifi_aps_live",
 }
 
 
-
 def with_identity(scope: Scope, specs: tuple[ReadSpec, ...]) -> tuple[ReadSpec, ...]:
     if not isinstance(specs, tuple):
         raise ValueError("overview plan must be a tuple")
-    query = IDENTITY_QUERIES[scope.platform]
+    query = _identity_queries()[scope.platform]
     if specs and not isinstance(specs[0], ReadSpec):
         raise ValueError("invalid overview identity declaration")
     if (specs and specs[0].transport == "ssh" and specs[0].query == query
@@ -61,3 +70,6 @@ def with_identity(scope: Scope, specs: tuple[ReadSpec, ...]) -> tuple[ReadSpec, 
             raise ValueError("invalid overview read declaration")
         seen.add(spec.id)
     return plan
+
+
+__getattr__ = deferred.attributes(__name__, IDENTITY_QUERIES=_identity_queries)

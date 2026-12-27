@@ -4,7 +4,7 @@ from functools import cache
 
 from netops_admin import family_ruckus, plugin_host
 from netops_admin import (
-    cisco_management_auth, cisco_port_auth, cisco_port_settings, cisco_snmp_profile, cisco_snmp_vacm, junos, junos_g140,
+    cisco_management_auth, cisco_port_auth, cisco_port_settings, cisco_snmp_profile, cisco_snmp_vacm,
 )
 from netops_admin.errors import Rejected
 from netops_core import plan_state
@@ -38,6 +38,15 @@ from netops_admin.engine_read import (
 from netops_admin.engine_verify import verify, _verify, _exos_exact_undo
 
 
+def __getattr__(name):
+    """Keep the former Junos module exports available on first access."""
+    if name == "junos":
+        return plugin_host.family_layer("junos", "plan.junos")
+    if name == "junos_g140":
+        return plugin_host.family_layer("junos", "plan.junos_g140")
+    raise AttributeError(name)
+
+
 class _Planner:
     """Resolve the planning adapter after the Admin host (which itself imports engine) is available."""
 
@@ -53,7 +62,9 @@ fortios = _Planner("fortios")
 
 @cache
 def _adapters():
-    from netops_admin import eos, ios, nxos
+    from netops_admin import ios, nxos
+    eos = plugin_host.family_layer("eos", "plan.eos")
+    junos = plugin_host.family_layer("junos", "plan.junos")
 
     return plugin_host.Adapters(
         {"fortios": fortios, "eos": eos, "ios": ios, "iosxe": ios,
@@ -77,14 +88,16 @@ def _impact_platforms():
     """Platforms whose port changes accept endpoint_impact."""
     from netops_admin import ios
 
-    return ios.PLATFORMS + ("eos", "junos", "nxos")
+    return ios.PLATFORMS + (plugin_host.family_layer("eos", "plan.aread").engine__impact_platforms(),
+                            plugin_host.family_layer("junos", "plan.aread").engine__impact_platforms(), "nxos")
 
 
 @cache
 def _batch_platforms():
     from netops_admin import ios
 
-    return ("nxos", "eos", "junos", "fortios", *ios.PLATFORMS)
+    return ("nxos", plugin_host.family_layer("eos", "plan.aread").engine__batch_platforms(),
+            plugin_host.family_layer("junos", "plan.aread").engine__batch_platforms(), "fortios", *ios.PLATFORMS)
 
 
 @cache
@@ -93,8 +106,8 @@ def _batch_rollback():
 
     return {
         "nxos": "timed NX-OS configuration return",
-        "eos": "timed EOS configuration session commit timer",
-        "junos": "Junos commit confirmed and complete configuration readback",
+        **plugin_host.family_layer("eos", "plan.aread").engine__batch_rollback(),
+        **plugin_host.family_layer("junos", "plan.aread").engine__batch_rollback(),
         **{platform: "IOS archive and timed configuration return" for platform in ios.PLATFORMS},
     }
 

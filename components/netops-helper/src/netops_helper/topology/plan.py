@@ -91,6 +91,9 @@ def unavailable(scope, specs):
     coverage = [("lldp", None)]
     if ("lldp", None) in available:
         coverage.extend((kind, None) for kind in LINK_KINDS[1:])
-    if not any(kind.startswith("red_") for kind, _ in available):
+    # An overview adapter without a redundancy read declares whether the platform has no such fact at all. Without
+    # that declaration redundancy is unmeasured.
+    absent = "redundancy" in getattr(adapter(scope.platform), "NOT_APPLICABLE", ())
+    if not absent and not any(kind.startswith("red_") for kind, _ in available):
         coverage.append(("redundancy", None))
     return sorted(set(coverage) - available, key=lambda unit: (unit[1] or "", unit[0]))

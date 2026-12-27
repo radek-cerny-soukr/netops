@@ -18,6 +18,7 @@ and redaction analysis. Every example value is the placeholder
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import cache
 import re
 
 # Redaction scheme of the snapshots, page caches, content hashes and plans (docs/security/redaction-versions.md).
@@ -564,129 +565,147 @@ AUTHORIZATION_SECRET_PARAMETER = (r"(?:signature|sig|response|proof|mac|(?:oauth
                                   r"(?:access|refresh)[-_]token|client[-_]secret|password)")
 
 
-# (class, rule name, compiled pattern over the prefix tail). Specific labels precede generic fallbacks.
-_CLASS_RULES = (
-    ("private-key", "wireguard-private-key", _rule(r"^\s*PrivateKey\s*=")),
-    ("private-key", "pem", _rule(r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:(?!-----END).)*|"
-                                 r"private-key\s+\"?)")),
-    ("ipsec-sa-key", "fortios-sk", _rule(r"^\s*SK_[A-Za-z]{1,4}\s*:")),
-    ("ipsec-sa-key", "fortios-key=", _rule(r"(?<![\w-])key=\d*")),
-    ("ipsec-sa-key", "sa-enc-auth", _rule(r"^\s*(?:enc|dec|auth|ah|esp)\s*:\s*[A-Za-z0-9_-]+")),
-    ("ipsec-sa-key", "linux-xfrm", _rule(r"^\s*(?:enc|auth|auth-trunc|aead)\s+\S+\(\S+\)\s+(?:0x)?")),
-    ("ipsec-sa-key", "sa-key-label", _rule(r"(?:encryption|authentication|cipher|integrity)\s+key\s*:")),
-    # Manual SA keys (OSPFv3 `… ipsec spi N …`, crypto map `set session-key …`): only the key positions, after md5|sha1,
-    # after the cipher of esp (3des, des, aes-cbc 128|192|256: IOS requires the key size of aes-cbc), after
-    # cipher|authenticator and after `ah SPI`, each with an optional type 0|7. The SPI, the algorithms, the key sizes
-    # and the types stay.
-    ("ipsec-sa-key", "manual-sa-key",
-     _rule(r"(?:\bipsec\s+spi\s+\S+\s+(?:\S+\s+)*?(?:md5|sha1|(?:esp\s+(?:\S+\s+)*?)?(?:3des|des|aes-cbc"
-           r"\s+(?:128|192|256)))|\bsession-key\s+(?:inbound|outbound)\s+(?:esp\s+\S+\s+(?:\S+\s+)*?"
-           r"(?:cipher|authenticator)|ah\s+\d+))(?:\s+[07])?\s+")),
-    ("http-credential", "authorization",
-     _rule(r"(?:proxy-)?authorization\s*:\s*(?:[A-Za-z][\w.+-]*\s+|PVEAPIToken=[^=\s]+=)?")),
-    ("http-credential", "proxmox-api-token", _rule(r"(?<![\w-])PVEAPIToken=[^=\s]+=")),
-    ("http-credential", "authorization-parameter",
-     _rule(r"(?<![\w-])(?:proxy-)?authorization\s*:\s*[\w.+-]+\s+"
-           rf"(?:.*?[,;]\s*)?{AUTHORIZATION_SECRET_PARAMETER}\s*=\s*[\"']?")),
-    ("http-credential", "cookie", _rule(r"(?:set-)?cookie\s*:\s*(?:[^=;\s]+=)?")),
-    ("http-credential", "token-header", _rule(r"(?:x-api-key|x-[\w-]*-token|[\w-]+-token)\s*:\s*")),
-    ("url-secret", "userinfo", _rule(r"[a-z][a-z0-9+.-]*://[^/\s:@\"']*:")),
-    ("url-secret", "query", _rule(r"[?&;](?:token|apikey|api_key|access_token|sig|signature|password|passwd|key)=")),
-    ("url-secret", "webhook-path", _rule(_WEBHOOK_PATH)),
-    ("snmp-v3-key", "localized", _rule(r"localized(?:v2)?key\s+(?:\S+\s+)?")),
-    ("snmp-v3-key", "auth-priv-pwd", _rule(r"(?:set\s+)?(?:auth|priv)-pwd\s+(?:ENC\s+)?")),
-    ("snmp-v3-key", "junos-usm", _rule(r"(?:authentication|privacy)-(?:key|password)\s+\"?")),
-    ("snmp-v3-key", "snmp-user-auth-priv",
-     _rule(r"(?:snmp-server\s+user|snmpv3\s+add\s+user|createuser|snmp\s+user)\b.*\b(?:auth|priv|authentication|"
-           r"privacy|md5|sha\S*|aes\S*|des\S*|3des)(?:\s+(?:encrypted|" + _ALGORITHM + r"|\d{2,3}|0x))*\s+\"?")),
-    ("snmp-v3-key", "ruckus-phrase", _rule(r"(?:authentication\s+pass\s+phrase|privacy\s+phrase)\s*=\s*")),
-    ("snmp-community", "snmp-server-community", _rule(r"snmp-server\s+community\s+\"?")),
-    ("snmp-community", "snmp-host-positional",
-     _rule(r"snmp-server\s+host\s+\S+(?:\s+(?:traps|informs|vrf\s+\S+|use-vrf\s+\S+|version\s+(?:1|2c)|v1|v2c))*")),
-    ("snmp-community", "snmp-table-label",
-     _rule(r"(?:snmp\s+)?community\s+(?:name|index|securityname|string(?:\s+(?:configured|is))?)\s*[:=(]?\s*\(?")),
-    ("snmp-community", "bad-community-name", _rule(r"bad\s+community\s+(?:name\s*)?\(?")),
-    ("snmp-community", "net-snmp", _rule(r"(?:(?:ro|rw)community6?\s+|com2sec6?\s+\S+\s+\S+\s+)")),
-    ("snmp-community", "exos-snmpv3-community",
-     _rule(r"snmpv3\s+(?:add|delete)\s+community\s+(?:\"[^\"]*\"\s+|\S+\s+)?(?:encrypted\s+)?(?:name\s+)?\"?")),
-    ("snmp-community", "exos-snmp-community",
-     _rule(r"snmp\s+(?:add|delete)\s+community\s+(?:readonly|readwrite)\s+(?:encrypted\s+)?\"?")),
-    ("snmp-community", "junos-community", _rule(r"(?:set\s+snmp\s+)?(?:community|trap-group)\s+\"?")),
-    ("snmp-community", "snmp-set-community", _rule(r"set\s+(?:community|name)\s+\"?")),
-    ("snmp-community", "ruckus-community", _rule(r"r[ow]\s+community\s*=\s*")),
-    ("snmp-community", "snmp-host-user", _rule(r"user\s*:\s*")),
-    ("snmp-community", "json-community", _rule(r"\"(?:snmp_)?community\"\s*:\s*\"?")),
-    ("aaa-shared-secret", "aaa-key",
-     _rule(r"(?:tacacs|tacplus|radius)(?:-server)?\b.*\b(?:key|secret)(?:\s+[067])?\s+\"?")),
-    ("aaa-shared-secret", "shared-secret", _rule(r"shared[- ]secret(?:\s+encrypted)?\s*[:=]?\s*\"?")),
-    ("aaa-shared-secret", "zoneflex-radius", _rule(r"^\s*(?:auth|acct)\(p\)\s+secret\s*:\s*")),
-    ("aaa-shared-secret", "ruckus-radius", _rule(r"(?:radius|accounting|auth(?:entication)?\s+server)\s+"
-                                                  r"(?:key|secret)\s*=\s*")),
-    ("protocol-key", "macsec-pre-shared-cak", _rule(r"\bpre-shared-key\s+cak\s+\"?")),
-    # EOS `mac security` / `key <ckn> 0|7|8a <cak>`: the types the EOS dialect masks (secret_syntax_cisco.py).
-    ("protocol-key", "macsec-key", _rule(r"^\s*key\s+[0-9a-f]+\s+(?:[0-9]|8a)\s+")),
-    ("protocol-key", "macsec-key-octet-string", _rule(r"^\s*key-octet-string(?:\s+[067])?\s+")),
-    ("psk", "wireguard-preshared-key", _rule(r"^\s*PresharedKey\s*=")),
-    ("psk", "wpa-psk-set-key", _rule(r"\bsecurity\s+wpa\s+psk\s+set-key\s+(?:ascii|hex)\s+[08]\s+")),
-    ("psk", "preshared",
-     _rule(r"(?:pre-shared-key(?:\s+(?:ascii-text|hexadecimal|local|remote|address\s+\S+\s+key|"
-           r"(?:ckn\s+\S+\s+)?cak))?|psksecret|"
-           r"pre-share\s+key(?:\s+[06])?|"
-           r"\bpsk|wpa-psk\s+(?:ascii|hex)(?:\s+[067])?|wpa-passphrase|wpa_passphrase|isakmp\s+key|"
-           r"sae-password|sae-passphrase|dpsk|mpsk\S*|guest\s*pass|bind-password)\s*[:=]?\s*(?:ENC\s+)?\"?")),
-    ("psk", "passphrase", _rule(r"passphrase\s*[:=]?\s*(?:ENC\s+)?\"?")),
-    ("psk", "zoneflex-wep-key", _rule(r'^\s*key\s*[1-4]\s*:\s*(?:64|128)-bit\s+(?:hex|ascii)\s+"')),
-    ("psk", "ruckus-key", _rule(r"^\s*(?:WEP\s+)?(?:Key|PSK|Dynamic\s+PSK|Guest\s+Friendly\s+Key)\s*=\s*")),
-    ("protocol-key", "key-string", _rule(r"key-string(?:\s+[0367])?\s+(?:ENC\s+)?\"?")),
-    ("protocol-key", "isis-hello-auth", _rule(r"hello-auth\b.*\bkey\s+")),
-    ("protocol-key", "isis-authentication-key",
-     _rule(r"(?:^|\s)(?:isis\s+)?authentication\s+(?:key-id\s+\d+\s+algorithm\s+\S+\s+(?:rfc-5310\s+)?)?key"
-           r"(?:\s+(?:[0-9]|8a))?\s+")),
-    ("protocol-key", "ntp-key-file", _rule(r"^\s*\d+\s+(?:M|MD5|SHA(?:3-\d+|\d*)|AES\S*|RMD160)\s+(?:HEX:|ASCII:)?")),
-    ("protocol-key", "authentication-key",
-     _rule(r"(?:authentication-key|message-digest-key\s+\d+\s+md5|md5-key|ospf-md5-key|auth-key|"
-           r"area-password|domain-password|simple-password|hello-password)(?:\s+\d+)?(?:\s+(?:md5|sha\S*|"
-           r"hmac\S*|value|[067]|3))*\s+(?:ENC\s+)?\"?")),
-    ("protocol-key", "fhrp-text", _rule(r"(?:standby|vrrp|glbp)\b.*\bauthentication\s+(?:text|md5\s+key-string)"
-                                         r"(?:\s+[067])?\s+")),
-    ("protocol-key", "ntp-key", _rule(r"ntp\s+(?:key|authentication-key)\s+\d+\s+(?:md5|sha\S*)?(?:\s+[067])?\s*\"?")),
-    ("protocol-key", "neighbor-password", _rule(r"neighbor\s+\S+\s+password(?:\s+(?:[067]|encrypted))?\s+\"?")),
-    ("protocol-key", "macsec-cak", _rule(r"\bcak\s+(?:\S+\s+)?")),
-    ("protocol-key", "ospf-md5", _rule(r"authentication\s+(?:encrypted\s+)?md5\s+\d+\s+(?:key\s+)?\"?")),
-    ("token", "token-label",
-     _rule(r"(?<!\w)(?:api[_ -]?key|api[_ -]?token|access[_ -]?token|refresh[_ -]?token|session[_ -]?token|token|bearer|"
-           r"fortitoken\S*|activation-code)\s*[:=]?\s*(?:ENC\s+)?\"?")),
-    # PagerDuty Events integration keys in a JSON request body (a FortiOS webhook `http-body`).
-    # The plain JSON member ({"routing_key": "…"}) reaches the rules as `routing_key: ` (_JSON_KEY); the escaped one of a
-    # FortiOS http-body ({\\"routing_key\\": \\"…) keeps its quotes.
-    ("token", "json-integration-key",
-     _rule(r'(?:\\?"(?:routing_key|service_key)\\?"|(?<![\w-])(?:routing_key|service_key))\s*:\s*\\?"?')),
-    ("token", "cli-option", _rule(r"--(?:token|api-key|api-token|access-token)(?:=|\s+)")),
-    ("password-hash", "enc", _rule(r"\bENC\s+")),
-    ("password-hash", "cisco-typed", _rule(r"(?:password|key|key-string|md5)\s+[67]\s+")),
-    ("password-hash", "password-label",
-     _rule(r"(?<!\w)(?:enable\s+(?:algorithm-type\s+\S+\s+)?)?(?:password|passwd|secret|encrypted-password|"
-           r"root-authentication\s+\S+|pass)(?:\s+(?:level\s+\d+|[0-9]|sha512|sha256|sha1|md5|scrypt|pbkdf2))*"
-           r"\s*[:=]?\s*(?:ENC\s+)?\"?")),
-    ("password-hash", "exos-account", _rule(r"account\s+(?:(?:admin|user)\s+)?\S+\s+encrypted\s+\"?")),
-    # EXOS `configure account <name> {encrypted} {<password>}`, `create account <type> <name> <password>` and the
-    # Admin rotation `configure account <name> password <old> <new>`: a password typed right after the name.
-    ("password-hash", "exos-account-clear",
-     _rule(r"(?:^|\s)(?:configure\s+account\s+(?!all\s)|create\s+account\s+(?:admin|user|lawful-intercept)\s+)"
-           r"[^\s\"]+\s+(?:password\s+(?:\S+\s+)?)?\"?")),
-    ("password-hash", "shadow", _rule(r"^[ \t]*[^:\s]+:")),
-    ("password-hash", "account-hash", _rule(r"^[ \t]*[^:\s]+:\$[^:\s]*")),
-    ("password-hash", "cli-option", _rule(r"--(?:password|passwd|secret)(?:=|\s+)")),
-)
+_CLASS_RULES: tuple
+_POSITIONAL_TYPE_RULES: tuple
+
+
+@cache
+def _rules():
+    from .credential_steps import _arista_masking, _juniper_masking
+
+    usm, community = _juniper_masking().snmp_rules(_rule)
+    macsec, isis = _arista_masking().protocol_rules(_rule)
+    # (class, rule name, compiled pattern over the prefix tail). Specific labels precede generic fallbacks.
+    _CLASS_RULES = (
+        ("private-key", "wireguard-private-key", _rule(r"^\s*PrivateKey\s*=")),
+        ("private-key", "pem", _rule(r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:(?!-----END).)*|"
+                                     r"private-key\s+\"?)")),
+        ("ipsec-sa-key", "fortios-sk", _rule(r"^\s*SK_[A-Za-z]{1,4}\s*:")),
+        ("ipsec-sa-key", "fortios-key=", _rule(r"(?<![\w-])key=\d*")),
+        ("ipsec-sa-key", "sa-enc-auth", _rule(r"^\s*(?:enc|dec|auth|ah|esp)\s*:\s*[A-Za-z0-9_-]+")),
+        ("ipsec-sa-key", "linux-xfrm", _rule(r"^\s*(?:enc|auth|auth-trunc|aead)\s+\S+\(\S+\)\s+(?:0x)?")),
+        ("ipsec-sa-key", "sa-key-label", _rule(r"(?:encryption|authentication|cipher|integrity)\s+key\s*:")),
+        # Manual SA keys (OSPFv3 `… ipsec spi N …`, crypto map `set session-key …`): only the key positions, after md5|sha1,
+        # after the cipher of esp (3des, des, aes-cbc 128|192|256: IOS requires the key size of aes-cbc), after
+        # cipher|authenticator and after `ah SPI`, each with an optional type 0|7. The SPI, the algorithms, the key sizes
+        # and the types stay.
+        ("ipsec-sa-key", "manual-sa-key",
+         _rule(r"(?:\bipsec\s+spi\s+\S+\s+(?:\S+\s+)*?(?:md5|sha1|(?:esp\s+(?:\S+\s+)*?)?(?:3des|des|aes-cbc"
+               r"\s+(?:128|192|256)))|\bsession-key\s+(?:inbound|outbound)\s+(?:esp\s+\S+\s+(?:\S+\s+)*?"
+               r"(?:cipher|authenticator)|ah\s+\d+))(?:\s+[07])?\s+")),
+        ("http-credential", "authorization",
+         _rule(r"(?:proxy-)?authorization\s*:\s*(?:[A-Za-z][\w.+-]*\s+|PVEAPIToken=[^=\s]+=)?")),
+        ("http-credential", "proxmox-api-token", _rule(r"(?<![\w-])PVEAPIToken=[^=\s]+=")),
+        ("http-credential", "authorization-parameter",
+         _rule(r"(?<![\w-])(?:proxy-)?authorization\s*:\s*[\w.+-]+\s+"
+               rf"(?:.*?[,;]\s*)?{AUTHORIZATION_SECRET_PARAMETER}\s*=\s*[\"']?")),
+        ("http-credential", "cookie", _rule(r"(?:set-)?cookie\s*:\s*(?:[^=;\s]+=)?")),
+        ("http-credential", "token-header", _rule(r"(?:x-api-key|x-[\w-]*-token|[\w-]+-token)\s*:\s*")),
+        ("url-secret", "userinfo", _rule(r"[a-z][a-z0-9+.-]*://[^/\s:@\"']*:")),
+        ("url-secret", "query", _rule(r"[?&;](?:token|apikey|api_key|access_token|sig|signature|password|passwd|key)=")),
+        ("url-secret", "webhook-path", _rule(_WEBHOOK_PATH)),
+        ("snmp-v3-key", "localized", _rule(r"localized(?:v2)?key\s+(?:\S+\s+)?")),
+        ("snmp-v3-key", "auth-priv-pwd", _rule(r"(?:set\s+)?(?:auth|priv)-pwd\s+(?:ENC\s+)?")),
+        usm,
+        ("snmp-v3-key", "snmp-user-auth-priv",
+         _rule(r"(?:snmp-server\s+user|snmpv3\s+add\s+user|createuser|snmp\s+user)\b.*\b(?:auth|priv|authentication|"
+               r"privacy|md5|sha\S*|aes\S*|des\S*|3des)(?:\s+(?:encrypted|" + _ALGORITHM + r"|\d{2,3}|0x))*\s+\"?")),
+        ("snmp-v3-key", "ruckus-phrase", _rule(r"(?:authentication\s+pass\s+phrase|privacy\s+phrase)\s*=\s*")),
+        ("snmp-community", "snmp-server-community", _rule(r"snmp-server\s+community\s+\"?")),
+        ("snmp-community", "snmp-host-positional",
+         _rule(r"snmp-server\s+host\s+\S+(?:\s+(?:traps|informs|vrf\s+\S+|use-vrf\s+\S+|version\s+(?:1|2c)|v1|v2c))*")),
+        ("snmp-community", "snmp-table-label",
+         _rule(r"(?:snmp\s+)?community\s+(?:name|index|securityname|string(?:\s+(?:configured|is))?)\s*[:=(]?\s*\(?")),
+        ("snmp-community", "bad-community-name", _rule(r"bad\s+community\s+(?:name\s*)?\(?")),
+        ("snmp-community", "net-snmp", _rule(r"(?:(?:ro|rw)community6?\s+|com2sec6?\s+\S+\s+\S+\s+)")),
+        ("snmp-community", "exos-snmpv3-community",
+         _rule(r"snmpv3\s+(?:add|delete)\s+community\s+(?:\"[^\"]*\"\s+|\S+\s+)?(?:encrypted\s+)?(?:name\s+)?\"?")),
+        ("snmp-community", "exos-snmp-community",
+         _rule(r"snmp\s+(?:add|delete)\s+community\s+(?:readonly|readwrite)\s+(?:encrypted\s+)?\"?")),
+        community,
+        ("snmp-community", "snmp-set-community", _rule(r"set\s+(?:community|name)\s+\"?")),
+        ("snmp-community", "ruckus-community", _rule(r"r[ow]\s+community\s*=\s*")),
+        ("snmp-community", "snmp-host-user", _rule(r"user\s*:\s*")),
+        ("snmp-community", "json-community", _rule(r"\"(?:snmp_)?community\"\s*:\s*\"?")),
+        ("aaa-shared-secret", "aaa-key",
+         _rule(r"(?:tacacs|tacplus|radius)(?:-server)?\b.*\b(?:key|secret)(?:\s+[067])?\s+\"?")),
+        ("aaa-shared-secret", "shared-secret", _rule(r"shared[- ]secret(?:\s+encrypted)?\s*[:=]?\s*\"?")),
+        ("aaa-shared-secret", "zoneflex-radius", _rule(r"^\s*(?:auth|acct)\(p\)\s+secret\s*:\s*")),
+        ("aaa-shared-secret", "ruckus-radius", _rule(r"(?:radius|accounting|auth(?:entication)?\s+server)\s+"
+                                                      r"(?:key|secret)\s*=\s*")),
+        ("protocol-key", "macsec-pre-shared-cak", _rule(r"\bpre-shared-key\s+cak\s+\"?")),
+        macsec,
+        ("protocol-key", "macsec-key-octet-string", _rule(r"^\s*key-octet-string(?:\s+[067])?\s+")),
+        ("psk", "wireguard-preshared-key", _rule(r"^\s*PresharedKey\s*=")),
+        ("psk", "wpa-psk-set-key", _rule(r"\bsecurity\s+wpa\s+psk\s+set-key\s+(?:ascii|hex)\s+[08]\s+")),
+        ("psk", "preshared",
+         _rule(r"(?:pre-shared-key(?:\s+(?:ascii-text|hexadecimal|local|remote|address\s+\S+\s+key|"
+               r"(?:ckn\s+\S+\s+)?cak))?|psksecret|"
+               r"pre-share\s+key(?:\s+[06])?|"
+               r"\bpsk|wpa-psk\s+(?:ascii|hex)(?:\s+[067])?|wpa-passphrase|wpa_passphrase|isakmp\s+key|"
+               r"sae-password|sae-passphrase|dpsk|mpsk\S*|guest\s*pass|bind-password)\s*[:=]?\s*(?:ENC\s+)?\"?")),
+        ("psk", "passphrase", _rule(r"passphrase\s*[:=]?\s*(?:ENC\s+)?\"?")),
+        ("psk", "zoneflex-wep-key", _rule(r'^\s*key\s*[1-4]\s*:\s*(?:64|128)-bit\s+(?:hex|ascii)\s+"')),
+        ("psk", "ruckus-key", _rule(r"^\s*(?:WEP\s+)?(?:Key|PSK|Dynamic\s+PSK|Guest\s+Friendly\s+Key)\s*=\s*")),
+        ("protocol-key", "key-string", _rule(r"key-string(?:\s+[0367])?\s+(?:ENC\s+)?\"?")),
+        ("protocol-key", "isis-hello-auth", _rule(r"hello-auth\b.*\bkey\s+")),
+        isis,
+        ("protocol-key", "ntp-key-file", _rule(r"^\s*\d+\s+(?:M|MD5|SHA(?:3-\d+|\d*)|AES\S*|RMD160)\s+(?:HEX:|ASCII:)?")),
+        ("protocol-key", "authentication-key",
+         _rule(r"(?:authentication-key|message-digest-key\s+\d+\s+md5|md5-key|ospf-md5-key|auth-key|"
+               r"area-password|domain-password|simple-password|hello-password)(?:\s+\d+)?(?:\s+(?:md5|sha\S*|"
+               r"hmac\S*|value|[067]|3))*\s+(?:ENC\s+)?\"?")),
+        ("protocol-key", "fhrp-text", _rule(r"(?:standby|vrrp|glbp)\b.*\bauthentication\s+(?:text|md5\s+key-string)"
+                                             r"(?:\s+[067])?\s+")),
+        ("protocol-key", "ntp-key", _rule(r"ntp\s+(?:key|authentication-key)\s+\d+\s+(?:md5|sha\S*)?(?:\s+[067])?\s*\"?")),
+        ("protocol-key", "neighbor-password", _rule(r"neighbor\s+\S+\s+password(?:\s+(?:[067]|encrypted))?\s+\"?")),
+        ("protocol-key", "macsec-cak", _rule(r"\bcak\s+(?:\S+\s+)?")),
+        ("protocol-key", "ospf-md5", _rule(r"authentication\s+(?:encrypted\s+)?md5\s+\d+\s+(?:key\s+)?\"?")),
+        ("token", "token-label",
+         _rule(r"(?<!\w)(?:api[_ -]?key|api[_ -]?token|access[_ -]?token|refresh[_ -]?token|session[_ -]?token|token|bearer|"
+               r"fortitoken\S*|activation-code)\s*[:=]?\s*(?:ENC\s+)?\"?")),
+        # PagerDuty Events integration keys in a JSON request body (a FortiOS webhook `http-body`).
+        # The plain JSON member ({"routing_key": "…"}) reaches the rules as `routing_key: ` (_JSON_KEY); the escaped one of a
+        # FortiOS http-body ({\\"routing_key\\": \\"…) keeps its quotes.
+        ("token", "json-integration-key",
+         _rule(r'(?:\\?"(?:routing_key|service_key)\\?"|(?<![\w-])(?:routing_key|service_key))\s*:\s*\\?"?')),
+        ("token", "cli-option", _rule(r"--(?:token|api-key|api-token|access-token)(?:=|\s+)")),
+        ("password-hash", "enc", _rule(r"\bENC\s+")),
+        ("password-hash", "cisco-typed", _rule(r"(?:password|key|key-string|md5)\s+[67]\s+")),
+        ("password-hash", "password-label",
+         _rule(r"(?<!\w)(?:enable\s+(?:algorithm-type\s+\S+\s+)?)?(?:password|passwd|secret|encrypted-password|"
+               r"root-authentication\s+\S+|pass)(?:\s+(?:level\s+\d+|[0-9]|sha512|sha256|sha1|md5|scrypt|pbkdf2))*"
+               r"\s*[:=]?\s*(?:ENC\s+)?\"?")),
+        ("password-hash", "exos-account", _rule(r"account\s+(?:(?:admin|user)\s+)?\S+\s+encrypted\s+\"?")),
+        # EXOS `configure account <name> {encrypted} {<password>}`, `create account <type> <name> <password>` and the
+        # Admin rotation `configure account <name> password <old> <new>`: a password typed right after the name.
+        ("password-hash", "exos-account-clear",
+         _rule(r"(?:^|\s)(?:configure\s+account\s+(?!all\s)|create\s+account\s+(?:admin|user|lawful-intercept)\s+)"
+               r"[^\s\"]+\s+(?:password\s+(?:\S+\s+)?)?\"?")),
+        ("password-hash", "shadow", _rule(r"^[ \t]*[^:\s]+:")),
+        ("password-hash", "account-hash", _rule(r"^[ \t]*[^:\s]+:\$[^:\s]*")),
+        ("password-hash", "cli-option", _rule(r"--(?:password|passwd|secret)(?:=|\s+)")),
+    )
+    _POSITIONAL_TYPE_RULES = tuple(pattern for _, rule, pattern in _CLASS_RULES if rule in _POSITIONAL_TYPE_RULE_NAMES)
+    if _POSITIONAL_TYPE_RULE_NAMES - {rule for _, rule, _ in _CLASS_RULES}:  # a renamed rule must not drop out silently
+        raise RuntimeError("unknown positional type rule: %s" % sorted(
+            _POSITIONAL_TYPE_RULE_NAMES - {rule for _, rule, _ in _CLASS_RULES}))
+    return _CLASS_RULES, _POSITIONAL_TYPE_RULES
+
+
+def __getattr__(name):
+    # The legacy secret_classes alias exposes the same complete, ordered tables.
+    if name == "_CLASS_RULES":
+        return _rules()[0]
+    if name == "_POSITIONAL_TYPE_RULES":
+        return _rules()[1]
+    raise AttributeError(name)
+
 
 # These rules can match a prefix through a type or algorithm immediately before the value.
 _POSITIONAL_TYPE_RULE_NAMES = frozenset((
     "authentication-key", "aaa-key", "key-string", "neighbor-password", "ntp-key", "fhrp-text", "cisco-typed",
     "macsec-key-octet-string", "wpa-psk-set-key", "manual-sa-key"))
-_POSITIONAL_TYPE_RULES = tuple(pattern for _, rule, pattern in _CLASS_RULES if rule in _POSITIONAL_TYPE_RULE_NAMES)
-if _POSITIONAL_TYPE_RULE_NAMES - {rule for _, rule, _ in _CLASS_RULES}:  # a renamed rule must not drop out silently
-    raise RuntimeError("unknown positional type rule: %s" % sorted(
-        _POSITIONAL_TYPE_RULE_NAMES - {rule for _, rule, _ in _CLASS_RULES}))
 
 # A word that no rule takes as a keyword: a rule that also accepts it in place of a token names any value there.
 _PROBE = "Qz9-probe-value"
@@ -701,7 +720,7 @@ def _grammar_word(prefix: str, head: str, following: list[str]) -> bool:
     for count in range(1, min(3, len(following) - 1) + 1):
         rest = " ".join(following[1:count]) + " " if count > 1 else ""
         through, probe = prefix + head + " " + rest, prefix + _PROBE + " " + rest
-        if any(pattern.search(through) and not pattern.search(probe) for _, _, pattern in _CLASS_RULES):
+        if any(pattern.search(through) and not pattern.search(probe) for _, _, pattern in _rules()[0]):
             return True
     return False
 
@@ -776,38 +795,10 @@ _SNMP_BEFORE_COMMUNITY = re.compile(
     rf"(?i)(?:(?<![\w-])(?:snmp(?:-server)?|trap(?:[\s-]+server)?)\s+(?:community|trap-group)"
     rf"|^{_SNMP_HOST_PREFIX}[ \t]+community)\s*[:=]?\s*[\"']?$"
 )
-JUNOS_SNMP_BLOCK = re.compile(r"(?i)\bsnmp\s*\{")
-_JUNOS_TOKEN = re.compile(rf'/\*[\s\S]*?(?:\*/|\Z)|\#[^\r\n]*|{_QUOTED_SNMP_WORD}|[{{}};]|[^\s{{}};"\'#]+')
 FORTINET_SNMP_SECTION = re.compile(r"(?i)^(?:system snmp|switch-controller snmp-community|"
                                    r"wireless-controller snmp|snmp-community)(?:\s|$)")
 
 
-def junos_snmp_communities(text: str):
-    """Yield the community name spans from Junos configuration inside an SNMP block."""
-    if not JUNOS_SNMP_BLOCK.search(text):
-        return
-    depth = snmp_depth = 0
-    statement = []
-    for token in _JUNOS_TOKEN.finditer(text):
-        word = token.group()
-        if word.startswith(("#", "/*")):
-            continue
-        if word == "{":
-            depth += 1
-            if not snmp_depth and len(statement) == 1 and statement[0].group().lower() == "snmp":
-                snmp_depth = depth
-            elif snmp_depth and len(statement) == 2 and statement[0].group().lower() == "community":
-                yield statement[1].span()
-        elif word == "}":
-            if depth == snmp_depth:
-                snmp_depth = 0
-            depth = max(0, depth - 1)
-        if word in ("{", "}", ";"):
-            statement.clear()
-        elif word.lower() == "snmp" and not text[text.rfind("\n", 0, token.start()) + 1:token.start()].strip():
-            statement[:] = [token]
-        elif len(statement) < 3:
-            statement.append(token)
 _ENC_SHAPE = re.compile(r"[\"']?[A-Za-z0-9+/]{12,}={0,2}[\"']?")
 _ENC_FREE_TEXT = re.compile(r"(?i)\b(?:description|descr|comments?|alias|name|label|title|text)\s+[\"']ENC\s+$")
 def _enc_continued(line_tail: str, value: str, aligned) -> bool:
@@ -903,8 +894,11 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
         low, high = labeled.span("value")
         return (Verdict("secret", "snmp-community", "snmp-labeled-community") if low <= offset < high
                 else Verdict("fact", _fact_kind(value)))
-    if any(low <= offset < high for low, high in junos_snmp_communities(snmp_line)):
-        return Verdict("secret", "snmp-community", "junos-community")
+    from .credential_steps import _arista_masking, _juniper_masking
+
+    junos = _juniper_masking()
+    if verdict := junos.snmp_verdict(snmp_line, offset):
+        return verdict
     if "snmp" in section.lower() and re.fullmatch(r"(?i)[ \t]*set[ \t]+community[ \t]+[\"']?", start):
         return Verdict("secret", "snmp-community", "snmp-set-community")
     prefix = _JSON_ESCAPE.sub(" ", prefix[-160:])
@@ -976,7 +970,7 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
         following = _JSON_ESCAPE.sub(" ", line_tail).split(maxsplit=1)
         if following and following[0] == head:
             through_type = prefix + head + " "
-            if any(pattern.search(through_type) for pattern in _POSITIONAL_TYPE_RULES):
+            if any(pattern.search(through_type) for pattern in _rules()[1]):
                 if len(following) == 2:
                     return Verdict("not-secret", "auth-algorithm" if algorithm else "encrypted-flag")
                 # An exact terminal token at this position is the value on an explicit configuration line.
@@ -1001,7 +995,7 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
     if continued and _grammar_word(prefix, head, following_words):
         return Verdict("not-secret", "auth-algorithm" if algorithm else "encrypted-flag" if type_token else
                        "label-word")
-    for name, rule, pattern in _CLASS_RULES:
+    for name, rule, pattern in _rules()[0]:
         if not pattern.search(prefix):
             continue
         if rule == "authorization" and continued and head.lower() in _AUTHORIZATION_SCHEMES and \
@@ -1015,10 +1009,7 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
             # 192.0.2.5/32`, a description "ENC uplink"); as the response chain (sanitize.FORTI_ENC), the next token
             # is a value when it ends its line or has the base64 shape of an ENC value.
             continue
-        if name == "snmp-community" and rule in ("junos-community", "snmp-set-community", "snmp-host-user") \
-                and not snmp and not (rule == "junos-community" and "set snmp" in context):
-            continue
-        if name == "snmp-community" and rule in ("junos-community", "snmp-set-community") and not snmp_near:
+        if not junos.snmp_context(name, rule, context, snmp, snmp_near):
             continue
         if name == "snmp-community" and rule == "snmp-set-community" and "name" in prefix[-12:].lower() and \
                 "community" not in section.lower():
@@ -1027,12 +1018,10 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
             continue
         if rule == "exos-account-clear" and head.lower() in ("password-policy", "encrypted", "password"):
             continue  # a setting or a flag after the account name (plugins/xt/disclosure/secret_syntax_exos.py)
-        if rule == "junos-usm" and not re.search(r"(?i)snmp|usm", context):
-            continue
         if rule == "manual-sa-key" and aligned is None and stripped in ("0", "7"):
             # Without the line a lone 0|7 at a key position is the type: a manual SA key is a hexadecimal string.
             return Verdict("not-secret", "encrypted-flag")
-        if rule == "macsec-key" and not re.search(r"(?i)\bmac(?:sec| security)\b", section):
+        if not _arista_masking().macsec_context(rule, section):
             continue
         if rule == "snmp-user-auth-priv" and algorithm and _SNMP_ALGORITHM_LABEL.search(prefix):
             continue
@@ -1222,7 +1211,9 @@ def secret_at(text: str, position: int) -> bool:
     line_end = text.find("\n", end)
     line_end = len(text) if line_end < 0 else line_end
     if "community" in text[line_start:line_end].lower():
-        if any(low <= position < high for low, high in junos_snmp_communities(text)):
+        from .credential_steps import _juniper_masking
+
+        if any(low <= position < high for low, high in _juniper_masking().junos_snmp_communities(text)):
             return True
     enc = None
     for enc in _ENC_SEPARATED.finditer(text, line_start, start):

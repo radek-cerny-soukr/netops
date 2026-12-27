@@ -36,6 +36,7 @@ class _Capture:
             device, engine.DeviceCredential(auth), address=address, port=auth.port, login=auth.login,
             connect_timeout_seconds=min(timeout, 20.0), timeout_seconds=timeout,
             idle_timeout_seconds=min(timeout, 10.0), capture_max_bytes=engine._SSH_CAPTURE_MAX_BYTES,
+            charge_command=engine._charge_command,
         ))
         if (budget := engine._active_read_budget()) is not None:
             budget.sessions += 1
@@ -45,7 +46,6 @@ class _Capture:
         engine = self.engine
         self.attempted = name
         engine._read_timeout(engine._SSH_READ_TIMEOUT_SECONDS)
-        engine._charge_command()
         answer = shell.run(acl)
         if acl == fabric_engine.SOFTWARE:
             self.software_read = True
@@ -69,7 +69,6 @@ class _Capture:
         Returns the capabilities, or None after a refusal, which the envelope then names."""
         engine, auth, envelope = self.engine, self.auth, self.envelope
         self.attempted = "enable"
-        engine._charge_command()
         if shell.enable().mode != "privileged_exec":
             raise core_session.SessionError("Fabric Engine did not enter privileged EXEC", code="enable_refused")
         _, flags, flags_state = self.send(shell, "boot_flags", fabric_engine.BOOT_FLAGS)
@@ -146,10 +145,14 @@ def _fabric_engine_capture(engine, auth, query, command, parameters):
     text, rows, unknown = "", [], []
     rc = None
     failure = {}
+    # The session reads the identity itself: a planned step must allow that read before the session opens, and the
+    # read becomes evidence only after the switch answered it.
+    engine._check_planned_source(fabric_engine.PLATFORM, "version", {}, used=False)
     try:
         with ExitStack() as stack:
             shell = capture.open(stack)
             version, description, version_status = capture.send(shell, "version", fabric_engine.SYS_INFO)
+            engine._check_planned_source(fabric_engine.PLATFORM, "version", {})
             identity = fabric_engine.identity(description) if version_status == "ok" else None
             if identity is None:
                 envelope.update(status="unparsed" if version_status == "ok" else version_status)

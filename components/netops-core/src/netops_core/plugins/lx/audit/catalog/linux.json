@@ -204,9 +204,9 @@
       "evidence_fields": [
         "state"
       ],
-      "title": "The host has no running time service with a configured source.",
-      "remediation": "Run chrony or systemd-timesyncd with at least one server.",
-      "known_false_positives": "ntpd, ntpsec and OpenNTPD leave the rule not-evaluated.",
+      "title": "No running time service has a configured network source or local reference clock.",
+      "remediation": "Run chrony with a server, peer or local reference clock, or configure a server for systemd-timesyncd.",
+      "known_false_positives": "A local chrony reference clock counts even when unselected. A malformed header or row leaves both source rules unevaluated (unproven: chronyc sources). Missing timesyncd lists, ntpd, ntpsec or OpenNTPD also prevent evaluation.",
       "refs": [
         "https://manpages.debian.org/trixie/chrony/chronyc.1.en.html",
         "https://manpages.debian.org/trixie/systemd-timesyncd/timesyncd.conf.5.en.html",
@@ -241,7 +241,7 @@
       ],
       "title": "A time source is outside the declared NTP servers.",
       "remediation": "Configure only the servers in ntp_servers.",
-      "known_false_positives": "On a chrony host ntp_servers must hold addresses because chronyc -n prints addresses.",
+      "known_false_positives": "Chrony compares only network addresses. Local reference clocks are excluded. Use addresses in ntp_servers. For timesyncd the rule checks system, link and runtime sources, fallback sources without a primary and the selected server. Either selected name or address may match. Unpaired sources that may match by DNS leave the rule unevaluated unless a violation is proven (unproven: timesyncd name and address comparison).",
       "refs": [
         "https://manpages.debian.org/trixie/chrony/chronyc.1.en.html"
       ]
@@ -258,7 +258,7 @@
       ],
       "title": "The inspected logging configuration has no enabled remote forwarding path.",
       "remediation": "Add a remote rsyslog action or run systemd-journal-upload.",
-      "known_false_positives": "Only /etc/rsyslog.conf and the files its includes load count. A syslog-ng host and rsyslog includes outside /etc/rsyslog.d leave the rule not-evaluated.",
+      "known_false_positives": "Only enabled actions in loaded files and reachable rulesets count. An unconditional stop ends the script. One forwarding action suffices, including an array or backtick target. The collector omits full-line comments, so a continued comment can hide that the next line is inactive. Excessive include expansion prevents evaluation. The audit checks configuration only. Without independent evidence, syntax that could hide forwarding or an unresolved ruleset call (unproven: rsyslog syntax), ambiguous paths (unproven: rsyslog include path), external includes, missing file names or syslog-ng can prevent evaluation.",
       "refs": [
         "https://manpages.debian.org/trixie/rsyslog/rsyslog.conf.5.en.html",
         "https://www.cisecurity.org/benchmark/ubuntu_linux"
@@ -451,7 +451,7 @@
       ],
       "title": "Security updates are waiting to be installed.",
       "remediation": "Install the pending security updates. On Fedora run dnf upgrade --security.",
-      "known_false_positives": "The rule reads the existing package lists and never refreshes them; lists older than seven days leave it not-evaluated. On Fedora the rule reads the metadata that dnf last stored for the whole system (dnf-makecache.timer); without it, or when it is older than seven days, the rule stays not-evaluated.",
+      "known_false_positives": "The check never refreshes lists. It accepts ages of 0 through 604800 seconds. Missing, invalid or future timestamps give unproven: package list age. Older lists give unproven: package lists older than 7 days. Fedora needs system-wide DNF metadata and nonblank name, type, severity and nevra in each security advisory. The count uses distinct NEVRA values.",
       "refs": [
         "https://manpages.debian.org/trixie/apt/apt.8.en.html",
         "https://www.cisecurity.org/benchmark/ubuntu_linux"
@@ -469,7 +469,7 @@
       ],
       "title": "Automatic security updates are not enabled.",
       "remediation": "Install unattended-upgrades, enable APT::Periodic::Unattended-Upgrade, do not set APT::Periodic::Enable to 0 and keep apt-daily-upgrade.timer enabled. On Fedora install dnf5-plugin-automatic, set apply_updates = yes in the [commands] section of /etc/dnf/automatic.conf and enable dnf5-automatic.timer.",
-      "known_false_positives": "On Fedora only dnf5-automatic is recognized; updates installed by another tool, for example a configuration manager, are reported as missing.",
+      "known_false_positives": "Both permanent and runtime masks count as disabled, including on unattended-upgrades.service. Missing or conflicting service states give unproven: unattended-upgrades.service. Other timers prove a missing update timer. No timer rows, an alias alone or ambiguous timer states give unproven: unit-files timers. Fedora recognizes only dnf5-automatic. Updates installed by another tool may be reported as missing.",
       "refs": [
         "https://wiki.debian.org/UnattendedUpgrades"
       ]

@@ -353,22 +353,6 @@ def test_registry_refuses_malformed_reference_visibility_and_reads_without_infer
         attrs["node-ip-only"]["conditions"]={"any_of":[{"when":"type","equals":"dynamic","reference":{}}]}
         must_fail(bind,data)
 
-def main():
-    for function in [test_registry_digest_pin_and_identity,test_vdom_parent_keys_secrets_and_no_inferred_defaults,
-                     test_unwrapped_snapshot_requires_live_vdom_and_cannot_claim_root,
-                     test_proxy_and_server_both_reject_unenrolled_paths_and_bad_selectors,
-                     test_engine_refuses_before_snapshot_and_paginates_without_another_connection,
-                     test_engine_report_pages_form_a_structurally_redacted_json_document,
-                     test_schema_inventory_supports_all_measured_paths_with_a_distinct_bound,
-                     test_inline_table_keys_preserve_selection_and_redaction,
-                     test_registry_refuses_malformed_reference_visibility_and_reads_without_inferring_it]:
-        function()
-    print("schema_read_contracts=passed")
-
-
-if __name__=="__main__":
-    main()
-
 
 @pytest.mark.parametrize('phase', ['identity', 'snapshot'])
 @pytest.mark.parametrize('refusal', ['Command fail. Return code -61', "command parse error before 'x'"])
@@ -444,3 +428,7 @@ def test_schema_operation_projects_captured_switch_vlans(tmp_path, monkeypatch):
     assert page["complete"] and page["ok"]
     report = json.loads(page["untrusted_device_output"])
     assert report["objects"] == [{"vdom": "root", "owners": [[section, "voice"]], "attributes": {"vlanid": ["4091"]}}]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

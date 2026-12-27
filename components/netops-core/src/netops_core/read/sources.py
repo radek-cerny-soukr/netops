@@ -74,6 +74,9 @@ def run_planned(spec, budget, *, new_counter, bind, dispatch, exceeded):
                  reader appends the sources it ran to and the counter to the reader, and restores them on exit
     dispatch     dispatch(tool, arguments, step_id) -> result of the reader of the tool
     exceeded     the error type for a spent reservation, constructed with the number of commands sent
+
+    A refusal or failure after the plan was accepted carries `planned_commands` (a spent reservation: `sent`) and
+    `planned_sessions`, what the step really used.
     """
     if not spec.get("sources") or type(spec.get("cost")) is not int or spec["cost"] < 1:
         raise api.PolicyScopeError("read has no authorized source plan")
@@ -81,6 +84,22 @@ def run_planned(spec, budget, *, new_counter, bind, dispatch, exceeded):
     used = []
     counter = new_counter(spec["cost"])
     started = None
+
+    def sessions():
+        return 0 if started is None else budget.sessions - started
+
+    def over():
+        error = exceeded(counter.sent)
+        error.planned_sessions = sessions()
+        return error
+
+    def spent(error):
+        try:
+            error.planned_commands, error.planned_sessions = counter.sent, sessions()
+        except AttributeError:
+            pass
+        return error
+
     try:
         with bind(allowed, used, counter):
             budget.begin_read()
@@ -89,20 +108,17 @@ def run_planned(spec, budget, *, new_counter, bind, dispatch, exceeded):
             budget.remaining()
     except Exception as error:
         if counter.exceeded:
-            raise exceeded(counter.sent) from None
-        try:
-            error.planned_commands = counter.sent  # the commands this failed step sent
-        except AttributeError:
-            pass
+            raise over() from None
+        spent(error)
         raise
     if counter.exceeded:
         # A reader may turn the refusal into a failed table result: the cause is the reservation.
-        raise exceeded(counter.sent)
+        raise over()
     expected = [session_scope(item) for item in spec["sources"] if item["required"]]
     actual = [session_scope(item) for item in used]
     if result.get("ok") and any(item not in actual for item in expected):
-        raise api.PolicyScopeError("a required source did not run")
-    return {**result, "source_scope": used, "sessions": budget.sessions - started, "commands": counter.sent}
+        raise spent(api.PolicyScopeError("a required source did not run"))
+    return {**result, "source_scope": used, "sessions": sessions(), "commands": counter.sent}
 
 
 @dataclass(frozen=True, slots=True)

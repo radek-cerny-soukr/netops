@@ -32,6 +32,8 @@ OWNED = {
 
 
 def family(name):
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_recover")
     layers = {"ft": lambda: plugin_host.family_layer("fortios", "adapter.recover_fortinet"),
               "xt": lambda: plugin_host.xt_layer("adapter.recover_extreme"),
               "lx": lambda: plugin_host.lx_layer("adapter.recover_linux"),

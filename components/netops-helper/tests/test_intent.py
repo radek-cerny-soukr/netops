@@ -235,3 +235,34 @@ def test_ios_access_voice_vlan_intent(monkeypatch, voice, expected, status, actu
     assert result['status'] == check['status'] == status, result
     assert check.get('actual') == actual
     assert (command in calls) == (voice != 'unavailable')
+
+
+@pytest.mark.parametrize("profile, query, directory, present, absent", [
+    ("juniper_junos_els", "lacp_interfaces", "docs/juniper_junos_els", "ae0", "ae5"),
+    ("juniper_junos", "lacp_interfaces", "docs/juniper_junos", "ae0", "ae5"),
+    ("arista_eos", "lag_summary", "real/arista_eos/ceos_4.36.1F", "Po1", "Po5"),
+    ("cisco_nxos", "lag_summary", "docs/cisco_nxos", "Po1", "Po5"),
+])
+def test_an_aggregate_missing_from_a_table_of_lacp_alone_is_incomplete(monkeypatch, profile, query, directory, present, absent):
+    """Junos lists only LACP: ae5 can be a static aggregate while LACP runs on ae0. The other tables list both."""
+    from netops_helper.query_catalog import READ_QUERIES
+
+    replies = {READ_QUERIES[profile]["version"].command: (FIXTURES / f"identity/{profile}.txt").read_text(),
+               READ_QUERIES[profile][query].command: (FIXTURES / directory / f"{query}.txt").read_text()}
+    monkeypatch.setattr(engine, "read_from_device", lambda auth, profile, command, **options: (0, replies[command]))
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    auth = replace(_target(profile, query), enabled_queries=("version", query), device_types=("switch",))
+
+    def read(args):
+        payload = engine.switch_read(auth, **{key: value for key, value in args.items() if key != "target"})
+        assert payload["status"] == "ok" and payload["coverage"]["complete"], payload
+        return payload
+
+    plan = {"lag": [{"name": name, "active_members": ["1"]} for name in (present, absent)]}
+    listed, missing = engine.check_intent(PLAN, [(auth.alias, auth.ssh_platform, plan)], read)["checks"]
+    assert listed["status"] == "fail" and listed["actual"]
+    if profile.startswith("juniper_"):
+        assert (missing["status"], missing["reason"]) == ("incomplete", "observation_missing_or_ambiguous")
+        assert "actual" not in missing
+    else:
+        assert (missing["status"], missing["reason"], missing["actual"]) == ("fail", "lag_absent", None)

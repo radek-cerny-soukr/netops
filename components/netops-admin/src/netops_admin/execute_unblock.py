@@ -7,7 +7,7 @@ from __future__ import annotations
 import datetime
 
 import netops_admin
-from netops_admin import family_cisco_undo, family_eos_undo, family_junos_undo, plugin_host
+from netops_admin import family_cisco_undo, plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import MCP_UNBLOCK_RESULTS, MCP_UNBLOCK_SIDE, unblock_digest
@@ -64,6 +64,8 @@ def _unblock_check(runtime, device):
     from netops_admin.access import operation
     undo_extreme = plugin_host.xt_layer("adapter.undo_extreme")
     undo_fortinet = plugin_host.family_layer("fortios", "adapter.undo_fortinet")
+    family_eos_undo = plugin_host.family_layer("eos", "adapter.family_eos_undo")
+    family_junos_undo = plugin_host.family_layer("junos", "adapter.family_junos_undo")
 
     blocked = runtime.store.blocked(device.name)
     if blocked is None:

@@ -11,8 +11,11 @@ from netops_core.domain import Operation, Role
 from netops_core.platforms import AUDITOR_CATALOGS, AUDITOR_IDS, AUDITOR_RULES
 from netops_core.rules import AuditContext, SnapshotMetadata, TAXONOMY
 
-from .plugin_host import lx_layer, plugin_call, registry, ru_layer, xt_layer
-from . import l1_cli, l1_junos
+from .plugin_host import family_layer, lx_layer, plugin_call, registry, ru_layer, xt_layer
+from . import l1_cli
+
+eos_audit = family_layer("arista-eos", "audit.uaudit")
+junos_audit = family_layer("juniper-junos", "audit.uaudit")
 
 # The Switch Engine (EXOS) and Fabric Engine (VOSS) parsers of the Extreme plugin, through the registry.
 l1_exos = xt_layer("audit.l1_exos")
@@ -57,7 +60,7 @@ def _aliases(key):
 PLATFORMS = MappingProxyType({
     name: Platform(parser, channels, _aliases(name))
     for name, parser, channels in (
-        ("arista-eos", l1_cli, ("file", "ssh")),
+        ("arista-eos", eos_audit.PARSER, ("file", "ssh")),
         ("cisco-ios", l1_cli, ("file", "ssh")),
         ("cisco-nxos", l1_cli, ("file", "ssh")),
         ("exos", l1_exos, ("file", "ssh")),
@@ -66,7 +69,7 @@ PLATFORMS = MappingProxyType({
         ("fortios", FortiosParser, ("file", "ssh", "fortios-rest")),
         # Through the FortiLink controller. The offline input is the controller configuration.
         ("fortiswitch", SwitchParser, ("ssh",)),
-        ("juniper-junos", l1_junos, ("file", "ssh")),
+        ("juniper-junos", junos_audit.PARSER, ("file", "ssh")),
         ("linux", l1_linux, ("file", "ssh")),
         ("ruckus", l1_ruckus, ("file", "ssh")),
     )

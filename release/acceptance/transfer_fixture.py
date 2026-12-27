@@ -348,7 +348,10 @@ def xt_changed_profiles(lines):
 
     before = json.loads((WORK / "source-profiles.json").read_bytes())
     after = enrollment.profile_manifest()
-    changed = sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    different = sorted({name for name, _ in before.items() ^ after.items()})
+    # The declaration records a changed fingerprint only, so a profile of one image is measured on its own.
+    changed = [name for name in different if name in before and name in after]
+    added, removed = ([name.removesuffix(".json") for name in different if name not in other] for other in (before, after))
     # Keep the operator summary as a separate check. Only rows in the fingerprint section count.
     reported = []
     for index, line in enumerate(lines):
@@ -362,11 +365,13 @@ def xt_changed_profiles(lines):
     # Use it only to label differences. The host independently checks against the release declaration.
     # For a source release outside the table the import lists nothing, so its summary must stay empty.
     table = PREDECESSOR_PROFILES.get((WORK / "source-version").read_text())
-    expected = set(changed) if table is None else table.keys()
-    listed = [] if table is None else changed
-    result = {"changed_profiles": changed}
-    for field, names in (("extra_profiles", set(changed) - expected),
-                         ("missing_profiles", expected - set(changed)),
+    expected = set(different) if table is None else table.keys()
+    listed = [] if table is None else different
+    # The host compares both counts with the trees: two empty manifests do not differ either.
+    result = {"changed_profiles": changed, "added_profiles": added, "removed_profiles": removed,
+              "source_profiles": len(before), "target_profiles": len(after)}
+    for field, names in (("extra_profiles", set(different) - expected),
+                         ("missing_profiles", expected - set(different)),
                          ("unreported_profiles", set(listed) - set(reported)),
                          ("unexpected_profiles", set(reported) - set(listed))):
         if names:
@@ -377,6 +382,11 @@ def xt_changed_profiles(lines):
         result.update(changed_profiles=[], measured_profiles=[name.removesuffix(".json") for name in changed],
                       summary_matches=False)
     return result
+
+
+def xt_pending(lines):
+    """The devices that the import summary lists for enrollment, one entry per row."""
+    return [match[1] for line in lines if (match := re.search(r"netops admin enroll --device (\S+)", line))]
 
 
 def xt_receive(unknown):
@@ -399,7 +409,7 @@ def xt_receive(unknown):
     helper = json.loads((STATE / "helper/inventory.json").read_bytes())["devices"]
     auditor = json.loads((STATE / "auditor/inventory.json").read_bytes())["devices"]
     return {"import_rc": 0, **profiles,
-            "pending_enrollments": sum("netops admin enroll --device" in line for line in lines),
+            "pending_enrollments": xt_pending(lines),
             "helper_platforms": {d["name"]: d["platform"] for d in helper},
             "auditor_platforms": {d["name"]: d["platform"] for d in auditor},
             "auditor_catalog": json.loads((STATE / "auditor/config.json").read_bytes())["catalog"],

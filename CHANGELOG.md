@@ -1,5 +1,109 @@
 # NetOps changelog
 
+## 1.0.29 - 2026-12-27
+
+This release moves Arista EOS and Juniper Junos to native vendor plugins and fixes defects reported in [#24](https://github.com/radek-cerny-soukr/netops/issues/24) and [#25](https://github.com/radek-cerny-soukr/netops/issues/25). Scheduled configuration backups work again without `--target`, history and topology report gaps that they hid before, Linux Admin protects the gateways of its routes and the Linux audit evaluates time servers, log forwarding and updates more accurately. Enroll every Admin device again with `admin enroll` after the transfer. [Changes that need attention](#changes-that-need-attention-in-1029) and [known limitations](#known-limitations-in-1029) are listed below.
+
+- **Verified live on Arista EOS**, on a virtual cEOSLab 4.36.1F: Helper reads, snapshot history, the Auditor, an interface description change with undo, the refusal of a missing VLAN and recovery of an interrupted change. Live `topology` stayed `partial`: the VLAN and MLAG reads did not fit into its time limits, and no neighbor was running.
+- **Verified live on Juniper Junos**, on a virtual vJunos-switch 26.2R1.7: Helper reads, snapshot history, the Auditor, an interface description change with undo, the refusal of a missing VLAN and recovery of an interrupted change. Live `topology` with all queries permitted was `complete` in 15 commands on a switch without Virtual Chassis and LACP. The switch had no LLDP neighbor.
+- **Verified live on Linux**, on a virtual machine with Debian 12.15 and systemd-networkd: an IPv4 address, a static route, an NTP server and a syslog host, each with undo, the refusal to remove an address that a route gateway needs, route history with metrics and the audit rule for update timers. Live `topology` is `partial` there, because the Helper has no LLDP query for Linux.
+- **Verified live from a systemd timer:** `netops capture --kind config` backed up the virtual cEOSLab 4.36.1F, once without a selection and once with an inventory group. Both backups were stored and read back. Both runs ended as `incomplete` with exit 2, see the [known limitations](#known-limitations-in-1029).
+
+### Changes that need attention in 1.0.29
+
+- **Admin enrollment:** the transfer does not carry enrollments, so Admin refuses writes until you run `admin enroll` again for every imported device. The Admin profiles themselves did not change from 1.0.28. [Transfer instructions](docs/transfer.md#enroll-admin-devices-again-by-hand)
+- **FortiLink port history:** `history_changes` reports `scope_changed` whenever an otherwise comparable `port_vlan` window mixes rows with and without a measured `untagged_vlans` list, as snapshots of 1.0.28 and 1.0.29 do. An empty table alone does not trigger it. The transfer carries no snapshots, so this concerns only a history that you kept separately.
+- **Linux audit of older snapshots:** when `linux.services.no-auto-updates` needs timer evidence and the snapshot lists no `.timer` units, the rule is `not-evaluated`, and an audit with this required coverage gap exits with status 3. On Debian, other evidence can already prove that automatic updates are disabled. Collect a new snapshot if timer evidence is missing. [Package evidence](components/netops-auditor/docs/linux.md#package-evidence)
+- **MCP schemas:** `config_backup` limits `retry_after_seconds` to 0–120 seconds. `history_capture` adds the optional `retention.ok`. `read_query_catalog` publishes the existing limits of `query_prefix`: 64 characters, lowercase letters, digits and underscores. `audit_status` describes `stale_after_hours` and accepts only a finite JSON number greater than 0; numeric strings, booleans and `inf` are refused.
+- **Stricter arguments:** `auditor status --stale-after-hours` refuses `inf` too. UTC arguments refuse hour 24 and malformed seconds. `audit_status` checks the age limit before it opens the findings store.
+- **Exit codes of `netops capture`:** with `--kind config`, targets that you name with `--target` and that only the policy denies give exit 2, even if none was backed up. If another failure leaves the run without confirmed data, it exits 1. Targets that an automatic run skips because of the policy still allow exit 0 if all other backups succeed; if every match is skipped, the run exits 1 with `no_authorized_targets`. Invalid inventory entries add `invalid_targets`. For both kinds, `retention.ok: false` adds `retention_failed` and keeps the confirmed IDs: exit 2 with stored data, 1 without. [Refusals and uncertain results](components/netops-helper/docs/history.md#refusals-and-uncertain-results)
+- **Capture timer:** `netops capture --kind state` now follows the selection to the last page, so a large inventory can take longer than 20 minutes. The example systemd unit no longer sets `TimeoutStartSec=20min`; remove or raise it in your own unit and allow time for paging, continuations and waits. [Timer](components/netops-helper/docs/history.md#timer)
+- **Rate limits:** check `rate_limit.requests` of these targets. A step larger than this limit ends as `source_limit` and is not retried.
+  - Fabric Engine: one table read of the history or live `topology` needs seven free slots, two need fourteen.
+  - FortiGate: the local `port_vlan` step now reserves four commands without VDOMs and ten with VDOM context.
+  - Junos ELS switches: the full plan of live `topology` needs 15.
+- **Cisco NX-OS:** when BGP, OSPF, OSPFv3 or DHCP snooping is turned off, `switch_read` answers its reads with `not_applicable` and `ok: true` instead of `unsupported`. `ssh_read` is unchanged.
+- **Health check:** take the new `compose.yaml`. The image and Compose run `netops health --probe`, which exits with 1 on failure because Docker reserves 2; `netops health` without the option keeps 0 and 2.
+
+### NetOps commands and service
+
+- `netops capture --kind config` without `--target` backs up the targets of the Helper inventory. Before, it read a field that the Helper does not return and always failed. It lists targets without an SSH platform or backup rights in `skipped` and groups without a match in `unmatched_inventory_groups`.
+- The capture checks each backup receipt before it counts the backup or retries, keeps the snapshot ID of a disputed receipt for investigation and refuses a waiting time outside 0–120 whole seconds. Before, it could count or repeat a backup on a contradictory reply.
+- `netops capture --kind state` follows the selection to the last page; before, it stopped after 64 pages. It reports `selection_changed` if the counts on either side of the cursor change unexpectedly; a replacement that keeps the counts can go undetected. Pending work still shares a limit of 64 continuation calls and 600 seconds of rate-limit waits per run, and a rate-limited unit is retried only for a requested wait of 1–120 seconds. A requested group without members is listed in `unknown_inventory_groups`.
+- A truncated snapshot is no longer counted as a trend sample in the capture result. It is `partial` with the reason `truncated`, and `helper_reason` keeps the original reason of the Helper.
+- When the service confirms that a capture did not start, `netops capture` reports a fixed reason in `refusal`. MCP clients find the tool name and the reason of such a refusal in `_meta["netops/capture_refusal"]`. A capture with an uncertain result is `effect_unknown` and is never repeated.
+- `netops capture --help` lists the default snapshot kinds and shows how to add IPv4 routes. Before, it said that omitting `--kinds` captures every allowed kind.
+- When NetOps does not start, the error names the role that exited or timed out, or says that the gateway failed. Before, the role was missing and the log could contain a traceback with private details.
+- Delegated Auditor profiles share the local audit allocation and the syslog queue limit of the read token. Before, their records counted with those of the owner and Admin and could push them out.
+- `netops selftest` fails when a shipped tool is missing and names it.
+- New offline script `scripts/health_diff.py` in the source archive compares two saved `triage_health` results, for example from before and after a change. It reports new faults, replaced parts, changed thresholds and missing evidence that could hide a fault. [Compare health](docs/health-diff.md)
+
+### Helper
+
+- Arista EOS and Juniper Junos now run on native plugins in Core instead of the legacy adapter, which only Cisco still uses. Tools, tables, Admin profiles and audit rules of both platforms keep their names.
+- FortiLink `port_vlan` history keeps the untagged VLANs of a port. Before, they were dropped, so a change of them stayed invisible. `topology` does not compare the allowed VLANs of a managed port whose membership is unknown.
+- `history_changes` and `topology` treat LACP and static aggregation the same in live and stored data, and `client_inventory` keeps the role of an uncertain member port unknown. Before, a comparison could be lost once the data was stored.
+- Snapshot `topology` and the history pair the start of a capture with its result, even at equal timestamps. A failed or partial read that finishes with an earlier timestamp keeps its start as an ordering bound. Snapshot `topology` withholds otherwise usable evidence with `attempt_unrecorded` when the store records a strictly later attempt without a snapshot. Equal timestamps alone do not establish the order of separate attempts.
+- `history_changes` selects the window from the time when the call was planned, with microsecond precision. Before, a wait in the queue or a clock moved back could shift the window or invalidate the next page.
+- `history_changes` repeats the limits of the whole selection and the total number of omitted trend points on every page. Detailed coverage, including the number of omitted gaps per unit, is on the first page. `max_bytes` applies to the changes of each page separately, and each compact structured result fits within 1 MiB.
+- A failed or partial capture stays visible in `history_changes` even when the clock moved back during the capture and the result has an earlier timestamp than the start.
+- `history_capture` measures the storage after all writes. `retention.ok` is `false` when a cleanup or the measurement failed, and the sizes are `null` when they could not be measured; confirmed snapshots stay stored.
+- Linux IPv4 routes report `metric`, `linkdown` and `dead` for each path, and the history compares them. An omitted metric is `null`, not 0; against an older snapshot only the next hop and interface are compared, and `not_compared` names the rest.
+- Fabric Engine: `history_capture` and live `topology` finish when the required reads are allowed. Before, they failed with `policy_scope`.
+- Fabric Engine: `client_inventory` recognizes MLT member ranges, also in older snapshots, so a port of an MLT no longer looks like an edge port. The history compares MLT members as a set of ports, so another notation of the same range is not a change. LAG tables expand valid MLT ranges with one prefix within the expansion limit. Larger ranges and ranges across prefixes stay compact, and malformed member selectors are refused.
+- FortiGate without VDOMs: `history_capture` stores `port_vlan`. Before, the reservation did not count one of its reads and the capture was stopped.
+- Fabric Engine table reads in the history and live `topology` now include the identity evidence and reserve seven commands per step, including `logout`, down from eight.
+- The history reports the commands sent and the sessions opened, also for failed reads. Without proof that a command did not leave, both count, so a failed SSH command can count as one command and one session even when the connection or login was refused. Live `topology` reports `commands_reserved` and the sessions opened.
+- Readers mark the identity query as used only after a reply. A failed snapshot can keep the planned `source_scope` when no actual sources were recorded, so this field alone does not prove that a query ran.
+- Live `topology` on Junos, Arista EOS, FortiADC and Ruckus Unleashed keeps the neighbors, ports and links it has read when a read of redundancy is not planned or its evaluation fails. Before, the target could end with `internal_error` and lose them.
+- Live `topology` reports redundancy that was read only in part as missing and shows a standalone SRX as `standalone`. It no longer reports redundancy as missing on Linux. On vJunos-switch and the virtual Nexus 9000v, recognized replies that there is no Virtual Chassis or vPC close the gap too. An unrecognized Virtual Chassis port or vPC keepalive error is still reported, even when the device has already confirmed that the feature is absent.
+- Live `topology` now reads the full plan of Junos ELS switches, 15 commands including Virtual Chassis. Before, it stopped after ten and never reached the redundancy.
+- Junos: `topology` and the history treat LACP that the configuration does not need as an empty LAG table, and the history treats OSPF that is not running as an empty table. Before, both were incomplete.
+- Junos: `client_inventory` matches a logical unit in the MAC table (`ge-0/0/0.0`) with the LLDP neighbor or LACP member on its port (`ge-0/0/0`), so an uplink no longer looks like an edge port. A logical LAG port such as `ae0` is an uplink also without a LAG row.
+- The history stores BGP that is not configured on Cisco IOS, IOS XE and Arista EOS as an empty table, and so BGP, OSPF, OSPFv3 and DHCP snooping that are turned off on NX-OS. Before, these reads were incomplete or failed. If such an incomplete snapshot is the last one at or before the start of the window, a comparison reports `no_baseline` when no complete snapshot precedes it, and `start_not_measured` when one does.
+- FortiOS DHCP reservations: a noncontiguous server netmask and an unknown block nested in `reserved-address` are reported as incomplete. Before, the result was marked complete. Unaffected reservations are still returned.
+- Ruckus ZoneFlex: contradictory or incomplete syslog settings are reported as incomplete, a station with an invalid VLAN or a negative channel is skipped, and a device time whose weekday does not match its date is refused.
+- For the six history, backup, topology and client tools, the Helper checks the signatures of the handler and the required planner before it lists them. It hides a tool with an invalid registration and prints its name and the reason on stderr.
+
+### Admin
+
+- Linux: Admin confirms the removal of an address with netplan only when both checks return a complete address list of exactly one matching interface. Before, an incomplete reply could confirm the removal.
+- Linux: a new route is refused when its gateway is an address of the host or the network or broadcast address of a connected subnet with a prefix of /30 or shorter. Admin also refuses to remove the last address that connects the gateway of a NetOps route, and to assign that gateway as a local address. [Refusal codes](docs/admin-configuration.md)
+- Linux with netplan, networkd or ifupdown2: an empty route list after a route is removed is confirmed by a second read of all route tables.
+- Linux: the verification of a VLAN requires a kernel link list that includes the parent interface. An incomplete list cannot confirm a deletion.
+- Linux: a host whose `VERSION` and `VERSION_ID` contradict each other on Debian, Raspberry Pi OS or Proxmox VE is refused before a change.
+- Linux with chrony: Admin checks every directory on every `sourcedir` line, also with a trailing slash. It refuses an unknown directory or an unclear order of source files before writing; before, it could miss a server that is configured twice. [NTP servers](docs/admin-linux.md#ntp-servers)
+- Linux: NTP names are compared without regard to case, and undo restores the original spelling. A label of a new name has at most 63 characters; names with 64 characters written by 1.0.28 can still be deleted and restored. If 1.0.28 wrote two names that differ only in case, [remove one by hand](docs/admin-linux.md#objects-from-an-earlier-instance).
+- On Junos, Admin can now delete and restore an empty BGP group when the operational display returns only the BGP license warning and the current configuration confirms the group has no neighbors and matches the plan.
+- Linux: the port of a syslog host accepts only decimal digits, and an invalid port is refused as such instead of ending with a conversion error.
+- Linux: the error for an invalid VLAN key explains the limits: a parent name of 1–10 characters, an ID of 1–4094 without leading zeros and at most 15 characters in total.
+
+### Auditor
+
+- `audit_status`, `list_findings` and `findings_summary` apply the same active suppressions; before, `audit_status` ignored them. Each present finding row and each `gone` fingerprint counts once. [Finding states](components/netops-auditor/docs/tools.md#finding-states)
+- An unavailable rule catalog no longer prevents the Auditor from starting or running unrelated audits. Operations that need the catalog still fail, including the import of a FortiOS policy that names required rules and the full catalog validation. The affected audit reports the error without the catalog path.
+- Linux time sources: the audit reads system, link, runtime and selected systemd-timesyncd servers and ignores the fallback list when primary servers exist. A local chrony reference clock counts as a source, and a damaged `chronyc` table leaves the source rules `not-evaluated`. [Time sources](components/netops-auditor/docs/linux.md#time-sources)
+- Linux log forwarding: `linux.logging.no-remote` follows enabled rsyslog actions through includes, filters and rulesets, up to an unconditional stop. Before, a trailing comment or template text could pass as forwarding. An ambiguous configuration without other forwarding evidence is `not-evaluated`. [Remote logging](components/netops-auditor/docs/linux.md#remote-logging)
+- Linux updates: package lists with a time in the future and DNF advisories with blank fields are not evaluated. Runtime masks count as disabled, and ambiguous timer states are `not-evaluated`. On Fedora the clock is read after the package metadata.
+
+### Known limitations in 1.0.29
+
+- FortiGate with VDOMs enabled: the history cannot establish which VDOM owns the local `port_vlan` rows. The unit is `failed` with `vdom_membership_unverified` and stores no rows; the target and the capture page are `partial`.
+- `netops capture --kind config` ends with exit 2 for every stored Arista EOS backup. The backup is `incomplete` with `configuration_visibility_incomplete`, because NetOps cannot confirm that the account sees the whole configuration. systemd therefore shows the service as failed although the backup is stored.
+- Live `topology` reads at most ten commands per target, 11 on Junos without ELS, 15 on Junos ELS switches and 27 on Switch Engine. The full plan does not fit on Arista EOS, Cisco IOS, IOS XE and NX-OS, Fabric Engine and FortiOS. With all queries permitted, later reads such as VLANs, LAG and redundancy are then listed in `missing`.
+- One `history_capture` call holds at most two table reads of a Fabric Engine switch. The rest is listed in `pending`, and `netops capture` continues with it. Live `topology` can run only one and also reports the redundancy as missing.
+- On the observed builds of the virtual Switch Engine (EXOS-VM), `show version` omits the model and live `topology` does not run `show switch`, so it reports stacking as unverified and the result as incomplete. If the version reply identifies EXOS-VM, the replies without stacking are recognized. [Topology](components/netops-helper/docs/topology.md)
+- Arista EOS: IPv6 routes stay incomplete in the history while IPv6 routing is not enabled, because the switch reports routes that it does not list.
+- Only Linux records the metric and the `linkdown` and `dead` flags of routes in the history.
+
+### Development and release checks
+
+- CI proves that every planned unit test ran and that each allowed skip has a successful replacement. The acceptance reports of GitHub Actions name the verified platform image and the workflow run.
+- The Python and PowerShell release checks apply the same rules to acceptance reports, exit codes and image identities. The API comparison checks the selected pair of releases, and the upgrade report shows which enrollments a profile change affects.
+- Git keeps the original bytes of profiles, catalogs, captures and test evidence with any `core.autocrlf`. The offline parity runner refuses incomplete runs, and tests that could pass without checking anything were corrected.
+- The registry checks plugin declarations and handler signatures at startup, before it publishes operations.
+- The verification guides distinguish the 15 reports required for a `minor` release from the 21 for a `major` release and describe the live checks of the Ruckus ZoneFlex 7055 by firmware build and operation.
+
 ## 1.0.28 - 2026-12-26
 
 Helper diagnoses Extreme switches more completely: `triage_health` and `triage_port` now support Fabric Engine, and `triage_routing` supports Switch Engine and Fabric Engine. These diagnostics were verified live on Switch Engine 33.6.1.14 and 33.7.1.6 and on Fabric Engine 9.3.1 and 9.3.3. [Results and limits](docs/verified-support.md#helper-qualification) The release also fixes FortiGate and FortiSwitch reads, masks more secrets in Linux logs, no longer blocks a Cisco IOS or IOS XE device on the first change after its restart and lets Admin continue with NetworkManager VLANs of an earlier instance. Finish or return open Admin changes on 1.0.27 before the export; the new instance cannot do it.

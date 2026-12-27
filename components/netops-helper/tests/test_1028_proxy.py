@@ -1,6 +1,7 @@
 """The proxy asks the family modules for vendor rules; the refusals and the costs of a read stay the same."""
 
 import ast
+import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -33,8 +34,10 @@ def test_the_common_function_names_no_platform(name):
 
 
 def test_the_family_files_never_import_the_proxy():
+    packages = {"family_eos_proxy": "netops_core.plugins.ar.read",
+                "family_junos_proxy": "netops_core.plugins.ju.read"}
     for name in FAMILY_FILES:
-        path = SOURCE / f"{name}.py"
+        path = Path(importlib.import_module(packages.get(name, "netops_helper") + "." + name).__file__)
         assert path.is_file(), name
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom):

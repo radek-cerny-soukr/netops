@@ -4,6 +4,7 @@ The expectations are pinned from the 1.0.23 helper (stored inputs and outputs); 
 """
 
 import hashlib
+import sys
 from array import array
 from types import SimpleNamespace
 
@@ -11,6 +12,13 @@ import pytest
 
 from netops_core import config_compare as cc
 from netops_core.formats import Content, ContentBuilder
+
+LIST_SLOT = sys.getsizeof([None]) - sys.getsizeof([])
+PAIR_BYTES = sys.getsizeof((None, None))
+
+
+def list_bytes(count):
+    return sys.getsizeof([]) + (3 * count + 8) * LIST_SLOT
 
 
 def script(a, b, head=0, tail=0, budget=lambda staged: None):
@@ -65,14 +73,17 @@ def test_edit_script_work_bound_and_budget_refusal(monkeypatch):
     seen = []
     charged = [100]
     cc.edit_script(array('i', []), array('i', [1]), charged, budget=seen.append)
-    retained = cc.diff_list_bytes(1) + cc.DIFF_PAIR_BYTES + 2 * cc.DIFF_RANGE_BYTES
+    retained = list_bytes(1) + PAIR_BYTES + 2 * sys.getsizeof(range(0))
     assert seen == [100 + retained] and charged == [100 + retained]
 
 
 def test_byte_estimates_pinned():
-    assert cc.diff_list_bytes(5) == 240
-    assert cc.diff_array_bytes(5) == 132
-    assert cc.diff_hunk_bytes(3, 28) == 1500
+    integers = array('i')
+    assert cc.diff_list_bytes(5) == list_bytes(5)
+    assert cc.diff_array_bytes(5) == sys.getsizeof(integers) + (5 + 8) * integers.itemsize
+    # Three hunks reserve six inner lists plus two spare lists, three pairs and three indexes.
+    expected = list_bytes(3) + 8 * list_bytes(0) + 3 * (PAIR_BYTES + 3 * LIST_SLOT + 28)
+    assert cc.diff_hunk_bytes(3, 28) == expected
     assert cc.DIFF_BUDGET_EXCEEDED == 'configuration diff exceeds its memory budget; output withheld'
     assert (cc.LINE_DIFF_MAX_EDITS, cc.LINE_DIFF_MAX_WORK) == (3000, 20_000_000)
 
@@ -176,6 +187,6 @@ def test_strict_content_and_view():
     base = view.memory_bytes
     assert base >= stored.memory_bytes + 1024
     other = cc.StrictView(('scope',), 1.0, 'a' * 64, 'layer', stored, (), (('d', stored, 1, 1)))
-    assert other.memory_bytes == other.text.memory_bytes + __import__('sys').getsizeof(other) + 1024 + stored.memory_bytes
+    assert other.memory_bytes == other.text.memory_bytes + sys.getsizeof(other) + 1024 + stored.memory_bytes
     with pytest.raises(Exception):
         view.layer = 'x'

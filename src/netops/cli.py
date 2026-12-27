@@ -5,24 +5,36 @@ from itertools import chain
 import json
 import os
 import sys
+from netops_core.history_kinds import DEFAULT_ALIAS, DEFAULT_KINDS
 from . import __version__
 from .files import STATE, UIDS, read_private
 from .state import StateCompatibilityError, OperatorAccessError, read_state_settings, require_initialized
-from .diagnostics import RoleConfigurationError, SyslogConfigurationError, operation_message, OPERATION_FAILURE, OPERATION_PERMISSION, OPERATION_SUFFIX, GENERAL_OPERATION_FAILURE, GENERAL_OPERATION_PERMISSION
+from .diagnostics import (RoleConfigurationError, SyslogConfigurationError, operation_message, startup_message,
+                          OPERATION_FAILURE, OPERATION_PERMISSION, OPERATION_SUFFIX,
+                          GENERAL_OPERATION_FAILURE, GENERAL_OPERATION_PERMISSION)
 
 async def selftest():
     from .worker import ROLE_SERVERS
 
     roles = {}
+    failed = False
     for role, load in ROLE_SERVERS.items():
-        server = load().mcp
-        names = [tool.name for tool in await server.list_tools()]
+        module = load()
+        names = [tool.name for tool in await module.mcp.list_tools()]
         if role == "helper":
-            from netops_helper.proxy import Proxy
+            from netops_helper.proxy import Proxy, TOOL_ARGUMENT_SCHEMAS
             names.append(Proxy._target_scope_tool()["name"])
+            expected = TOOL_ARGUMENT_SCHEMAS
+        elif role == "admin":
+            expected = module.published_tool_names()
+        else:
+            expected = module.TOOL_NAMES
+        if missing := set(expected).difference(names):
+            print(f"selftest: {role} missing tools: {', '.join(sorted(missing))}", file=sys.stderr)
+            failed = True
         roles[role] = {"tools": len(names), "names": names}
     print(json.dumps({"version": __version__, "roles": roles}, sort_keys=True))
-    return 0
+    return 1 if failed else 0
 
 def admin_outcome(payload):
     result = payload.get("result") if isinstance(payload, dict) else None
@@ -88,12 +100,17 @@ def pending_entries(chains):
 
 DEFAULT_TAIL_LINES = 100
 MAX_TAIL_LINES = 10000
+KIND_GUIDANCE = (
+    "Omit --kinds to request the default subset (" + ", ".join(DEFAULT_KINDS) + "). "
+    f"To add IPv4 routes, use --kinds {DEFAULT_ALIAS},route4. "
+    "Collection depends on device support and permissions."
+)
 
 def _kind_list(value):
     """--kinds: trimmed names; an empty value or an empty item is refused instead of widening or shortening the scope."""
     items = [item.strip() for item in value.split(",")]
     if not all(items):
-        raise argparse.ArgumentTypeError("empty kind in the list; omit --kinds for every allowed kind")
+        raise argparse.ArgumentTypeError("empty kind in the list. " + KIND_GUIDANCE)
     return items
 
 def _tail_lines(value):
@@ -108,8 +125,10 @@ def _tail_lines(value):
 def main(*, container=False):
     parser = argparse.ArgumentParser(prog="netops")
     commands = parser.add_subparsers(dest="command", required=True, metavar="{version,selftest,serve,connection,health,init,export,import,configure,admin,auditor,ca,token,audit,mode,check-intent,capture}")
-    for name in ("version", "selftest", "serve", "connection", "health"):
+    for name in ("version", "selftest", "serve", "connection"):
         commands.add_parser(name)
+    health = commands.add_parser("health", allow_abbrev=False)
+    health.add_argument("--probe", action="store_true", help="exit with status 1 instead of 2 on failure for Docker")
     worker = commands.add_parser("worker")
     worker.add_argument("role", choices=("helper", "auditor", "admin"))
     init = commands.add_parser("init")
@@ -166,10 +185,17 @@ def main(*, container=False):
     capture.add_argument("--target", action="append", help="enrolled target alias (repeatable)")
     capture.add_argument("--inventory-group", action="append", help="Helper inventory group (repeatable)")
     capture.add_argument("--kinds", type=_kind_list,
-                         help="--kind state only: comma-separated snapshot kinds; omit for every allowed kind")
+                         help="Comma-separated snapshot kinds for --kind state only. " + KIND_GUIDANCE)
     capture.add_argument("--lock-file", help="lock that keeps two runs of the same kind from overlapping "
                                              "(default: $XDG_RUNTIME_DIR or the temporary directory)")
-    args = parser.parse_args()
+    try:
+        args = parser.parse_args()
+    except SystemExit as error:
+        # argparse has already printed its diagnostic. Docker reserves status 2.
+        if error.code == 2 and sys.argv[1:2] == ["health"] and any(
+                arg.partition("=")[0] == "--probe" for arg in sys.argv[2:]):
+            return 1
+        raise
     if args.command == "token" and args.action == "revoke" and args.scope != "read":
         parser.error("token revoke applies to --scope read only")
     if args.command == "capture" and args.kind == "config" and args.kinds is not None:
@@ -413,10 +439,12 @@ def main(*, container=False):
             elif args.command == "configure":
                 trusted = SyslogConfigurationError if args.role == "syslog" else RoleConfigurationError
                 detail = str(error) if isinstance(error, trusted) else OPERATION_FAILURE
+            elif args.command == "serve":
+                detail = startup_message(error)
             else:
-                detail = str(error) if args.command in ("init", "serve", "connection", "ca", "audit", "health", "mode") and isinstance(error, ValueError) else type(error).__name__
+                detail = str(error) if args.command in ("init", "connection", "ca", "audit", "health", "mode") and isinstance(error, ValueError) else type(error).__name__
         sys.stderr.write("netops: " + detail + OPERATION_SUFFIX)
-        return 2
+        return 1 if args.command == "health" and args.probe else 2
 
 if __name__ == "__main__":
     raise SystemExit(main())

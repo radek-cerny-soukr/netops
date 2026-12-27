@@ -405,6 +405,8 @@ def local_stp_ports(table, text, *, tables):
 
 
 LOCAL_SWITCH_INTERFACE_COMMAND = 'get system interface'
+# The normalized reads that send one more checked read of their own, LOCAL_SWITCH_INTERFACE_COMMAND.
+COMPANION_QUERIES = frozenset({'local_switch_vlans'})
 LOCAL_SWITCH_INTERFACES = '\n--- Local switch interfaces ---\n'
 
 

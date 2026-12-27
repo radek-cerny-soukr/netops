@@ -3,7 +3,17 @@ import re
 
 CAPS = ("inh", "prm", "eff", "bnd", "amb")
 BOOTSTRAP_CAPS = 0x1CB
-HEALTH = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health")
+RELEASED_HEALTH = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health")
+HEALTH = RELEASED_HEALTH + ("--probe",)
+# Only archived traces from released predicates through 1.0.28 used the unflagged command.
+# Redteam separately requires the digest of the current predicate for qualification.
+RELEASED_PREDICATES = frozenset({
+    "be7510ba47cb16d0f40c4181a6b94ff2968067c3036d75d75e0ba716174bbadc",
+    "c95c55f1ece4f80af9238b9337463fe906a1042fd76f10c73175b9bee48d2903",
+    "59034ff29c1dfba476be0bf83765b9b657553592727153947b87f48954497761",
+    "df044aefdf42a641be47904b7a361b309ff888663db074b8756cc8c2fcc884e8",
+    "05bc52295a54a7182391b1201d6d9ddcd4376a215f72e24c7472eaf6087728eb",
+})
 SERVE = ("/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve")
 WORKER = ("/usr/local/bin/python", "-IBu", "-m", "netops", "worker")
 ROLES = {"helper": 51001, "auditor": 51002, "admin": 51003}
@@ -111,7 +121,7 @@ def verified_file_bytes(value, *, host=False):
     return before
 
 
-def runtime_permissions(value, argv, previous=None):
+def runtime_permissions(value, argv, previous=None, *, probe=HEALTH):
     require(tuple(argv) == ("runc", "init"), "unverified-runtime-command")
     require(value["uids"] == value["gids"] == [0] * 4 and
             type(value["groups"]) is list and value["groups"] in ([], [0]), "unsafe-runtime-identity")
@@ -119,7 +129,7 @@ def runtime_permissions(value, argv, previous=None):
             type(value["caps"]) is dict and set(value["caps"]) == set(CAPS) and
             all(type(x) is int and x >= 0 for x in value["caps"].values()), "unknown-runtime-permissions")
     if previous is not None:
-        require(tuple(previous["argv"]) != HEALTH, "health-reverted-to-runtime")
+        require(tuple(previous["argv"]) != probe, "health-reverted-to-runtime")
         require(tuple(previous["argv"]) == ("runc", "init") and previous["uids"] == [0] * 4,
                 "runtime-reescalation")
 
@@ -170,7 +180,7 @@ def bound_identity(binding, key, cgroup):
     number(binding["bound_at"])
 
 
-def terminal_permissions(value, previous):
+def terminal_permissions(value, previous, *, probe=HEALTH):
     for field in ("uids", "gids"):
         require(type(value[field]) is list and len(value[field]) == 4 and
                 all(type(x) is int and x >= 0 for x in value[field]), "unknown-terminal-permissions")
@@ -192,34 +202,34 @@ def terminal_permissions(value, previous):
                 "extra-terminal-capability")
     else:
         require((uid == previous_uid or (previous_uid == 0 and uid == 51000 and
-                                         tuple(previous["argv"]) == HEALTH)) and
+                                         tuple(previous["argv"]) == probe)) and
                 value["gids"] == [uid] * 4 and value["groups"] == role_groups(previous["argv"]) and
                 not any(value["caps"].values()), "unsafe-terminal-identity")
 
 
-def observed_permissions(value, argv, previous=None):
+def observed_permissions(value, argv, previous=None, *, probe=HEALTH):
     cmd = tuple(argv)
     if cmd == SERVE:
         expected = 51000
     elif cmd[:-1] == WORKER and cmd[-1] in ROLES:
         expected = ROLES[cmd[-1]]
     else:
-        require(cmd in (HEALTH, ("runc", "init")), "unknown-observed-command")
+        require(cmd in (probe, ("runc", "init")), "unknown-observed-command")
         expected = 0
-    terminal_permissions(value, {"uids": [expected] * 4, "argv": cmd})
+    terminal_permissions(value, {"uids": [expected] * 4, "argv": cmd}, probe=probe)
     if cmd == ("runc", "init"):
         require(value["uids"] == [0] * 4, "nonroot-runc-init")
     if previous is not None:
         prior_cmd = tuple(previous["argv"])
-        require(not (prior_cmd == HEALTH and cmd == ("runc", "init")), "health-reverted-to-runtime")
-        require(cmd == prior_cmd or (prior_cmd == ("runc", "init") and cmd == HEALTH),
+        require(not (prior_cmd == probe and cmd == ("runc", "init")), "health-reverted-to-runtime")
+        require(cmd == prior_cmd or (prior_cmd == ("runc", "init") and cmd == probe),
                 "observed-command-changed")
         permission_context = ({**previous, "argv": cmd}
-                              if prior_cmd == ("runc", "init") and cmd == HEALTH else previous)
-        terminal_permissions(value, permission_context)
+                              if prior_cmd == ("runc", "init") and cmd == probe else previous)
+        terminal_permissions(value, permission_context, probe=probe)
 
 
-def verified_exit(proof, previous, cgroup, now, last):
+def verified_exit(proof, previous, cgroup, now, last, *, probe=HEALTH):
     key = identity(proof["key"])
     require(key == identity(previous["key"]) and proof["binding"] == previous["binding"],
             "exit-binding-mismatch")
@@ -241,7 +251,7 @@ def verified_exit(proof, previous, cgroup, now, last):
         if field in proof:
             require(proof[field] == "Z", "unverified-terminal-state")
     if "permissions" in proof:
-        terminal_permissions(proof["permissions"], previous)
+        terminal_permissions(proof["permissions"], previous, probe=probe)
     kind = proof["kind"]
     if kind == "zombie":
         require(identity(proof["key_before"]) == key == identity(proof["key_after"]) and
@@ -252,7 +262,7 @@ def verified_exit(proof, previous, cgroup, now, last):
         require(proof["cgroup_before"] == proof["cgroup_after"] == cgroup,
                 "terminal-process-left-container-cgroup")
         require(proof["replacement_key"] is None, "unclassified-terminal-reuse")
-        terminal_permissions(proof["permissions"], previous)
+        terminal_permissions(proof["permissions"], previous, probe=probe)
     else:
         require(kind == "reaped" and proof["proc_missing"] is True, "unverified-process-exit-kind")
         if proof["replacement_key"] is not None:
@@ -265,9 +275,9 @@ def product_or_runtime(argv):
     return argv == ("runc", "init") or argv in (HEALTH, SERVE) or argv[:-1] == WORKER and argv[-1] in ROLES
 
 
-def transition_facts(reason, facts, shim_pid):
+def transition_facts(reason, facts, shim_pid, *, probe=HEALTH):
     first, second = facts.get("first_argv"), facts.get("second_argv")
-    runtime, health = ["runc", "init"], list(HEALTH)
+    runtime, health = ["runc", "init"], list(probe)
     if reason == "runtime-exec-transition-during-retry":
         if first == runtime:
             return second == health
@@ -315,7 +325,7 @@ def transition_facts(reason, facts, shim_pid):
     return False
 
 
-def partial_observations(partial, key, trace, previous, facts=None, *, runtime_retry=False):
+def partial_observations(partial, key, trace, previous, facts=None, *, runtime_retry=False, probe=HEALTH):
     require(type(partial) is dict and
             all(identity(partial[name]) == key for name in ("key", "second_key") if name in partial) and
             ("cgroup_before" not in partial or partial["cgroup_before"] == trace["cgroup"]), "unverified-exec-transition")
@@ -323,7 +333,7 @@ def partial_observations(partial, key, trace, previous, facts=None, *, runtime_r
     if "argv" in partial:
         argv = tuple(partial["argv"])
         require(facts is None or list(argv) == facts["first_argv"] or
-                runtime_retry and argv == ("runc", "init") and facts["first_argv"] == list(HEALTH),
+                runtime_retry and argv == ("runc", "init") and facts["first_argv"] == list(probe),
                 "unverified-exec-transition")
         if argv == ("runc", "init"):
             require("permissions" not in partial or partial.get("cgroup_before") == trace["cgroup"], "unverified-exec-transition")
@@ -340,11 +350,11 @@ def partial_observations(partial, key, trace, previous, facts=None, *, runtime_r
                         partial.get("second_exe", file["stat_before"][:2]) == file["stat_before"][:2], "unverified-exec-transition")
         if "permissions" in partial:
             if argv == ("runc", "init"):
-                runtime_permissions(partial["permissions"], argv, previous)
+                runtime_permissions(partial["permissions"], argv, previous, probe=probe)
             else:
-                observed_permissions(partial["permissions"], argv, previous)
+                observed_permissions(partial["permissions"], argv, previous, probe=probe)
         else:
-            known_command(argv)
+            known_command(argv, probe=probe)
         observed.append((argv, partial.get("permissions", {}).get("uids")))
     if "second_argv" in partial:
         require(facts is not None or "argv" not in partial or partial["second_argv"] == partial["argv"],
@@ -352,27 +362,27 @@ def partial_observations(partial, key, trace, previous, facts=None, *, runtime_r
         require(facts is None or partial["second_argv"] == facts.get("second_argv", partial["second_argv"]) and
                 partial.get("second_parent", facts.get("second_parent")) == facts.get("second_parent", partial.get("second_parent")),
                 "unverified-exec-transition")
-        known_command(partial["second_argv"])
+        known_command(partial["second_argv"], probe=probe)
         observed.append((tuple(partial["second_argv"]), None))
     return observed
 
 
-def known_command(argv):
+def known_command(argv, *, probe=HEALTH):
     cmd = tuple(argv)
-    require(cmd in (SERVE, HEALTH, ("runc", "init")) or cmd[:-1] == WORKER and cmd[-1] in ROLES,
+    require(cmd in (SERVE, probe, ("runc", "init")) or cmd[:-1] == WORKER and cmd[-1] in ROLES,
             "unknown-observed-command")
 
 
-def verified_attempts(attempts, key, cgroup, trace, shim_pid, limit, binding, before, previous):
+def verified_attempts(attempts, key, cgroup, trace, shim_pid, limit, binding, before, previous, *, probe=HEALTH):
     require(type(attempts) is list and len(attempts) <= limit, "unverified-exec-transition")
     observed = []
     for attempt in attempts:
         facts = attempt["facts"]
         require(type(facts) is dict and identity(facts["key"]) == key and facts["cgroup"] == cgroup and
-                transition_facts(attempt["reason"], facts, shim_pid) and attempt["binding"] == binding and
+                transition_facts(attempt["reason"], facts, shim_pid, probe=probe) and attempt["binding"] == binding and
                 number(binding["bound_at"]) <= number(attempt["time"]) <= number(before),
                 "unverified-exec-transition")
-        stable_retry = attempt["reason"] == "runtime-exec-transition-during-retry" and facts.get("first_argv") == list(HEALTH)
+        stable_retry = attempt["reason"] == "runtime-exec-transition-during-retry" and facts.get("first_argv") == list(probe)
         if stable_retry:
             read, partial = facts["retry_read"], attempt["partial"]
             require(type(partial) is dict and partial.get("argv") == ["runc", "init"] and
@@ -390,14 +400,14 @@ def verified_attempts(attempts, key, cgroup, trace, shim_pid, limit, binding, be
                     read["exe_identity_before"] == proof["file"]["stat_before"][:2] and
                     number(binding["bound_at"]) <= number(read["read_started_at"]) and
                     number(read["fresh_finished_at"]) <= number(attempt["time"]), "unverified-exec-transition")
-        observed.extend(partial_observations(attempt["partial"], key, trace, previous, facts, runtime_retry=stable_retry))
+        observed.extend(partial_observations(attempt["partial"], key, trace, previous, facts, runtime_retry=stable_retry, probe=probe))
     return observed
 
 
-def monotonic(observed):
+def monotonic(observed, *, probe=HEALTH):
     command, uid = None, None
     for argv, uids in observed:
-        require(command in (None, argv) or command == ("runc", "init") and argv == HEALTH, "exec-transition-not-monotonic")
+        require(command in (None, argv) or command == ("runc", "init") and argv == probe, "exec-transition-not-monotonic")
         command = argv
         if uids is not None:
             require(uid in (None, 0) or uids[0] == uid, "exec-transition-not-monotonic")
@@ -406,6 +416,7 @@ def monotonic(observed):
 
 def assess_legacy_trace(trace, *, admin_enabled=True):
     try:
+        probe = RELEASED_HEALTH if trace.get("predicate_sha256") in RELEASED_PREDICATES else HEALTH
         require(type(admin_enabled) is bool, "invalid-role-configuration")
         require(trace["collector_schema"] == "health-bootstrap-trace-v4", "unreviewed-collector-schema")
         cgroup = trace["cgroup"]
@@ -461,10 +472,10 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
                 require(type(row["argv"]) in (list, tuple) and bool(row["argv"]) and
                         all(type(x) is str and x and "\0" not in x for x in row["argv"]), "unknown-process-command")
                 if tuple(row["argv"]) == ("runc", "init"):
-                    runtime_permissions(row, row["argv"], previous.get(key))
+                    runtime_permissions(row, row["argv"], previous.get(key), probe=probe)
                     verified_runtime_executable(row, trace, now)
                 else:
-                    observed_permissions(row, row["argv"], previous.get(key))
+                    observed_permissions(row, row["argv"], previous.get(key), probe=probe)
                 bound_identity(row["binding"], key, cgroup)
                 require(number(row["binding"]["bound_at"]) <= number(row["read_started_at"]) <=
                         number(row["read_finished_at"]) <= now, "stale-process-binding")
@@ -479,9 +490,9 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
                     bindings[key] = row["binding"]
                 prior = previous.get(key)
                 partials = verified_attempts(row.get("exec_transitions", []), key, cgroup, trace, shim_key[0], 3,
-                                             row["binding"], row["read_started_at"], prior)
+                                             row["binding"], row["read_started_at"], prior, probe=probe)
                 monotonic(([(tuple(prior["argv"]), prior["uids"])] if prior is not None else []) + partials +
-                          [(tuple(row["argv"]), row["uids"])])
+                          [(tuple(row["argv"]), row["uids"])], probe=probe)
                 partial_root[key] = any(uids is not None and uids[0] == 0 for _, uids in partials)
                 rows[key] = row
             pids = sample["pids"]
@@ -496,7 +507,7 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
             for proof in proofs:
                 proof_key = identity(proof["key"])
                 require(proof_key in previous, "exit-without-prior-identity")
-                proof_keys.append(verified_exit(proof, previous[proof_key], cgroup, now, sample_previous_time))
+                proof_keys.append(verified_exit(proof, previous[proof_key], cgroup, now, sample_previous_time, probe=probe))
                 replacement = proof.get("replacement_key")
                 if replacement is not None:
                     require(identity(replacement) in rows and
@@ -510,10 +521,10 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
                 require(len(matches) == 1, "unresolved-earlier-namespace-observation-failure")
                 key, prior = matches[0], previous[matches[0]]
                 observed = verified_attempts(failure.get("attempts", []), key, cgroup, trace, shim_key[0], 4,
-                                             bindings[key], now, prior)
+                                             bindings[key], now, prior, probe=probe)
                 if "partial_observation" in failure:
-                    observed += partial_observations(failure["partial_observation"], key, trace, prior)
-                monotonic([(tuple(prior["argv"]), prior["uids"])] + observed)
+                    observed += partial_observations(failure["partial_observation"], key, trace, prior, probe=probe)
+                monotonic([(tuple(prior["argv"]), prior["uids"])] + observed, probe=probe)
                 if any(uids is not None and uids[0] == 0 for _, uids in observed):
                     state = health.setdefault(key, {"root": False, "demoted": False, "closed": False, "seen_health": False})
                     require(not state["demoted"], "root-reescalation")
@@ -529,7 +540,7 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
             for key, observed_at in external_health.items():
                 require(0 <= now - observed_at <= .200000001, "health-runtime-parent-not-reparented")
                 if key not in exited:
-                    require(key in rows and tuple(rows[key]["argv"]) == HEALTH,
+                    require(key in rows and tuple(rows[key]["argv"]) == probe,
                             "health-runtime-parent-not-reparented")
                     if identity(rows[key]["parent"]) != shim_key:
                         pending_health[key] = observed_at
@@ -555,11 +566,11 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
                     root_samples += 1
                     require(key not in role_uids, "root-in-role-tree")
                     if parent != shim_key:
-                        require(cmd in (HEALTH, ("runc", "init")), "root-in-role-tree")
+                        require(cmd in (probe, ("runc", "init")), "root-in-role-tree")
                         verified_runtime_parent(row, trace, shim, rows, now)
-                        if cmd == HEALTH:
+                        if cmd == probe:
                             external_health.setdefault(key, now)
-                    require(cmd in (HEALTH, ("runc", "init")), "unknown-root-command")
+                    require(cmd in (probe, ("runc", "init")), "unknown-root-command")
                     if cmd != ("runc", "init"):
                         require(row["gids"] in ([0] * 4, [51000] * 4) and set(row["groups"]) <= {0}, "unsafe-bootstrap-groups")
                         require(caps["inh"] == caps["amb"] == 0 and
@@ -576,14 +587,14 @@ def assess_legacy_trace(trace, *, admin_enabled=True):
                             ancestor = identity(rows[ancestor]["parent"])
                         require(role_uids[ancestor] == uid, "foreign-role-ancestry")
                 if (parent == shim_key or uid == 0 or partial_root[key]) and key != init:
-                    require(uid in (0, 51000) and (cmd == HEALTH or (uid == 0 and cmd == ("runc", "init"))), "unknown-shim-child")
+                    require(uid in (0, 51000) and (cmd == probe or (uid == 0 and cmd == ("runc", "init"))), "unknown-shim-child")
                     state = health.setdefault(key, {"root": False, "demoted": False, "closed": False, "seen_health": False})
                     require(not ((uid == 0 or partial_root[key]) and state["demoted"]), "root-reescalation")
                     if partial_root[key]:
                         require(now - key[1] / hz <= 10, "bootstrap-exceeded-health-timeout")
                         state["root"] = True
                     require(not (state["seen_health"] and cmd == ("runc", "init")), "health-reverted-to-runtime")
-                    state["seen_health"] |= cmd == HEALTH
+                    state["seen_health"] |= cmd == probe
                     if uid == 0:
                         require(now - key[1] / hz <= 10, "bootstrap-exceeded-health-timeout")
                         state["root"] = True

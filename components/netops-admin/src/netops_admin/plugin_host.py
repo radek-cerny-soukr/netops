@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from collections.abc import MutableMapping
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from functools import cache
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, get_type_hints
@@ -36,18 +37,24 @@ from typing import TYPE_CHECKING, get_type_hints
 from netops_core import api, rules
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
-from netops_core.host import (AdminHost, ConvertingObject, bind_group,
-                              converting_errors, operation_context, role_service)
+from netops_core.host import (
+    AdminHost, ConvertingObject, CycleMargin, EosBackup, EosConfiguration, EosExecution, JunosExecution, SwitchAccess,
+    bind_group, converting_errors, operation_context, role_service,
+)
 
 from . import errors
 from .errors import SnapshotRejected
+from .slots import ONESHOT_ACTIONS
 
 if TYPE_CHECKING:
     from netops_core.registry import Registry
 
 DEFAULT_TARGET = "admin"
 # Members whose Admin name is not the member name with or without a leading underscore.
-RENAMED = {"execute": {"preview_plan": "_preview", "device_lock": "_target_lock"}}
+RENAMED = {
+    "configuration": {"cisco_masker": "Masker"},
+    "execute": {"preview_plan": "_preview", "device_lock": "_target_lock"},
+}
 
 
 ERROR_PAIRS = (("plan.exos", "NotInlinePower", errors.NotInlinePower),)
@@ -87,6 +94,8 @@ def to_api(error: BaseException) -> BaseException:
         return _copy_codes(kind(error.reasons), error)
     if isinstance(error, access.AuditSessionLost):
         return api.AuditSessionLost(error.failure)
+    if isinstance(error, access.SSHConnectionRefused):
+        return access.TransportSSHConnectionRefused()
     if isinstance(error, access.AccessError):
         return api.AccessError(str(error), error.accepted_lines)
     if isinstance(error, oneshot.NotSent):
@@ -133,6 +142,8 @@ def to_role(error: BaseException) -> BaseException:
         converted = errors.Rejected(error.reasons, reason_codes=error.reason_codes)
     elif isinstance(error, api.AuditSessionLost):
         return access.AuditSessionLost(error.failure)
+    elif isinstance(error, access.TransportSSHConnectionRefused):
+        return access.SSHConnectionRefused()
     elif isinstance(error, api.AccessError):
         return access.AccessError(str(error), error.accepted_lines)
     elif isinstance(error, api.NotSent):
@@ -175,6 +186,25 @@ class ConfigurationNotProvided(RuntimeError):
     """The Admin host has no configuration group: the process did not start through the application boundary."""
 
 
+def _load_bundle(*, access, refs):
+    return plugin_call("secret_bundle.load", "fortios", dict(access=access, refs=refs))
+
+
+@cache
+def _bind_eos():
+    """Install stateless callbacks before the first planner or execution call, never a session."""
+    from . import access, cisco_snmp_profile, engine, fortinet_execution, ios
+
+    secrets = exports("fortios_secrets")
+    family_layer("eos", "adapter.bindings").bind_services(
+        vlan=dict(numbers=ios.vlan_numbers, text=ios.vlan_text),
+        route=dict(key=ios.route_key, name=ios.route_name),
+        snmp=dict(placeholder=secrets.placeholder, reference=secrets.REFERENCE, unusable=secrets.SecretUnusable,
+                  value_unsupported=secrets.VALUE_UNSUPPORTED, canonical=engine.canonical_changes,
+                  load=_load_bundle, user_spec=cisco_snmp_profile.UserSpec),
+        execution=dict(prompt_type=fortinet_execution.PromptSpec, fresh_readback=access.fresh_ssh_readback))
+
+
 @cache
 def host() -> AdminHost:
     """The Admin host: every group of AdminHost bound to its Admin module, members converting Admin errors.
@@ -191,10 +221,28 @@ def host() -> AdminHost:
                    execute=execute, gate=gate, live_builds=live_admin_builds,
                    oneshot=oneshot, port_guard=port_guard, prediction=prediction, profiles=profiles,
                    public_output=public_output, readiness=readiness, request=request, state=state)
+    protocols = get_type_hints(AdminHost)
+    sources = {}
+    eos = not api.Family.ARISTA.adapted
+    if eos:
+        from . import ios_cycle, ios_save
+
+        protocols.update(access=SwitchAccess, backup=EosBackup, configuration=EosConfiguration, execute=EosExecution)
+        sources["configuration"] = dict(cisco_masker=ios_save.cisco)
+        services = SimpleNamespace(**access.backup_services())
+        sources["backup"] = dict.fromkeys(vars(services), services)
+    if not api.Family.JUNIPER.adapted:
+        from . import fortinet_execution
+
+        protocols.update(access=SwitchAccess, execute=JunosExecution)
+        sources["execute"] = dict(PromptSpec=fortinet_execution, sleep=execute.time)
     bound = _Host(**{
         name: bind_group(protocol, modules[name], renamed=RENAMED.get(name),
-                         wrap=_service)
-        for name, protocol in get_type_hints(AdminHost).items() if modules[name] is not None})
+                         sources=sources.get(name), wrap=_service)
+        for name, protocol in protocols.items() if modules[name] is not None})
+    if eos:
+        bound.execute.cycle_margin = bind_group(CycleMargin, ios_cycle.exos_poe, wrap=_service)
+        _bind_eos()
     # The plugin catches this specific refusal before api.Rejected.
     bound.audit_gate.Incomplete = exports("schema_runtime").Incomplete
     # The Admin derives this limit from its configuration bounds.
@@ -203,6 +251,20 @@ def host() -> AdminHost:
 
 
 class _Host(SimpleNamespace):
+    # JunosAccountHost is also needed by deferred preparation steps. Resolve its
+    # constructors only on use and keep them out of unrelated operation copies.
+    @property
+    def aesgcm(self):
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        return AESGCM
+
+    @property
+    def invalid_tag(self):
+        from cryptography.exceptions import InvalidTag
+
+        return InvalidTag
+
     def __getattr__(self, name):
         # Only reached for an absent group (SimpleNamespace attributes are found first).
         if name == "configuration":
@@ -289,13 +351,27 @@ def family_layer(platform: str, name: str) -> ModuleType | ConvertingObject | No
     return _xt_object(name, module) if family is api.Family.EXTREME else _family_object(family, name, module)
 
 
+def _eos_host():
+    """Bind the current journal callbacks when entering the EOS adapter."""
+    from . import execute
+
+    current = host()
+    group = bind_group(EosExecution, execute, renamed=RENAMED["execute"], wrap=_service,
+                       sources={"cycle_margin": current.execute, "EXPIRY_WAIT_LIMIT_SECONDS": current.execute})
+    return _Host(**{**vars(current), "execute": group})
+
+
 def _family_object(family: api.Family, name: str, module: ModuleType) -> ModuleType | ConvertingObject:
     """Plugin errors of adapter and plan functions leave as Admin errors; the other layers come unchanged."""
     if name.partition(".")[0] not in XT_WRITE_LAYERS:
         return module
     found = _FAMILY_OBJECTS.get((family, name))
     if found is None:
-        view = ConvertingObject(module, to_role, to_api=to_api, host=host, role=Role.ADMIN)
+        if family is api.Family.ARISTA and name in (
+                "plan.eos", "plan.eos_l2", "plan.eos_l3", "plan.eos_snmp_user", "adapter.exec_eos"):
+            _bind_eos()
+        supplier = _eos_host if family is api.Family.ARISTA else host
+        view = ConvertingObject(module, to_role, to_api=to_api, host=supplier, role=Role.ADMIN)
         found = _FAMILY_OBJECTS.setdefault((family, name), view)
     return found
 
@@ -342,19 +418,25 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
                 version: str | None = None, build: str | None = None, ssh_identity=None, runtime=None) -> object:
     """Select the variant of operation `name` for the platform (an Admin platform such as "fortios"), and call it
     once with `request` in the context of this host."""
+    from .legacy import Pair
+
     view = registry()
     os = view.aliases.get(platform, platform) if isinstance(platform, str) else None
     if os not in view.systems:
         raise _refused(platform)
     operation = Operation(Role.ADMIN, os, name)
     try:
-        selected = view.select(operation, model=model, version=version, build=build)
+        view.select(operation, model=model, version=version, build=build)
     except api.OperationError:
         raise _refused(platform) from None
-    if os in ("exos", "fabric_engine"):
-        from .legacy import extreme_request
-
-        request = extreme_request(operation, selected.kind, target, runtime, request)
+    # Bind an explicit runtime before opening the host. Ownership is checked once in pin.
+    if (isinstance(request, (api.Preview, api.Apply, api.Undo, Pair))
+            or os == "fortios" and name in ONESHOT_ACTIONS
+            and isinstance(request, exports("exec_fortios").CycleCall)):
+        if runtime is None and request.runtime is None:
+            raise api.MissingOperation(operation)
+        if runtime is not None:
+            request = replace(request, runtime=runtime)
     current = operation_host(name, platform)
     if name == "backup" and ssh_identity is not None:
         current.ssh_identity = _service(ssh_identity)
@@ -374,11 +456,11 @@ def capability(name: str, platform: str, **context) -> object:
 
 @cache
 def native_registry():
-    from netops_core.registry import Registry
+    from .legacy import AdminRegistry
 
     # The full registry itself depends on load_profiles(). During role import and
     # profile validation only the native declarations are available.
-    return Registry(Role.ADMIN)
+    return AdminRegistry(Role.ADMIN)
 
 
 def native(name, platform="fortios", request=None):
@@ -398,6 +480,11 @@ def profile_files():
     for platform in ("fortios", "fortiadc"):
         for filename, table, path in native("profile_files", platform):
             yield filename, platform, table, path
+    for os in ("arista_eos", "juniper_junos"):
+        bindings = family_layer(os, "plan.bindings")
+        if bindings is not None:
+            for filename, path in bindings.profile_files(os):
+                yield filename, None, None, path
 
 
 @contextmanager
@@ -425,9 +512,8 @@ def operation_host(name, platform):
         from .fortinet_execution import crypto
         return SimpleNamespace(**vars(host()), crypto=crypto())
     if name in ("backup", "backup-unseal", "fortios-restore"):
-        from cryptography.exceptions import InvalidTag
-        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-        return SimpleNamespace(**vars(host()), aesgcm=AESGCM, invalid_tag=InvalidTag, ssh_identity=None)
+        current = host()
+        return SimpleNamespace(**vars(current), aesgcm=current.aesgcm, invalid_tag=current.invalid_tag, ssh_identity=None)
     return host()
 
 

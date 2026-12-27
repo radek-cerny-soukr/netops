@@ -3,11 +3,13 @@ from pathlib import Path
 import sys
 
 from netops_core.disclosure_strict import project
-from netops_helper import config_cisco_ios, config_indented, configuration
+from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
+from netops_helper import config_cisco_ios, configuration
+from netops_helper.config_indented import bind_redactor
 
 CAPTURES = {
     "cisco_ios": ("platform_baseline_r2_20261117/iosv-config_read.out", config_cisco_ios.StreamRedactor),
-    "arista_eos": ("arista_eos/eos_config_ceos_4.36.1F/running.out", config_indented.EosStreamRedactor),
+    "arista_eos": ("arista_eos/eos_config_ceos_4.36.1F/running.out", bind_redactor(EosStreamRedactor)),
 }
 
 

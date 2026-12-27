@@ -5,13 +5,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cisco_accounts, eos_identity as identity, eos_snmp_user as snmp, exec_eos, execute, mcp_server
-from netops_admin.eos_maintenance import config_hash
+from netops_admin import cisco_accounts, execute, mcp_server, plugin_host
 from netops_admin.request import parse_request
+from netops_core.plugins.ar.adapter.eos_maintenance import config_hash
 from test_eos import make_runtime
 from test_mcp_server import call
 from test_eos_boot_operation import BootDevice
 from test_eos_e21_maintenance import fixture
+
+identity = plugin_host.family_layer("eos", "plan.eos_identity")
+snmp = plugin_host.family_layer("eos", "plan.eos_snmp_user")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 ACCOUNT = "sample-account"
 AUTH = "SAMPLE_AUTH"

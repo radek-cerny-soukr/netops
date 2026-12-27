@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Dependency-free contract tests for the Fortinet query catalogue."""
+"""Contract tests for the Fortinet query catalogue."""
 
 from __future__ import annotations
 
 import re
+
+import pytest
 
 from netops_core.plugins.ft.read.query_catalog.fortinet import QUERIES
 from netops_helper.query_catalog.model import Query, SequenceQuery
@@ -915,29 +917,6 @@ def test_sdwan_interface_quality_is_bound_to_enrolled_interface() -> None:
         pass
     else:
         raise AssertionError("interface quality read escaped exact interface enrollment")
-def main() -> None:
-    test_dhcp_leases_are_limited_to_an_enrolled_interface()
-    test_fixed_nat_fqdn_ike_reads_require_exact_commands()
-    test_exact_catalogue_contract()
-    test_commands_are_narrow_read_only_cli()
-    test_state_views_do_not_authorize_nearby_mutations()
-    test_interface_kinds_are_bounded_and_inventory_exact()
-    test_policy_lookup_flows_are_family_bound_and_exactly_enrolled()
-    test_fqdn_object_detail_is_inventory_bound()
-    test_lacp_detail_is_fixed_read_only_and_inventory_bound()
-    test_process_snapshot_is_pinned_to_one_iteration()
-    test_descriptions_are_present_and_ascii()
-    test_sdwan_selected_ids_are_bounded_and_enrolled()
-    test_named_monitor_reads_are_bounded_and_enrolled()
-    test_bgp_peer_reads_are_family_bound_and_enrolled()
-    test_sdwan_interface_quality_is_bound_to_enrolled_interface()
-    test_wireless_clients_is_an_unfiltered_high_volume_list()
-    test_wireless_station_detail_is_an_exactly_enrolled_mac_read()
-    print("fortinet query catalogue tests: ok")
-
-
-if __name__ == "__main__":
-    main()
 
 
 def test_fqdn_cache_is_exact_fixed_read_only_command() -> None:
@@ -998,3 +977,7 @@ def test_switch_guard_descriptions_match_measured_802_output() -> None:
     assert "violation logging is disabled or its timer is zero" in source_guard
     assert "does not show that no traffic was dropped" in source_guard
     assert "learning-limit above 0" in QUERIES["switch_mac_limit"].description
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

@@ -5,7 +5,7 @@ from netops_admin import audit_gate, engine, enrollment, execute, gate, nxos, on
 from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, observed_model, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
 from netops_admin.errors import OBJECT_MISSING, PRECONDITION_FAILED, Rejected, StateUnreadable, shown
-from netops_admin.profiles import firmware_support, load_profiles
+from netops_admin.profiles import _eos, _junos, firmware_support, load_profiles
 from netops_core import api, readiness as core
 
 from netops_admin import family_linux, family_ruckus, plugin_host
@@ -27,10 +27,10 @@ WARNING = privileges.WARNING
 UNVERIFIED = privileges.UNVERIFIED
 ADVISORY = (OK, WARNING, UNVERIFIED)
 RIGHTS = ("write account rights", "check account rights")
-IDENTITY_PROBES = {"fortios": ("firewall address", "all"), "exos": ("vlan", "Default"), "eos": ("interface", "Ethernet1"),
+IDENTITY_PROBES = {"fortios": ("firewall address", "all"), "exos": ("vlan", "Default"), **_eos.readiness__IDENTITY_PROBES,
                    "nxos": ("interface", "Ethernet1/1"),
                    "ios": ("interface", "description table"), "iosxe": ("interface", "description table"),
-                   "junos": ("interface", "ge-0/0/0"),
+                   **_junos.readiness__IDENTITY_PROBES,
                    "fortiadc": ("system status", "hostname"),
                    # Unleashed has no built-in WLAN: "*" asks only that the check account reads the WLAN listing
                    "ruckus": ("wlan", "*")}
@@ -107,10 +107,7 @@ def _operations(platform, firmware, *, lab_measurement=False) -> dict:
             tables[table] = "lab-measurement: enabled (CLI only)"
         else:
             tables[table] = operations
-    if platform == "junos":
-        from . import junos_maintenance
-
-        tables[junos_maintenance.TABLE] = "reboot (without a safeguard)"
+    _junos.readiness__operations(platform, tables)
     enabled_operations = audit_gate.own(platform, "enabled_operations")
     if enabled_operations is not None:
         return enabled_operations(platform, tables)
@@ -126,7 +123,7 @@ _listed_support = core._listed_support
 
 def _clear_versions(platform) -> dict:
     """The scoped clears whose plans carry the tested versions of their own module (engine clear plans)."""
-    from netops_admin import eos_clear, ios, nxos_clear
+    from netops_admin import ios, nxos_clear
 
     clear_versions = audit_gate.own(platform, "clear_versions")
     if clear_versions is not None:
@@ -135,7 +132,7 @@ def _clear_versions(platform) -> dict:
     if platform in ios.PLATFORMS:
         return {**{"clear " + table: versions for table, versions in ios.CLEAR_FIRMWARE.items()},
                 "clear " + ios.WIRELESS_CLIENT: ios.WIRELESS_FIRMWARE}
-    lists = {"eos": ("clear", eos_clear.FIRMWARE), "nxos": ("clear", nxos_clear.FIRMWARE)}
+    lists = {**_eos.readiness__clear_versions(), "nxos": ("clear", nxos_clear.FIRMWARE)}
     return dict([lists[platform]]) if platform in lists else {}
 
 
@@ -338,15 +335,16 @@ def _remote_checks(runtime, device, report, adapter, access, remote, rights, pre
         else:
             report.add("enrollment", OK)
     junos_model, software = "", None
-    if device.platform == "junos" and firmware:
-        from . import junos_platform_profiles
 
-        try:
-            version = access.check_query(junos_platform_profiles.VERSION)
-            junos_model = junos_platform_profiles.running_model(version)
-            software = junos_platform_profiles.firmware_preflight(access.check_query, version=version)
-        except (AccessError, TimeoutError, Rejected, ValueError):
-            software = {"space_check": "unverified"}
+    def remember_model(model):
+        nonlocal junos_model
+        junos_model = model
+
+    try:
+        software = _junos.readiness__remote_checks(device, firmware, lambda command: access.check_query(command),
+                                                   remember_model)
+    except (AccessError, TimeoutError, Rejected, ValueError):
+        software = {"space_check": "unverified"}
     result = _result(report, device, firmware, junos_model=junos_model)
     if software is not None:
         result["firmware_preflight"] = software
@@ -388,9 +386,8 @@ def _result(report, device, firmware, *, junos_model="") -> dict:
         device.platform, firmware, lab_measurement=report.lab_measurement)
     versions = {} if firmware is None else _firmware_support(
         device.platform, firmware, _system_type(device))
-    if firmware is not None and device.platform == "junos" and junos_model.lower().startswith(("srx", "vsrx")):
-        from .junos_srx import FAILOVER
-
+    FAILOVER = _junos.readiness__result(device, firmware, junos_model)
+    if FAILOVER is not None:
         operations[FAILOVER] = "failover (one-shot, without a safeguard)"
     report_result = audit_gate.own(device.platform, "report_result")
     if report_result is not None:

@@ -7,9 +7,11 @@ import pytest
 
 from fake_eos import FakeEos
 from enrollment_helpers import certify
-from netops_admin import eos_cycle
+from netops_admin import plugin_host
 from oneshot_endpoint_replay import capture, identity, ready, refused, replace_endpoint_on_recheck, replay
 from test_eos_eos_port_maintenance import PORT, bounce, poe_cycle, runtime_for
+
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 
 
 @pytest.mark.parametrize("action", [eos_cycle.BOUNCE, eos_cycle.POE])

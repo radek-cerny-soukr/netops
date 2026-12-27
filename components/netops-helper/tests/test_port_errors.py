@@ -8,6 +8,7 @@ from parser_watchdog import measured_growth
 
 import pytest
 
+from netops_core.plugins.ju.read.hport import JUNOS_STATUS_FIELDS
 from netops_helper import engine, port_errors, tables
 from netops_helper.query_catalog import READ_QUERIES
 from conftest import IDENTITY_FIXTURES, _target
@@ -36,7 +37,7 @@ def test_real_captures(path):
     if expected == 'ok':
         assert result['records'] and result['coverage']['complete']
         # Junos rows always carry the port overview state, None when the capture omits it.
-        status = port_errors.JUNOS_STATUS_FIELDS if profile.startswith('juniper_') else ()
+        status = JUNOS_STATUS_FIELDS if profile.startswith('juniper_') else ()
         assert set(result['records'][0]) == set(port_errors.FIELDS) | set(status)
     if profile == 'exos' and query == 'ports_rx_errors':
         assert all(row['rx_errors'] is None and row['discards_in'] is None for row in result['records'])

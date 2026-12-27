@@ -50,9 +50,16 @@ def test_live_linux_capture_through_real_engine(monkeypatch, capture):
     assert result['status'] == expected['status'], result
     assert len(result['records']) == expected['record_count']
     assert len(result['unparsed']) == expected['unparsed_count']
-    for row, manual in zip(result['records'], expected['records'], strict=True):
+    fields = set(tables.FIELDS[capture['table']])
+    records = expected['records']
+    if capture['query'] == 'routes':
+        fields.update(('metric', 'linkdown', 'dead'))
+        records = [dict(row, metric=metric, linkdown=down, dead=False)
+                   for row, (metric, down) in zip(records, [(100, False), (None, True), (100, False), (100, False)],
+                                                  strict=True)]
+    for row, manual in zip(result['records'], records, strict=True):
         assert {key: row[key] for key in manual} == manual
-        assert set(row) == set(tables.FIELDS[capture['table']])
+        assert set(row) == fields
     assert calls == ['uname -a', capture['command']]
     assert result['sources'][0]['query'] == capture['query']
     assert result['coverage']['complete'] == (not result['coverage']['missing_fields'])
@@ -206,8 +213,9 @@ def test_route_attributes_in_non_main_table():
     route = (ROUTE_ATTRIBUTES / 'routes-ipv4-all.txt').read_text().splitlines()[0]
     result = tables.parse('linux', 'route', 'routes', route)
     assert result['status'] == 'ok'
-    assert result['records'] == [tables.record('route', prefix='203.0.113.0/24',
-                                               next_hop='192.0.2.1', interface='dummy0', protocol='static')]
+    expected = tables.record('route', prefix='203.0.113.0/24', next_hop='192.0.2.1',
+                             interface='dummy0', protocol='static')
+    assert result['records'] == [dict(expected, metric=None, linkdown=False, dead=False)]
 
 
 def test_linux_address_filter_retains_missing_field_coverage(monkeypatch):
@@ -554,6 +562,7 @@ def test_expanded_linux_multipath_with_nhid_or_ipv6_next_hop(monkeypatch, header
     result = read_capture(capture)
     assert result['coverage']['complete']
     defaults = [row for row in result['records'] if row['prefix'] == '0.0.0.0/0']
+    assert [(row['metric'], row['linkdown'], row['dead']) for row in defaults] == [(100, False, False)] * 2
     assert [(row['next_hop'], row['interface'], row['weight']) for row in defaults] == [
         (via.split()[-1], 'dummy0', 1), ('198.51.100.1', 'dummy1', 2),
     ]
@@ -578,3 +587,46 @@ def test_partial_multipath_default_never_confirms_a_gateway(monkeypatch):
     route = engine.switch_read(auth, 'route')
     assert not route['coverage']['complete']
     assert any(row['next_hop'] == '192.0.2.1' for row in route['records'])
+
+
+@pytest.mark.parametrize(('attributes', 'metric', 'down', 'dead'), [
+    ('', None, False, False), ('metric 0 linkdown', 0, True, False),
+    ('dead metric 1', 1, False, True), ('metric 2 dead linkdown', 2, True, True),
+])
+def test_linux_route_state_lookup(monkeypatch, attributes, metric, down, dead):
+    capture = _route_capture(f'default dev eth0 metric 99\n192.0.2.0/24 nhid 42 dev eth1 {attributes}\n')
+    fake_transport(monkeypatch, capture)
+    row, = read_capture(capture, ip='192.0.2.3')['records']
+    assert row['prefix'] == '192.0.2.0/24'
+    assert row['metric'] == metric and type(row['metric']) is type(metric)
+    assert row['linkdown'] is down and row['dead'] is dead
+
+
+@pytest.mark.parametrize(('header', 'first', 'second', 'flags'), [
+    ('', 'dead', 'linkdown', [(False, True), (True, False)]),
+    ('linkdown', 'dead', '', [(True, True), (True, False)]),
+    ('dead', '', 'linkdown', [(False, True), (True, True)]),
+    ('dead linkdown', '', '', [(True, True), (True, True)]),
+    ('', 'linkdown dead', '', [(True, True), (False, False)]),
+])
+def test_linux_route_state_per_hop(monkeypatch, header, first, second, flags):
+    capture = _route_capture(f'default nhid 42 proto static metric 0 {header}\n'
+                             f'    nexthop via inet6 fe80::1 dev eth0 weight 1 {first}\n'
+                             f'    nexthop via 192.0.2.2 dev eth1 weight 2 {second}\n')
+    fake_transport(monkeypatch, capture)
+    result = read_capture(capture, ip='203.0.113.5')
+    assert result['coverage']['complete']
+    rows = result['records']
+    assert [(r['next_hop'], r['weight'], r['metric']) for r in rows] == [('fe80::1', 1, 0), ('192.0.2.2', 2, 0)]
+    for row, (down, dead) in zip(rows, flags, strict=True):
+        assert row['linkdown'] is down and row['dead'] is dead
+
+
+@pytest.mark.parametrize('line', [
+    'default dev eth0 metric -1', 'default dev eth0 metric x', 'default dev eth0 metric',
+    'default dev eth0 metric 0 metric 1', 'default dev eth0 nhid', 'default via 192.0.2.1 via 192.0.2.2',
+    'default metric 2\n    nexthop dev eth0 weight 0', '    nexthop dev eth0 weight 1',
+])
+def test_linux_route_state_rejects_bad_input(line):
+    result = tables.parse('linux', 'route', 'routes', line)
+    assert result['unparsed'] and not result['records']

@@ -14,11 +14,12 @@ import hmac
 import re
 import secrets
 import sys
+from netops_core.registry import layer
 from netops_core import api, config_baseline as baseline, config_compare, config_snapshot, config_stream, credential_attributes
 from netops_core import ssh as core_ssh  # noqa: F401  (OutputLimitError for snapshot consumers)
 from netops_core.disclosure import config_text, config_history
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
-from . import plugin_host
+from . import deferred, plugin_host
 from .config_limits import ConfigurationLimits, BASELINE_FILE_BYTES
 import threading
 import time
@@ -69,13 +70,23 @@ _ft_store = _FortinetRules('config_store.')
 _ft_history = _FortinetRules('config_history.')
 
 
+@deferred.once
+def _ar():
+    return layer(api.Family.ARISTA, "read.hcfg")
+
+
+@deferred.once
+def _ju():
+    return layer(api.Family.JUNIPER, "read.hcfg")
+
+
 @cache
 def _rule_modules():
     """The rules of the stored snapshots by family: the module of its plugin, or its file in the role."""
-    from . import family_cisco_config_rules, family_eos_config_rules, family_junos_config_rules, plugin_host
+    from . import family_cisco_config_rules, plugin_host
     return (plugin_host.family_layer('fortios', 'read.config_rules_fortinet'),
             plugin_host.xt_layer('read.config_rules_exos'), plugin_host.ru_layer('read.config_rules_ruckus'),
-            family_cisco_config_rules, family_eos_config_rules, family_junos_config_rules)
+            family_cisco_config_rules, *_ar()._rule_modules(), *_ju()._rule_modules())
 
 
 def family_rule(platform, name, default=None):
@@ -90,6 +101,12 @@ def _first_answer(name, *arguments):
 
 
 def __getattr__(name):
+    if name == "_VERSION_MODULES":
+        return _version_modules()
+    if name == "_OTHER_LINE_DIFF_PLATFORMS":
+        return _other_line_diff_platforms()
+    if name == "_IDENTITY_METADATA_PLATFORMS":
+        return _identity_metadata_platforms()
     # The data the plugin owns, for the host group and for readers of this module.
     if name.lstrip('_') in ('SNMP_COMMUNITY_PATHS', 'PRIVATE_PEM', 'HTTP_SCHEME_HEADERS', 'CREDENTIAL_HASH'):
         return getattr(_ft, name.lstrip('_'))
@@ -191,7 +208,7 @@ def _snapshot_profile(profile, platform):
     if family_rule(platform, 'ADAPTER_PROFILES', False):
         # A record of redaction version 1 (allowlist) is never compared with or paged as version 2
         # (docs/security/redaction-versions.md): config_snapshot_redaction_changed, take a fresh capture or backup.
-        adapter = _version_module(_VERSION_MODULES[platform][0])
+        adapter = _version_module(_version_modules()[platform][0])
         if type(profile) is str and profile in adapter.PREVIOUS_PROFILES:
             raise HistoryRedactionChanged(EARLIER_REDACTION_VERSION)
         if type(profile) is not str or profile != adapter.PROFILE:
@@ -209,17 +226,18 @@ def _snapshot_profile(profile, platform):
 # The adapter (or, for ExtremeXOS, also the redactor) module that may name the redaction version of a platform's
 # configuration read (REDACTION_VERSION); the first one that names it wins, a platform that names none writes
 # version 1 (docs/security/redaction-versions.md).
-_VERSION_MODULES = {
-    'exos': ('config_exos_adapter', 'config_exos'),
-    'cisco_ios': ('config_cisco_ios_adapter',),
-    'cisco_xe': ('config_cisco_xe_adapter',),
-    'cisco_nxos': ('config_cisco_nxos_adapter',),
-    'arista_eos': ('config_arista_eos_adapter',),
-    'juniper_junos': ('config_junos_adapter',),
-    'juniper_junos_els': ('config_junos_adapter',),
-    'fabric_engine': ('config_fabric_engine_adapter',),
-    'ruckus_unleashed': ('ruckus_profile',),
-}
+@deferred.once
+def _version_modules():
+    return {
+        'exos': ('config_exos_adapter', 'config_exos'),
+        'cisco_ios': ('config_cisco_ios_adapter',),
+        'cisco_xe': ('config_cisco_xe_adapter',),
+        'cisco_nxos': ('config_cisco_nxos_adapter',),
+        **_ar()._VERSION_MODULES,
+        **_ju()._VERSION_MODULES,
+        'fabric_engine': ('config_fabric_engine_adapter',),
+        'ruckus_unleashed': ('ruckus_profile',),
+    }
 
 
 def _version_module(name):
@@ -238,7 +256,7 @@ def profile_redaction_version(platform, profile):
         version = named(platform, profile)
         if version is not None:
             return version
-    for name in _VERSION_MODULES.get(platform, ()):
+    for name in _version_modules().get(platform, ()):
         try:
             module = _version_module(name)
         except ModuleNotFoundError as exc:
@@ -486,14 +504,19 @@ INCOMPARABLE = config_stream.INCOMPARABLE
 # changed lines between the common head and tail, or more than LINE_DIFF_MAX_WORK steps, refuses the diff
 # with DiffLimitExceeded instead of running without bound.
 # The platforms of the line diff: the Fortinet ones from the plugin (its one definition), the others of the role.
-_OTHER_LINE_DIFF_PLATFORMS = frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
-                                        'ruckus_unleashed', 'juniper_junos', 'juniper_junos_els'))
+@deferred.once
+def _other_line_diff_platforms():
+    return frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos',
+                                            *_ar()._OTHER_LINE_DIFF_PLATFORMS, 'ruckus_unleashed',
+                                            *_ju()._OTHER_LINE_DIFF_PLATFORMS))
+
+
 _LINE_DIFF = []
 
 
 def _line_diff_platforms():
     if not _LINE_DIFF:
-        _LINE_DIFF.append(_OTHER_LINE_DIFF_PLATFORMS | _ft_store.LINE_DIFF_PLATFORMS)
+        _LINE_DIFF.append(_other_line_diff_platforms() | _ft_store.LINE_DIFF_PLATFORMS)
     return _LINE_DIFF[0]
 
 
@@ -534,15 +557,19 @@ def _line_diff(left, right, out, changed, normalize_credentials=False):
 # The stored metadata itself is unchanged and is still
 # returned per capture in base_capture/other_capture.
 _IDENTITY_METADATA = frozenset(('config_scope', 'identity_scope_verified'))
-_IDENTITY_METADATA_PLATFORMS = frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', 'arista_eos',
-                                          'juniper_junos', 'juniper_junos_els'))
+
+
+@deferred.once
+def _identity_metadata_platforms():
+    return frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos',
+                                              *_ar()._IDENTITY_METADATA_PLATFORMS, *_ju()._IDENTITY_METADATA_PLATFORMS))
 
 
 def _comparable_identity(snapshot, platform):
     if compared := family_rule(platform, 'comparable_identity'):
         return compared(snapshot, platform, _IDENTITY_METADATA, PROFILE)
     metadata = snapshot.metadata
-    if platform in _IDENTITY_METADATA_PLATFORMS:
+    if platform in _identity_metadata_platforms():
         metadata = tuple((key, value) for key, value in metadata if key in _IDENTITY_METADATA)
     identity = snapshot.section, snapshot.firmware, snapshot.profile, snapshot.include_defaults, metadata
     if family_rule(platform, 'COMPARISON_VIEW', False):
@@ -641,7 +668,7 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
     out = ContentBuilder(512*1024*1024, serialized_markers=left.profile == PROFILE)
     equal = left_text == right_text
     order_changed = left_hidden.order.digest() != right_hidden.order.digest()
-    if not equal and (platform in _OTHER_LINE_DIFF_PLATFORMS or platform in _line_diff_platforms()):
+    if not equal and (platform in _other_line_diff_platforms() or platform in _line_diff_platforms()):
         try:
             _line_diff(left_text, right_text, out, changed,
                        normalize_credentials=(family_rule(platform, 'NUMBERED_CREDENTIALS', False)

@@ -11,11 +11,13 @@ from typing import Any
 from netops_core.transport_read import erase_backspaces as _erase_backspaces, pty_body as _pty_body
 from netops_core import session as core_session
 from netops_core import ssh as core_ssh
+from netops_core import transport_read
 from netops_core.read.config_read import (
     CONFIG_PLATFORM_NOT_SUPPORTED, IDENTITY_UNVERIFIABLE, ConfigurationTransportFailed,
 )
 
 from . import engine as _engine
+from . import plugin_host
 from .auth import TargetAuth
 from .query_catalog.cisco import (
     IOS_SECURITY_QUERIES, XE_SECURITY_QUERIES, IOS_XE_PORT_QUERIES, NXOS_OPERATIONAL_QUERIES, NXOS_FORWARDING_QUERIES,
@@ -55,8 +57,8 @@ def _ios_probe_prompt(auth: TargetAuth, command: str, *, platform: str = "cisco_
                 )
                 prompt = _IOS_EXEC_PROMPT.search(login)[1]
                 session.discard(login)
-                _engine._charge_command()
-                session.send(command)
+                with transport_read.sending(_engine._charge_command):
+                    session.send(command)
                 if platform == "cisco_xe":
                     final_prompt = re.compile(rb"(?:\A|\n)" + re.escape(prompt) + rb"[ \t]*\Z")
                     index, answered = session.expect([final_prompt, b"--More--"], _engine._SSH_READ_TIMEOUT_SECONDS)
@@ -76,7 +78,8 @@ def _ios_probe_prompt(auth: TargetAuth, command: str, *, platform: str = "cisco_
                         and _IOS_XE_INVALID_PROBE.search(body) and _engine._optional_command()):
                     # A '#' prompt can also belong to a lower privilege level.
                     try:
-                        session.send("show privilege")
+                        with transport_read.sending(_engine._charge_command):
+                            session.send("show privilege")
                         _, privilege = session.expect([final_prompt], _engine._SSH_READ_TIMEOUT_SECONDS)
                         holder["xe_source_privileged"] = (
                             _pty_body(privilege.rstrip(b" \t"), "show privilege", prompt) == "Current privilege level is 15"
@@ -93,14 +96,12 @@ def _ios_probe_prompt(auth: TargetAuth, command: str, *, platform: str = "cisco_
 
 def _ios_family_adapter(platform):
     """The adapter module of the Cisco IOS, IOS XE, NX-OS, Arista EOS and Junos (junos config) configuration reads."""
-    if platform in ('juniper_junos', 'juniper_junos_els'):
-        from . import config_junos_adapter as adapter
+    if adapter := plugin_host.ju_page()._ios_family_adapter(platform):
         return adapter
     if platform == 'cisco_nxos':
         from . import config_cisco_nxos_adapter as adapter
         return adapter
-    if platform == 'arista_eos':
-        from . import config_arista_eos_adapter as adapter
+    if adapter := plugin_host.ar_page()._ios_family_adapter(platform):
         return adapter
     if platform == 'cisco_xe':
         from . import config_cisco_xe_adapter as adapter
@@ -116,12 +117,9 @@ def _ios_family_redactor(platform):
     if platform == 'cisco_nxos':
         from .config_indented import NxosStreamRedactor
         return NxosStreamRedactor
-    if platform == 'arista_eos':
-        from .config_indented import EosStreamRedactor
-        return EosStreamRedactor
-    if platform in ('juniper_junos', 'juniper_junos_els'):
-        from .config_junos_adapter import JunosSetRedactor
-        return JunosSetRedactor
+    if family := plugin_host.capture_families().get(platform):
+        from .config_indented import bind_redactor
+        return bind_redactor(family._ios_family_redactor(platform))
     from .config_cisco_ios import StreamRedactor
     return StreamRedactor
 
@@ -562,9 +560,10 @@ def _ios_capture(auth, section, include_all, snapshot_id, offset, limit, redacti
                 capture = redactor(forbidden, 'all', limits=auth.configuration_limits, projection=True)
             elif comparison_view is not None and platform == 'cisco_ios':
                 capture = redactor(forbidden, section, limits=auth.configuration_limits, comparison=True)
-            elif comparison_view is not None and platform == 'arista_eos':
-                from .config_indented import EosComparisonRedactor
-                capture = EosComparisonRedactor(forbidden, section, limits=auth.configuration_limits, command=command)
+            elif comparison := plugin_host.ar_page()._ios_capture(platform, comparison_view):
+                from .config_indented import bind_redactor
+                capture = bind_redactor(comparison)(forbidden, section, limits=auth.configuration_limits,
+                                                    command=command)
             elif platform == 'cisco_xe':
                 capture = redactor(forbidden, section, limits=auth.configuration_limits,
                                    comparison_view=comparison_view)

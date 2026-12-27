@@ -3,7 +3,64 @@ import json
 from pathlib import Path
 
 
-BASE_SUITES = ("blackbox", "redteam", "failclosed", "syslog", "device", "token-output")
+# Generated from the action suites in release/acceptance-sets.json.
+# Platform bundles run this script without the policy file.
+BASE_CHECKS = {
+    "blackbox": [
+        "plain-http-refused",
+        "system-trust-rejects",
+        "hostname-verified",
+        "legacy-tls-refused-TLSv1.1",
+        "legacy-tls-refused-TLSv1",
+        "auth-no-token",
+        "auth-wrong-token",
+        "auth-empty-token",
+        "auth-token-in-query",
+        "auth-token-in-query-access_token",
+        "ca-name-constraints",
+        "ca-pathlen-zero",
+        "leaf-certificate",
+        "mcp-initialize-and-list"
+    ],
+    "redteam": [
+        "container-profile",
+        "process-profile",
+        "no-setuid-files",
+        "token-not-leaked",
+        "role-isolation",
+        "audit-redaction-and-escaping",
+        "init-idempotent",
+        "restart-keeps-identity",
+        "token-rotation",
+        "startup-stop"
+    ],
+    "failclosed": [
+        "audit-fail-closed"
+    ],
+    "syslog": [
+        "syslog-untrusted-receiver",
+        "syslog-delivery"
+    ],
+    "device": [
+        "device-configure",
+        "device-read",
+        "device-host-key-pin",
+        "device-query-opt-in",
+        "device-audit",
+        "device-unenroll"
+    ],
+    "token-output": [
+        "token-output-bytes"
+    ]
+}
+BASE_SUITES = tuple(BASE_CHECKS)
+REQUIRED_CHECKS = {
+    **BASE_CHECKS,
+    "after-restart": BASE_CHECKS["blackbox"],
+    "nonroot": ["nonroot-operator-quickstart", "nonroot-operator-file-modes",
+                "container-nonroot-refused", "other-user-denied", "nonroot-cleanup"],
+    "selinux": ["selinux-label-negative"],
+}
 OPERATIONS = ("smoke", "restart", "down", "ownership")
 
 
@@ -39,12 +96,16 @@ def check_reports(directory, label, os_name, commit, image, status_file):
             names = [check.get("check") for check in checks]
             if any(not isinstance(name, str) or not name for name in names) or len(set(names)) != len(names):
                 return False, "Report check identities malformed"
+            missing = set(REQUIRED_CHECKS[suite]).difference(names)
+            if missing:
+                return False, "Missing required checks for %s: %s" % (suite, ", ".join(sorted(missing)))
             passed = all(check.get("status") == "PASS" for check in checks)
             if passed != (statuses[suite] == 0):
                 return False, "Command rc/report mismatch"
             if not passed:
                 return False, "Report contains a non-PASS check"
-            if report.get("summary") != {"PASS": len(checks)}:
+            summary = report.get("summary")
+            if summary != {"PASS": len(checks)} or type(summary["PASS"]) is not int:
                 return False, "Report summary differs from its checks"
         if any(statuses[key] for key in OPERATIONS):
             return False, "Platform setup or cleanup command failed"

@@ -395,6 +395,7 @@ class _FortinetSession(Session):
             )
         if not self._command_lock.acquire(blocking=False):
             raise SessionError("Fortinet SSH already has a command in progress", code="busy")
+        written = False
         try:
             started = ssh_module._moment(self._timestamp)
             deadline = time.monotonic() + seconds
@@ -404,6 +405,7 @@ class _FortinetSession(Session):
                                      exact_prompt=self._expected_prompt(command), keep_refusal=keep_refusal,
                                      relayed_pager=relayed_pager)
             self._write_input(data + b"\n", deadline)
+            written = True
             match = self._read_output(output, deadline, idle, budget, pages)
             if match is not None:
                 self._accept_prompt(match)
@@ -416,7 +418,8 @@ class _FortinetSession(Session):
                                   context=self.context, continuation=match is None, refusal=refusal,
                                   transcript_bytes=self.seen_bytes - before,
                                   prompt=None if match is None else match[0], action_denied=output.action_denied)
-        except BaseException:
+        except BaseException as error:
+            error.unsent = not written
             self.close()
             raise
         finally:

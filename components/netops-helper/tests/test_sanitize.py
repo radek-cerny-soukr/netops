@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dependency-free regression tests for contextual secret redaction."""
+"""Regression tests for contextual secret redaction."""
 
 from __future__ import annotations
 
@@ -186,23 +186,6 @@ def test_type7_and_preshared_secrets_are_redacted() -> None:
     assert "abc def" not in cleaned
     assert "wpa-passphrase=<REDACTED>" in cleaned
     assert "radius-server host 192.0.2.9 key 7 <REDACTED>" in cleaned
-
-
-def main() -> int:
-    test_log_language_is_preserved()
-    test_snmp_status_redacts_the_value_not_the_neighboring_word()
-    test_legacy_whitespace_community_value_is_redacted()
-    test_structured_and_cli_secrets_are_redacted()
-    test_exact_injected_secrets_and_diagnostic_context()
-    test_redaction_limit_is_still_enforced()
-    test_community_and_bearer_do_not_cross_line_breaks()
-    test_type7_and_preshared_secrets_are_redacted()
-    print("sanitize_tests=passed")
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
 
 
 PEM_BODY = "MIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\nKUpRKfFLfRYC9AIKjbJTWit+CqvjWYzvQwECAwEAAQ==\n"
@@ -568,3 +551,7 @@ def test_empty_token_at_the_end_of_a_json_string(prefix, response):
     adjacent = clean(json.dumps([empty, "https://example.org/?token=TOKEN_CANARY"]))
     assert "TOKEN_CANARY" not in adjacent
     assert json.loads(adjacent)[0] == empty
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

@@ -34,8 +34,10 @@ STEPS = {
 
 
 def module(name):
-    if name in ("cisco", "eos", "junos"):
-        return importlib.import_module("netops_admin.family_%s_build_document" % name)
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_build_document")
+    if name == "cisco":
+        return importlib.import_module("netops_admin.family_cisco_build_document")
     return registry.layer(Family[name.upper()], "plan.build_document_" + name)
 
 
@@ -66,8 +68,28 @@ def refusal(call, *args, **options):
 @pytest.mark.parametrize("name", STEPS)
 def test_the_steps_of_a_vendor_are_in_its_module_and_the_shared_step_asks_for_each(name):
     found = module(name)
-    asked = {node.func.attr for node in ast.walk(shared()) if isinstance(node, ast.Call)
+    tree = shared()
+    asked = {node.func.attr for node in ast.walk(tree) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) == name}
+    if name == "junos":
+        # Two predicates reach the same family module through callbacks returned by the planning layer.
+        layer = registry.layer(Family.JUNIPER, "plan.aplan")
+        source = ast.parse(Path(layer.__file__).read_text(encoding="utf-8"))
+        hook = next(node for node in source.body if getattr(node, "name", None) == "engine_build_document__write_document")
+        assignment, = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                       and isinstance(node.value, ast.Call) and getattr(node.value.func, "attr", None) == hook.name
+                       and ast.unparse(node.value.func.value) == "plugin_host.family_layer('junos', 'plan.aplan')"]
+        assert ast.unparse(assignment.targets[0]) == ast.unparse(hook.body[-1].value)
+        deferred = {node.func.attr for node in ast.walk(hook) if isinstance(node, ast.Call)
+                    and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) == name}
+        assert deferred == {"membership", "default_route"} and deferred.isdisjoint(asked)
+        for callback, step in (("port_table", "membership"), ("default_route", "default_route")):
+            assert any(isinstance(node, ast.Call) and getattr(node.func, "id", None) == callback
+                       for node in ast.walk(tree))
+            predicate = next(node for node in hook.body if getattr(node, "name", None) == callback)
+            assert any(isinstance(node, ast.Call) and ast.unparse(node.func) == "junos." + step
+                       for node in ast.walk(predicate))
+        asked.update(deferred)
     assert asked == STEPS[name]
     assert all(getattr(found, step).__module__ == found.__name__ for step in STEPS[name])
 

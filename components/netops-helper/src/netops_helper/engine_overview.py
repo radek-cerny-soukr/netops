@@ -34,17 +34,18 @@ _family_step = lambda platform, name: (  # noqa: E731
     getattr(family, name) if (family := _family(platform)) is not None and platform in family.STEPS.get(name, ()) else None)
 
 
-def _check_planned_source(profile, query, parameters, transport="ssh"):
+def _check_planned_source(profile, query, parameters, transport="ssh", *, used=True):
+    """Refuse a read outside the active plan and add it to the sources used; used=False only checks it."""
     active = _engine._PLANNED_SOURCES.get()
     if active is None:
         return
     from .sources import session_scope, source
-    allowed, used = active
+    allowed, recorded = active
     item = session_scope(source(profile, query, parameters, transport=transport))
     if item not in allowed:
         raise _engine.PolicyScopeError("read is outside its authorized plan")
-    if not any(session_scope(previous) == item for previous in used):
-        used.append(item)
+    if used and not any(session_scope(previous) == item for previous in recorded):
+        recorded.append(item)
 
 
 def _record_planned_scope(profile, query, parameters, result, *, transport="ssh"):
@@ -164,6 +165,7 @@ def _execute_planned_read(auth, spec, budget):
     def bind(allowed, used, counter):
         token = _engine._PLANNED_SOURCES.set((allowed, used))
         counting = _engine._PLANNED_COMMANDS.set(counter)
+        budget.step = (counter, budget.sessions)
         try:
             yield
         finally:
@@ -201,8 +203,9 @@ def _execute_planned_read(auth, spec, budget):
                                         dispatch=dispatch, exceeded=PlannedCostExceeded)
     except api.PolicyScopeError as exc:
         error = _engine.PolicyScopeError(str(exc))
-        if hasattr(exc, "planned_commands"):
-            error.planned_commands = exc.planned_commands
+        for spent in ("planned_commands", "planned_sessions"):
+            if hasattr(exc, spent):
+                setattr(error, spent, getattr(exc, spent))
         raise error from None
 
 
@@ -214,7 +217,15 @@ def read_planned_step(auth: TargetAuth, spec, cancelled, deadline):
             budget = stack.enter_context(planned_reads(auth, cancelled, deadline))
         if (step := _family_step(auth.ssh_platform, "bind_planned_login")) is not None:
             step(_engine, auth, stack)
-        return _execute_planned_read(auth, spec, budget)
+        before = getattr(budget, "step", None)
+        try:
+            return _execute_planned_read(auth, spec, budget)
+        except Exception as error:
+            # The mandatory audit can fail after the read; its error replaces the result or the failure of the step.
+            ran = getattr(budget, "step", None)
+            if ran is not None and ran is not before:
+                error.planned_commands, error.planned_sessions = ran[0].sent, budget.sessions - ran[1]
+            raise
 
 
 @_audit_device_call

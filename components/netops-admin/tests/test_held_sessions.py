@@ -7,9 +7,11 @@ from types import SimpleNamespace
 import pytest
 
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY
-from netops_admin import access, exec_eos, exec_ios, exec_nxos
+from netops_admin import access, exec_ios, exec_nxos, plugin_host
 from netops_core import hostkey, session, ssh
 from netops_core.vault import Credential
+
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "held_session"
 MATCH = session.Session._match
@@ -156,7 +158,8 @@ def test_a_lost_session_is_replaced_once_for_a_read(monkeypatch):
         assert len(lab.sessions) <= 4
 
 
-@pytest.mark.parametrize("platform,adapter", [("ios", exec_ios), ("nxos", exec_nxos), ("eos", exec_eos)])
+@pytest.mark.parametrize("platform,adapter", [("ios", exec_ios), ("nxos", exec_nxos), ("eos", exec_eos)],
+                         ids=lambda value: "netops_admin.exec_eos" if value is exec_eos else None)
 def test_a_write_line_is_sent_once_and_its_session_is_not_reused_after_a_refusal(monkeypatch, platform, adapter):
     lab = Lab(monkeypatch, platform, answer(["first"], platform))
     spec = adapter.prompt_spec("host05")

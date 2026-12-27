@@ -620,19 +620,23 @@ REDIRECTS = sorted(["net.ipv4.conf.all.accept_redirects", "net.ipv4.conf.default
                     "net.ipv4.conf.all.send_redirects", "net.ipv4.conf.default.send_redirects"])
 SSH_DEFAULTS = {"mgmt.ssh-max-auth-tries": ["maxauthtries"], "mgmt.ssh-root-login": ["permitrootlogin"],
                 "mgmt.ssh-weak-crypto": ["macs"], "l3.redirects": REDIRECTS}
-STALE_LISTS = {"services.security-updates": "unproven: package lists older than 7 days"}
+# Both captures list services only, so neither proves the state of the APT timer.
+UPDATE_GAPS = {
+    "services.security-updates": "unproven: package lists older than 7 days",
+    "services.no-auto-updates": "unproven: unit-files timers",
+}
 # The live captures predate the rp-filter source; on the Debian capture `all` is 0, so the rule needs it.
 NO_RP_FILTER = {"l3.rp-filter": engine.section_missing("rp-filter")}
 # Without intent these rules read nothing: not evaluated (policy-not-configured), never a pass.
 NOT_REQUESTED = {rule: "policy-not-configured" for rule in ("mgmt.ssh-listen-scope", "aaa.baseline-drift",
                                                             "time.unexpected-server", "services.unexpected-listener")}
 # Per capture: intent, findings (rule -> object keys) and not-evaluated rules (rule -> reason). The
-# values are those of the live run and of an independent manual reading of the same host.
+# expectations account for sources that the collector did not read at the time.
 LIVE_CASES = {
     "debian-13.7.snapshot": [
         ({}, {**SSH_DEFAULTS, "aaa.sudo-nopasswd-all": ["installer"], "logging.no-remote": ["syslog"]},
          {"l3.firewall-none": "command-unavailable: nft", "l3.input-accept-any": "command-unavailable: nft",
-          **STALE_LISTS, **NO_RP_FILTER, **NOT_REQUESTED}),
+          **UPDATE_GAPS, **NO_RP_FILTER, **NOT_REQUESTED}),
         ({"management_prefixes": ["192.0.2.0/24"],
           "account_baseline": {"login_accounts": ["root", "installer"], "sudo_accounts": ["installer"]},
           "ntp_servers": ["0.pool.example.org", "1.pool.example.org", "2.pool.example.org",
@@ -641,12 +645,12 @@ LIVE_CASES = {
          {**SSH_DEFAULTS, "aaa.sudo-nopasswd-all": ["installer"], "logging.no-remote": ["syslog"],
           "aaa.baseline-drift": ["login/netops-audit"], "services.unexpected-listener": ["tcp/5355", "udp/5355"]},
          {"l3.firewall-none": "command-unavailable: nft", "l3.input-accept-any": "command-unavailable: nft",
-          "mgmt.ssh-listen-scope": "command-unavailable: nft", **STALE_LISTS, **NO_RP_FILTER}),
+          "mgmt.ssh-listen-scope": "command-unavailable: nft", **UPDATE_GAPS, **NO_RP_FILTER}),
     ],
     "ubuntu-26.04.1.snapshot": [
         ({}, {**SSH_DEFAULTS, "l3.firewall-none": ["input"], "logging.no-remote": ["rsyslog"],
               "mgmt.ssh-client-alive": ["clientalive"]},
-         {"aaa.sudo-nopasswd-all": "command-unavailable: sudoers", **STALE_LISTS, **NOT_REQUESTED}),
+         {"aaa.sudo-nopasswd-all": "command-unavailable: sudoers", **UPDATE_GAPS, **NOT_REQUESTED}),
         ({"management_prefixes": ["192.0.2.0/24"],
           "account_baseline": {"login_accounts": ["root", "installer"], "sudo_accounts": ["installer"]},
           "ntp_servers": ["198.51.100.122", "198.51.100.123", "203.0.113.112", "203.0.113.113"],
@@ -654,7 +658,7 @@ LIVE_CASES = {
          {**SSH_DEFAULTS, "l3.firewall-none": ["input"], "logging.no-remote": ["rsyslog"],
           "mgmt.ssh-client-alive": ["clientalive"], "aaa.baseline-drift": ["login/netops-audit"],
           "mgmt.ssh-listen-scope": ["ipv4/22", "ipv6/22"], "time.unexpected-server": ["203.0.113.111"]},
-         {"aaa.sudo-nopasswd-all": "command-unavailable: sudoers", **STALE_LISTS}),
+         {"aaa.sudo-nopasswd-all": "command-unavailable: sudoers", **UPDATE_GAPS}),
     ],
 }
 
@@ -995,8 +999,11 @@ def test_ntp_servers_accept_address_literals():
         with pytest.raises(PolicyError):
             validate_intent({"ntp_servers": [bad]}, PLATFORM)
     # timesyncd prints the configured text; the same address in another notation is the same server.
-    tree = l1_linux.parse(fx.snapshot_text(_changed(fx.sources(), "timesync",
-                                                    ("SystemNTPServers=192.0.2.123", "SystemNTPServers=2001:db8::123 ::1"))))
+    items = _changed(fx.sources(), "timesync",
+                     ("SystemNTPServers=192.0.2.123", "SystemNTPServers=2001:db8::123 ::1"),
+                     ("ServerName=192.0.2.123", "ServerName=2001:db8::123"),
+                     ("ServerAddress=192.0.2.123", "ServerAddress=2001:db8::123"))
+    tree = l1_linux.parse(fx.snapshot_text(items))
     assert _evaluate(tree, "time.unexpected-server", {"ntp_servers": ["2001:DB8:0::123", "::1"]}) == (
         (), (engine.EVALUATED, ""))
     hits, _ = _evaluate(tree, "time.unexpected-server", {"ntp_servers": ["::1"]})
@@ -1029,8 +1036,7 @@ def test_review_fixes_through_the_ssh_collector_and_cli(tmp_path, monkeypatch, c
 STAT_MISSING_CS = "stat: nelze získat informace o '/var/run/reboot-required' pomocí volání statx(): Adresář nebo soubor neexistuje\n"
 
 
-# Real `systemctl list-unit-files --type=service,timer` lines (Debian 13 container, systemd 257.13). They
-# live here and not under fixtures/: the fixture gate reads the unit name as a domain.
+# Real `systemctl list-unit-files --type=service,timer` lines (Debian 13 container, systemd 257.13).
 UPGRADE_TIMER_LINES = ("apt-daily-upgrade.service                    static   -\n"
                        "unattended-upgrades.service                  enabled  enabled\n"
                        "apt-daily-upgrade.timer                      enabled  enabled\n")

@@ -8,7 +8,7 @@ import pytest
 
 from netops_auditor import disclosure, engine, findings, management, platforms
 from netops_core import legacy as catalog_map, rules
-from netops_core.api import Family, MissingOperation, PluginResources
+from netops_core.api import MissingOperation, PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.platforms import MANIFEST
 from netops_core.registry import Registry
@@ -18,9 +18,9 @@ from support.rule_engine import substitute
 TENANT = "tenant"
 DEVICE = "device"
 CANARY = "private-finding-value"
+# Keep exercising the same released rules as families leave the adapter.
 SYSTEMS = {spec.os: spec.auditor for spec in MANIFEST.values()
-           if spec.vendor in ("extreme", "linux", "ruckus")
-           or Family[spec.vendor.upper()].adapted}
+           if spec.auditor is not None and spec.vendor != "fortinet"}
 FIXTURES = Path(__file__).parent / "fixtures" / "rules"
 RESOURCES = PluginResources(DEVICE)
 
@@ -44,13 +44,43 @@ def test_exact_bindings_and_separate_roles(registry):
                 for name in ("disclosure", *(r.id for r in engine.load_catalog(key)))}
     actual = {op for op in registry.operations if op.os in SYSTEMS}
     adapted = catalog_map.auditor({key: engine.load_catalog(key) for key in SYSTEMS.values()})
-    assert not {"exos", "fabric-engine", "linux", "ruckus"} & adapted.keys()
+    assert set(adapted) == {"cisco-ios", "cisco-nxos"}
     assert len(expected) == 238 + 11
     assert actual == expected
     assert all(callable(registry.select(op).handler) for op in expected)
     assert registry.systems["juniper_junos_els"].role_keys.admin is None
     with pytest.raises(MissingOperation):
         registry.select(Operation(Role.ADMIN, "juniper_junos_els", "vlan:create"))
+
+
+def test_unavailable_catalog_lookup_stays_strict_for_every_shared_os(monkeypatch):
+    from netops_auditor import legacy
+
+    original = engine.load_catalog
+
+    def load(key):
+        if key == "cisco-ios":
+            raise OSError("catalog offline")
+        return original(key)
+
+    monkeypatch.setattr(engine, "load_catalog", load)
+    view = legacy.start()
+    for os in ("cisco_ios", "cisco_xe"):
+        assert {op.name for op in view.operations if op.os == os} == {"disclosure", "load_catalog"}
+        with pytest.raises(OSError, match="catalog offline"):
+            invoke(view, os, "load_catalog", None)
+    assert view.select(Operation(Role.AUDITOR, "cisco_nxos", original("cisco-nxos")[0].id))
+
+
+def test_discovery_does_not_hide_programming_errors(monkeypatch):
+    from netops_auditor import legacy
+
+    def broken(key):
+        raise ValueError("unexpected failure")
+
+    monkeypatch.setattr(engine, "load_catalog", broken)
+    with pytest.raises(ValueError, match="unexpected failure"):
+        legacy.start()
 
 
 def test_incomplete_or_extra_binding_fails_start(monkeypatch):

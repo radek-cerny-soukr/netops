@@ -68,7 +68,7 @@ from netops_core.read.config_read import (
     raise_transport,
 )
 
-from . import junos_poe, junos_redundancy, plugin_host
+from . import plugin_host
 from . import derived_visibility, progress
 from .audit import AuditPostOperationError, AuditPreflightError, record
 from .auth import (
@@ -76,9 +76,7 @@ from .auth import (
     LegacySshProfileRequired, PolicyScopeError, TargetAuth,
 )
 from .family_cisco_transport import _CISCO_AUTOCOMMAND_REFUSAL
-from .family_junos_transport import _JUNOS_REFUSAL
 from .inventory import unique_object
-from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 from .query_catalog.cisco import (
     IOS_SECURITY_QUERIES,
     IOS_QOS_NAT_VPN_QUERIES,
@@ -92,30 +90,23 @@ from .query_catalog.cisco import (
     NXOS_OVERLAY_QUERIES,
     NXOS_LOG_HISTORY,
 )
-from .query_catalog.junos import (
-    CONFIG_COMMANDS as JUNOS_CONFIG_COMMANDS, CONFIG_READ_QUERIES as JUNOS_CONFIG_READS,
-    FILTER_BINDING_QUERY, JUNOS_PLATFORM_QUERIES, JUNOS_SECURITY_QUERIES,
-    LOG_HISTORY_COMMAND, LOG_HISTORY_QUERY,
-    PROFILES as JUNOS_PROFILES, TESTED_JUNOS_PLATFORM, TRACEROUTE_MAX_HOPS,
-)
 from netops_core.read.policy import normalize_platform
 from .query_catalog import READ_QUERIES
 from . import login_pseudonyms, normalization
 from .device_logs import is_log_query, uses_scoped_ssh_redaction
 from .sanitize_cisco_mgmt import redact_access_session_redirect
 from .sanitize import (
-    digest_text, eos_management_status, nxos_management_output, redact,
+    digest_text, nxos_management_output, redact,
     redact_cisco_sa_keys, redact_device_log, redact_ios_management,
     redact_log_secrets, redact_nxos_snmp_communities, strip_terminal_controls,
 )
 from . import wifi_parse
-from .switch_dhcp import (eos_relay_counters, fortios_leases as fortios_leases_summarize,
+from .switch_dhcp import (fortios_leases as fortios_leases_summarize,
                           summarize as dhcp_bindings_summarize)
 from .triage_routing import bgp_neighbors as bgp_neighbors_summarize, route_database as route_database_summarize
 from . import triage_health as health_rules
 from .triage_health import crash_log as crash_log_summarize, \
     hardware_sensors as hardware_sensors_summarize
-from .switch_mlag_eos import payload as mlag_eos_payload
 from .switch_vpc import summarize as vpc_summarize
 
 
@@ -123,24 +114,8 @@ if tuple(core_legacy_ssh.PROFILES) != LEGACY_SSH_PROFILES:
     raise RuntimeError("SSH legacy profile mapping is incomplete or invalid")
 _TRANSPORT_EXEC = transport_lanes.TRANSPORT_EXEC
 _TRANSPORT_PTY = transport_lanes.TRANSPORT_PTY
-_SSH_TRANSPORTS = {
-    "linux": _TRANSPORT_EXEC,
-    "fortinet": _TRANSPORT_EXEC,
-    "exos": _TRANSPORT_EXEC,
-    "fabric_engine": _TRANSPORT_PTY,
-    "cisco_ios": _TRANSPORT_EXEC,
-    "cisco_xe": _TRANSPORT_EXEC,
-    "cisco_nxos": _TRANSPORT_EXEC,
-    "arista_eos": _TRANSPORT_EXEC,
-    "juniper_junos": _TRANSPORT_EXEC,
-    "juniper_junos_els": _TRANSPORT_EXEC,
-    "ruckus_unleashed": _TRANSPORT_PTY,
-    "ruckus_zoneflex": _TRANSPORT_PTY,
-    "fortiadc": _TRANSPORT_EXEC,
-}
 _PLATFORM_PREAMBLE: dict[str, tuple[str, ...]] = {}
 _CONNECTION_SPACING_SECONDS: dict[str, float] = {"fortinet": 5.0, "fortiadc": 5.0}
-transport_lanes.check_transport_mapping(READ_QUERIES, _SSH_TRANSPORTS, _PLATFORM_PREAMBLE, _CONNECTION_SPACING_SECONDS)
 _SSH_READ_TIMEOUT_SECONDS = transport_lanes.SSH_READ_TIMEOUT_SECONDS
 _SSH_LOGIN_TIMEOUT_SECONDS = transport_lanes.SSH_LOGIN_TIMEOUT_SECONDS
 _HOST_KEY_SCAN_TIMEOUT_SECONDS = transport_lanes.HOST_KEY_SCAN_TIMEOUT_SECONDS
@@ -416,7 +391,7 @@ def _exec_command(
 ) -> core_ssh.Result:
     if platform in _IDENTITY_PLATFORMS:
         return _fortinet_exec(auth, platform, command, stdout_consumer)
-    from . import family_cisco_transport, family_junos_transport
+    from . import family_cisco_transport
 
     limits = auth.configuration_limits
     stream_options = ({"stdout_consumer": stdout_consumer, "idle_timeout_seconds": limits.idle_seconds, "capture_max_bytes": limits.all_bytes}
@@ -427,10 +402,11 @@ def _exec_command(
         timeout = limits.total_seconds
     else:
         trace_output = family_cisco_transport.trace_output(platform, command, stream_options)
-        timeout = family_junos_transport.trace_timeout(
-            _is_junos_traceroute(platform, command), stream_options, timeout,
-            trace_seconds=_JUNOS_TRACEROUTE_TIMEOUT_SECONDS)
+        timeout = plugin_host.ju_page()._exec_command(platform, command, stream_options, timeout)
     family_cisco_transport.exec_options(platform, _READ_SCOPE.get() or {}, stream_options)
+    if normalization.states_not_configured(platform, command):
+        # The client prints a login banner to stderr, which must hold nothing but errors of this read.
+        stream_options["suppress_login_banner"] = True
     try:
         with ExitStack() as command_stack:
             planned_exec = _PLANNED_EXOS_EXEC.get() if platform == "exos" else None
@@ -448,23 +424,26 @@ def _exec_command(
                         cancelled=cancelled.is_set if cancelled is not None else None))
                 stream_options["session"] = planned_exec["session"]
                 credential = planned_exec["credential"]
-            _charge_command()
-            if budget is not None:
-                if getattr(budget, "cancel_io", False):
-                    stream_options["cancelled"] = budget.cancelled.is_set
-                if new_connection:
+            if budget is not None and getattr(budget, "cancel_io", False):
+                stream_options["cancelled"] = budget.cancelled.is_set
+            timeout = _read_timeout(timeout)
+
+            def opened():
+                if budget is not None and new_connection:
                     budget.sessions += 1
-            result = core_ssh.run_command(
-                address,
-                auth.port,
-                auth.login,
-                credential,
-                known_hosts_line,
-                command,
-                legacy_ssh=auth.legacy_ssh,
-                timeout_seconds=_read_timeout(timeout),
-                **stream_options,
-            )
+
+            with transport_read.sending(_charge_command, sent=transport_read.was_sent, opened=opened):
+                result = core_ssh.run_command(
+                    address,
+                    auth.port,
+                    auth.login,
+                    credential,
+                    known_hosts_line,
+                    command,
+                    legacy_ssh=auth.legacy_ssh,
+                    timeout_seconds=timeout,
+                    **stream_options,
+                )
             return replace(result, stdout=bytes(trace_output)) if trace_output is not None else result
     except (core_ssh.OutputLimitError, core_ssh.OutputConsumerError):
         raise
@@ -500,7 +479,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             except _ProductIdentityError:
                 firmware_warnings.observe(auth.alias, platform)
                 raise
-    from . import family_cisco_transport, family_junos_transport
+    from . import family_cisco_transport
 
     options = {'stdout_consumer': stdout_consumer} if stdout_consumer is not None else {}
     address, known_hosts_line = _read_endpoint(auth, platform)
@@ -513,7 +492,14 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             raise ValueError('streaming transport returned unexpected accumulated output')
         return result.rc, ''
     text = result.stdout.decode("utf-8", "replace")
-    text = family_junos_transport.trace_text(_is_junos_traceroute(platform, command), text, result.stderr)
+    unexpected_stderr = partial(
+        family_cisco_transport.unexpected_stderr, platform, command, result=result, text=text,
+        notices=_OPENSSH_STDERR_NOTICES, known_host_added=_OPENSSH_KNOWN_HOST_ADDED,
+        address=address, port=auth.port, license_text=_IOSV_SSH_LICENSE)
+    if (result.stderr and (scope := _READ_SCOPE.get()) is not None and not _IDENTITY_PROBE.get()
+            and normalization.states_not_configured(platform, command)):
+        scope["not_configured_stderr"] = unexpected_stderr(scope, not_configured=True)
+    text = plugin_host.ju_page()._exec_read(platform, command, text, result.stderr)
     plugin_host.lx_layer("read.transport_linux").note_journal_denied(
         platform, command, result.stderr, _READ_SCOPE.get())
     if result.stderr and (platform in family_cisco_transport.STDERR_PLATFORMS
@@ -533,14 +519,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
         if holder is not None and not _IDENTITY_PROBE.get():
             unexpected = family_cisco_transport.banner_stderr(platform, refusals)
             if unexpected is None:
-                blank_only = not stderr.strip()
-                stderr, notices = family_cisco_transport.expected_stderr(
-                    platform, command, holder, result, text, stderr, _OPENSSH_STDERR_NOTICES,
-                    address=address, port=auth.port, license_text=_IOSV_SSH_LICENSE)
-                unexpected = blank_only or any(
-                    line and line not in notices and not _OPENSSH_KNOWN_HOST_ADDED.fullmatch(line)
-                    for line in map(str.strip, stderr.split("\n"))
-                )
+                unexpected = unexpected_stderr(holder)
             holder["unexpected_stderr"] = unexpected
         if refusals:
             text = refusals + "\n" + text
@@ -580,14 +559,17 @@ def _pty_read(auth: TargetAuth, platform: str, command: str) -> tuple[int | None
                         timeout_seconds=_read_timeout(_SSH_READ_TIMEOUT_SECONDS),
                     )
                     stack.callback(session.close)
-                    if _PLANNED_SOURCES.get() is not None and (budget := _active_read_budget()) is not None:
-                        budget.sessions += 1
+                    budget = _active_read_budget() if _PLANNED_SOURCES.get() is not None else None
                     for prompt, answer in (
                         (ruckus._RUCKUS_LOGIN_PROMPT, auth.login),
                         (ruckus._RUCKUS_PASSWORD_PROMPT, auth.secret),
                         (ruckus._RUCKUS_USER_PROMPT, ruckus._RUCKUS_ENABLE_COMMAND),
                     ):
                         _, seen = session.expect([prompt], _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS))
+                        if budget is not None:
+                            # The first prompt proves that the connection is open.
+                            budget.sessions += 1
+                            budget = None
                         session.discard(seen)
                         _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS)
                         session.send(answer)
@@ -598,9 +580,9 @@ def _pty_read(auth: TargetAuth, platform: str, command: str) -> tuple[int | None
                         raise ruckus.PrivilegedUserActive()
                     login.session = session
             _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
-            _charge_command()
-            with login.guarded():
+            with transport_read.sending(_charge_command), login.guarded():
                 login.session.send(command)
+            with login.guarded():
                 _, answered = login.session.expect([ruckus._RUCKUS_ANSWER_END],
                                                    _read_timeout(_SSH_READ_TIMEOUT_SECONDS))
                 ruckus.require_echo(answered, command)
@@ -635,33 +617,30 @@ _TRIAGE_READ_ATTEMPT = ContextVar("helper_triage_read_attempt", default=None)
 _PLANNED_COMMANDS = ContextVar("helper_planned_commands", default=None)
 
 
-def _charge_command() -> None:
-    """Charge one device command to the running planned step, if any (raises before the command is sent)."""
-    if (counter := _PLANNED_COMMANDS.get()) is not None:
-        counter.charge()
+def _charge_command():
+    """Charge one device command to the running planned step, if any (raises before the command is sent).
+
+    Answers the callable that takes a command which did not leave back from the reported count, or None."""
+    counter = _PLANNED_COMMANDS.get()
+    return None if counter is None else counter.charge()
 
 
 def _optional_command() -> bool:
-    """Charge an optional verification command only while the step's reservation has room for it."""
+    """Has the step's reservation room for an optional verification command? The caller charges it."""
     counter = _PLANNED_COMMANDS.get()
-    if counter is None:
-        return True
-    if counter.sent >= counter.limit:
-        return False
-    counter.sent += 1
-    return True
+    return counter is None or counter.charged < counter.limit
 
 
 def read_from_device(
     auth: TargetAuth, platform: str, command: str, *, stdout_consumer=None, prompt=False,
 ) -> tuple[int | None, str]:
-    from . import family_cisco_transport, family_fortinet_transport, family_junos_transport
+    from . import family_cisco_transport, family_fortinet_transport
 
     normalized = normalize_platform(platform)
     extreme = plugin_host.xt_layer("read.transport_exos")
     # The platforms with the fixed configuration capture; the adapter choice of `_ios_capture_consumer` covers EOS too.
-    captured = (normalized in family_cisco_transport.CAPTURE_PLATFORMS or normalized == "arista_eos"
-                or normalized in family_junos_transport.CAPTURE_PLATFORMS)
+    captured = (normalized in family_cisco_transport.CAPTURE_PLATFORMS or plugin_host.ar_page().read_from_device(normalized)
+                or plugin_host.ju_page().read_from_device(normalized))
     if stdout_consumer is not None and (not (captured or normalized in _IDENTITY_PLATFORMS
                                              or normalized in extreme.STREAMING_PLATFORMS)
                                         or not callable(stdout_consumer)
@@ -680,7 +659,7 @@ def read_from_device(
     else:
         extreme.refuse_direct_read(normalized)
         plugin_host.ru_layer("read.transport_ruckus").refuse_direct_read(normalized)
-        if _SSH_TRANSPORTS[normalized] == _TRANSPORT_PTY:
+        if sys.modules[__name__]._SSH_TRANSPORTS[normalized] == _TRANSPORT_PTY:
             result = _RUCKUS.pty_read(auth, normalized, command)
         else:
             options = {"stdout_consumer": stdout_consumer} if stdout_consumer is not None else {}
@@ -691,36 +670,6 @@ def read_from_device(
     return result
 
 
-_CLI_REFUSALS = {
-    "fortinet": re.compile(
-        r"(?mi)^[ \t]*(?:Command fail\.(?:[ \t]+Return code[ \t]+-?[0-9]+)?"
-        r"|command parse error before[^\r\n]*+|Unknown action[ \t]+[0-9]+"
-        r"|(?:%[ \t]+)?Inbound soft reconfiguration not enabled)[ \t]*\r?$"
-    ),
-    "fortiadc": re.compile(
-        r"(?m)^[ \t]*Command fail\. Return code is [+-]?[0-9]+ \((?:[^()\r\n]+|\(null\))\)[ \t]*\r?$"
-    ),
-    "exos": re.compile(
-        r"(?mi)^[ \t]*(?:This user does not have permissions for this command\."
-        r"|Error:[ \t]+Permission denied\.?"
-        r"|Method is not implemented on this platform\."
-        r"|%%[ \t]+(?:Invalid input detected|Unrecognized command|Incomplete command|Ambiguous command)[^\r\n]*+)[ \t]*\r?$"
-    ),
-    "cisco_ios": _CISCO_AUTOCOMMAND_REFUSAL,
-    "cisco_xe": _CISCO_AUTOCOMMAND_REFUSAL,
-    "arista_eos": re.compile(
-        r"(?mi)^[ \t]*(?:% Invalid input(?: \([^)\r\n]*\))? at line [0-9]+|"
-        + normalization.EOS_UNAVAILABLE_LINE + r")[ \t]*\r?$"
-    ),
-    "juniper_junos": _JUNOS_REFUSAL,
-    "juniper_junos_els": _JUNOS_REFUSAL,
-    "cisco_nxos": re.compile(
-        r"(?m)^[ \t]*(?:Syntax error while parsing '[^'\r\n]*'"
-        r"|% Permission denied for the role)[ \t]*\r?$"
-    ),
-}
-
-
 def _cli_refused(platform: str, output: str, *, command: str | None = None) -> bool:
     """Detect device refusal lines anywhere; command is compatibility metadata only."""
     from . import family_cisco_transport
@@ -728,7 +677,7 @@ def _cli_refused(platform: str, output: str, *, command: str | None = None) -> b
     if (family_cisco_transport.cli_refused(platform, output, command)
             or plugin_host.ru_layer("read.transport_ruckus").cli_refused(platform, output)):
         return True
-    pattern = _CLI_REFUSALS.get(platform)
+    pattern = sys.modules[__name__]._CLI_REFUSALS.get(platform)
     return ((pattern is not None and pattern.search(output) is not None)
             or normalization.permission_refused(platform, output)
             or normalization.template_refused(platform, output))
@@ -767,12 +716,19 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
     from . import family_cisco_transport
     from .sources import identity_query
     if (query := identity_query(platform)) is not None:
-        _check_planned_source(platform, query, {})
+        _check_planned_source(platform, query, {}, used=False)
+
+    def answered(command):
+        reply = read(auth, platform, command)
+        if query is not None:
+            _check_planned_source(platform, query, {})  # a refused login leaves no evidence of this read
+        return reply
+
     token = _IDENTITY_PROBE.set(True)
     try:
         if platform in normalization.IDENTITY_PROFILES:
             command = READ_QUERIES[platform]["version"].command
-            rc, status = read(auth, platform, command)
+            rc, status = answered(command)
             try:
                 state = normalization.output_status(status, rc=rc, truncated=len(status.encode("utf-8")) > _SSH_CAPTURE_MAX_BYTES, profile=platform, command=command)
                 if state != "ok" or _cli_refused(platform, status, command=command):
@@ -789,7 +745,7 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
             except normalization.IdentityError as exc:
                 raise _ProductIdentityError(platform, rc, exc.reason) from None
             return command, rc, _redact_output(status, auth)
-        rc, status = read(auth, platform, _IDENTITY_COMMAND)
+        rc, status = answered(_IDENTITY_COMMAND)
         _ft_call("scope.confirm_identity", auth, platform, platform=platform, rc=rc, status=status,
                  holder=_READ_SCOPE.get(), refused=_cli_refused(platform, status))
         return _IDENTITY_COMMAND, rc, _redact_output(status, auth)
@@ -814,12 +770,12 @@ def _scope_capture(extra: tuple[str, ...] = ()):
 
 def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool = False) -> tuple[int | None, str]:
     if platform in normalization.IDENTITY_PROFILES:
-        from . import family_cisco_transport, family_junos_transport
+        from . import family_cisco_transport
 
         identity_command, rc, status = _check_identity(auth, platform, read_from_device)
         holder = _READ_SCOPE.get()
-        family_junos_transport.confirm_identity(platform, command, holder, rc, status, refusal=_ProductIdentityError,
-                                                clock=lambda: _triage_read(auth, platform, "uptime"))
+        plugin_host.ju_page()._verified_read(platform, command, holder, rc, status, refusal=_ProductIdentityError,
+                           clock=lambda: _triage_read(auth, platform, "uptime"), parse_identity=normalization.parse_identity)
         family_cisco_transport.log_clock(holder, clock=lambda: _triage_read(auth, platform, "clock"))
         answered = plugin_host.xt_layer("read.transport_exos").log_history_read(
             auth, platform, command, holder, read=lambda command: read_from_device(auth, platform, command),
@@ -1082,7 +1038,7 @@ def _load_continuation(key: tuple[Any, ...], auth: TargetAuth, *, device_log=Fal
         labels, eos_log_metadata = entry[5:7] if entry is not None else (None, None)
         lines = [line for coverage in (labels or {}).values() if isinstance(coverage, dict)
                  for line in coverage.get("unparsed_lines_text") or () if isinstance(line, str)]
-        lines += getattr(eos_log_metadata[1], "lines", ()) if eos_log_metadata else ()
+        lines += plugin_host.ar_page()._load_continuation(eos_log_metadata)
         forms = _redaction_secret_forms(auth)
         if any(redact_log_secrets(line, forms) != line for line in lines):
             return None
@@ -1097,7 +1053,7 @@ def _ssh_read_state(
     auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None,
     inventory: Any = None,
 ) -> tuple[str, str, tuple[Any, ...]]:
-    from . import family_cisco_transport, family_junos_transport
+    from . import family_cisco_transport
     from .read_policy import is_read_sequence, render_read_query, render_read_sequence
 
     normalized = auth.require_ssh_query(platform, query)
@@ -1105,7 +1061,7 @@ def _ssh_read_state(
     inventory = _read_inventory(auth) if inventory is None else inventory
     plugin_host.xt_layer("read.transport_exos").require_snapshot_access(
         normalized, query, auth, refusal=PolicyScopeError)
-    family_junos_transport.require_read_access(normalized, query, auth, refusal=PolicyScopeError)
+    plugin_host.ju_page()._ssh_read_state(normalized, query, auth, refusal=PolicyScopeError)
     family_cisco_transport.require_log_clock(normalized, query, auth)
     if is_read_sequence(normalized, query):
         normalized, commands, _ = render_read_sequence(normalized, query, parameters, inventory)
@@ -1347,26 +1303,68 @@ _FORTINET_VALUES = {"DHCP_BINDINGS_QUERY": "read.dhcp_fortinet", "FORTIOS_LEASES
 
 
 def __getattr__(name):
+    if name == "_SSH_TRANSPORTS":
+        transports = {
+            "linux": _TRANSPORT_EXEC,
+            "fortinet": _TRANSPORT_EXEC,
+            "exos": _TRANSPORT_EXEC,
+            "fabric_engine": _TRANSPORT_PTY,
+            "cisco_ios": _TRANSPORT_EXEC,
+            "cisco_xe": _TRANSPORT_EXEC,
+            "cisco_nxos": _TRANSPORT_EXEC,
+            **plugin_host.ar_page()._SSH_TRANSPORTS,
+            **plugin_host.ju_page()._SSH_TRANSPORTS,
+            "ruckus_unleashed": _TRANSPORT_PTY,
+            "ruckus_zoneflex": _TRANSPORT_PTY,
+            "fortiadc": _TRANSPORT_EXEC,
+        }
+        transport_lanes.check_transport_mapping(
+            READ_QUERIES, transports, _PLATFORM_PREAMBLE, _CONNECTION_SPACING_SECONDS)
+        return transports
+    if name == "_CLI_REFUSALS":
+        return {
+            "fortinet": re.compile(
+                r"(?mi)^[ \t]*(?:Command fail\.(?:[ \t]+Return code[ \t]+-?[0-9]+)?"
+                r"|command parse error before[^\r\n]*+|Unknown action[ \t]+[0-9]+"
+                r"|(?:%[ \t]+)?Inbound soft reconfiguration not enabled)[ \t]*\r?$"
+            ),
+            "fortiadc": re.compile(
+                r"(?m)^[ \t]*Command fail\. Return code is [+-]?[0-9]+ \((?:[^()\r\n]+|\(null\))\)[ \t]*\r?$"
+            ),
+            "exos": re.compile(
+                r"(?mi)^[ \t]*(?:This user does not have permissions for this command\."
+                r"|Error:[ \t]+Permission denied\.?"
+                r"|Method is not implemented on this platform\."
+                r"|%%[ \t]+(?:Invalid input detected|Unrecognized command|Incomplete command|Ambiguous command)[^\r\n]*+)[ \t]*\r?$"
+            ),
+            "cisco_ios": _CISCO_AUTOCOMMAND_REFUSAL,
+            "cisco_xe": _CISCO_AUTOCOMMAND_REFUSAL,
+            **plugin_host.ar_page()._CLI_REFUSALS(),
+            **plugin_host.ju_page()._CLI_REFUSALS,
+            "cisco_nxos": re.compile(
+                r"(?m)^[ \t]*(?:Syntax error while parsing '[^'\r\n]*'"
+                r"|% Permission denied for the role)[ \t]*\r?$"
+            ),
+        }
+    if name in ("_OTHER_DIFF_PLATFORMS", "_MARKER_DIFF_PLATFORMS"):
+        from . import engine_config
+        return getattr(engine_config, name)
+    if name == "_HOSTNAME_SUPPLEMENTS":
+        from . import engine_locate
+        return engine_locate._HOSTNAME_SUPPLEMENTS
     if name == "_DIFF_PLATFORMS":
         return _diff_platforms()
-    # Values of the plugins, read at each use: importing the engine loads no plugin.
+    # Values of the plugins, read at each use.
     if name in ("_EXOS_BLANK_STATUS_250_QUERIES", "_EXOS_LOG_QUERIES", "_EXOS_TRACEROUTE_QUERIES"):
         from . import family_extreme_engine
         return getattr(family_extreme_engine._PAGE(), name)
     if name in _FORTINET_VALUES:
         return getattr(plugin_host.family_layer("fortinet", _FORTINET_VALUES[name]), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return plugin_host.resolve_engine_name(name)
 
 
 # The rest of the engine. These modules read this one through `_engine`, so they are imported last; every name
 # stays available here.
-from .family_junos_engine import (
-    _JUNOS_TRACEROUTE_TIMEOUT_SECONDS, _JUNOS_LAST_PAGER_MARK, _is_junos_traceroute, _JUNOS_TRACEROUTE_HOP,
-    _JUNOS_TRACE_ADDRESS, _JUNOS_TRACE_RTT, _JUNOS_TRACEROUTE_PROBE, _JUNOS_TRACEROUTE_BANNER,
-    _JUNOS_TRACEROUTE_FULL_HOP, _junos_traceroute_summary, _junos_traceroute_rows_complete, _junos_count_matches,
-    _junos_counter_count_matches, _junos_platform_output, _junos_triage, _JUNOS_LOGIN_PROMPT, _JUNOS_EDIT_FOOTER,
-    _junos_candidate_compare, _junos_live_diff,
-)
 from .family_extreme_engine import (
     _PLANNED_EXOS_EXEC, _exos_warning_model, _exos_log_evidence, _fabric_engine_capture, _fabric_engine_ssh_read,
     _fabric_engine_table, _exos_config_read, _exos_identity, _exos_dirty, _exos_live_diff, _exos_capture,
@@ -1394,7 +1392,6 @@ from .family_fortinet_engine import (
 from .engine_page import (
     _wifi_payload, _ssh_read, _ssh_read_page, _optics_payload, _normalized_identity, ssh_read, ssh_read_capture,
 )
-from .family_eos_engine import _eos_health_routing_payload, _eos_management_payload, _triage_port_eos
 from .engine_triage import (
     triage_health_read, triage_flow_read, triage_wifi_read, _TRIAGE_SCOPE, _triage_read, _scoped_triage,
     _triage_services, _TRIAGE_VANTAGE, _triage_vantage, _run_triage, triage_health, triage_routing, triage_flow,
@@ -1412,12 +1409,14 @@ from .engine_probes import (
 )
 from .engine_config import (
     config_read, _config_read, _ConfigurationBindings, _raise_transport, _filtered_view, _config_firmware_fields,
-    _identity_refused, _OTHER_DIFF_PLATFORMS, _diff_platforms, _diff_platform, _MARKER_DIFF_PLATFORMS, config_diff,
+    _identity_refused, _diff_platforms, _diff_platform, config_diff,
 )
 from .engine_tables import (
     normalized_query, switch_read, _switch_table, _switch_table_data, _table_preflight, _table_claim, _table_join_early,
     _table_join_late, _table_narrow, _ROLE_TABLE_FAMILY, check_intent,
 )
 from .engine_locate import (
-    _HOSTNAME_SUPPLEMENTS, _locate_firmware, _locate_endpoint_run, _locate_endpoint_correlate, locate_endpoint,
+    _locate_firmware, _locate_endpoint_run, _locate_endpoint_correlate, locate_endpoint,
 )
+
+plugin_host.declare_engine(sys.modules[__name__])

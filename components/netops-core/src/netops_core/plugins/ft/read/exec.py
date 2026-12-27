@@ -3,7 +3,7 @@
 from contextlib import ExitStack, contextmanager
 
 from netops_core import prompt as core_prompt, session as core_session, ssh as core_ssh
-from netops_core.transport_read import PlannedCommands as PlannedCommands
+from netops_core.transport_read import PlannedCommands as PlannedCommands, sending, was_sent
 
 from ..identity.dialog import DENIED_ACTION, FortinetResult
 from ..identity.scope import ProductIdentityRefused
@@ -129,8 +129,8 @@ def fortinet_exec(reader, platform, command, stdout_consumer=None, *,
     else:
         framed_consumer = stdout_consumer
     try:
-        charge_command()
-        result = cli.run(command, stdout_consumer=framed_consumer, **options)
+        with sending(charge_command, sent=was_sent):
+            result = cli.run(command, stdout_consumer=framed_consumer, **options)
     except core_session.SessionError as exc:
         if stdout_consumer is not None and exc.code == "output_limit":
             raise core_ssh.OutputLimitError() from None

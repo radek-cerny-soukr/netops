@@ -52,8 +52,9 @@ def test_family_is_native_and_the_registry_is_unchanged():
     """The family has left the adapted set. The operations remain unchanged."""
     assert xt.FAMILY is Family.EXTREME
     assert Family.EXTREME.adapted is False
-    assert plugins.PACKAGES == (plugins.ft, xt, plugins.lx, plugins.ru)
-    assert registry.native_families() == frozenset({Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS})
+    assert plugins.PACKAGES == (plugins.ft, xt, plugins.lx, plugins.ru, plugins.ar, plugins.ju)
+    assert registry.native_families() == frozenset({
+        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER})
 
 
 def test_package_import_builds_no_layer():
@@ -104,7 +105,12 @@ def test_native_profiles_are_counted_per_family():
     # Linux and ZoneFlex have step adapters instead.
     ruckus = {op for op in profiles if op.os == "ruckus_unleashed"}
     assert len(ruckus) == 15
-    assert profiles == extreme | fortinet | ruckus
+    # The released Admin catalogue has 94 EOS and 125 Junos operations plus one batch each.
+    eos = {op for op in profiles if op.os == "arista_eos"}
+    junos = {op for op in profiles if op.os == "juniper_junos"}
+    assert len(eos) == 94 + 1
+    assert len(junos) == 125 + 1
+    assert profiles == extreme | fortinet | ruckus | eos | junos
 
 
 @pytest.mark.parametrize("role,entry", [

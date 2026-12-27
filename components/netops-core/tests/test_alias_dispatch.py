@@ -47,7 +47,7 @@ def rules(monkeypatch):
             names = {system.name for system in systems}
             identities = tuple(identity for identity in package.identities if identity.os in names)
             plugins.append(replace(package, systems=systems, identities=identities))
-    monkeypatch.setattr(registry, "PLUGINS", tuple(plugins))
+    monkeypatch.setitem(vars(registry), "PLUGINS", tuple(plugins))
     return registry.Registry(Role.AUDITOR)
 
 

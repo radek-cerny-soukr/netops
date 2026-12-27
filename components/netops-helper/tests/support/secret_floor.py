@@ -5,6 +5,7 @@ from pathlib import Path
 import json
 import re
 import runpy
+
 from netops.redaction_spans import _JSON_STRING
 
 import release_1_0_8_chain as released_helper

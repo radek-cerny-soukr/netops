@@ -126,24 +126,26 @@ def _read(auth: TargetAuth, spec: dict[str, Any], cancelled: Any,
     from .. import engine
     started = time.monotonic()
     cause = None
-    sent = 0
+    sent = opened = 0
     try:
         result = engine.read_planned_step(auth, spec, cancelled, deadline)
         sent = result.get("commands", 0)
     except engine.PlannedCostExceeded as error:
         result, cause, sent = None, "source_limit", error.sent
+        opened = getattr(error, "planned_sessions", 0)
     except TimeoutError as error:
         result, cause, sent = None, "timeout", getattr(error, "planned_commands", 0)
+        opened = getattr(error, "planned_sessions", 0)
     except Exception as error:  # policy refusals and transport failures stay in this unit
         from ..auth import PolicyScopeError
-        sent = getattr(error, "planned_commands", 0)
+        sent, opened = getattr(error, "planned_commands", 0), getattr(error, "planned_sessions", 0)
         if isinstance(error, PolicyScopeError) or type(error).__name__ == "PolicyScopeError":
             cause = "policy_scope"
         else:
             cause = engine._transport_cause(error) or "internal_error"
         result = None
     if result is None:
-        result = {"status": "failed", "error_code": cause, "records": [], "source_scope": [], "sessions": 0}
+        result = {"status": "failed", "error_code": cause, "records": [], "source_scope": [], "sessions": opened}
     if cause is None and result.get("error_code") == "timeout":
         cause = "timeout"
     duration = max(0, int(1000 * (time.monotonic() - started)))
@@ -243,7 +245,7 @@ def _target(row: dict[str, Any], auth: TargetAuth | None, arguments: dict[str, A
             except TimeoutError:
                 expired = True
             for name, serial, reason in planned:
-                kind = kinds.KINDS[name]
+                kind = kinds.for_platform(name, platform)
                 if reason is not None:
                     # Not available on this platform or profile (no attempt is stored).
                     missing(name, serial, reason, required(name, serial))
@@ -285,7 +287,8 @@ def _target(row: dict[str, Any], auth: TargetAuth | None, arguments: dict[str, A
                     intent_id = intent["snapshot_id"]
                     receipts.append(intent)
                     result, measured, cause = _read(auth, spec, cancelled, deadline)
-                    used += measured["commands"]
+                    # The cap counts the reservation: the measured number leaves out attempts that did not get through.
+                    used += spec["cost"]
                     rows = []
                     if cause is None:
                         status, cause = _status(kind, result, [])
@@ -349,11 +352,16 @@ def _target(row: dict[str, Any], auth: TargetAuth | None, arguments: dict[str, A
 def _retention(receipts: list[dict[str, Any]]) -> dict[str, Any]:
     if not receipts:
         return {"expired": 0, "pruned": 0, "deleted": 0, "used_bytes": None, "budget_bytes": None}
-    last = receipts[-1]["retention"]
-    return {"expired": sum(item["retention"]["expired"] for item in receipts),
-            "pruned": sum(item["retention"]["pruned"] for item in receipts),
-            "deleted": sum(item["retention"]["deleted"] for item in receipts),
-            "used_bytes": last["used_bytes"], "budget_bytes": last["budget_bytes"]}
+    cleanups = [item["retention"] for item in receipts]
+    counts = {key: sum(item[key] for item in cleanups) for key in ("expired", "pruned", "deleted")}
+    # Receipts are in target order and report planned usage, even when cleanup failed.
+    try:
+        with store.global_lock(create=False, shared=True):
+            usage = store.usage()
+    except (OSError, ValueError):
+        return {**counts, "ok": False, "used_bytes": None, "budget_bytes": None}
+    return {**counts, "ok": all(item.get("ok", True) for item in cleanups),
+            "used_bytes": usage["used_bytes"], "budget_bytes": usage["budget_bytes"]}
 
 
 def run(plan: dict[str, Any], arguments: dict[str, Any], cancelled: Any, deadline: float) -> dict[str, Any]:

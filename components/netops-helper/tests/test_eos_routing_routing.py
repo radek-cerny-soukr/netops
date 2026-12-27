@@ -6,7 +6,7 @@ import pytest
 
 from netops_helper import engine, normalization, tables
 from netops_helper.auth import TargetAuth, EgressPolicy
-from netops_helper.query_catalog.arista import QUERIES
+from netops_core.plugins.ar.read.query_catalog.arista import QUERIES
 from netops_helper.read_policy import render_read_query, _validate_query_command
 
 REAL = Path(__file__).parent / 'fixtures/real/arista_eos/eos_routing_ceos_4.36.1F'
@@ -82,6 +82,8 @@ def test_disabled_ipv6_is_not_an_empty_success():
     result = tables.parse('arista_eos', 'route', 'ipv6_route_table', text)
     assert not result['ok'] and result['status'] == 'not_applicable'
     assert not result['coverage']['complete']
+    # The device holds routes that this reply counts and does not list, so the table is not known to be empty.
+    assert 'Displaying 0 of 3 IPv6 routing table entries' in text
 
 
 def test_disabled_bgp_is_reported_by_both_public_readers(monkeypatch):

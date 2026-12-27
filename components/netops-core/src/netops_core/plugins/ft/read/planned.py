@@ -44,15 +44,16 @@ def _complete_vlan(payload, coverage, complete):
     return complete
 
 
-def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, membership, lag_flags, max_bytes, max_limit):
+def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, membership, lag_flags, max_bytes, max_limit,
+                 lacp_only):
     """The intent check of the generic reader with the decisions of the Fortinet read of a managed switch.
 
     steps(total) returns the progress reporter, normalize_port(value) the port record (ValueError for a name it
-    refuses), membership(record, vlan_id) the VLAN membership of a port record and lag_flags the (letter, state)
-    pairs of the aggregate member states."""
+    refuses), membership(record, vlan_id) the VLAN membership of a port record, lag_flags the (letter, state)
+    pairs of the aggregate member states and lacp_only(platform) whether the LAG table omits static aggregates."""
     return intent.check_intent(plan_name, plans, read_switch, steps=steps, normalize_port=normalize_port,
                                membership=membership, lag_flags=lag_flags, max_bytes=max_bytes, max_limit=max_limit,
-                               lag_selector=_lag_selector, complete_vlan=_complete_vlan)
+                               lag_selector=_lag_selector, lacp_only=lacp_only, complete_vlan=_complete_vlan)
 
 
 # ---- planned SSH read (the Fortinet part of the role's `_read_planned_ssh`)

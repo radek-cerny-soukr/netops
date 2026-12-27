@@ -13,11 +13,14 @@ from pathlib import Path
 import pytest
 
 from fake_eos import FakeEos
-from netops_admin import eos_cycle, exec_eos, gate
+from netops_admin import gate, plugin_host
 from netops_admin.access import AccessError
 from oneshot_endpoint_replay import capture, replay
 from test_eos_eos_port_maintenance import PORT, bounce, poe_cycle, runtime_for
 from test_port_guard import enforcing, recorded, refused
+
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
 CAPTURES = Path(__file__).parent / "fixtures" / "mgmt-path" / "eos" / "4.36.1F"
 GUARD = re.compile(r"show (?:spanning-tree interface|ip route vrf|ip arp vrf|mac address-table address) ")
@@ -328,7 +331,7 @@ def test_router_neighbor_of_the_capture_keeps_its_existing_refusal(tmp_path, mon
 
 
 def test_captured_lldp_list_counts_the_neighbors_per_port():
-    from netops_admin import eos
+    from netops_core.plugins.ar.plan import eos
 
     rows = eos.lldp_rows(mgmt("show-lldp-neighbors.txt"))
     assert rows.count("Et1") == 1 and rows.count("Et10") == 0 and rows.count("Ma0") == 7

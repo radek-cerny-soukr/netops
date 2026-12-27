@@ -44,7 +44,9 @@ def _read_snapshot_input(plan) -> None:
 
 
 def _optional_plan_fields():
-    from netops_admin import family_cisco_stored, family_eos_stored, family_junos_stored
+    from netops_admin import family_cisco_stored
+    family_eos_stored = plugin_host.family_layer("eos", "adapter.family_eos_stored")
+    family_junos_stored = plugin_host.family_layer("junos", "adapter.family_junos_stored")
     stored_extreme = plugin_host.xt_layer("plan.stored_extreme")
     stored_fortinet = plugin_host.family_layer("fortios", "plan.stored_fortinet")
     stored_ruckus = plugin_host.ru_layer("plan.stored_ruckus")
@@ -60,10 +62,12 @@ def _optional_plan_fields():
 
 @plugin_host.converting()
 def _read_plan(plan) -> dict:
-    from netops_admin import family_cisco_stored, family_eos_stored, family_junos_stored, oneshot
+    from netops_admin import family_cisco_stored, oneshot
     from netops_admin.config import PIN
     from netops_admin.profiles import RUNTIME_TABLES
     from netops_admin.request import BATCH, MAX_BATCH_STEPS, endpoint_impact_scope
+    family_eos_stored = plugin_host.family_layer("eos", "adapter.family_eos_stored")
+    family_junos_stored = plugin_host.family_layer("junos", "adapter.family_junos_stored")
     stored_extreme = plugin_host.xt_layer("plan.stored_extreme")
     stored_fortinet = plugin_host.family_layer("fortios", "plan.stored_fortinet")
     stored_ruckus = plugin_host.ru_layer("plan.stored_ruckus")
@@ -95,9 +99,9 @@ def _read_plan(plan) -> dict:
     else:
         stored_fortinet._reject_foreign_fortinet_fields(
             plan, rest_scope=plugin_host.family_layer("fortios", "plan.state_fortinet").REST_SCOPE)
-    if "host_key_fingerprint" in plan and (
-            not (stored_fortinet.binds_host_key(plan) or family_junos_stored.binds_host_key(plan))
-            or not isinstance(plan["host_key_fingerprint"], str) or not PIN.fullmatch(plan["host_key_fingerprint"])):
+    invalid_host_key, invalid_link_before = plugin_host.family_layer("junos", "plan.aread").engine_read__read_plan(plan)
+    if invalid_host_key(stored_fortinet.binds_host_key, lambda: (
+            not isinstance(plan["host_key_fingerprint"], str) or not PIN.fullmatch(plan["host_key_fingerprint"]))):
         raise Rejected(["plan holds an invalid SSH host key fingerprint"], reason_codes=[STATE_UNREADABLE])
     stored_fortinet.check_measurement_pin(plan)
     stored_extreme.check_bindings(plan, aaa_rest=EXOS_AAA_REST)
@@ -166,13 +170,13 @@ def _read_plan(plan) -> dict:
     family_cisco_stored.check_exec_actions(plan)
     stored_fortinet.check_station_command(plan)
     family_cisco_stored.check_wireless_clear(plan)
-    if family_eos_stored.invalid_startup_save(plan) or family_cisco_stored.invalid_startup_save(plan):
+    invalid_startup_save, needs_switch_save_check, check_acl_attachment = plugin_host.family_layer(
+        "eos", "plan.aread").engine_read__read_plan(plan)
+    if invalid_startup_save() or family_cisco_stored.invalid_startup_save(plan):
         raise Rejected(["plan holds an invalid save operation"], reason_codes=[STATE_UNREADABLE])
     family_cisco_stored.check_maintenance(plan)
     stored_extreme.check_save(plan)
-    if (plan["op"] == "save"
-            and plan["platform"] not in (*family_eos_stored.SAVE_PLATFORMS, *family_cisco_stored.SAVE_PLATFORMS)
-            and not stored_extreme.valid_save(plan)):
+    if needs_switch_save_check(family_cisco_stored.SAVE_PLATFORMS) and not stored_extreme.valid_save(plan):
         raise Rejected(["plan holds an invalid Switch Engine save operation"], reason_codes=[STATE_UNREADABLE])
     family_cisco_stored.check_clear_entries(plan)
     state_schemas = {**family_eos_stored.state_schemas(), **stored_extreme.state_schemas(),
@@ -182,7 +186,7 @@ def _read_plan(plan) -> dict:
         raise Rejected(["plan holds an unsupported interface state schema"], reason_codes=[STATE_UNREADABLE])
     if "lag_members" in plan and not stored_extreme.valid_lag_members(plan):
         raise Rejected(["plan holds an invalid link aggregation member list"], reason_codes=[STATE_UNREADABLE])
-    if "link_before" in plan and not family_junos_stored.valid_link_before(plan):
+    if invalid_link_before():
         raise Rejected(["plan holds an invalid link state before speed removal"], reason_codes=[STATE_UNREADABLE])
     if "ports" in plan and not stored_extreme.valid_ports(plan):
         raise Rejected(["plan holds an invalid port list"], reason_codes=[STATE_UNREADABLE])
@@ -218,8 +222,7 @@ def _read_plan(plan) -> dict:
                 or not isinstance(state, dict) or set(state) != fields
                 or not all(isinstance(value, str) for value in state.values())):
             raise Rejected(["plan holds invalid cycle state"], reason_codes=[STATE_UNREADABLE])
-    if "acl_attachment_links" in plan and not family_eos_stored.valid_acl_attachment(plan):
-        raise Rejected(["plan holds invalid EOS ACL attachment state"], reason_codes=[STATE_UNREADABLE])
+    check_acl_attachment()
     family_junos_stored.check_layout(plan)
     family_cisco_stored.check_member_state(plan)
     _read_secret_fields(plan)

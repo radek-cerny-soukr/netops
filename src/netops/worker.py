@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from . import __version__
+from .capture import ADMISSION_REASONS, CAPTURE_TOOLS, refusal_meta
 from .files import MAX_MESSAGE, RUNTIME, STATE, TARGET_LOCK_DIR, TARGET_LOCK_GID, TARGET_LOCK_ROLES, UIDS, read_private
 from .ipc import peer_uid
 from .bootstrap import role_environment
@@ -114,6 +115,26 @@ def _redacted_result(result, secrets, metadata=None, helper_tool=None):
 
 def _encode_response(response):
     return json.dumps(response, separators=(",", ":")).encode() + b"\n"
+
+
+def _admission_meta(name, error, size):
+    """Only for proxy.request errors, before any dispatch to the tool server."""
+    from netops_helper.proxy import MAX_REQUEST_BYTES
+
+    if name not in CAPTURE_TOOLS:
+        return {}
+    data = error.get("data", {})
+    category = data.get("category") if isinstance(data, dict) else None
+    if category is None:
+        category = {-32700: "message_size_limit" if size > MAX_REQUEST_BYTES else "invalid_request",
+                    -32600: "invalid_request",
+                    -32602: "invalid_params"}.get(error.get("code"))
+    if category == "rate_limit":
+        category = "rate_limited"
+    if isinstance(category, str) and category in ADMISSION_REASONS:
+        return refusal_meta(name, category)
+    return {}
+
 
 def _pagination_refusal(error):
     """Find a page refusal or snapshot mismatch in the __cause__/__context__ graph of error.
@@ -350,7 +371,9 @@ class HelperBridge:
             response = json.loads(transformed) if transformed else {"error": {"message": "Response refused"}}
         if "error" in response:
             error = response["error"]
+            meta = _admission_meta(name, error, len(encoded_request)) if forwarded is None else {}
             return {"content": [{"type": "text", "text": json.dumps(error, separators=(",", ":"))}], "isError": True,
+                    **({"_meta": meta} if meta else {}),
                     **({"structuredContent": error} if "warnings" in error else {})}
         result = response["result"]
         if name == "helper_status":
@@ -623,7 +646,13 @@ async def run(role):
             # Never run later: the request was refused unexecuted (no capacity in time) or its caller is gone.
             if dropped.refused:
                 try:
-                    writer.write(json.dumps({"error": ROLE_BUSY}).encode() + b"\n")
+                    name = message.get("name")
+                    if message.get("action") == "call" and isinstance(name, str) and name in CAPTURE_TOOLS:
+                        response = {"result": {"isError": True, "content": [{"type": "text", "text": ROLE_BUSY}],
+                                               "_meta": refusal_meta(name, "role_busy")}}
+                    else:
+                        response = {"error": ROLE_BUSY}
+                    writer.write(_encode_response(response))
                     await writer.drain()
                 except (OSError, ConnectionError):
                     pass

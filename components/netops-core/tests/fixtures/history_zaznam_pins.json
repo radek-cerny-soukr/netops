@@ -46451,7 +46451,8 @@
      "mode",
      "access_vlan",
      "native_vlan",
-     "tagged_vlans"
+     "tagged_vlans",
+     "untagged_vlans"
     ]
    },
    "redundancy": {
@@ -51940,13 +51941,15 @@
        "access_vlan": null,
        "mode": "access",
        "native_vlan": null,
-       "tagged_vlans": "all"
+       "tagged_vlans": "all",
+       "untagged_vlans": null
       },
       {
        "access_vlan": null,
        "mode": "other",
        "native_vlan": null,
-       "tagged_vlans": "all"
+       "tagged_vlans": "all",
+       "untagged_vlans": null
       }
      ]
     ],
@@ -51962,7 +51965,8 @@
        20,
        30,
        "x"
-      ]
+      ],
+      "untagged_vlans": null
      }
     ],
     [
@@ -51973,7 +51977,8 @@
       "access_vlan": null,
       "mode": null,
       "native_vlan": "{'a': 1}",
-      "tagged_vlans": null
+      "tagged_vlans": null,
+      "untagged_vlans": null
      }
     ]
    ],
@@ -51982,7 +51987,8 @@
     "mode",
     "access_vlan",
     "native_vlan",
-    "tagged_vlans"
+    "tagged_vlans",
+    "untagged_vlans"
    ],
    "keyed": [
     [
@@ -51995,14 +52001,16 @@
        "access_vlan": null,
        "mode": "access",
        "native_vlan": null,
-       "tagged_vlans": "all"
+       "tagged_vlans": "all",
+       "untagged_vlans": null
       },
       "variants": [
        {
         "access_vlan": null,
         "mode": "other",
         "native_vlan": null,
-        "tagged_vlans": "all"
+        "tagged_vlans": "all",
+        "untagged_vlans": null
        }
       ]
      }
@@ -52021,7 +52029,8 @@
         20,
         30,
         "x"
-       ]
+       ],
+       "untagged_vlans": null
       },
       "variants": []
      }
@@ -52036,7 +52045,8 @@
        "access_vlan": null,
        "mode": null,
        "native_vlan": "{'a': 1}",
-       "tagged_vlans": null
+       "tagged_vlans": null,
+       "untagged_vlans": null
       },
       "variants": []
      }
@@ -52090,7 +52100,8 @@
      "mode": "access",
      "native_vlan": null,
      "port": "p0",
-     "tagged_vlans": "all"
+     "tagged_vlans": "all",
+     "untagged_vlans": null
     },
     {
      "access_vlan": null,
@@ -52101,14 +52112,16 @@
       20,
       30,
       "x"
-     ]
+     ],
+     "untagged_vlans": null
     },
     {
      "access_vlan": null,
      "mode": null,
      "native_vlan": "{'a': 1}",
      "port": "p2",
-     "tagged_vlans": null
+     "tagged_vlans": null,
+     "untagged_vlans": null
     }
    ],
    "public_key": [

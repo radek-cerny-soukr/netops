@@ -26,7 +26,7 @@ from netops_core import firmware_warnings, ssh as core_ssh
 from netops_helper import configuration, engine, sanitize
 from netops_core.plugins.xt.disclosure import config_exos, config_exos_adapter as adapter
 from netops_helper import proxy as proxy_module
-from netops_helper.auth import TargetAuth
+from netops_helper.auth import EgressScopeError, TargetAuth
 from test_proxy import DEVICE_PIN, _paths, _rewrite, _tool_call
 
 # Synthetic probes are split so secret scanners do not flag them.
@@ -449,9 +449,14 @@ def test_engine_refuses_wrong_target_platform_access_and_port(env):
     with pytest.raises(ValueError, match='outside target policy'):
         engine.config_diff(replace(compare, ssh_platform='fortinet'), 'exos', 'cfg_' + '0' * 32,
                            'cfg_' + '1' * 32)
-    with pytest.raises(Exception):
-        _read(replace(auth, port=2222))
-    assert wire.calls == []
+    alternate = replace(auth, port=2222)
+    with pytest.raises(EgressScopeError, match='^TCP port is outside the target egress allowlist$'):
+        _read(alternate)
+    assert not wire.calls and not env['scans']
+    allowed = replace(alternate, egress=replace(auth.egress, tcp_ports=(alternate.port,)))
+    assert _read(allowed)['ok'] is True
+    assert wire.commands == ['show version', 'show switch', 'show configuration']
+    assert all(call['port'] == alternate.port for call in wire.calls)
 
 
 def test_config_diff_requires_compare_for_exos_and_reads_no_device(env):

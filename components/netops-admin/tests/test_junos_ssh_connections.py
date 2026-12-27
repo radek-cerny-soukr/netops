@@ -19,8 +19,8 @@ from fake_junos import FakeJunos
 from fake_nxos import FakeNxos
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY
 from legacy_cycle import legacy_cycle  # noqa: F401 (fixture)
-from netops_admin import family_cisco_device_access, family_eos_device_access
-from netops_admin import access, eos_cycle, exec_eos, exec_junos, execute, ios_cycle, junos, junos_cycle
+from netops_admin import family_cisco_device_access
+from netops_admin import access, execute, ios_cycle, plugin_host
 from netops_core import hostkey, session, ssh
 from netops_core.vault import Credential
 from test_cisco_routing_profiles import RoutingIos, request as routing_request
@@ -39,6 +39,13 @@ from test_nxos import make_runtime as nxos_runtime, request as nxos_request
 from test_junos_admin_profiles import Cluster, Switch
 from test_junos_junos_port_maintenance import cycle_request as junos_cycle_request
 from test_junos_junos_targeted_clear import CLEARED, NEVER, PORT as JUNOS_PORT, device_for, request as clear_request
+
+family_eos_device_access = plugin_host.family_layer("eos", "adapter.family_eos_device_access")
+eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
+exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
 
 
 MATCH = session.Session._match  # the wiring replaces session.Session

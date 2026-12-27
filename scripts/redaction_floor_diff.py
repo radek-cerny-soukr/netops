@@ -755,18 +755,23 @@ def config_kind(platform, relative, text):
         from netops_helper import config_indented
         return "config", lambda value: _stream(config_indented.NxosStreamRedactor((), "all"), value)
     if platform == "arista_eos" and _EOS_CONFIG.search(text):
-        from netops_helper import config_indented
-        return "config", lambda value: _stream(config_indented.EosStreamRedactor((), "all"), value)
+        from netops_helper import config_indented, plugin_host
+        grammar = plugin_host.family_layer(platform, "read.hcfg").EosStreamRedactor
+        redactor = config_indented.bind_redactor(grammar)
+        return "config", lambda value: _stream(redactor((), "all"), value)
     if platform == "exos" and _EXOS_CONFIG.search(text):
         config_exos = _parser("config_exos")
         return "config", lambda value: _stream(config_exos.StreamRedactor((), "all"), value)
     if platform in ("juniper_junos", "juniper_junos_els"):
         if _JUNOS_DIFF.search(text) and _JUNOS_DIFF_LINE.search(text):
-            from netops_helper.config_junos_adapter import compare_lines
+            from netops_helper import plugin_host
+            compare_lines = plugin_host.family_layer(platform, "read.config_junos_adapter").compare_lines
             return "diff", lambda value: "".join(line + "\n" for line in compare_lines(value)[0])
         if _JUNOS_SET.search(text):
-            from netops_helper.config_junos_adapter import JunosSetRedactor
-            return "config", lambda value: _stream(JunosSetRedactor((), "all"), value)
+            from netops_helper import config_indented, plugin_host
+            grammar = plugin_host.family_layer(platform, "read.config_junos_adapter").JunosSetRedactor
+            redactor = config_indented.bind_redactor(grammar)
+            return "config", lambda value: _stream(redactor((), "all"), value)
     if platform in ("fortios", "fortiadc") and (_FORTI_VERSION.search(text) or (
             _FORTI_CONFIG.search(text) and _FORTI_SET.search(text) and _FORTI_END.search(text))):
         from netops_helper import configuration

@@ -70,6 +70,8 @@ What it cannot do:
 
 You see: applications respond slowly through a FortiGate.
 
+Before changing a link, save the first `triage_health` result. After the change, save a second result and [compare the two readings offline](https://github.com/radek-cerny-soukr/netops/blob/main/docs/health-diff.md#replace-a-fortios-sd-wan-link).
+
 1. Firewall load: `ssh_read(..., query="performance")`, then `system_top` (one fixed five-line process snapshot) and `conserve_state` (memory conserve mode).
 2. Session table: `query="session_stats"`.
 3. Uplink quality: `sdwan_health` (`SD-WAN daemon is not running.` means the unit runs no SD-WAN; skip to step 4); for one member `sdwan_member_detail` with an enrolled `member`; history kept by the firewall with `sdwan_sla_history` (enrolled `health_check` and `member`) or `sdwan_interface_quality` (enrolled `interface`).

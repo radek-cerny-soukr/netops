@@ -2,14 +2,16 @@
 
 import ast
 import datetime
+from functools import partial
 import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import engine, execute, junos_aaa, plugin_host
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
+from netops_core.plugins.ju.plan import junos_aaa
 
 SOURCE = Path(execute.__file__).with_name("execute_change.py")
 CYCLE = ("runs_cycle", "run_cycle")
@@ -33,6 +35,8 @@ OWNED = {
 
 
 def family(name):
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_change")
     if name == "ft":
         return plugin_host.family_layer("fortios", "adapter.change_fortinet")
     if name == "xt":
@@ -281,9 +285,9 @@ def test_a_cisco_identity_change_needs_every_line_accepted():
 
 
 def test_an_unproved_session_discard_is_not_a_return(monkeypatch):
-    returned = family("eos").session_returned
     access = SimpleNamespace(snapshot=lambda: "text")
     monkeypatch.setattr(execute, "_returned", lambda *_: True)
+    returned = partial(family("eos").session_returned, check_returned=plugin_host._service(execute._returned))
     assert returned(False, None, access, {}, {}, None) is None
     assert returned(True, SimpleNamespace(discard_routing_session=lambda *_: True), access, {}, {}, None) is True
     assert returned(True, SimpleNamespace(discard_routing_session=lambda *_: False), access, {}, {}, None) is False
@@ -303,7 +307,8 @@ def test_an_unverified_atomic_batch_names_its_failed_step(install, problems, ans
         return problems, 7.0, answered
 
     result = family("junos").install_batch(SimpleNamespace(monotonic=None), SimpleNamespace(apply_batch=apply_batch),
-                                           access, record, {}, None, 1.0, None, "sent")
+                                           access, record, {}, None, 1.0, None, "sent",
+                                           started_batch_steps=plugin_host._service(execute._started_batch_steps))
     assert result == (problems, 7.0, failed) and access.line_sent is None
     assert [each["index"] for each in record["batch_results"] if each["result"] == "failed"] == (
         [failed] if failed else [])

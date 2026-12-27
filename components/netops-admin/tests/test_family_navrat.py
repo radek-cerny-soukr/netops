@@ -7,11 +7,14 @@ from types import SimpleNamespace
 import pytest
 
 from netops_admin import (
-    access as access_module, admin_accounts, engine, exec_ios, exec_junos, exec_nxos, execute, execute_compensating,
-    execute_return, family_cisco_return, family_junos_return, family_ruckus, fortinet_execution, ios, plugin_host,
+    access as access_module, admin_accounts, engine, exec_ios, exec_nxos, execute, execute_compensating,
+    execute_return, family_cisco_return, family_ruckus, fortinet_execution, ios, plugin_host,
 )
 from netops_admin.errors import Rejected
 from netops_core import api
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+family_junos_return = plugin_host.family_layer("junos", "adapter.family_junos_return")
 
 PACKAGE = Path(execute.__file__).parent
 LAYERS = {
@@ -222,7 +225,7 @@ def replace_boundaries(patch):
     patch.setattr(ruckus, "render_relay_state", lambda key, state, replace: ["relay", key, state, replace])
 
     # Fortinet: the operations in the plugin that already had their own module
-    from netops_core.plugins.ft.adapter import batch, undo
+    from netops_core.plugins.ft.adapter import return_fortinet, undo
     from netops_core.plugins.ft.adapter import fortiadc_admin_session_scope as scope
     from netops_core.plugins.ft.plan import fortios_ntp, fortios_tab_admin
 
@@ -257,7 +260,8 @@ def replace_boundaries(patch):
         World.current.log.append(("ntp", device, reason, exec_fortios)) or "ntp settled"))
     patch.setattr(plugin_host, "capability", lambda *arguments: arguments)
     patch.setattr(fortios_tab_admin, "api_checksum", ask("api checksum", "sum", "other", refusal()))
-    patch.setattr(batch, "checked_policy_return", ask("policy return", [], [{"new_uuid": "u"}], refusal()))
+    # Patch the name used by the return step, including when its module was already loaded.
+    patch.setattr(return_fortinet, "checked_policy_return", ask("policy return", [], [{"new_uuid": "u"}], refusal()))
 
     # Cisco, Junos and FortiOS: the safeguard on the device
     adapters = (exec_ios, exec_nxos, exec_junos, fortinet_execution.exec_fortios)

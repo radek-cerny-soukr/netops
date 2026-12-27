@@ -225,9 +225,8 @@ class PolicyAdapter:
         numeric = shared_policy.numeric_management_vlan(value)
         if numeric is not None:
             return numeric
-        _require(self.platform == "junos" and isinstance(value, str)
-                 and re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,62}", value)
-                 and value.casefold() not in {"all", "none"}, "invalid management VLAN name")
+        _require(self.platform == "junos" and layer(Family.JUNIPER, "identity.ksys").management_vlan_name(value),
+                 "invalid management VLAN name")
         return vlan_identifier(value)
 
     def validate_intent(self, intent):

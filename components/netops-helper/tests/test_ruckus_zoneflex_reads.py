@@ -274,10 +274,115 @@ def _frame(command, output, status="OK\n"):
     return f"{command}\n{output}{status}\r\x1b[Jrkscli: "
 
 
+def _check_read(result, status, *unparsed):
+    normalized = result["normalized"]
+    assert result["status"] == normalized["status"] == status
+    complete = status in {"ok", "empty"}
+    assert result["complete"] is normalized["coverage"]["complete"] is complete
+    assert normalized["warnings"] == list(unparsed)
+    assert [s["command"] for s in normalized["sources"] if s["status"] == "unparsed"] == list(unparsed)
+
+
+SYSLOG_COMMAND = "get syslog info"
+SYSLOG_LINES = COMMANDS[SYSLOG_COMMAND].partition("\nOK\n")[0].splitlines()[1:]
+SYSLOG_ROW = {"enabled": True, "host": None, "port": 514, "protocol": "udp",
+              "zoneflex": {"network_log_level": 3, "local_log_level": 7, "daemon_running": True}}
+
+
+def _read_syslog(wire, lines):
+    frame = _frame(SYSLOG_COMMAND, "\n".join(lines) + "\n")
+    return _read(_ap(wire, "syslog", replacements={SYSLOG_COMMAND: frame}), "syslog")
+
+
+@pytest.mark.parametrize(("prefix", "other", "field"), [
+    ("Syslog is", "Syslog is disabled", "enabled"),
+    ("Server IP", "Server IP: 192.0.2.10", "host"),
+    ("Server Port", "Server Port: 515", "port"),
+    ("Server Protocol", "Server Protocol: TCP", "protocol"),
+    ("Network Log Level", "Network Log Level: 4", "network_log_level"),
+    ("Local Log Level", "Local Log Level: 8", "local_log_level"),
+    ("Busybox", "Busybox syslog daemon is not running", "daemon_running"),
+    ("Syslog is", "Syslog is unknown", "enabled"),
+    ("Busybox", "Busybox syslog daemon is unknown", "daemon_running"),
+    ("Server Port", "Server Port: x", "port"),
+])
+@pytest.mark.parametrize("order", ["before", "after", "third"])
+def test_syslog_conflicts_remain_null(wire, prefix, other, field, order):
+    lines = SYSLOG_LINES.copy()
+    index = next(i for i, line in enumerate(lines) if line.strip().startswith(prefix))
+    original = lines[index]
+    lines[index:index + 1] = {"before": [other, original], "after": [original, other],
+                              "third": [original, other, original]}[order]
+    result = _read_syslog(wire, lines)
+    expected = {**SYSLOG_ROW, "zoneflex": dict(SYSLOG_ROW["zoneflex"])}
+    (expected if field in expected else expected["zoneflex"])[field] = None
+    assert result["normalized"]["records"] == [expected]
+    _check_read(result, "incomplete", SYSLOG_COMMAND)
+
+
+def test_syslog_equivalent_values_include_an_explicit_empty_destination(wire):
+    result = _read_syslog(wire, [*SYSLOG_LINES, "Syslog is ENABLED", "Server IP: <not specified>",
+                                 "Server Port: 00514", "Server Protocol: udp", "Network Log Level: 3",
+                                 "Local Log Level: 7", "Busybox syslog daemon is running [177]"])
+    assert result["normalized"]["records"] == [SYSLOG_ROW]
+    _check_read(result, "ok")
+
+
+@pytest.mark.parametrize(("prefix", "field"), [
+    ("Syslog is", "enabled"), ("Server IP", "host"), ("Server Port", "port"), ("Server Protocol", "protocol"),
+])
+def test_syslog_missing_required_setting(wire, prefix, field):
+    result = _read_syslog(wire, [line for line in SYSLOG_LINES if not line.strip().startswith(prefix)])
+    assert result["normalized"]["records"] == [{k: v for k, v in SYSLOG_ROW.items() if k != field}]
+    _check_read(result, "incomplete", SYSLOG_COMMAND)
+
+
+@pytest.mark.parametrize(("port", "expected"), [
+    ("0", None), ("1", 1), ("65535", 65535), ("65536", None), ("99999", None), ("x", None),
+])
+def test_syslog_port_range(wire, port, expected):
+    result = _read_syslog(wire, [line.replace("514", port) for line in SYSLOG_LINES])
+    assert result["normalized"]["records"] == [{**SYSLOG_ROW, "port": expected}]
+    if expected is None:
+        _check_read(result, "incomplete", SYSLOG_COMMAND)
+    else:
+        _check_read(result, "ok")
+
+
+@pytest.mark.parametrize(("lines", "row", "status"), [
+    (["Syslog is enabled"], {"enabled": True}, "incomplete"),
+    (["Syslog is disabled"], {"enabled": False}, "ok"),
+    (["Syslog is disabled", "Server Port: 0"], {"enabled": False, "port": None}, "incomplete"),
+    (["Server Port: x"], None, "unparsed"),
+])
+def test_syslog_state_and_partial_settings(wire, lines, row, status):
+    result = _read_syslog(wire, lines)
+    assert result["normalized"]["records"] == ([{**row, "zoneflex": {}}] if row else [])
+    _check_read(result, status, *([SYSLOG_COMMAND] if status != "ok" else []))
+
+
 NTP_ROW = {"server": "host01.example", "backup_server": "host01.example", "enabled": True,
            "sync_interval_minutes": 60, "zoneflex": {"device_time": "Tue Oct 17 22:44:49 2023"}}
 NTP_LINES = {"Device GMT time": "device_time", "Active NTP Server": "server", "Backup NTP Server": "backup_server",
              "NTP Sync Interval": "sync_interval_minutes", "NTP enabled": "enabled"}
+
+
+@pytest.mark.parametrize(("stamp", "valid"), [
+    ("Tue Oct 17 22:44:49 2023", True), ("Mon Oct 17 22:44:49 2023", False),
+    ("Thu Feb 29 23:59:59 2024", True), ("Wed Feb 29 23:59:59 2024", False),
+    ("Fri Mar  1 00:00:00 2024", True), ("Thu Mar  1 00:00:00 2024", False),
+    ("fRi mAR 1 00:00:00 2024", True), ("Wed Feb 29 12:00:00 2023", False),
+    ("Tue Oct 17 24:00:00 2023", False), ("Tue Oct 32 12:00:00 2023", False),
+    ("Tue Xxx 17 22:44:49 2023", False), ("Xxx Oct 17 22:44:49 2023", False),
+])
+def test_ntp_weekday_must_match_device_date(wire, stamp, valid):
+    frame = COMMANDS["get ntp"].replace(NTP_ROW["zoneflex"]["device_time"], stamp)
+    result = _read(_ap(wire, "ntp", replacements={"get ntp": frame}), "ntp")
+    assert result["normalized"]["records"] == [{**NTP_ROW, "zoneflex": {"device_time": stamp if valid else None}}]
+    if valid:
+        _check_read(result, "ok")
+    else:
+        _check_read(result, "incomplete", "get ntp")
 
 
 @pytest.mark.parametrize("change", ["missing", "repeated", "invalid"])
@@ -296,8 +401,7 @@ def test_an_ntp_field_without_one_valid_value_is_null_and_incomplete(wire, label
     field = NTP_LINES[label]
     (expected["zoneflex"] if field == "device_time" else expected)[field] = None
     assert result["normalized"]["records"] == [expected]
-    assert result["status"] == "incomplete" and not result["complete"]
-    assert result["normalized"]["sources"][-1]["status"] == "unparsed"
+    _check_read(result, "incomplete", "get ntp")
 
 
 @pytest.mark.parametrize(("label", "value"), [
@@ -408,6 +512,57 @@ def test_invalid_wan_address_preserves_the_management_record(wire):
     assert [(source["command"], source["status"]) for source in result["normalized"]["sources"][-2:]] == [
         (wan, "unparsed"), (mgmt, "ok"),
     ]
+
+
+@pytest.mark.parametrize(("header", "template"), [
+    ("ADDR VLAN CHAN RSSI", "{vlan} {channel} -48"),
+    ("ADDR AID VLAN CHAN RSSI IDLE CAPS STATE HTCAPS/VHTCAPS ADMITTEDBW",
+     "1Y {vlan} {channel} 85 0 ESS Normal 0"),
+    *((f"ADDR {ip} VLAN CHAN RSSI", "192.0.2.10 {vlan} {channel} -48") for ip in ("IP", "IPADDR", "IP-ADDRESS")),
+])
+@pytest.mark.parametrize(("vlan", "channel", "valid"), [
+    (None, "1", True), ("-", "1", True), ("N/A", "0", True), ("None", "1", True),
+    ("1", "1", True), ("4094", "1", True), ("0", "1", False), ("4095", "1", False),
+    ("bad", "1", False), ("10", "-1", False), ("10", "bad", False),
+])
+def test_station_vlan_and_channel(wire, header, template, vlan, channel, valid):
+    command, other = RECIPES["clients"][1:3]
+    if vlan is None:
+        header = header.replace("VLAN ", "")
+        template = template.replace("{vlan} ", "")
+    output = (header + "\n00:00:5e:00:53:06 " + template.format(vlan=vlan, channel=channel)
+              + "\n00:00:5e:00:53:07 " + template.format(vlan="1", channel="1") + "\n")
+    result = _read(_ap(wire, "clients", replacements={
+        command: _frame(command, output),
+        other: _frame(other, "ADDR CHAN RSSI\n00:00:5e:00:53:08 6 -51\n"),
+    }), "clients")
+    ip = "192.0.2.10" if "IP" in header else None
+    expected = [("wlan0", "00:00:5e:00:53:07", ip, 1 if vlan is not None else None, 1),
+                ("wlan102", "00:00:5e:00:53:08", None, None, 6)]
+    if valid:
+        vlan_id = int(vlan) if vlan in {"1", "4094"} else None
+        expected.insert(0, ("wlan0", "00:00:5e:00:53:06", ip, vlan_id, int(channel)))
+    assert [(r["wlan"], r["mac"], r["ip"], r["vlan_id"], r["channel"])
+            for r in result["normalized"]["records"]] == expected
+    assert result["normalized"]["sources"][3]["status"] == "ok"
+    if valid:
+        _check_read(result, "ok")
+    else:
+        _check_read(result, "incomplete", command)
+
+
+@pytest.mark.parametrize(("output", "status"), [
+    ("ADDR CHAN RSSI\n", "empty"),
+    ("ADDR RSSI\n00:00:5e:00:53:06 -48\n", "unparsed"),
+    ("ADDR RSSI CHAN\n00:00:5e:00:53:06 -48\n", "unparsed"),
+    ("ADDR VLAN CHAN RSSI\n00:00:5e:00:53:06 4095 1 -48\n", "unparsed"),
+    ("ADDR CHAN RSSI\n00:00:5e:00:53:06 -1 -48\n", "unparsed"),
+])
+def test_station_table_without_usable_rows(wire, output, status):
+    command = RECIPES["clients"][1]
+    result = _read(_ap(wire, "clients", replacements={command: _frame(command, output)}), "clients")
+    assert result["normalized"]["records"] == []
+    _check_read(result, status, *([command] if status == "unparsed" else []))
 
 
 def test_invalid_station_signal_does_not_discard_the_other_station(wire):

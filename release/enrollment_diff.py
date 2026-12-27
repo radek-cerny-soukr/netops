@@ -1,20 +1,28 @@
 #!/usr/bin/env python3
 """Decide whether an upgrade invalidates the Admin enrollments of the previous release.
 
-An Admin enrollment certificate is valid only while ``binding()`` of netops_admin/enrollment.py returns the same
-hash. The release-dependent inputs of that hash are compared statically between two trees (a release tag and the
-working tree or another revision), without importing the product:
+Compare release-dependent binding inputs statically between two trees (a release tag and the working tree or
+another revision), without importing the product:
 
 - the enrollment protocol constant ``PROTOCOL``;
 - the code of ``binding()`` and ``require()``;
-- the declared fields of the ``Device`` and ``Notify`` dataclasses (``asdict`` puts every field into the binding);
+- the declared fields of the ``Device`` and ``Notify`` dataclasses;
+- the profile selectors of the common, Fabric Engine, ZoneFlex and Linux enrollments;
+- the protocol constants and the code that composes the binding of the Fabric Engine, ZoneFlex and Linux enrollments,
+  and the profiles that Fabric Engine and ZoneFlex would miss in the one directory that each of them reads;
 - the SHA-256 of every Admin profile file, keyed by the file name like ``profile_manifest()`` of Admin: the profile
-  directory of Admin and those of the Extreme and Fortinet plugins (``profiles.profile_sources()``), so a profile
-  moved to another directory keeps its fingerprint.
+  directory of Admin and the plugin plan directories (``profiles.profile_sources()``), so a profile
+  moved to another directory keeps its fingerprint in the common enrollment.
 
-Any difference means every Admin device needs ``admin enroll`` after the upgrade. With ``--declared FROM TO`` the
-changed profile fingerprints must equal the ``fingerprint`` record of the API change declaration of that release pair,
-read by the shared reader ``api_changes`` (PASS, else FAIL with the profiles that are extra or missing).
+The aggregate re_enroll flag records detected changes. profile_impact reports which groups are affected by
+profile or selector changes. It is null (unknown) for missing selection data, also when both sides lack the same
+tracked input, and for a group that a change of the common enrollment inputs may also affect. re_enroll_state tells
+an unknown result ("unknown") from a proven "no", which are both false in re_enroll. Import still requires fresh
+enrollment.
+With ``--declared FROM TO`` the changed profile fingerprints must equal the ``fingerprint`` record for that release pair,
+read by the shared reader ``api_changes`` (PASS, else FAIL with the profiles that are extra or missing). A declaration
+without that record declares no change, so any changed, added or removed profile is a FAIL. The record holds the SHA-256
+of both sides, so an added or removed profile cannot be declared and is always extra.
 Values that come from the operator configuration, account rights or
 detected firmware are outside the comparison.
 rc 0 = compared (the verdict is in the output), 1 = the changed fingerprints differ from --declared,
@@ -35,9 +43,23 @@ ADMIN = "components/netops-admin/src/netops_admin"
 ENROLLMENT = ADMIN + "/enrollment.py"
 CONFIG = ADMIN + "/config.py"
 PROFILES = ADMIN + "/profiles"
-# Admin profiles.profile_sources(): the role directory, the Extreme plugin plan and the Fortinet plugin plan.
 PLUGINS = "components/netops-core/src/netops_core/plugins"
-PROFILE_DIRECTORIES = (PROFILES, PLUGINS + "/xt/plan/profiles", PLUGINS + "/ft/plan/profiles")
+# Tree.files checks each root in the requested revision. A plugin directory can be absent on either side.
+PROFILE_DIRECTORIES = (PROFILES, *(f"{PLUGINS}/{family}/plan/profiles" for family in ("xt", "ft", "ar", "ju")))
+# The one directory that the enrollment reads: files(plans) / "profiles" in fabric_engine_evidence and the directory
+# that family_ruckus.zoneflex_execution provides.
+READ_DIRECTORIES = {"fabric_engine": f"{PLUGINS}/xt/plan/profiles", "ruckus_zoneflex": PROFILES}
+LIST_FIELDS = ("prefixes", "unread_profiles")
+GROUPS = {"common": "Common", "fabric_engine": "Fabric Engine", "ruckus_zoneflex": "ZoneFlex", "linux": "Linux"}
+# The tracked inputs of every group. A snapshot of an older version of this tool can lack some of them.
+SELECTION_FIELDS = {
+    "common": ("_bound_profiles", "ft.binding"),
+    "fabric_engine": ("fabric_engine_evidence", "PROTOCOL", "enroll", "digest", "Identity", "prefixes",
+                      "unread_profiles"),
+    "ruckus_zoneflex": ("_profiles", "PROFILE_PREFIX", "ENROLLMENT_PROTOCOL", "WRITE_ACCOUNT", "binding",
+                        "_certificate", "digest", "prefixes", "unread_profiles"),
+    "linux": ("_binding", "PROTOCOL", "prefixes"),
+}
 SNAPSHOT_SCHEMA = "netops-enrollment-binding/1"
 RESULT_SCHEMA = "netops-enrollment-diff/1"
 BINDING_CODE = ("binding", "require")
@@ -109,9 +131,86 @@ def _without_docstring(node):
     return _canonical_ast(ast.Module(body=body, type_ignores=[]))
 
 
-def _code_hashes(module):
+def _code_hashes(module, names):
     return {node.name: hashlib.sha256(_without_docstring(node).encode()).hexdigest()
-            for node in module.body if isinstance(node, ast.FunctionDef)}
+            for node in module.body if isinstance(node, ast.FunctionDef) and node.name in names}
+
+
+def _literal(module, name):
+    for node in module.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+
+
+def _field_names(module, name):
+    """The field names of a dataclass that a binding contains as a whole (asdict)."""
+    for node in module.body:
+        if isinstance(node, ast.ClassDef) and node.name == name:
+            return ",".join(item.target.id for item in node.body
+                            if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name))
+
+
+def _selection(tree, functions, locations):
+    """Keep the import summary's prefix rules, the code that actually selects each binding's profiles and the other
+    release-dependent inputs of the enrollments with their own binding. locations maps a profile to its directory."""
+    def plugin(path):
+        return ast.parse(tree.text(f"{PLUGINS}/{path}.py") or "")
+
+    def selector(path, name):
+        return _code_hashes(plugin(path), (name,)).get(name)
+
+    zoneflex, zoneflex_plan = "ru/adapter/zoneflex_execution", "ru/plan/zoneflex_admin"
+    fabric_engine = "xt/plan/fabric_engine_enrollment"
+    own = _literal(ast.parse(tree.text(ADMIN + "/import_state.py") or ""), "_OWN_ENROLLMENT") or {}
+    if not isinstance(own, dict):
+        raise ValueError(f"{tree.label}: invalid _OWN_ENROLLMENT")
+    selection = {
+        "common": {"_bound_profiles": functions.get("_bound_profiles"),
+                   "ft.binding": selector("ft/plan/readiness", "binding")},
+        "fabric_engine": {"fabric_engine_evidence": selector("xt/adapter/readiness_extreme", "fabric_engine_evidence"),
+                          "PROTOCOL": _literal(plugin(fabric_engine), "PROTOCOL"),
+                          "enroll": selector(fabric_engine, "enroll"),
+                          "digest": selector("xt/adapter/fabric_engine_save", "digest"),
+                          "Identity": _field_names(plugin("xt/identity/fabric_engine"), "Identity")},
+        "ruckus_zoneflex": {"_profiles": selector(zoneflex, "_profiles"),
+                            "PROFILE_PREFIX": _literal(plugin(zoneflex_plan), "PROFILE_PREFIX"),
+                            "ENROLLMENT_PROTOCOL": _literal(plugin(zoneflex_plan), "ENROLLMENT_PROTOCOL"),
+                            "WRITE_ACCOUNT": _literal(plugin(zoneflex_plan), "WRITE_ACCOUNT"),
+                            "binding": selector(zoneflex, "binding"),
+                            "_certificate": selector(zoneflex, "_certificate"),
+                            "digest": selector(zoneflex_plan, "digest")},
+        "linux": {"_binding": selector("lx/adapter/linux_admin", "_binding"),
+                  "PROTOCOL": _literal(plugin("lx/adapter/linux_admin"), "PROTOCOL")},
+    }
+    readers = {"fabric_engine": "fabric_engine_evidence", "ruckus_zoneflex": "_profiles"}
+    for group in GROUPS.keys() - {"common"}:
+        entry = own.get(group)
+        if entry is not None and (not isinstance(entry, tuple) or len(entry) != 2 or not isinstance(entry[1], tuple)):
+            raise ValueError(f"{tree.label}: invalid _OWN_ENROLLMENT entry for {group}")
+        prefixes = selection[group]["prefixes"] = list(entry[1]) if entry is not None else None
+        if group in READ_DIRECTORIES:
+            # Without the reading code or the prefixes of this revision the directory it reads is unknown.
+            selection[group]["unread_profiles"] = None if prefixes is None or selection[group][readers[group]] is None \
+                else sorted(name for name, directory in locations.items()
+                            if name.startswith(tuple(prefixes)) and directory != READ_DIRECTORIES[group])
+    _validate_selection(selection, tree.label)
+    return selection
+
+
+def _validate_selection(selection, label):
+    if not isinstance(selection, dict) or set(selection) != set(GROUPS):
+        raise ValueError(f"{label}: malformed profile selection")
+    for group, rule in selection.items():
+        if not isinstance(rule, dict) or not rule or (group != "common" and "prefixes" not in rule):
+            raise ValueError(f"{label}: malformed profile selection for {group}")
+        for key, value in rule.items():
+            if value is None:  # Source unavailable in this revision.
+                continue
+            if key in LIST_FIELDS:
+                if not isinstance(value, list) or not all(isinstance(p, str) and p for p in value):
+                    raise ValueError(f"{label}: malformed selection {key} for {group}")
+            elif not isinstance(value, str) or not value:
+                raise ValueError(f"{label}: malformed selection field {group}.{key}")
 
 
 def snapshot(tree):
@@ -121,11 +220,8 @@ def snapshot(tree):
     if source is None or config is None:
         raise ValueError("%s: %s or %s is missing" % (tree.label, ENROLLMENT, CONFIG))
     module = ast.parse(source)
-    protocol = None
-    for node in module.body:
-        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "PROTOCOL" for t in node.targets):
-            protocol = ast.literal_eval(node.value)
-    functions = _code_hashes(module)
+    protocol = _literal(module, "PROTOCOL")
+    functions = _code_hashes(module, (*BINDING_CODE, "_bound_profiles"))
     code = {name: functions[name] for name in BINDING_CODE if name in functions}
     if not isinstance(protocol, str) or set(code) != set(BINDING_CODE):
         raise ValueError("%s: %s has no PROTOCOL string or no binding()/require()" % (tree.label, ENROLLMENT))
@@ -138,17 +234,19 @@ def snapshot(tree):
                                  if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name)]
     if set(fields) != set(DATACLASSES):
         raise ValueError("%s: %s lacks the Device or Notify dataclass" % (tree.label, CONFIG))
-    profiles = {}
+    profiles, locations = {}, {}
     for directory in PROFILE_DIRECTORIES:
         for name, data in tree.files(directory).items():
             if name.endswith(".json"):
                 if name in profiles:
                     raise ValueError("%s: Admin profile %s exists in more than one profile directory" % (tree.label, name))
                 profiles[name] = hashlib.sha256(data).hexdigest()
+                locations[name] = directory
     if not profiles:
         raise ValueError("%s: no Admin profile files in %s" % (tree.label, ", ".join(PROFILE_DIRECTORIES)))
     return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
-            "protocol": protocol, "code": code, "fields": fields, "profiles": dict(sorted(profiles.items()))}
+            "protocol": protocol, "code": code, "fields": fields, "profiles": dict(sorted(profiles.items())),
+            "selection": _selection(tree, functions, locations)}
 
 
 def load_snapshot(path):
@@ -158,15 +256,59 @@ def load_snapshot(path):
     for key, kind in (("protocol", str), ("code", dict), ("fields", dict), ("profiles", dict)):
         if not isinstance(value.get(key), kind):
             raise ValueError("%s: field %s is missing or malformed" % (path, key))
+    if not api_changes.fingerprint_map(value["profiles"]):
+        raise ValueError("%s: field profiles needs the SHA-256 of at least one profile and no other value" % path)
+    if "selection" in value:
+        _validate_selection(value["selection"], path)
     return value
 
 
 def fingerprint(value):
-    """SHA-256 of the compared binding inputs of one snapshot (protocol, code, fields, profiles).
+    """SHA-256 of the compared binding inputs, preserving the hashes of snapshots without selectors.
 
     docs_gate recomputes both snapshots and refuses a result whose fingerprints differ from the checked trees."""
     inputs = {key: value[key] for key in ("protocol", "code", "fields", "profiles")}
+    if "selection" in value:
+        inputs["selection"] = value["selection"]
     return hashlib.sha256(json.dumps(inputs, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+
+def _profile_impact(old, new, profiles, reasons, *, shared):
+    """{group: True, False or None (unknown)}. shared: an input of the common enrollment changed, its protocol, code
+    or configuration fields; None when both sides lack one of them."""
+    before, after = old.get("selection"), new.get("selection")
+    impact = dict.fromkeys(GROUPS)
+    if before is None or after is None:
+        return impact
+
+    names = profiles["added"] + profiles["removed"] + profiles["changed"]
+    # import_state._binds: the common enrollment excludes the prefixes bound separately.
+    # Linux has an empty prefix tuple, so it never matches a file.
+    own = {group: after[group]["prefixes"] for group in GROUPS if group != "common"}
+    for group, label in GROUPS.items():
+        previous, current = before[group], after[group]
+        changed = sorted(key for key in previous.keys() & current.keys()
+                         if previous[key] != current[key] and None not in (previous[key], current[key]))
+        if changed:
+            reasons.append(f"{label} enrollment inputs changed: {', '.join(changed)}")
+            impact[group] = True
+        elif previous != current or None in current.values() or not current.keys() >= set(SELECTION_FIELDS[group]):
+            pass  # An input that one side or both sides lack may have changed.
+        elif group != "common":
+            prefixes = tuple(own[group])
+            impact[group] = any(name.startswith(prefixes) for name in names)
+        elif None not in own.values():
+            excluded = tuple(prefix for prefixes in own.values() for prefix in prefixes)
+            impact[group] = any(not name.startswith(excluded) for name in names)
+        if shared is not False and not impact[group]:
+            # The common enrollment binds these inputs. The other groups share some of them (the Device fields).
+            impact[group] = True if shared and group == "common" else None
+    return impact
+
+
+def profile_count(tree):
+    """The number of Admin profiles in a tree: profile_manifest() of the installed Admin has as many entries."""
+    return len({name for directory in PROFILE_DIRECTORIES for name in tree.files(directory) if name.endswith(".json")})
 
 
 def compare(old, new):
@@ -187,27 +329,34 @@ def compare(old, new):
     a, b = old["profiles"], new["profiles"]
     profiles = {"from": len(a), "to": len(b), "added": sorted(set(b) - set(a)), "removed": sorted(set(a) - set(b)),
                 "changed": sorted(name for name in set(a) & set(b) if a[name] != b[name])}
+    impact_reasons = []
+    recorded = set(BINDING_CODE) <= old["code"].keys() and set(DATACLASSES) <= old["fields"].keys()
+    shared = True if reasons else False if recorded else None
+    impact = _profile_impact(old, new, profiles, impact_reasons, shared=shared)
     counts = ["%d %s" % (len(profiles[k]), k) for k in ("added", "removed", "changed") if profiles[k]]
     if counts:
-        reasons.append("Admin profile files (SHA-256 bound into every enrollment): " + ", ".join(counts))
+        reasons.append("Admin profile files: " + ", ".join(counts))
+    reasons += impact_reasons
     side = lambda s: {"ref": s.get("ref"), "commit": s.get("commit"), "version": s.get("version"),
                       "binding": fingerprint(s)}
     return {"schema": RESULT_SCHEMA, "from": side(old), "to": side(new), "re_enroll": bool(reasons),
+            "re_enroll_state": "yes" if reasons else "unknown" if None in impact.values() else "no",
             "reasons": reasons, "protocol": {"from": old["protocol"], "to": new["protocol"]},
-            "profiles": profiles, "transfer": None, "not_compared": NOT_COMPARED}
+            "profiles": profiles, "profile_impact": impact, "transfer": None, "not_compared": NOT_COMPARED}
 
 
 def declared(path):
     """{profile file: [SHA-256 before, after]} of the fingerprint record of an API change declaration file, read by
-    the shared reader (the declaration is the only source of the expected fingerprint changes)."""
+    the shared reader (the declaration is the only source of the expected fingerprint changes). Without the record the
+    release declares no change: the map is empty and the measured difference must be empty too."""
     document = api_changes.read(None, str(Path(path).resolve()))
     records = [item for item in document.get("behavior", [])
                if item.get("operation") == "admin_enroll" and item.get("point") == "fingerprint"]
+    if not records:
+        return {}
     if len(records) != 1:
-        raise ValueError("%s: expected one admin_enroll fingerprint record, found %d" % (path, len(records)))
-    before, after = records[0].get("before"), records[0].get("after")
-    if not isinstance(before, dict) or not isinstance(after, dict) or set(before) != set(after):
-        raise ValueError("%s: the fingerprint record needs before and after maps of the same profiles" % path)
+        raise ValueError("%s: expected at most one admin_enroll fingerprint record, found %d" % (path, len(records)))
+    before, after = records[0]["before"], records[0]["after"]
     return {name: [before[name], after[name]] for name in sorted(before)}
 
 
@@ -215,7 +364,8 @@ def check_declared(old, new, declaration):
     """PASS when the profiles whose fingerprint changed (added and removed ones too) and their before/after values
     equal the declaration; else FAIL with the extra and missing profiles."""
     a, b = old["profiles"], new["profiles"]
-    actual = {name: [a.get(name), b.get(name)] for name in set(a) | set(b) if a.get(name) != b.get(name)}
+    actual = {name: [a.get(name), b.get(name)] for name in set(a) | set(b)
+              if name not in a or name not in b or a[name] != b[name]}
     extra = sorted(name for name in actual if declaration.get(name) != actual[name])
     missing = sorted(name for name in declaration if name not in actual)
     return {"verdict": "FAIL" if extra or missing else "PASS", "changed": len(actual), "declared": len(declaration),
@@ -225,10 +375,19 @@ def check_declared(old, new, declaration):
 def summary(result):
     pair = "%s -> %s" % (result["from"].get("version") or result["from"].get("ref"),
                          result["to"].get("version") or result["to"].get("ref"))
-    lines = ["enrollment_diff: upgrade %s re-enroll=%s" % (pair, "yes" if result["re_enroll"] else "no")]
+    impact = result["profile_impact"]
+    verdict = result["re_enroll_state"]
+    lines = ["enrollment_diff: upgrade %s re-enroll=%s" % (pair, verdict)]
     lines += ["enrollment_diff: reason: " + reason for reason in result["reasons"]]
     if not result["re_enroll"]:
-        lines.append("enrollment_diff: the binding inputs are identical")
+        lines.append("enrollment_diff: the binding inputs are identical" +
+                     (" where recorded" if verdict == "unknown" else ""))
+    states = {True: "yes", False: "no", None: "unknown"}
+    lines.append("enrollment_diff: profile impact: " + ", ".join(
+        f"{label}={states[impact[group]]}" for group, label in GROUPS.items()))
+    if None in impact.values():
+        lines.append("enrollment_diff: profile impact unknown for groups with missing selection data or a changed "
+                     "common input")
     profiles = result["profiles"]
     lines.append("enrollment_diff: profiles: from=%d to=%d added=%d removed=%d changed=%d" % (
         profiles["from"], profiles["to"], len(profiles["added"]), len(profiles["removed"]), len(profiles["changed"])))

@@ -11,7 +11,7 @@ from netops_core import tested
 
 import netops_admin
 from netops_admin import (
-    engine, family_cisco_apply, family_cisco_clear, family_eos_apply, family_junos_apply, family_ruckus, plugin_host,
+    engine, family_cisco_apply, family_cisco_clear, family_ruckus, plugin_host,
 )
 from netops_admin.slots import SECRET_CREATE
 from netops_admin.errors import BudgetExhausted, OBJECT_MISSING, Rejected, StateUnreadable, VALUE_INVALID, shown
@@ -117,7 +117,7 @@ def _opt_in(device, request, undo=False) -> None:
         actions.transaction_opt_in(request, OPT_IN_TABLES)
         return
     actions.fortiadc_certificate_pin(device, request)
-    if undo and not family_junos_apply.undo_needs_opt_in(device.platform, request.table):
+    if undo and not plugin_host.family_layer("junos", "adapter.aapply").execute_apply__opt_in(device, request):
         return
     if request.table in OPT_IN_TABLES and request.table not in device.opt_in:
         raise Rejected(["table %r is not enabled for device %s (opt_in)" % (request.table, device.name)],
@@ -131,6 +131,8 @@ def _action(device, request, action) -> None:
     ft = plugin_host.family_layer("fortios", "adapter.apply_fortinet")
     extreme = plugin_host.family_layer("exos", "adapter.apply_extreme")
     SAVE_KINDS = netops_admin.execute._save_kinds()
+    family_eos_apply = plugin_host.family_layer("eos", "adapter.family_eos_apply")
+    family_junos_apply = plugin_host.family_layer("junos", "adapter.family_junos_apply")
 
     if ft.is_transaction(request):
         actions.transaction_action(device.platform, request, action)
@@ -146,7 +148,8 @@ def _action(device, request, action) -> None:
         return
     if family_cisco_apply.exec_action(device.platform, request, action):
         return
-    if family_eos_apply.individual_action(device.platform, request, action):
+    eos = plugin_host.family_layer("eos", "adapter.aapply")
+    if eos.execute_apply__action(device, request, action):
         return
     if extreme.save_action(device.platform, request):
         return
@@ -154,7 +157,7 @@ def _action(device, request, action) -> None:
         return
     if family_cisco_apply.wireless_client(device.platform, request):
         return
-    if family_junos_apply.restart_action(device, request):
+    if plugin_host.family_layer("junos", "adapter.aapply").execute_apply__action(device, request):
         return
     if actions.scoped_runtime_action(device.platform, request, action):
         return
@@ -176,7 +179,7 @@ def _action(device, request, action) -> None:
                         + family_junos_apply.CLEAR_HELP + family_eos_apply.CLEAR_HELP + ft.CLEAR_HELP],
                        reason_codes=["action_unsupported"])
     if getattr(request, "op", None) == "save":
-        if family_eos_apply.saves_startup(SAVE_KINDS, device.platform, request):
+        if eos.execute_apply__action(device, request, action, save_kinds=SAVE_KINDS):
             return
         raise Rejected(["save takes the startup-config key and table with empty changes"],
                        reason_codes=["action_unsupported"])
@@ -322,13 +325,14 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
         change_id = secrets.token_hex(16)
         secret_create = plan.get("secret_operation") == SECRET_CREATE
         snmp_user = family_cisco_apply.is_snmp_user(device.platform, plan)
-        individual_kind = family_eos_apply.individual_kind(device.platform, plan)
+        eos = plugin_host.family_layer("eos", "adapter.aapply")
+        individual_kind = eos.execute_apply__apply("individual_kind", device, plan)
         safeguarded = not irreversible and not scoped and not plan.get("oneshot") and not (secret_create or snmp_user or individual_kind)
         if safeguarded:
             plan["safeguard_id"] = change_id
         adapter_key = netops_admin.execute._adapter_key(plan["platform"], plan["table"])
         extreme.bind_file_plan(adapter_key, access, plan)
-        clear_kind = (ft.recovery_kind(plan) or family_junos_apply.action_kind(plan)
+        clear_kind = (ft.recovery_kind(plan) or plugin_host.family_layer("junos", "adapter.aapply").execute_apply__apply(plan)
                       or CLEAR_KINDS.get(device.platform))
         record = {
             "change_id": change_id, "request_id": request.request_id, "request_sha256": fingerprint,
@@ -381,7 +385,9 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             netops_admin.execute._budgets(runtime, device, record["budget_changes"])
             runtime.store.save(record)
             # enrollment.complete updates a baseline migrated by 1.0.16 after the verified self-test.
-            if not (enrolling and family_eos_apply.keeps_baseline(runtime, device)):
+            if not (enrolling and eos.execute_apply__apply(
+                    "keeps_baseline", device, baseline_document=plugin_host._service(runtime.store.baseline_document),
+                    eos_1_0_15_baseline=plugin_host._service(enrollment.eos_1_0_15_baseline))):
                 admin_accounts.save_baseline(runtime, device.name, accounts,
                                              pending=change_id if admin_accounts.is_plan(plan) else None)
             runtime.store.remember_request(request.request_id, change_id, fingerprint, device.name)
@@ -416,8 +422,9 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             save_operation = (plugin_host.family_layer(plan["platform"], "adapter.clear_extreme")._execute_exos_save
                               if adapter_key == "exec_exos" else netops_admin.execute._execute_save)
             return save_operation(runtime, access, record)
-        if family_eos_apply.runs(individual_kind):
-            return family_eos_apply.run(individual_kind, runtime, access, record, device, request)
+        if eos.execute_apply__apply("runs", individual_kind):
+            family_eos_apply = plugin_host.family_layer("eos", "adapter.family_eos_apply")
+            return family_eos_apply.run(individual_kind, runtime, plugin_host.as_api(access), record, device, request)
         if enrolling:
             # a configured notification channel must deliver before the probe; without one nothing is sent
             if runtime.notifier is None:

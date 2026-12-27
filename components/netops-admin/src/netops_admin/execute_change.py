@@ -8,7 +8,7 @@ from dataclasses import replace
 import datetime
 
 import netops_admin
-from netops_admin import family_cisco_change, family_eos_change, family_junos_change, plugin_host
+from netops_admin import family_cisco_change, plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import CHANGED_OUTSIDE_PLAN
@@ -39,7 +39,8 @@ def _check_account_read(runtime, adapter, access, plan, device, due):
     if family_cisco_change.waits_for_link(device, plan):
         return family_cisco_change.observe_link(runtime, access, plan, device, due), None
     ft.wait_for_readback(on_fortios, runtime, as_api(access), plan, due, device)
-    if not family_eos_change.polls_readback(adapter, plan):
+    if not plugin_host.family_layer("eos", "adapter.aapply").execute_change__check_account_read(adapter, plan):
+        family_junos_change = plugin_host.family_layer("junos", "adapter.family_junos_change")
         observed = adapter.observe(access, plan, **family_junos_change.observe_arguments(adapter))
         return engine.observed_state(plan, observed), observed
     deadline = min(runtime.monotonic() + 30, due - device.confirm_margin_seconds)
@@ -192,8 +193,12 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     if netops_admin.execute._compensating(adapter):
         return netops_admin.execute._execute_compensating(runtime, adapter, access, record, plan, device, undo=undo, adc_scope=adc_scope)
     device = replace(device, safeguard_seconds=netops_admin.execute._countdown(adapter, device, record))
-    staged = family_eos_change.changes_in_session(adapter, plan)
-    atomic_batch = family_junos_change.commits_batch(adapter, plan)
+    eos = plugin_host.family_layer("eos", "adapter.aapply")
+    junos = plugin_host.family_layer("junos", "adapter.aapply")
+    family_eos_change = plugin_host.family_layer("eos", "adapter.family_eos_change")
+    family_junos_change = plugin_host.family_layer("junos", "adapter.family_junos_change")
+    staged = eos.execute_change__execute("changes_in_session", adapter, plan)
+    atomic_batch = junos.execute_change__execute("commits_batch", adapter, plan)
     watched = netops_admin.execute._watched(adapter)
     ntp_clock, refusal = ft.ntp_safeguard(runtime, as_api(access), record, plan, device)
     if refusal is not None:
@@ -212,7 +217,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     if log_access is not None:
         netops_admin.execute._step(runtime, record, "safeguard_log_access_verified", log_access)
     netops_admin.execute._step(runtime, record, "safeguard_install")
-    for step in family_junos_change.install_steps(atomic_batch):
+    for step in junos.execute_change__execute("install_steps", atomic_batch):
         netops_admin.execute._step(runtime, record, step)
 
     pending_step = None
@@ -239,7 +244,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             problems = adapter.install_safeguard(access, record, plan, device, spec)
         else:
             problems, requested, failed_index = family_junos_change.install_batch(
-                runtime, adapter, access, record, plan, spec, requested, next_batch_step, batch_line_sent)
+                runtime, adapter, as_api(access), record, plan, spec, requested, next_batch_step, batch_line_sent,
+                started_batch_steps=plugin_host._service(netops_admin.execute._started_batch_steps))
             if failed_index is not None:
                 netops_admin.execute._step(runtime, record, "batch_step_failed", str(failed_index))
     except Exception as exc:
@@ -260,7 +266,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             return netops_admin.execute._finish(runtime, record, "rejected", "safeguard refused by the device",
                            reason_code=record["safeguard"].get("refused_code")
                            or getattr(adapter, "REFUSED_REASON_CODE", "rollback_timer_pending"))
-        if family_junos_change.candidate_discarded(atomic_batch, record):
+        if junos.execute_change__execute("candidate_discarded", atomic_batch, record,
+                                          started_batch_steps=plugin_host._service(netops_admin.execute._started_batch_steps)):
             return netops_admin.execute._finish(runtime, record, "reverted", problems[0])
         if getattr(adapter, "discard_installation", None) is not None:
             # an adapter whose unfinished installation can block the device (NX-OS: a job armed before its checkpoint
@@ -269,7 +276,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         return netops_admin.execute._finish(runtime, record, "unknown", "safeguard not verified")
     if problems:
         netops_admin.execute._step(runtime, record, "safeguard_not_verified", problems[0])
-        returned = family_eos_change.session_returned(staged, adapter, access, record, plan, spec)
+        returned = eos.execute_change__execute("session_returned", staged, adapter, as_api(access), record, plan, spec,
+                                               check_returned=plugin_host._service(netops_admin.execute._returned))
         if returned is not None:
             return netops_admin.execute._finish(runtime, record, "reverted" if returned else "unknown", "configuration session unverified")
         cleaned = adapter.remove_safeguard(access, record, spec)
@@ -360,7 +368,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "change failed", due, failure=exc)
     answered = runtime.monotonic()
     fresh_ssh_readback(access)
-    restarted = family_junos_change.restarted_timer(atomic_batch, adapter, access, record)
+    restarted = junos.execute_change__execute("restarted_timer", atomic_batch, adapter, as_api(access), record)
     if restarted is not None:
         problems, failure = restarted
         runtime.store.save(record)
@@ -478,7 +486,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             if seen != expected:
                 netops_admin.execute._step(runtime, record, "check_identity_failed", "state differs")
                 return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "check identity mismatch", due)
-            if family_junos_change.verifies_step(atomic_batch, record, index):
+            if junos.execute_change__execute("verifies_step", atomic_batch, record, index):
                 netops_admin.execute._step(runtime, record, "batch_step_verified", str(index))
     except Exception as exc:
         detail = type(exc).__name__
@@ -514,7 +522,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             netops_admin.execute._step(runtime, record, "confirm_skipped", "too close to the safeguard")
             return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "no time left to confirm", due)
     try:
-        if check_reads_first and family_junos_change.refuses_foreign_commit(adapter):
+        if check_reads_first and junos.execute_change__execute("refuses_foreign_commit", adapter):
             last, final = after_text.encode("utf-8"), verdict
         else:
             # The audit took time: a change of someone else since the snapshot is found while the safeguard is armed.

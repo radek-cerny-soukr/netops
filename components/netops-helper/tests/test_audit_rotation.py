@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import re
 import stat
-import tempfile as temporary_directory
+
+import pytest
 
 from netops_core.audit import STATUSES, AuditPersistenceError, Recorder
 from netops_helper.auth import EgressPolicy, EgressScopeError, TargetAuth
@@ -158,12 +159,5 @@ def test_a_refused_device_call_is_recorded_as_the_docs_describe(
     assert "`detail`" in sentence.group(1) and "exception type" in sentence.group(1)
 
 
-def main() -> int:
-    with temporary_directory.TemporaryDirectory() as raw:
-        _assert_operation_id_contract(Path(raw) / "operation-id.jsonl")
-    print("audit_contract_tests=passed")
-    return 0
-
-
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(pytest.main([__file__]))

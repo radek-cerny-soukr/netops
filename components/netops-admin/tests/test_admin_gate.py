@@ -643,17 +643,16 @@ def test_golden_enrollment_binding_is_the_one_of_1021(tmp_path, value):
 @pytest.fixture
 def junos_lab(tmp_path, monkeypatch):
     import test_backup_junos_junos_config as junos_config
-    from netops_admin import backup_junos
 
     destination = tmp_path / "private"
     destination.mkdir(mode=0o700)
     monkeypatch.setenv("NETOPS_BACKUP_KEY", "c1" * 32)
     monkeypatch.setenv("NETOPS_BACKUP_PASSWORD", junos_config.PASSWORD)
     device = junos_config.FakeJunos()
-    monkeypatch.setattr(backup_junos.hostkey, "scan", lambda host, port, pin, timeout:
+    monkeypatch.setattr(cli.hostkey, "scan", lambda host, port, pin, timeout:
                         junos_config.HOST + " ssh-ed25519 Zml4dHVyZQ==")
-    monkeypatch.setattr(backup_junos.ssh, "run_command", device.run_command)
-    monkeypatch.setattr(backup_junos.session, "Session", device.session)
+    monkeypatch.setattr(cli.ssh, "run_command", device.run_command)
+    monkeypatch.setattr(cli.session, "Session", device.session)
 
     def runs(release):
         """The device runs this Junos release (show version); the measured one is 26.2R1.7 (tested)."""
@@ -1000,49 +999,11 @@ def test_ruckus_maintenance_runs_the_gate_before_the_restore_is_typed(tmp_path):
 # --- Fabric Engine pair -------------------------------------------------------------------------------------------
 
 def test_fabric_engine_pair_runs_the_gate_and_binds_the_mode(tmp_path, monkeypatch):
-    from base64 import b64encode
-    from contextlib import contextmanager
+    from test_fabric_engine_pair import mcp_pair_lab
 
-    from test_fabric_engine_pair import VIST_VALUES, Lab, Transport
-    from netops_admin import config
-    from netops_core import hostkey
-
-    lab = Lab("create", None)
-    names = ("example-left", "example-right")
-    devices = {}
-    for index, name in enumerate(names):
-        key = b64encode(b"\x00\x00\x00\x0bssh-ed25519\x00\x00\x00 " + bytes((index + 1,)) * 32).decode()
-        devices[name] = dict(platform="fabric_engine", address=f"192.0.2.{10 + index}",
-                             host_key_fingerprint=hostkey.fingerprint_of(key), host_key="ssh-ed25519 " + key,
-                             vault=str(tmp_path / "vault.json"), credential="writer", check_credential="checker",
-                             firmware="9.3.1.0", safeguard_seconds=300, confirm_margin_seconds=20,
-                             fabric_engine_isolated={"virtual-ist": ["global"], "isis": ["global"], "spbm": ["global"],
-                                                     "vlan": ["3993"], "interface": ["vlan 3993", "mlt 63"],
-                                                     "i-sid": ["399333"], "smlt": ["63"], "mlt": ["63"]})
-    cfg = tmp_path / "admin.json"
-    cfg.write_text(json.dumps(dict(version=1, state_dir=str(tmp_path / "state"), audit_file=str(tmp_path / "audit.jsonl"),
-                                   mcp_undo=True, devices=devices)), encoding="utf-8")
-
-    class Access:
-        def __init__(self, device):
-            self.index = names.index(device.name)
-
-        @contextmanager
-        def fabric_engine_shell(self, *, check=False):
-            yield Transport(lab, self.index, check=check)
-
-    runtime = execute.Runtime(config.load_config(cfg), Access, require_export=False)
-    monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
-    monkeypatch.setattr(cli, "build_runtime", lambda *args, **kwargs: runtime)
-    for name in names:
-        with redirect_stdout(io.StringIO()):
-            assert cli.main(["enroll", "--config", str(cfg), "--device", name, "--fabric-engine"],
-                            require_export=False) == 0
-    change = VIST_VALUES | {"peer-ip": "198.51.100.1", "peer-system-id": "02ff.0000.0010"}
-    body = dict(table="virtual-ist", op="create", key="global",
-                peers=[dict(device=names[0], changes=VIST_VALUES), dict(device=names[1], changes=change)],
-                reason="Test paired ACLI run", user_request="Create a virtual IST pair", request_id="gate-pair",
-                endpoint_impact="global")
+    lab, runtime, body, _ = mcp_pair_lab(tmp_path, monkeypatch)
+    lab.first_write_delay = 2.69
+    body["request_id"] = "gate-pair"
     with gate.use(ENFORCE):
         preview = mcp_server.admin_fabric_engine_pair_preview(**body)
     assert preview["result"] == "ready", preview

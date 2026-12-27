@@ -129,6 +129,17 @@ def protected_interfaces(facts, backend):
     return common.connected_interfaces(facts.links, blocked), servers, clients
 
 
+def _networkd_routes(facts, read_file, *, skip=None):
+    """Read each interface's own drop-in, skipping the one already parsed by the address planner."""
+    for name, row in facts.extra["networkd"].items():
+        path = files.NETWORK_FILE.fullmatch(row.get("NetworkFile") or "")
+        if name == skip or not path or not files.IFNAME.fullmatch(name):
+            continue
+        own = files.network_overlay(path.group(1), name)
+        model = files.parse(files.NETWORKD, read_file(own), interface=name)
+        yield name, model.get(ROUTE, {})
+
+
 def route_interface(facts, backend, key, op, changes, read_file):
     if op == "create":
         return common.route_changes(changes)["interface"]
@@ -138,15 +149,7 @@ def route_interface(facts, backend, key, op, changes, read_file):
         if found is not None:
             return found["interface"]
     else:
-        owners = []
-        for name, row in facts.extra["networkd"].items():
-            path = files.NETWORK_FILE.fullmatch(row.get("NetworkFile") or "")
-            if not path or not files.IFNAME.fullmatch(name):
-                continue
-            own = files.network_overlay(path.group(1), name)
-            model = files.parse(backend, read_file(own), interface=name)
-            if key in model.get(ROUTE, {}):
-                owners.append(name)
+        owners = [name for name, routes in _networkd_routes(facts, read_file) if key in routes]
         if len(owners) == 1:
             return owners[0]
         if owners:
@@ -217,7 +220,14 @@ def inspect_hooks(facts, model, interfaces):
         if not all(isinstance(hook, str) and hook in own for hook in hooks) or len(hooks) != len(own):
             raise refuse("linux_pve_protection", "the target has foreign or unproven ifupdown2 hooks")
 
-def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_file, match_base):
+
+def _interface_addresses(facts, model, name):
+    # The ifupdown2 file can also contain addresses of other interfaces.
+    planned = (key.partition(":")[2] for key in model.get(ADDRESS, {}) if key.startswith(name + ":"))
+    return common.connected_addresses(planned, common._kernel_addresses(facts, name))
+
+
+def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_file, match_base, *, undo=False):
     if table not in TABLES or op not in ("create", "delete"):
         raise refuse("linux_request_invalid", "the native network family has no %s %s operation" % (table, op))
     if facts.guards or facts.staged:
@@ -264,6 +274,11 @@ def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_
         if op == "create" and any(item.get("local") == str(address.ip) for link in facts.addresses
                                   for item in link.get("addr_info", ())):
             raise refuse("linux_object_exists", "the address already exists")
+        if op == "create" and not undo:
+            common.reject_gateway_address(address, (route["via"] for route in model.get(ROUTE, {}).values()))
+            if backend == files.NETWORKD:
+                for _, routes in _networkd_routes(facts, read_file, skip=name):
+                    common.reject_gateway_address(address, (route["via"] for route in routes.values()))
         live_addresses = next((row.get("addr_info", ()) for row in facts.addresses if row["ifname"] == name), ())
         own_live = next((item for item in live_addresses if item["local"] == str(address.ip)
                          and item["prefixlen"] == address.network.prefixlen), None)
@@ -272,6 +287,9 @@ def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_
                 and item["prefixlen"] == address.network.prefixlen
                 and ipaddress.IPv4Address(item["local"]) in address.network for item in live_addresses):
             raise refuse("linux_address_in_use", "removing the primary IPv4 address could remove secondary addresses")
+        if op == "delete":
+            gateways = (route["via"] for route in model.get(ROUTE, {}).values() if route["interface"] == name)
+            common.require_route_gateways(_interface_addresses(facts, model, name), address, gateways)
         impact = op == "delete" and own_live is not None
         obj = {"kind": "address", "interface": name, "address": str(address)}
     elif table == ROUTE:
@@ -283,8 +301,7 @@ def plan(device, facts, backend, table, op, key, changes, endpoint_impact, read_
         if op == "create":
             if common._kernel_route(facts, network) is not None:
                 raise refuse("linux_object_exists", "a route to this destination already exists")
-            if not any(via in item.network for item in common._kernel_addresses(facts, name) or ()):
-                raise refuse("linux_gateway_unreachable", "the gateway is outside the interface's connected subnets")
+            common.require_gateway(facts, via, _interface_addresses(facts, model, name), restoring=undo)
         else:
             inverse = values
         impact = op == "delete" and common._kernel_route(facts, network, via, name) is not None

@@ -66,7 +66,8 @@ def capture(platform: str, body: str) -> str:
     from netops_core.plugins.xt.disclosure import config_exos, config_fabric_engine_adapter
     from netops_core.plugins.ft.disclosure import config_fortios
     from netops_helper import configuration
-    from netops_helper.config_junos_adapter import JunosSetRedactor
+    from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
+    from netops_core.plugins.ju.read.config_junos_adapter import JunosSetRedactor
     if platform == "ios":
         return _stream(config_cisco_ios.StreamRedactor((), "all"),
                        "Building configuration...\n\nCurrent configuration : 512 bytes\n!\nversion 15.9\n!\n"
@@ -75,12 +76,13 @@ def capture(platform: str, body: str) -> str:
         return _stream(config_indented.NxosStreamRedactor((), "all"),
                        "\n!Command: show running-config\n!Time: Sat Nov 14 18:01:46 2026\n\nversion 9.3(12)\n" + body)
     if platform == "eos":
-        return _stream(config_indented.EosStreamRedactor((), "all"), "! Command: show running-config\n!\n" + body
+        return _stream(config_indented.bind_redactor(EosStreamRedactor)((), "all"),
+                       "! Command: show running-config\n!\n" + body
                        + "!\nend\n")
     if platform == "exos":
         return _stream(config_exos.StreamRedactor((), "all"), BASES["exos"].read_text() + body)
     if platform == "junos":
-        return _stream(JunosSetRedactor((), "all"), BASES["junos"].read_text() + body)
+        return _stream(config_indented.bind_redactor(JunosSetRedactor)((), "all"), BASES["junos"].read_text() + body)
     if platform == "fortios":
         return _stream(configuration.StreamRedactor((), "all", policy=config_fortios.policy_for(FORTIOS_FIRMWARE, configuration=config_host)),
                        BASES["fortios"].read_text() + body)

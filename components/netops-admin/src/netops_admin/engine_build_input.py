@@ -15,8 +15,9 @@ def read_input(p):
 
     The steps of one vendor are in its plugin or in its family_* file. Each is called for every platform and decides by
     itself; the order of the calls is the order of the refusals."""
-    from netops_admin import family_cisco_build_input as cisco, family_eos_build_input as eos
-    from netops_admin import family_junos_build_input as junos, oneshot
+    from netops_admin import family_cisco_build_input as cisco, oneshot
+    eos = plugin_host.family_layer("eos", "adapter.family_eos_build_input")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_build_input")
     from netops_admin.profiles import profile_operation
     from netops_admin.request import ProfileBatch
     extreme = plugin_host.xt_layer("plan.build_input_extreme")

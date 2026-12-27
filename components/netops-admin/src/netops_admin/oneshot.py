@@ -25,13 +25,15 @@ def action_adapter(platform):
         from netops_admin import fortinet_execution
         return getattr(fortinet_execution, execution)
     if platform == "eos":
-        from netops_admin import eos_cycle
+        eos_cycle = plugin_host.family_layer(platform, "adapter.eos_cycle")
+        if not hasattr(eos_cycle, "ONESHOT_DRIVER") and hasattr(eos_cycle, "bind_oneshot"):
+            eos_cycle.bind_oneshot(eos_cycle, OffOn, plugin_host.as_api)
         return eos_cycle if hasattr(eos_cycle, "ONESHOT_DRIVER") else None
     if platform in ("ios", "iosxe"):
         from netops_admin import ios_cycle
         return ios_cycle if hasattr(ios_cycle, "ONESHOT_DRIVER") else None
     if platform == "junos":
-        from netops_admin import junos_cycle
+        junos_cycle = plugin_host.family_layer(platform, "adapter.junos_cycle")
         return junos_cycle if hasattr(junos_cycle, "ONESHOT_DRIVER") else None
     layer = _extreme.action_layers.get(platform)
     return None if layer is None else plugin_host.family_layer(platform, layer)
@@ -242,6 +244,8 @@ def driver_for(plan):
     if plan["platform"] in _extreme.action_layers and adapter is not None:
         # Keep the journal driver in Admin. Resolve its plugin callbacks only for this operation.
         return _extreme.oneshot_driver(plan, adapter, OffOn, plugin_host.as_api)
+    if plan["platform"] == "junos" and adapter is not None:
+        return adapter.ONESHOT_DRIVER(OffOn, plugin_host.converting())
     return getattr(adapter, "ONESHOT_DRIVER", adapter)
 
 

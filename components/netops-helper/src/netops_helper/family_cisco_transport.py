@@ -48,9 +48,13 @@ def banner_stderr(platform: str, refusals: str) -> bool | None:
 
 
 def expected_stderr(platform: str, command: str, holder: dict, result, text: str, stderr: str, notices: frozenset,
-                    *, address: str, port: int, license_text: re.Pattern) -> tuple[str, frozenset]:
-    """The stderr without the IOSv license greeting, and the notices that a successful read may print there."""
-    if (holder.get("ios_qos_nat_vpn") or holder.get("ios_management") or holder.get("xe_detail")) and result.rc == 0:
+                    *, address: str, port: int, license_text: re.Pattern,
+                    not_configured: bool = False) -> tuple[str, frozenset]:
+    """The stderr without the IOSv license greeting, and the notices that a successful read may print there.
+
+    `not_configured` marks a read whose reply can state that its function is not configured."""
+    if (holder.get("ios_qos_nat_vpn") or holder.get("ios_management") or holder.get("xe_detail")
+            or not_configured) and result.rc == 0:
         # IOSv writes its license greeting to stderr. IOL XE can emit a
         # client disconnect notice after sending a successful exit status.
         identity = holder.get("product_identity", {})
@@ -72,7 +76,8 @@ def expected_stderr(platform: str, command: str, holder: dict, result, text: str
     xe_empty_table = command in {
         "show lacp neighbor", "show standby brief", "show spanning-tree root", "show ntp associations",
     } and not text.strip()
-    if platform == "cisco_xe" and result.rc == 0 and (holder.get("ios_security_read") or xe_empty_table):
+    if platform == "cisco_xe" and result.rc == 0 and (
+            holder.get("ios_security_read") or xe_empty_table or not_configured):
         # IOL XE can also deliver the close notice on the command channel after
         # sending exit status 0. Accept only a notice naming this SSH endpoint.
         notices = notices | {
@@ -80,6 +85,18 @@ def expected_stderr(platform: str, command: str, holder: dict, result, text: str
             f"Connection to {address} port {port} closed by remote host.",
         }
     return stderr, notices
+
+
+def unexpected_stderr(platform: str, command: str, holder: dict, *, result, text: str, notices: frozenset,
+                      known_host_added: re.Pattern, address: str, port: int, license_text: re.Pattern,
+                      not_configured: bool = False) -> bool:
+    """Whether the stderr of a read of any platform holds more than the notices that this read may print there."""
+    stderr = result.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
+    blank_only = not stderr.strip()
+    stderr, notices = expected_stderr(platform, command, holder, result, text, stderr, notices, address=address,
+                                      port=port, license_text=license_text, not_configured=not_configured)
+    return blank_only or any(line and line not in notices and not known_host_added.fullmatch(line)
+                             for line in map(str.strip, stderr.split("\n")))
 
 
 def prompt_read(auth, platform: str, command: str, stdout_consumer, *, probe):

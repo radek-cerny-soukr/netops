@@ -299,6 +299,10 @@ ACCEPTANCE_MANIFEST = re.compile(r"netops-(\d+\.\d+\.\d+)-acceptance-manifest\.j
 ROW = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 REPORT_FILE = re.compile(r"acceptance-([a-z0-9]+(?:-[a-z0-9]+)*)\.json")
 ARCHES = ("amd64", "arm64")
+ACTION_ROW = re.compile(r"actions-(amd64|arm64)-(.+)")
+ACTION_CONTEXT_FROM = (1, 0, 29)
+ACTION_NUMBER = re.compile(r"[1-9][0-9]*")
+MAX_ATTEMPT_DIGITS = 4300  # Match the default Python decimal conversion limit in both readers.
 STATUSES = ("PASS", "FAIL", "NOT RUN")
 HEX64 = re.compile(r"[0-9a-f]{64}")
 COMMIT = re.compile(r"[0-9a-f]{40}")
@@ -546,6 +550,40 @@ def load_acceptance_set(directory, names=None):
     return AcceptanceSet(directory, version, manifest, release, sums, reports, findings, name)
 
 
+# The signing image uses Unicode 15 casing. OrdinalIgnoreCase leaves dotless i
+# and long s alone, as well as letters that only gained capitals in Unicode 16/17.
+ORDINAL_UNCHANGED = {
+    0x0131, 0x017F, 0x019B, 0x0264, 0x1C8A, 0xA7CD, 0xA7CF, 0xA7D3, 0xA7D5, 0xA7DB,
+    *range(0x10D70, 0x10D86), *range(0x16EBB, 0x16ED4),
+}
+
+
+def ordinal_ignore_case_key(name):
+    """Match .NET OrdinalIgnoreCase without expanding or normalizing JSON names."""
+    if name.isascii():
+        return name.upper()
+    result = []
+    for char in name:
+        upper = char if ord(char) in ORDINAL_UNCHANGED else char.upper()
+        if len(upper) > 1:
+            # Greek letters with iota subscript have a single-code-point title
+            # form matching their simple uppercase. Other expansions stay distinct.
+            title = char.title()
+            upper = title if len(title) == 1 else char
+        result.append(upper)
+    return "".join(result)
+
+
+def invalid_report_keys(value):
+    """PowerShell cannot represent empty or case-conflicting JSON property names."""
+    if isinstance(value, dict):
+        return ("" in value or len({ordinal_ignore_case_key(key) for key in value}) != len(value)
+                or any(invalid_report_keys(item) for item in value.values()))
+    if isinstance(value, list):
+        return any(invalid_report_keys(item) for item in value)
+    return False
+
+
 def checks_findings(report):
     checks = report.get("checks")
     if not isinstance(checks, list) or not checks:
@@ -588,6 +626,46 @@ def nonempty(value):
 
 def integer(value):
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def actions_findings(suite, report):
+    """The six runtime suites count only the statuses that actually occurred."""
+    found = []
+    if report.get("schema") != f"netops-acceptance-{suite}/1":
+        found.append("Actions schema does not match the suite")
+    counts = dict(collections.Counter(check["status"] for check in report["checks"]))
+    summary = report.get("summary")
+    if not isinstance(summary, dict) or summary != counts or not all(integer(value) for value in summary.values()):
+        found.append("Actions summary does not match the check statuses and integer counts")
+    return found
+
+
+def action_number(value):
+    # The manifest and the runtime writers both record GitHub's positive decimal strings.
+    return isinstance(value, str) and ACTION_NUMBER.fullmatch(value) is not None
+
+
+def actions_context_findings(arch, report, accepted, digests, attempts):
+    """Rerunning a failed matrix job can advance one architecture independently of the build."""
+    found = []
+    if report.get("architecture") != arch:
+        found.append("Actions architecture differs from the report row")
+    if arch not in digests or report.get("platform_digest") != digests[arch] or digests[arch] == accepted.image:
+        found.append("Actions platform_digest is not the signed platform manifest")
+    run = field(accepted.release, "build.workflow_run_id")
+    if not action_number(run) or report.get("workflow_run_id") != run:
+        found.append("Actions workflow_run_id does not match a valid build run")
+    if report.get("job") != "runtime":
+        found.append("Actions job must be runtime")
+    build = field(accepted.release, "build.workflow_run_attempt")
+    attempt = report.get("workflow_run_attempt")
+    if (not action_number(build) or not action_number(attempt)
+            or max(len(build), len(attempt)) > MAX_ATTEMPT_DIGITS
+            or (len(attempt), attempt) < (len(build), build)):
+        found.append("Actions workflow_run_attempt is invalid or precedes the build")
+    elif attempts.setdefault(arch, attempt) != attempt:
+        found.append("Actions workflow_run_attempt differs within the architecture")
+    return found
 
 
 def approved_check_sets():
@@ -714,10 +792,12 @@ def blind_install_findings(arch, report, version, platform_digests, index_digest
     names = [check.get("check") for check in report["checks"]]
     if sorted(names) != sorted(BLIND_INSTALL_CHECKS):
         found.append("blind installation checks are not the eight checks of a blind installation")
-    for check in report["checks"]:
-        if check["check"] == "audit-without-token" and check["status"] == "PASS":
-            if not integer(check.get("rc")) or check["rc"] != 0:
+    for i, check in enumerate(report["checks"]):
+        if check["status"] == "PASS" and (not integer(check.get("rc")) or check["rc"] != 0):
+            if check["check"] == "audit-without-token":
                 found.append("blind installation: audit-without-token PASS requires audit stats rc 0")
+            elif not historical:
+                found.append(f"blind installation: checks[{i}] PASS requires command rc 0")
     need("protocol_sha256", lambda v: isinstance(v, str) and HEX64.fullmatch(v) is not None)
     if historical:
         need("version", lambda v: v == version)
@@ -744,16 +824,16 @@ def blind_install_findings(arch, report, version, platform_digests, index_digest
     need("step5.signature", lambda v: v in ("test", "release"))
     need("step5.rc", integer)
     if field(report, "step5.signature") == "test":
-        need("step5.release_rc", integer)
+        need("step5.release_rc", lambda v: integer(v) and -2**63 <= v < 2**63)
         need("signature_scope", nonempty)
     need("step6.branch", lambda v: v in STEP6_BRANCHES)
     need("step6.rc", integer)
     need("compose.state", nonempty)
     need("compose.health", nonempty)
     need("healthz.http_code", lambda v: integer(v) and 100 <= v <= 599)
-    need("healthz.body.status", lambda v: v in HEALTHZ_CODES)
+    need("healthz.body.status", lambda v: isinstance(v, str) and v in HEALTHZ_CODES)
     need("healthz.body.version", nonempty)
-    need("digest_check.method", lambda v: v in DIGEST_METHODS)
+    need("digest_check.method", lambda v: isinstance(v, str) and v in DIGEST_METHODS)
     need("digest_check.expected", lambda v: isinstance(v, str) and DIGEST.fullmatch(v) is not None)
     need("digest_check.running", lambda v: isinstance(v, str) and DIGEST.fullmatch(v) is not None)
     need("digest_check.result", lambda v: v in ("MATCH", "MISMATCH"))
@@ -1170,6 +1250,7 @@ def acceptance_findings(accepted, required, historical=False, release_type="majo
         findings.append(("acceptance", "approved client check sets unreadable"))
     clients = []
     probe_measurements = {}
+    attempts = {}
     engines = engine_rows(accepted.version)
     version = tuple(map(int, accepted.version.split(".")))
     if release_type is None:
@@ -1186,6 +1267,11 @@ def acceptance_findings(accepted, required, historical=False, release_type="majo
         findings.append((release_name, "invalid transfer candidate manifest or image name"))
     for row, report in sorted(accepted.reports.items()):
         file = "acceptance-%s.json" % row
+        if invalid_report_keys(report):
+            findings.append((file, "report contains an empty key or keys differing only in case"))
+            continue
+        if report.get("status", "PASS") != "PASS":
+            findings.append((file, "status is not PASS"))
         if row in CLIENT_ROWS:
             if check_sets is None:
                 continue
@@ -1198,6 +1284,13 @@ def acceptance_findings(accepted, required, historical=False, release_type="majo
         if problems:
             findings.extend((file, kind) for kind in problems)
             continue
+        action = ACTION_ROW.fullmatch(row)
+        if action and not ANY_ENGINE_ROW.fullmatch(row) and (scoped or not historical):
+            arch, suite = action.groups()
+            findings.extend((file, kind) for kind in actions_findings(suite, report))
+            if version >= ACTION_CONTEXT_FROM:
+                findings.extend((file, kind) for kind in actions_context_findings(
+                    arch, report, accepted, digests, attempts))
         if row == TRANSFER_ROW:
             if not requires_transfer or report.get("version") != accepted.version:
                 findings.append((file, "transfer target does not match candidate version"))

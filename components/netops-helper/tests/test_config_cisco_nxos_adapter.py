@@ -14,7 +14,7 @@ import pathlib
 
 import pytest
 
-from netops_helper import config_arista_eos_adapter as eos_ad
+from netops_core.plugins.ar.read import config_arista_eos_adapter as eos_ad
 from netops_helper import config_cisco_ios_adapter as ios_ad
 from netops_helper import config_cisco_nxos_adapter as ad
 from netops_helper import config_cisco_xe_adapter as xe_ad

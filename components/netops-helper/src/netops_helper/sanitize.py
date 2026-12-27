@@ -11,10 +11,12 @@ from netops.redaction import (COMMON_CANDIDATE, COMMON_SECRET_FORMS, PASSPHRASE_
                               common_secret_form_redaction_spans)
 from netops.redaction_spans import Marked as Marked, dumps as dumps
 from netops import redaction_spans as _spans
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.disclosure import credential_steps, response_chain as chain, sanitize_rules as rules
 from netops_core.disclosure.redaction import FORMAT_CONTROL as FORMAT_CONTROL, PVE_TOKEN as PVE_TOKEN
 from netops_core.secret_classes import (
-    SNMP_HOST_COMMUNITY, SNMP_LABELED_COMMUNITY, junos_snmp_communities,
+    SNMP_HOST_COMMUNITY, SNMP_LABELED_COMMUNITY,
     WEBHOOK_PATH_SECRETS as WEBHOOK_PATH_SECRETS,
 )
 
@@ -51,6 +53,8 @@ from netops_core.disclosure.sanitize_rules import (  # noqa: F401  (the rules of
     _replace_authorization, _replace_cookie, _replace_credential, _replace_headers, _replace_pve_token,
     _replace_quoted, _replace_snmp_cli, _replace_snmp_user, _replace_value, strip_terminal_controls,
 )
+
+from . import deferred
 
 
 _URL_TOKEN_PREFIX = r"(?<=[?&])(?:api[_-]?|access[_-]?)?token="
@@ -130,21 +134,15 @@ CISCO_MANAGEMENT_SECRET = re.compile(
 )
 
 
-_LOG_COMMAND = re.compile(
-    r"(?im)%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)"
-    r"|\b(?:CLI[ -]command|logged command|executed command|command (?:executed|entered|logged))"
-    r"[ \t]*[:=][ \t]*(?P<explicit>[^\r\n]*)"
-    r"|\bUI_CMDLINE_READ_LINE: [^\r\n]*?\bcommand '(?P<junos>[^\r\n]*)'"
-    r"|\bUser ran:[ \t]*(?P<voss>[^\r\n]*)"
-)
-_LOG_JUNOS_CREDENTIAL = re.compile(
-    rf"(?i)^[ \t]*set[ \t]+(?:snmp[ \t]+community"
-    rf"|system[ \t]+(?:radius-server|tacplus-server)[ \t]+\S+[ \t]+secret"
-    rf"|(?:{_LOG_CLI_VALUE}[ \t]+)+?(?:pre-shared-key[ \t]+(?:ascii-text|hexadecimal)"
-    rf"|authentication[ \t]+md5[ \t]+\d+[ \t]+key|(?:hello-)?authentication-key|authentication-password"
-    rf"|privacy-password|simple-password|encrypted-password|plain-text-password-value)"
-    rf")[ \t]+(?P<value>{_LOG_CLI_VALUE})"
-)
+@deferred.once
+def _log_command():
+    return re.compile(
+        r"(?im)%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)"
+        r"|\b(?:CLI[ -]command|logged command|executed command|command (?:executed|entered|logged))"
+        r"[ \t]*[:=][ \t]*(?P<explicit>[^\r\n]*)"
+        + layer(Family.JUNIPER, "read.hcfg")._LOG_COMMAND
+        + r"|\bUser ran:[ \t]*(?P<voss>[^\r\n]*)"
+    )
 
 
 def _mask_log_values(text: str, *patterns: re.Pattern) -> str:
@@ -170,8 +168,7 @@ def _mask_logged_command(command: str, platform: str) -> str:
     prefix = _cisco._IOS_COMMAND_START.match(command)
     start = prefix.end() if prefix else 0
     body = command[start:]
-    if platform in {"juniper_junos", "juniper_junos_els"}:
-        body = _mask_log_values(body, _LOG_JUNOS_CREDENTIAL)
+    body = layer(Family.JUNIPER, "read.hcfg")._mask_logged_command(body, platform, _mask_log_values=_mask_log_values)
     if step := _COMMAND_STEPS.get(platform):
         body = step(body, platform)
     if user := _cisco._LOG_CISCO_SNMP_USER_START.match(body):
@@ -225,7 +222,9 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
         end = match.end(name) - match.start() if name else len(match[0])
         return match[0][:start] + _mask_logged_command(match[0][start:end], platform) + match[0][end:]
 
-    output = _LOG_COMMAND.sub(logged_command, output)
+    # Every alternative contains a colon or an equals sign. Never use a partial grammar if loading fails.
+    if ":" in output or "=" in output:
+        output = _log_command().sub(logged_command, output)
     if platform == "cisco_nxos":
         def nxos_audit(match):
             start = match.start("body") - match.start()
@@ -263,15 +262,6 @@ PRESHARED_SECRET = re.compile(
     r"(?im)(\b(?:pre-shared-key|psksecret|psk|wpa[-_]passphrase|bind-password)(?:[ \t]*[:=][ \t]*|[ \t]+)"
     + _PRESHARED_FORMAT + r")(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED + r"|\S+)"
 )
-_JUNOS_SA_KEY = re.compile(
-    r"(?im)^([ \t]*(?:(?:authentication|auth|encryption|encrypt|integrity|session|inbound|outbound)"
-    r"[ -]+)?(?:key(?:[ -]+(?:value|material))?|pre[ -]shared[ -]key|psk)[ \t]*[:=][ \t]*)[^\r\n]*"
-)
-
-
-def redact_junos_sa_keys(text: str) -> str:
-    """Withhold any key-value labels before hashing or paging SRX SA output."""
-    return _JUNOS_SA_KEY.sub(r"\g<1><REDACTED>", text)
 
 
 # SA status normally prints algorithms, lifetimes and identifiers. Keep any unexpected
@@ -407,7 +397,7 @@ def _snmp_spans(value):
         if start < end:
             contextual.append((start, end))
     contextual.extend((match.end(1), match.end()) for match in COMMUNITY_VALUE_SECRET.finditer(lines))
-    contextual.extend(junos_snmp_communities(value))
+    contextual.extend(layer(Family.JUNIPER, "disclosure.kmask").junos_snmp_communities(value))
     for start, end in contextual:
         credential = value[start:end]
         if not _MARKERS_ONLY.fullmatch(credential) and not _quoted_marker(credential):
@@ -566,7 +556,7 @@ def _proxy_1_0_8(value, secrets):
 # primitives above, so they are bound here as modules (an import in either order works); the chain above
 # reads their rules as attributes when it runs. The moved names of these parts stay importable from this module.
 from . import (  # noqa: E402
-    plugin_host, sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt, sanitize_eos as _eos,
+    plugin_host, sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt,
 )
 
 # The Switch Engine (EXOS) part is a layer of the Extreme plugin (through the registry); the chain above reads its
@@ -695,6 +685,11 @@ def _settle_floor_result(text, secrets):
     return chain._settle_floor_result(_layers(), text, secrets)
 
 
+def _eos(query, output):
+    return layer(Family.ARISTA, "read.sanitize_eos").eos_management_status(
+        query, output, mask_log_values=_mask_log_values)
+
+
 _MOVED_PARTS = {
     _cisco: (
         '_IOS_COMMAND_START', '_LOG_CISCO_KEY_TYPE', '_LOG_CISCO_KEY_WRAP', '_LOG_CISCO_KEY_WRAP_MAC',
@@ -716,7 +711,6 @@ _MOVED_PARTS = {
         '_nxos_community_block_labelled', '_nxos_dns_addresses', 'nxos_management_output', 'redact_ios_management',
         'redact_nxos_snmp_communities', 'redact_short_nxos_community_values'
     ),
-    _eos: ('eos_management_status',),
     _ruckus: (
         'RUCKUS_CONFIG_SECTIONS', 'RUCKUS_CONFIG_WITHHELD', 'RUCKUS_SECRET_LINE', '_RUCKUS_C1_CONTROL',
         '_RUCKUS_SECRET_STATE', 'redact_ruckus_secrets'
@@ -728,6 +722,10 @@ _MOVED = {name: module for module, names in _MOVED_PARTS.items() for name in nam
 def __getattr__(name):
     if name == "FORTI_ENC":  # the pattern of the plugin, read when asked for (see `_forti_rule`)
         return _forti_enc_pattern()
+    if name == "_LOG_COMMAND":
+        return _log_command()
+    if name == "eos_management_status":
+        return _eos
     module = _MOVED.get(name)
     if module is None:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

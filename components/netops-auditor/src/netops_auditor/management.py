@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from netops_core.audit_management import ManagementRules, fortios_checks
+from netops_core.audit_management import FORTIOS_PREFIX, ManagementRules
 from netops_core.config import audit_policy
 from netops_core.config.audit_policy import (  # noqa: F401 (FORTISWITCH_INTENT, PORT_PROTECTION_PLATFORMS: callers)
     FORTISWITCH_INTENT, PORT_PROTECTION_PLATFORMS,
@@ -8,15 +8,24 @@ from netops_core.config.audit_policy import (  # noqa: F401 (FORTISWITCH_INTENT,
 from netops_core.config.policy import MAX_POLICY_BYTES, SYSLOG_LEVELS, PolicyError, policy_digest  # noqa: F401
 
 from .platforms import PLATFORMS, public_id, rules_key
-from .plugin_host import capability, xt_layer
+from .plugin_host import capability, native_registry, xt_layer
 
 FORTISWITCH_SERIAL = capability("serial", "fortiswitch")
 checks_fortiadc = capability("checks_fortiadc", "fortiadc")
 CERTIFICATE_WARNING_FIELD = checks_fortiadc.CERTIFICATE_WARNING_FIELD
 MAX_CERTIFICATE_WARNING_DAYS = checks_fortiadc.MAX_CERTIFICATE_WARNING_DAYS
-# The management rules run in Core (audit_management) over the checks of the plugins, taken through the registry.
-MANAGEMENT = ManagementRules(fortios_checks(capability("rule_engine", "fortios")),
-                             xt_layer("audit.management_exos"))
+
+
+def _fortios_checks():
+    """Use the rules already discovered by the plugin, in catalog order, without reopening the file."""
+    checks = capability("rule_engine", "fortios").checks
+    return {
+        op.name.removeprefix(FORTIOS_PREFIX): checks[capability(op.name, op.os).check]
+        for op in native_registry().operations if op.os == "fortios" and op.name.startswith(FORTIOS_PREFIX)
+    }
+
+
+MANAGEMENT = ManagementRules(_fortios_checks(), xt_layer("audit.management_exos"))
 RULES = MANAGEMENT.names
 hits, rule_status, coverage = MANAGEMENT.hits, MANAGEMENT.rule_status, MANAGEMENT.coverage
 

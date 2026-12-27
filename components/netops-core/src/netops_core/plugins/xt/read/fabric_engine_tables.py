@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import re
 
+from netops_core.history_kinds import LagMembers
 from netops_core.port_protection import FABRIC_ENGINE_PORT
 
 
@@ -283,6 +284,60 @@ def _without_access(line, columns):
     return line[:start] + line[end:]
 
 
+def mlt_bounds(member):
+    """Validate a single MLT selector, including the abbreviated last port or subport."""
+    if not isinstance(member, str):
+        return None
+    first, separator, last = member.partition("-")
+    if not re.fullmatch(FABRIC_ENGINE_PORT, first):
+        return None
+    if not separator:
+        return first, first
+    if "/" not in last:
+        last = first.rpartition("/")[0] + "/" + last
+    if not re.fullmatch(FABRIC_ENGINE_PORT, last):
+        return None
+    if tuple(map(int, first.split("/"))) > tuple(map(int, last.split("/"))):
+        return None
+    return first, last
+
+
+def mlt_covers(ranges, port):
+    """Resolve validated intervals against a port actually seen on the switch."""
+    from .triage_port_fabric_engine import _covers
+
+    return isinstance(port, str) and re.fullmatch(FABRIC_ENGINE_PORT, port) is not None and _covers(ranges, port)
+
+
+def _mlt_evidence(row):
+    """History projects only members. Live local members are also evidence, remote ones are not."""
+    return row.get("members"), row.get("local_members", [])
+
+
+# OS -> how its aggregates name their member ports, read by registry.lag_members.
+LAG_MEMBERS = {"fabric_engine": LagMembers(_mlt_evidence, mlt_bounds, mlt_covers)}
+
+_MLT_EXPANSION_LIMIT = 256
+
+
+def _mlt_members(value):
+    ports = []
+    for member in value.split(","):
+        bounds = mlt_bounds(member)
+        if bounds is None:
+            raise ValueError
+        first, last = bounds
+        prefix, _, low = first.rpartition("/")
+        end, _, high = last.rpartition("/")
+        # MLT has no inventory of slot sizes or breakout widths. Keep such intervals for
+        # matching against observed ports. Also bound expansion of large device replies.
+        if prefix != end or len(ports) + int(high) - int(low) + 1 > _MLT_EXPANSION_LIMIT:
+            ports.append(member)
+        else:
+            ports.extend(f"{prefix}/{number}" for number in range(int(low), int(high) + 1))
+    return ports
+
+
 def _row(query, line, vrf, *, normalize_mac, added=frozenset()):
     cells = line.split()
     if query == "ports":
@@ -383,15 +438,22 @@ def _row(query, line, vrf, *, normalize_mac, added=frozenset()):
         return {"isid": int(isid), "type": kind, "vlan_id": int(vlan) if vlan.isdecimal() else None,
                 "port_members": ports, "mlt_members": mlts, "origin": origin, "name": name}
     if query == "lag":
-        mlt, ifindex, name, kind, admin, state, *_ = cells
-        if kind.lower() not in {"trunk", "access", "normal", "nni"} or (
-            len(cells) < 8 and cells[6:] != ["CONFIG"]
-        ):
+        mlt, ifindex, name, kind, admin, state, *tail = cells
+        if kind.lower() not in {"trunk", "access", "normal", "nni"} or not tail:
             raise ValueError
-        membership = re.split(r"\s{2,}", line.rstrip())
-        ports = membership[6] if len(membership) > 6 and re.fullmatch(r"[0-9/,\-]+", membership[6]) else ""
+        # Padding can shrink to a single space. A blank member column leaves the origin here.
+        origins = {"CONFIG", "AUTO-SENSE"}
+        ports = []
+        if tail[0] not in origins:
+            ports = _mlt_members(tail.pop(0))
+            if not tail:
+                raise ValueError
+        # A split selector must not be mistaken for a port followed by an origin or VLAN IDs.
+        vlans = tail[1:] if tail[0] in origins else tail
+        if any(not re.fullmatch(r"[0-9][0-9,\-]*", value) for value in vlans):
+            raise ValueError
         return {"name": name, "mlt_id": int(mlt), "ifindex": int(ifindex), "port_type": kind,
-                "admin_status": admin, "status": state, "members": ports.split(",") if ports else []}
+                "admin_status": admin, "status": state, "members": ports}
     if query == "lacp_actor":
         port, key, selected, attached, aggregate, *state = cells
         if not _PORT.fullmatch(port):
@@ -487,19 +549,19 @@ def _lag_detail(line, records, section, member_columns):
             raise ValueError
         row.update(created_on=where, datapath=plane)
         # A pair remains unambiguous in captures with collapsed columns.
-        if len(ports) == 2 and all(re.fullmatch(r"[0-9/,\-]+", value) for value in ports):
-            row.update(local_members=ports[0].split(","), remote_members=ports[1].split(","))
+        if len(ports) == 2:
+            row.update(local_members=_mlt_members(ports[0]), remote_members=_mlt_members(ports[1]))
         elif len(ports) == 1 and len(member_columns) == 3:
             local, remote, datapath = member_columns
             value = ports[0]
             local_value = line[local:remote].strip()
             remote_value = line[remote:datapath].strip()
-            if line[datapath:].strip() != plane or not re.fullmatch(r"[0-9/,\-]+", value):
+            if line[datapath:].strip() != plane:
                 raise ValueError
             if (local_value, remote_value) == (value, ""):
-                row["local_members"] = value.split(",")
+                row["local_members"] = _mlt_members(value)
             elif (local_value, remote_value) == ("", value):
-                row["remote_members"] = value.split(",")
+                row["remote_members"] = _mlt_members(value)
             else:
                 raise ValueError
         elif ports:

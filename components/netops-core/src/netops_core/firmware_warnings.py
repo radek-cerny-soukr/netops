@@ -30,23 +30,13 @@ def _records(platform):
 _VERSION_TOKEN = r"[0-9][A-Za-z0-9_.()+:-]{0,95}"
 _VERSION = "(" + _VERSION_TOKEN + ")"
 _MODEL = r"([A-Za-z0-9][A-Za-z0-9_.()+:-]{0,95})"
-_VERSION_RECORDS = {
-    "arista_eos": r"^Software image version:[ \t]+" + _VERSION + r"(?:[ \t]+\(engineering build\))?[ \t]*$",
-    "juniper_junos": r"^Junos:[ \t]+" + _VERSION + r"[ \t]*$",
-    "juniper_junos_els": r"^Junos:[ \t]+" + _VERSION + r"[ \t]*$",
-}
 _MODEL_RECORDS = {
     "cisco_ios": r"^cisco[ \t]+" + _MODEL + r"[ \t]+\(",
     "cisco_xe": r"^cisco[ \t]+" + _MODEL + r"[ \t]+\(",
-    "arista_eos": r"^Arista[ \t]+" + _MODEL + r"(?:[ \t].*)?$",
-    "juniper_junos": r"^Model:[ \t]*" + _MODEL + r"[ \t]*$",
-    "juniper_junos_els": r"^Model:[ \t]*" + _MODEL + r"[ \t]*$",
 }
 _IDENTITY_COMMANDS = {
     "cisco_ios": {"show version"}, "cisco_xe": {"show version"},
-    "cisco_nxos": {"show version"}, "arista_eos": {"show version"},
-    "juniper_junos": {"show version", "show version | no-more"},
-    "juniper_junos_els": {"show version", "show version | no-more"},
+    "cisco_nxos": {"show version"},
 }
 
 
@@ -118,9 +108,4 @@ def observe_cli(target, profile, command, status, output):
         elif platform in {"cisco_ios", "cisco_xe"}:
             version = cisco_identity.release(output, xe=platform == "cisco_xe")
             model = _one(_MODEL_RECORDS[platform], output)
-        else:
-            version = _one(_VERSION_RECORDS.get(platform), output)
-            if platform.startswith("juniper_junos") and version is None:
-                version = _one(r"^JUNOS (?:Software Release|Base OS boot)[ \t]+\[" + _VERSION + r"\]", output)
-            model = _one(_MODEL_RECORDS.get(platform), output)
     observe(target, platform, version, model)

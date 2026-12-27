@@ -71,8 +71,8 @@ class ConfigurationCapture(unittest.TestCase):
                             structured = {"ssh_platform": "exos",
                                           "read_inventory": {"config_access": ["read", "compare"]}}
                         else:
-                            structured = {"ok": True, "target": "example", "status": status,
-                                          "snapshot_id": "cfg_" + "e" * 32}
+                            structured = {"ok": True, "target": "example", "platform": "exos",
+                                          "status": status, "snapshot_id": "cfg_" + "e" * 32}
                             if reason:
                                 structured["reason"] = reason
                         result = {"structuredContent": structured}

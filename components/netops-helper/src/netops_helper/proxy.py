@@ -65,6 +65,7 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 from netops_core import api, hostkey, tools
+from netops_core.registry import layer
 from netops_core.host import HelperReadPolicy, bind_group
 from netops_core.read import argument_checks, authorize, proxy_contract as contract
 from netops_core.read.authorize import refuse, require
@@ -80,12 +81,6 @@ from netops_core.transport_snmp import validate_snmp_usm
 from netops_core.inputs import InputError, read_regular
 from netops_helper.device_logs import is_log_recipe, strip_log_output
 from netops_helper.family_cisco_slots import _CISCO_CANONICALIZERS
-from netops_helper.family_eos_slots import (
-    _EOS_ETHERNET, _EOS_INTERFACE, _EOS_PHYSICAL, _EOS_PHYSICAL_OR_PC,
-)
-from netops_helper.family_junos_slots import (
-    _JUNOS_INTERFACE, _JUNOS_LACP, _JUNOS_LINE, _JUNOS_LOGICAL,
-)
 from netops_helper import inventory as helper_inventory
 from netops_helper.query_catalog import proxy_read_tables
 from netops_helper.read_policy import CATALOG_PLATFORM_FILTER, LOG_WINDOW_KINDS, PLATFORM_MAP, check_log_range
@@ -160,7 +155,9 @@ SUPPORTED_SSH_PLATFORMS = set(PLATFORM_MAP)
 # leaves out the fixed Linux overview read, which enrollment and the read policy authorize. The proxy checks every
 # call against these tables itself and does not ask the read policy to accept a slot value first.
 READ_QUERY_NAMES, READ_QUERY_SLOTS = proxy_read_tables()
-from netops_helper import family_cisco_proxy as _cisco, family_eos_proxy as _eos, family_junos_proxy as _junos
+from netops_helper import family_cisco_proxy as _cisco
+_ar = layer(api.Family.ARISTA, "read.hproxy")
+_ju = layer(api.Family.JUNIPER, "read.hproxy")
 _ruckus = plugin_host.ru_layer("read.proxy_ruckus")
 _extreme = plugin_host.xt_layer("read.proxy_extreme")
 
@@ -177,27 +174,15 @@ def enrolled_interface(value: object, kind: str, listed: Any) -> bool:
 _ROLE_PATTERNS = {
     "acl_policy": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"),
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
-    "junos_vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
+    **_ju._VLAN_PATTERNS,
     "c9800_ap_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
     "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
     "extreme_physical_port": re.compile(
         r"(?:[1-9][0-9]{0,2}(?::[1-9][0-9]{0,2}){0,2}|"
         r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2})"
     ),
-    "eos_interface": re.compile(_EOS_INTERFACE),
-    "eos_physical_interface": re.compile(_EOS_PHYSICAL),
-    "eos_lldp_interface": re.compile(_EOS_PHYSICAL),
-    "eos_lacp_interface": re.compile(_EOS_ETHERNET),
-    "eos_stp_interface": re.compile(_EOS_PHYSICAL_OR_PC),
-    "eos_switchport_interface": re.compile(_EOS_PHYSICAL_OR_PC),
-    "eos_ospf_interface": re.compile(_EOS_INTERFACE),
-    "junos_interface": re.compile(_JUNOS_INTERFACE),
-    "junos_physical_interface": re.compile(_JUNOS_LINE),
-    "junos_logical_interface": re.compile(_JUNOS_LOGICAL),
-    "junos_filter_interface": re.compile(_JUNOS_LOGICAL),
-    "junos_firewall_filter": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}"),
-    "junos_security_zone": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,62}"),
-    "junos_lacp_interface": re.compile(_JUNOS_LACP),
+    **_ar._ROLE_PATTERNS,
+    **_ju._ROLE_PATTERNS,
 }
 
 _ROLE_TEMPLATE_KINDS = frozenset({
@@ -232,7 +217,7 @@ def _refused_slot(value: str, kind: str) -> bool:
     folded = value.casefold()
     if kind == "acl_policy":
         return folded in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}
-    if (refused := _junos.refused_slot(folded, kind)) is not None:
+    if (refused := _ju._refused_slot(folded, kind)) is not None:
         return refused
     if kind == "vlan_name":
         return folded in {"all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports", "virtual-router", "statistics"}
@@ -247,18 +232,19 @@ _family = plugin_host.capability("proxy.family", "fortinet", services=())
 _slots, _options = _family.slots, _family.tool_options
 _costs, _plan = _family.costs, _family.proxy_plan
 # What each family states about itself; a common step asks these instead of naming platforms.
-_CONFIG_FAMILIES = (_extreme, _cisco, _eos, _junos)
-_CONFIG_PLATFORMS = tuple(name for family in (*_CONFIG_FAMILIES, _ruckus) for name in family.CONFIG_PLATFORMS)
-_STARTUP_DIFF_READS = {**_eos.STARTUP_DIFF_READS, **_cisco.STARTUP_DIFF_READS}
+_CONFIG_FAMILIES = ((_extreme.CONFIG_PLATFORMS, _extreme.config_adapter), (_cisco.CONFIG_PLATFORMS, _cisco.config_adapter),
+                    *_ar._CONFIG_FAMILIES, *_ju._CONFIG_FAMILIES)
+_CONFIG_PLATFORMS = tuple(name for platforms, _ in _CONFIG_FAMILIES for name in platforms) + _ruckus.CONFIG_PLATFORMS
+_STARTUP_DIFF_READS = {**_ar._role_rate_cost, **_cisco.STARTUP_DIFF_READS}
 _TRIAGE_HEALTH_IDENTITY = {
-    **_costs.TRIAGE_IDENTITY, **_junos.TRIAGE_IDENTITY, **_ruckus.TRIAGE_IDENTITY, **_cisco.TRIAGE_IDENTITY,
+    **_costs.TRIAGE_IDENTITY, **_ju._TRIAGE_HEALTH_IDENTITY, **_ruckus.TRIAGE_IDENTITY, **_cisco.TRIAGE_IDENTITY,
     **_extreme.TRIAGE_IDENTITY}
-_TRIAGE_ROUTING = {profile: (identity, "route_lookup") for profile, identity in (
-    *_junos.TRIAGE_IDENTITY.items(), *_costs.TRIAGE_IDENTITY.items())} | _extreme.TRIAGE_ROUTING
-_TRIAGE_PORT_KINDS = (*_extreme.TRIAGE_PORT_KINDS, *_eos.TRIAGE_PORT_KINDS, *_junos.TRIAGE_PORT_KINDS,
+_TRIAGE_ROUTING = _ju._TRIAGE_ROUTING | {
+    profile: (identity, "route_lookup") for profile, identity in _costs.TRIAGE_IDENTITY.items()} | _extreme.TRIAGE_ROUTING
+_TRIAGE_PORT_KINDS = (*_extreme.TRIAGE_PORT_KINDS, *_ar._TRIAGE_PORT_KINDS, *_ju._TRIAGE_PORT_KINDS,
                       *_cisco.TRIAGE_PORT_KINDS)
-_TRIAGE_PORT_PROFILES = (*_extreme.TRIAGE_PORT_PROFILES, *_eos.TRIAGE_PORT_PROFILES, *_junos.TRIAGE_PORT_PROFILES)
-_TRIAGE_PORT = {**_extreme.TRIAGE_PORT, **_eos.TRIAGE_PORT}
+_TRIAGE_PORT_PROFILES = (*_extreme.TRIAGE_PORT_PROFILES, *_ar._TRIAGE_PORT_PROFILES, *_ju._TRIAGE_PORT_PROFILES)
+_TRIAGE_PORT = {**_extreme.TRIAGE_PORT, **_ar._TRIAGE_PORT}
 _WIFI_TRIAGE_PROFILES = (*_costs.WIFI_TRIAGE_PROFILES, *_ruckus.WIFI_TRIAGE_PROFILES, *_cisco.WIFI_TRIAGE_PROFILES)
 _LEASE_PROFILES = (*_costs.LEASE_PROFILES, *_extreme.LEASE_PROFILES)
 _LISTED_SLOT_KINDS = (*_costs.LISTED_SLOT_KINDS, *_ruckus.LISTED_SLOT_KINDS)
@@ -284,8 +270,8 @@ _SLOT_RULES = contract.SlotRules(
     template_kinds=_ROLE_TEMPLATE_KINDS | LOG_WINDOW_KINDS, validators=_slots.VALIDATORS,
     canonicalizers={**_slots.INTERFACE_CANONICALIZERS, **_CISCO_CANONICALIZERS},
     patterns={**_slots.SLOT_KIND_PATTERNS, **_ROLE_PATTERNS},
-    dns_kinds=frozenset({"diagnostic_dns_name", "eos_dns_name", "junos_dns_name"}),
-    plain_template_kinds=frozenset({"junos_log_time", "junos_log_severity"}), refuse=_refused_slot)
+    dns_kinds=frozenset({"diagnostic_dns_name"}) | _ar._SLOT_RULES | _ju._SLOT_RULES,
+    plain_template_kinds=_ju.PLAIN_TEMPLATE_KINDS, refuse=_refused_slot)
 SLOT_KIND_PATTERNS = _SLOT_RULES.all_patterns()
 _VENDOR_INTERFACE_CANONICALIZERS = _SLOT_RULES.all_canonicalizers()
 
@@ -473,9 +459,9 @@ def _read_command(platform, section, include_all, defaults):
 def _config_diff_mode(args):
     platform = args.get("platform")
     snapshots = args.get("base_snapshot"), args.get("other_snapshot")
-    if _extreme.live_comparison(platform, *snapshots) or _junos.live_comparison(platform, *snapshots):
+    if _extreme.live_comparison(platform, *snapshots) or _ju._config_diff_mode(platform, *snapshots):
         return "live"
-    if platform in tuple(_STARTUP_DIFF_READS) and snapshots == ("startup", "running"):
+    if platform in (*_ar._config_diff_mode, *_cisco.STARTUP_DIFF_READS) and snapshots == ("startup", "running"):
         return "startup_running"
     return "snapshots"
 
@@ -487,7 +473,7 @@ def _config_branch(tool, normalized, options):
         return
     from netops_helper import configuration
     name = normalized["platform"]
-    adapter = next((found for family in _CONFIG_FAMILIES if (found := family.config_adapter(name)) is not None), None)
+    adapter = next((found for _, select in _CONFIG_FAMILIES if (found := select(name)) is not None), None)
     field, hint = "redaction", name + " supports only redaction full (the default)"
     try:
         # full is the schema default (an omitted argument was refused).
@@ -548,6 +534,10 @@ def _planner(tool):
     # role exception here, before it reaches that handler.
     def plan(scope, public):
         try:
+            if tool == "history_changes":
+                # The proxy already checked the window for the whole call. Scope the capture reads
+                # by kind only, so no target rechecks until against a later wall clock.
+                public = {"kinds": registry.history.kinds.requested(public, every=True)}
             return registry.planner(tool)(scope, public)
         except registry.PlanArgumentError as error:
             raise tools.PlanArgumentError(error.field, error.hint) from None
@@ -836,7 +826,7 @@ class Proxy:
 
     @classmethod
     def _validate_tool_arguments(
-        cls, tool: str, args: dict[str, Any], *, switch_profile=None,
+        cls, tool: str, args: dict[str, Any], *, switch_profile=None, history_now: float | None = None,
     ) -> dict[str, Any]:
         from netops_core.config_compare import filter_arguments
 
@@ -853,7 +843,8 @@ class Proxy:
                 read_command=_read_command, filter_arguments=filter_arguments)
             rules = argument_checks.ArgumentRules(
                 selection=argument_checks.SelectionRules(
-                    valid_alias=cls._valid_alias, valid_slot=_valid_typed_slot, clock=lambda: time.time(),
+                    valid_alias=cls._valid_alias, valid_slot=_valid_typed_slot,
+                    clock=lambda: time.time() if history_now is None else history_now,
                     history_window=registry.history.kinds.window, client_window=registry.clients.report.window),
                 valid_alias=cls._valid_alias, configuration_platforms=registry.CONFIGURATION_PLATFORMS,
                 catalog_platform=CATALOG_PLATFORM_FILTER, platform_map=PLATFORM_MAP,
@@ -932,13 +923,9 @@ class Proxy:
                 # FortiGate lag takes the enrolled aggregate as interface; the target-level check below decides.
                 interface = normalized.get('interface') if table not in ('interface_errors', 'lag', 'stp_port') and not (
                     table in ('interface', 'port_vlan') and normalized.get('managed_switch') is not None) else None
-                from netops_helper.eos_ports import FIELDS as EOS_TABLES
-                # EOS tables, device-side EOS MAC selection and EOS IPv6 neighbors use the EOS rules; the engine
-                # repeats the check for the target's real platform.
-                eos = (table in EOS_TABLES or table == 'mac_entry' and interface is not None
-                       or table == 'neighbor_l3' and normalized.get('address_family') is not None and normalized.get('vrf') is None)
+                candidate_matches = _ar._validate_role_arguments(table, interface, normalized)
                 guessed = ('exos' if table in ('poe_budget', 'poe_port', 'optics_port', 'port_utilization', 'port_packets', 'lacp_member')
-                           else 'arista_eos' if eos
+                           else 'arista_eos' if candidate_matches
                            else 'cisco_nxos' if table in NXOS_VRF_TABLE_QUERIES or table == 'dhcp_binding' or normalized.get('vrf') is not None or normalized.get('address_family') is not None else 'cisco_ios')
                 candidates = [guessed, *_cisco.table_candidates(table, guessed)]
                 if table == 'dhcp_binding':
@@ -1055,7 +1042,7 @@ class Proxy:
         if tool == "triage_port":
             profile = section.catalog_platform()
             require(profile in _TRIAGE_PORT_PROFILES, "platform")
-            if _junos.authorize_triage_port(args, section, valid=_valid_typed_inventory_value):
+            if _ju.authorize_triage_port(args, section, valid=_valid_typed_inventory_value):
                 return
             kind, query = _TRIAGE_PORT[profile]
             if not _valid_typed_inventory_value(args["interface"], kind):
@@ -1064,7 +1051,7 @@ class Proxy:
             _extreme.require_port_query(profile, section)
             require(args["interface"] in listed("interfaces"), "interfaces")
             domain = args.get("domain", "s0")
-            _eos.check_triage_domain(profile, domain)
+            _ar.check_triage_domain(profile, domain)
             _extreme.check_triage_domain(profile, domain, listed("services"))
             return
         if tool == "triage_routing":
@@ -1150,7 +1137,7 @@ class Proxy:
                                                      "parameters": selector}, entry, section,
                                         table_source=True)
                 return
-            _eos.authorize_mac_table(profile, table, query, args, section)
+            _ar._authorize(profile, table, query, args, section)
             _cisco.authorize_reset_reason(profile, table, entry, section, authorize=cls._authorize_tool)
             return cls._authorize_tool('ssh_read', {'platform': profile, 'query': query, 'parameters': parameters},
                                        entry, section, table_source=True)
@@ -1159,8 +1146,8 @@ class Proxy:
             query = args["query"]
             require(section.ssh_platform is not None and platform == section.catalog_platform(), "platform")
             require(bool(section.enabled_queries) and query in section.enabled_queries, "enabled_queries")
-            for family in (_extreme, _junos, _cisco, _costs):
-                family.authorize_query(platform, query, section)
+            for check in (_extreme.authorize_query, _ju._authorize, _cisco.authorize_query, _costs.authorize_query):
+                check(platform, query, section)
             from netops_helper.read_policy import is_private_table_query, read_query_definition
             if is_private_table_query(platform, query):
                 require(table_source, "enabled_queries")
@@ -1175,7 +1162,7 @@ class Proxy:
             required = {name for name, slot in slots.items() if not slot.get("optional")}
             if not required <= set(parameters) <= set(slots):
                 refuse("parameters")
-            _junos.check_log_window(platform, query, parameters)
+            _ju.check_log_window(platform, query, parameters)
             _cisco.check_xe_log_window(platform, query, parameters)
             # A literal slot (no inventory) is validated by its type only. A wtp_id (or Ruckus WLAN name) outside the
             # enrolled list is verified by the Helper engine against the access points (WLANs) the target itself listed.
@@ -1282,8 +1269,8 @@ class Proxy:
 
     @staticmethod
     def _role_rate_cost(tool, rest_token, section, args, c9800_location):
-        for family in (_extreme, _ruckus, _junos, _cisco):
-            if (cost := family.rate_cost(tool, args, section)) is not None:
+        for rate_cost in (_extreme.rate_cost, _ruckus.rate_cost, _ju._role_rate_cost, _cisco.rate_cost):
+            if (cost := rate_cost(tool, args, section)) is not None:
                 return cost
         if tool == "locate_endpoint" and section is not None:
             # Reserve an upper bound, capped by the enrolled rate limit. The
@@ -1337,8 +1324,7 @@ class Proxy:
             # A Junos ELS MAC table is joined with a second read of the VLAN table, an ip_interface
             # table with the route table (IOS, IOS XE, NX-OS) or the VLAN table (EXOS).
             from netops_helper.ip_interfaces import join_queries
-            return 1 + (section.catalog_platform() in _junos.MAC_VLAN_PROFILES and args.get("table") == "mac_entry"
-                        and "vlans" in section.enabled_queries) + (
+            return 1 + _ju.mac_vlan_read(section, args) + (
                 len(join_queries(section.catalog_platform(), section.enabled_queries))
                 if args.get("table") == "ip_interface" else 0)
         if tool == "config_read" and args is not None and args.get("platform") in _CONFIG_PLATFORMS:
@@ -1462,7 +1448,8 @@ class Proxy:
                 commands=sources.commands, command_cap=registry.multi_target_command_cap,
                 credential=self._monitor_credential, checked_token=_family.checked_token,
                 auth_context=lambda token: self._auth_context(entry, section, credential, None, tool, token),
-                session_secrets=lambda: self._session_secrets(credential, None))
+                session_secrets=lambda: self._session_secrets(credential, None),
+                identity_included=sources.identity_included)
             return _plan.planned_target(tool, item, entry, section, args, PRIVATE_ARGUMENTS, services)
 
     def _select_targets(self, args, entries):
@@ -1522,7 +1509,7 @@ class Proxy:
             selection["unknown_inventory_groups"] = sorted(inventory_groups - known)
         return candidates, selection
 
-    def _multi_target_page(self, tool, message, args, deadline):
+    def _multi_target_page(self, tool, message, args, deadline, *, history_now=None):
         """Plan one page of a multi-target or store-backed call and reserve its live reads.
 
         Every target gets its own authorized context and every planned read is authorized separately with the
@@ -1533,7 +1520,7 @@ class Proxy:
             # Name the kinds before the inventory is walked: an empty selection never reaches the planner.
             with _proxy_errors():
                 registry.history.kinds.requested(args)
-        started_at = overview.utc_now()
+        started_at = registry.history.store.utc_text(history_now) if history_now is not None else overview.utc_now()
         entries = self._load_inventory()
         policy = self._load_egress_policy()
         candidates, selection = self._select_targets(args, entries)
@@ -1911,8 +1898,11 @@ class Proxy:
             if has_id:
                 self._clear_pending(request_id)
             return None
+        # Validate and plan a history window at one instant, including when no target is selected.
+        history_now = time.time() if tool == "history_changes" else None
         try:
-            args = self._validate_tool_arguments(tool, args, switch_profile=self._switch_read_profile)
+            args = self._validate_tool_arguments(tool, args, switch_profile=self._switch_read_profile,
+                                                 history_now=history_now)
         except ToolArgumentsError as exc:
             self._emit_proxy_error(request_id, exc, notification)
             if has_id:
@@ -1960,7 +1950,7 @@ class Proxy:
                 live = registry.live_multi_target(tool, args)
                 timeout = args.get("timeout_seconds", overview.DEFAULT_TIMEOUT) if live else DISK_TIMEOUT_SECONDS
                 deadline = time.monotonic() + timeout
-                secrets = self._multi_target_page(tool, message, args, deadline)
+                secrets = self._multi_target_page(tool, message, args, deadline, history_now=history_now)
                 if has_id:
                     with self.pending_lock:
                         if live:

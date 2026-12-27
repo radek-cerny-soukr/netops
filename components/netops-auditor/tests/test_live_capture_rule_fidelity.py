@@ -9,9 +9,10 @@ import json
 
 import pytest
 
-from netops_auditor import checks_juniper_junos, cli, engine, family_junos, l1_cli, l1_junos
+from netops_auditor import cli, engine, l1_cli
 from netops_auditor.management import validate_intent
 from netops_auditor.platforms import AuditContext
+from netops_core.plugins.ju.audit import checks_juniper_junos, family_junos, l1_junos
 from test_channel_events_on_failure import DEVICE, LOGIN, TENANT
 from test_multiplatform_collect import FIXTURES, Transport, session
 

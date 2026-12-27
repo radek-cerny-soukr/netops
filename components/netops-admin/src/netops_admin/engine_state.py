@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_cisco_state, family_eos_state, family_junos_state, plugin_host
+from netops_admin import family_cisco_state, plugin_host
 from netops_admin.engine_values import REFERENCE_TEXT_ATTRIBUTES
 from netops_admin.errors import ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Rejected, VALUE_INVALID
 from netops_core import plan_state
@@ -33,6 +33,7 @@ def _normalizer(platform="fortios"):
 
 
 def _preserve_configured_default(profile, name):
+    family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     return family_junos_state.preserves_default(profile, name)
 
 
@@ -42,6 +43,7 @@ def normalize(profile, attributes: dict):
 
     if profile.platform in fortinet.PLATFORMS:
         return fortinet.normalize(profile, attributes)
+    family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     state, unsupported = {}, []
     for name, value in attributes.items():
         if name in profile.volatile:
@@ -84,6 +86,8 @@ def check_view(plan, state):
         return state
     # The platforms of the families differ, so at most one of them changes the state.
     state = family_cisco_state.check_view(plan, state)
+    family_eos_state = plugin_host.family_layer("eos", "adapter.family_eos_state")
+    family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     state = family_eos_state.check_view(plan, state)
     state = family_junos_state.check_view(plan, state)
     state = fortinet.check_view(plan, state)
@@ -219,6 +223,7 @@ def _referenced(profile, state) -> set:
 def _linked(snapshot, profile, key, before, after, guarded) -> set:
     extreme = plugin_host.xt_layer("plan.state_extreme")
 
+    family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     if family_junos_state.renames_vlan(profile, before, after):
         return family_junos_state.renamed_ports(snapshot, before, guarded)
     return extreme.linked(snapshot, profile, key)
@@ -230,6 +235,7 @@ def _protected_references(snapshot, profile, protected, key, before, after) -> l
     if profile.platform in fortinet.PLATFORMS:
         return fortinet._protected_references(snapshot, profile, protected, key, before, after)
     guarded = {name.casefold() for names in (protected or {}).values() for name in names}
+    family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     if not guarded and not family_junos_state.always_linked(profile):
         return []
     try:

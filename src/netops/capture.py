@@ -6,9 +6,9 @@ the Helper has no scheduler of its own. Two runs of the same kind never overlap:
 `capture_running` without calling the Helper.
 
 `--kind state` calls history_capture over every page of the authorized selection. A unit counts as captured only
-with a stored ok/empty snapshot (`trend: true`); a unit the Helper reports in `missing` as required (an explicitly
-named kind or switch, or a step over the per-target cap) and a page whose group selection could not be verified make
-the run incomplete. Units that stopped on the per-target read budget (read_limit), the rate limit or the deadline are
+with a stored, untruncated ok/empty snapshot (`trend: true`). A required missing unit (an explicitly named kind
+or switch, or a step over the per-target cap) and a page whose group selection could not be verified make the
+run incomplete. Units that stopped on the per-target read budget (read_limit), the rate limit or the deadline are
 continued by their exact (target, kind, managed switch) in rounds until they are captured: a unit pending again goes
 to the next round, at most MAX_RETRIES continuation calls and MAX_RETRY_WAIT_SECONDS of waiting per run (then
 `retry_limit`); units already captured keep their result. A rate-limited unit is retried when the Helper asks to
@@ -20,17 +20,19 @@ the cursor, in order, no repeat), the kinds and managed switches (no unit twice 
 `--kinds` accounted for on every target that did not fail), the confirmed write of every stored unit (its snapshot
 ID), the cursor and the waits. A reply that does not match ends the run with `invalid_response`. A call
 that fails ends the run as well and keeps what earlier replies confirmed, with the last confirmed page in
-`position`: `page_refused` when the gateway or the Helper reported that the call did not run or failed, and
+`position`: `page_refused` with a fixed refusal reason when the call provably did not run, and
 `effect_unknown` when the call may have stored snapshots (connection lost after sending, a gateway error without
 `operation_may_have_completed: false`, a reply that cannot be read). A call is repeated only after the gateway
 reported that it did not run and allowed an automatic retry (`server_busy`), once and only when the gateway asks to
 wait at most 120 seconds; a call with an unknown effect is never repeated.
-`--kind config` calls config_backup for every selected target whose policy allows configuration read and compare.
+`--kind config` calls config_backup for selected targets with an SSH platform and both read and compare rights.
+Automatic selection lists policy exclusions in `skipped`. An explicit policy exclusion makes the run incomplete.
+If cleanup or storage measurement fails, `issues` includes `retention_failed`. Confirmed snapshots remain stored.
 
 Exit status: 0 complete (every unit stored with a complete snapshot, the whole selection covered); 2 incomplete
 (at least one unit stored data: an ok, empty, partial or incomplete snapshot with a confirmed ID; the rest is listed
 with its reason); 1 failed (no unit stored data, the run could not start, or the selection was empty with an issue).
-An empty selection without an issue is incomplete.
+An empty state selection without an issue is incomplete. Automatic config selection needs an authorized target.
 """
 from __future__ import annotations
 
@@ -48,15 +50,16 @@ from netops_core.history_kinds import DEFAULT_ALIAS, DEFAULT_KINDS
 from netops_core.inputs import InputError
 
 from .operator_client import client as _client
+from .strict_json import strict_pairs
 
 PROTOCOL = "2025-06-18"
 EXIT_STATUS = {"complete": 0, "incomplete": 2, "failed": 1}
-MAX_PAGES = 64
 MAX_RETRY_SECONDS = 120
 STATE_TIMEOUT_SECONDS = 45
 STATE_HTTP_MARGIN_SECONDS = 25
 CONFIG_HTTP_SECONDS = 700
 CONFIG_RETRY_SECONDS = 30
+CONFIG_RIGHTS = frozenset({"read", "compare"})
 # Seconds to wait before the single repeat of a call the gateway refused before running it (server_busy).
 BUSY_RETRY_SECONDS = 1
 COMPLETE_UNITS = frozenset({"ok", "empty"})
@@ -72,17 +75,43 @@ MAX_RETRIES = 64
 # Seconds a run may wait in total for rate-limited continuations (it stays inside a 15-minute timer interval).
 MAX_RETRY_WAIT_SECONDS = 600
 
+# The marker is issued at admission, never inferred from the text of a tool error.
+CAPTURE_TOOLS = frozenset({"helper_status", "target_scope", "config_backup", "history_capture"})
+REFUSAL_KEY = "netops/capture_refusal"
+ADMISSION_REASONS = frozenset({
+    "invalid_params", "invalid_request", "pending_limit", "role_busy", "rate_limited", "unknown_alias",
+    "policy_rejected", "role_rejected", "vault_permission", "vault_schema", "auth_material", "policy_schema",
+    "policy_scope", "internal_error", "message_size_limit", "redaction_profile_removed",
+})
+BACKUP_REFUSALS = frozenset({"capture_busy", "fortiadc_backup_key_missing", "history_not_retained",
+                             "history_unavailable", "audit_preflight_failed"})
+HTTP_REFUSALS = {400: ("invalid_json", "query_parameters_are_not_supported"),
+                 401: ("authentication_required",), 413: ("message_size_limit",)}
+PROJECTION_FIELDS = frozenset({"strict_layer", "strict_coverage", "disclosure_summary", "security_modes"})
+FAILED_BACKUP_FIELDS = PROJECTION_FIELDS | {
+    "target", "platform", "origin", "ok", "status", "history_retained", "reason", "error_code",
+    "retry_after_seconds", "device_output_trust",
+}
+
+
+def refusal_meta(tool, reason):
+    return {REFUSAL_KEY: {"tool": tool, "reason": reason}}
+
+
+def _refusal(reason):
+    return {"refusal": {"status": "refused", "reason": reason}}
+
 
 class GatewayError(ValueError):
     pass
 
 
 class CallFailed(GatewayError):
-    """A call without a usable result. `effect` is "none" (it did not run or reported its failure) or "unknown"."""
+    """Only a confirmed refusal can have an automatic retry delay."""
 
-    def __init__(self, effect, retry_after=None):
-        super().__init__("page_refused" if effect == "none" else "effect_unknown")
-        self.effect = effect
+    def __init__(self, refusal=None, retry_after=None):
+        super().__init__("page_refused" if refusal else "effect_unknown")
+        self.details = _refusal(refusal) if refusal else {}
         self.retry_after = retry_after  # seconds, only when the gateway allows an automatic retry
 
     @property
@@ -94,30 +123,35 @@ class InvalidResponse(GatewayError):
     """A reply that does not match its request; nothing in it is counted."""
 
     reason = "invalid_response"
+    details = {}
 
 
 def _http_failure(error):
     """Classify a failed HTTP exchange by what the gateway reported about the operation."""
-    if isinstance(error, (httpx.ConnectError, httpx.ConnectTimeout, httpx.UnsupportedProtocol)):
-        return CallFailed("none")  # the request was never delivered
-    if isinstance(error, httpx.HTTPStatusError):
-        response = error.response
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
-        if isinstance(body, dict) and body.get("operation_may_have_completed") is False:
-            retry = None
-            if body.get("automatic_retry") is True:
-                header = response.headers.get("Retry-After", "")
-                # A wait over MAX_RETRY_SECONDS is not shortened: the call is not repeated in this run.
-                retry = int(header) if header.isdigit() else BUSY_RETRY_SECONDS
-                if retry > MAX_RETRY_SECONDS:
-                    retry = None
-            return CallFailed("none", retry)
-        if 400 <= response.status_code < 500:
-            return CallFailed("none")  # the gateway refuses a request it cannot accept before running it
-    return CallFailed("unknown")
+    if isinstance(error, (httpx.ConnectError, httpx.UnsupportedProtocol)):
+        return CallFailed("not_delivered")
+    if not isinstance(error, httpx.HTTPStatusError):
+        return CallFailed()
+    response = error.response
+    try:
+        body = response.json(object_pairs_hook=strict_pairs)
+    except (ValueError, RecursionError):
+        return CallFailed()
+    if not isinstance(body, dict):
+        return CallFailed()
+    code = body.get("error")
+    if set(body) == {"error"} and code in HTTP_REFUSALS.get(response.status_code, ()):
+        return CallFailed(code)
+    if (response.status_code != 503 or set(body) != {"error", "automatic_retry", "operation_may_have_completed"}
+            or body["operation_may_have_completed"] is not False):
+        return CallFailed()
+    if code == "audit_unavailable" and body["automatic_retry"] is False:
+        return CallFailed(code)
+    if code == "server_busy" and body["automatic_retry"] is True:
+        header = response.headers.get("Retry-After", str(BUSY_RETRY_SECONDS))
+        wait = int(header) if re.fullmatch(r"[0-9]{1,3}", header) else None
+        return CallFailed(code, wait if wait is not None and wait <= MAX_RETRY_SECONDS else None)
+    return CallFailed()
 
 
 class HelperClient:
@@ -145,13 +179,23 @@ class HelperClient:
         if notification:
             return None, response
         try:
-            payload = response.json()
-        except ValueError:
-            raise CallFailed("unknown") from None
-        if not isinstance(payload, dict) or payload.get("id") != request["id"]:
-            raise CallFailed("unknown")
-        if not isinstance(payload.get("result"), dict):
-            raise CallFailed("none")  # a JSON-RPC error: the call was refused
+            payload = response.json(object_pairs_hook=strict_pairs)
+        except (ValueError, RecursionError):
+            raise CallFailed() from None
+        if (not isinstance(payload, dict) or payload.get("jsonrpc") != "2.0"
+                or type(payload.get("id")) is not int or payload["id"] != request["id"]):
+            raise CallFailed()
+        if set(payload) == {"jsonrpc", "id", "error"}:
+            error = payload["error"]
+            if (isinstance(error, dict) and set(error) <= {"code", "message", "data"}
+                    and type(error.get("code")) is int and error["code"] == -32602 and _text(error.get("message"))):
+                data = error.get("data")
+                if "data" not in error or (isinstance(data, dict) and data.get("category") == "invalid_params"
+                                           and set(data) <= PROJECTION_FIELDS | {"category", "field"}):
+                    raise CallFailed("invalid_params")
+            raise CallFailed()
+        if set(payload) != {"jsonrpc", "id", "result"} or not isinstance(payload["result"], dict):
+            raise CallFailed()
         return payload["result"], response
 
     def initialize(self):
@@ -171,19 +215,29 @@ class HelperClient:
             try:
                 result, _ = self._request("tools/call", {"name": name, "arguments": arguments}, timeout=timeout)
             except CallFailed as error:
-                if attempt == 1 and error.effect == "none" and error.retry_after is not None:
+                if attempt == 1 and error.retry_after is not None:
                     self.sleep(error.retry_after)
                     continue
                 raise
             break
         structured = result.get("structuredContent")
-        if result.get("isError") or not isinstance(structured, dict):
-            raise CallFailed("unknown")  # a tool error may follow stored snapshots
+        meta = result.get("_meta", {})
+        if result.get("isError") is True:
+            return _tool_failure(name, arguments, result)
+        if (result.get("isError", False) is not False or not isinstance(structured, dict)
+                or not isinstance(meta, dict) or REFUSAL_KEY in meta):
+            raise CallFailed()
         return structured
 
 
 def _text(value):
     return isinstance(value, str) and bool(value)
+
+
+def _name_set(values):
+    if not isinstance(values, list) or not all(_text(name) and name.strip() for name in values):
+        raise InvalidResponse
+    return set(values)
 
 
 def _wait(value):
@@ -211,6 +265,12 @@ def _unit_key(target, unit):
     return target, unit.get("kind"), unit.get("managed_switch")
 
 
+def _count(value):
+    if type(value) is not int or value < 0:
+        raise InvalidResponse
+    return value
+
+
 def _checked_unit(unit, kinds, seen_ids):
     """One unit of a reply: the requested kind, a known status and, for stored data, a confirmed write."""
     if not isinstance(unit, dict) or not _text(unit.get("kind")) or not _known(unit.get("status"), UNIT_STATUSES):
@@ -218,6 +278,9 @@ def _checked_unit(unit, kinds, seen_ids):
     if kinds is not None and unit["kind"] not in kinds:
         raise InvalidResponse
     _checked_names(unit)
+    rows = _count(unit.get("row_count"))
+    if type(unit.get("truncated")) is not bool or (unit["status"] == "empty" and rows):
+        raise InvalidResponse
     identity = unit.get("snapshot_id")
     if identity is not None:
         if not isinstance(identity, str) or SNAPSHOT_ID["state"].fullmatch(identity) is None or identity in seen_ids:
@@ -227,25 +290,73 @@ def _checked_unit(unit, kinds, seen_ids):
     if unit["status"] in DATA_UNITS and identity is None:
         # The Helper names the stored snapshot of every unit it stored; without it the write is not confirmed.
         entry.update(status="failed", reason="unconfirmed_write")
+    elif unit["status"] in DATA_UNITS and unit["truncated"]:
+        if entry.get("reason"):
+            entry["helper_reason"] = entry["reason"]
+        entry.update(status="partial", reason="truncated")
     entry["trend"] = entry["status"] in COMPLETE_UNITS
     return entry
 
 
+def _check_selection(selection, names, after, continuation):
+    """Check this inventory read. Only a request without a cursor accounts for all matches."""
+    total = _count(selection.get("matched"))
+    returned = _count(selection.get("returned"))
+    remaining = _count(selection.get("remaining"))
+    unverified = _count(selection.get("unverified"))
+    if returned != len(names) or total < returned + remaining:
+        raise InvalidResponse
+    if after is None and total != returned + remaining:
+        raise InvalidResponse
+    # A target that left the requested group can give a complete, empty continuation.
+    if continuation and (returned > 1 or remaining or (not returned and unverified)):
+        raise InvalidResponse
+    if "next_after" not in selection:
+        raise InvalidResponse
+    if remaining:
+        if not names or selection["next_after"] != names[-1]:
+            raise InvalidResponse
+    elif selection["next_after"] is not None:
+        raise InvalidResponse
+
+
+def _checked_pending(waiting, kinds, key):
+    """Validate pending work before checking each device against its pending units."""
+    pending_keys = set()
+    for item in waiting:
+        if not isinstance(item, dict) or not _text(item.get("target")) or not _text(item.get("kind")) \
+                or (kinds is not None and item["kind"] not in kinds):
+            raise InvalidResponse
+        _checked_names(item)
+        _wait(item.get("retry_after_seconds"))
+        pending_key = _unit_key(item["target"], item)
+        if (key is not None and pending_key != key) or pending_key in pending_keys:
+            raise InvalidResponse
+        pending_keys.add(pending_key)
+    return pending_keys
+
+
+def _retention_failed(reply):
+    retention = reply.get("retention")
+    return isinstance(retention, dict) and retention.get("ok") is False
+
+
 def _state_page(page, arguments, seen_ids, key=None):
-    """Check one history_capture reply against its request and return (units, targets, pending, issues, next_after).
+    """Check one reply and return (units, targets, pending, issues, unknown groups, selection).
 
     `key` is the (target, kind, managed switch) of a continuation; a page of the selection has none. Raises
     CallFailed when the Helper reports the call as failed (ok=false), InvalidResponse when the reply does not match.
     """
-    if page.get("ok", True) is not True or page.get("status") == "failed":
-        # A call that ran answers complete or partial (a page whose every target failed is partial); a page that
-        # reports itself as failed is taken as a call that did not run.
-        raise CallFailed("none")
-    if page.get("status") not in (None, "complete", "partial"):
+    if not isinstance(page, dict):
+        raise InvalidResponse
+    if page.get("ok", True) is False or page.get("status") == "failed":
+        # A failed page can still contain evidence of writes.
+        raise CallFailed()
+    if page.get("ok", True) is not True or page.get("status") not in ("complete", "partial"):
         raise InvalidResponse
     selection = page.get("selection")
-    devices = page.get("devices", [])
-    waiting = page.get("pending", [])
+    devices = page.get("devices")
+    waiting = page.get("pending")
     if not isinstance(selection, dict) or not isinstance(devices, list) or not isinstance(waiting, list):
         raise InvalidResponse
     after = arguments.get("after")
@@ -255,79 +366,88 @@ def _state_page(page, arguments, seen_ids, key=None):
         named = set(arguments["kinds"]) - {DEFAULT_ALIAS}
         kinds = named | set(DEFAULT_KINDS) if DEFAULT_ALIAS in arguments["kinds"] else named
     issues = set()
+    if _retention_failed(page):
+        issues.add("retention_failed")
     if selection.get("unverified"):
         issues.add("group_unverified")
-    units, targets, pending, names = {}, {}, [], []
+    unknown = _name_set(selection.get("unknown_inventory_groups", []))
+    if not unknown.issubset(arguments.get("inventory_groups", ())):
+        raise InvalidResponse
+    if unknown:
+        issues.add("unknown_inventory_groups")
+    pending_keys = _checked_pending(waiting, kinds, key)
+    units, targets, names, page_ids = {}, {}, [], set()
     for device in devices:
         if not isinstance(device, dict) or not _text(device.get("target")):
             raise InvalidResponse
         target = device["target"]
         if (requested is not None and target not in requested) or (after is not None and target <= after) \
-                or (names and target <= names[-1]) or not _known(device.get("status", "complete"), TARGET_STATUSES):
+                or (names and target <= names[-1]) or not _known(device.get("status"), TARGET_STATUSES):
             raise InvalidResponse  # an unrelated, repeated or out-of-order target
         if device.get("reason") is not None and not _text(device["reason"]):
             raise InvalidResponse
         names.append(target)
-        device_units, required = device.get("units", []), device.get("missing", [])
+        device_units, required = device.get("units"), device.get("missing")
         if not isinstance(device_units, list) or not isinstance(required, list):
             raise InvalidResponse
+        status = device["status"]
+        accounted = {kind for name, kind, _ in pending_keys if name == target}
+        has_pending = bool(accounted)
+        if status == "complete" and (has_pending or not device_units or device.get("reason")):
+            raise InvalidResponse
         listed = []
-        accounted = {item["kind"] for item in waiting if isinstance(item, dict) and item.get("target") == target
-                     and _text(item.get("kind"))}
         for unit in device_units:
-            entry = _checked_unit(unit, kinds, seen_ids)
-            if key is not None and _unit_key(target, entry) != key:
+            entry = _checked_unit(unit, kinds, page_ids)
+            unit_key = _unit_key(target, entry)
+            if key is not None and unit_key != key:
                 raise InvalidResponse  # a continuation answers its own unit only
-            if _unit_key(target, entry) in units:
+            if unit_key in units:
                 raise InvalidResponse  # one reply reports a unit once; a continuation repeats it in its own reply
+            # Compare the Helper's original statuses before a local downgrade for truncation or a missing ID.
+            if status == "complete" and unit["status"] not in COMPLETE_UNITS:
+                raise InvalidResponse
+            if unit_key in pending_keys and unit["status"] != "failed":
+                raise InvalidResponse
             accounted.add(entry["kind"])
-            units[_unit_key(target, entry)] = {"target": target, **entry}
-            listed.append(units[_unit_key(target, entry)])
+            units[unit_key] = {"target": target, **entry}
+            listed.append(units[unit_key])
         for item in required:
-            if not isinstance(item, dict):
+            if (not isinstance(item, dict) or not _text(item.get("kind"))
+                    or type(item.get("required", False)) is not bool):
                 raise InvalidResponse
             _checked_names(item)
-            if item.get("required") is not True or not _text(item.get("kind")):
+            if not item.get("required"):
                 continue
             accounted.add(item["kind"])
             unit_key = _unit_key(target, item)
-            if key is not None and unit_key != key:
-                continue
+            if (status == "complete" or unit_key in units or unit_key in pending_keys
+                    or (key is not None and unit_key != key)):
+                raise InvalidResponse
             # An explicitly selected unit that is not measured: never dropped from the run's result.
             units[unit_key] = {"target": target, "status": "failed", **{
                 name: item[name] for name in ("kind", "managed_switch", "reason") if name in item}, "trend": False}
             listed.append(units[unit_key])
-        status = device.get("status")
         if named is not None and status != "failed" and not named <= accounted:
             # The Helper reports every kind named in the request as a unit, as pending or as a required missing unit;
             # only a failed target may stop before it.
             raise InvalidResponse
+        if status == "partial" and has_pending and not device.get("reason"):
+            # The pending units describe this failure. A successful continuation can resolve it.
+            continue
         if not listed:
             targets[target] = {"target": target, "status": "failed", "reason": device.get("reason") or "no_units"}
-        elif status in ("failed", "partial") and all(unit["status"] in COMPLETE_UNITS for unit in listed):
-            # The target itself did not complete although every unit it lists is stored: a partial target, not a
-            # partial unit.
+        elif status == "failed" or (status == "partial" and (device.get("reason") or all(u["trend"] for u in listed))):
+            # A separate target failure persists even if a pending unit later succeeds.
             targets[target] = {"target": target, "status": status, "reason": device.get("reason") or "target_" + status}
-    for item in waiting:
-        if not isinstance(item, dict) or item.get("target") not in names or not _text(item.get("kind")) \
-                or (kinds is not None and item["kind"] not in kinds):
-            raise InvalidResponse
-        _checked_names(item)
-        _wait(item.get("retry_after_seconds"))
-        if key is not None and _unit_key(item["target"], item) != key:
-            raise InvalidResponse
-        pending.append(item)
-    next_after = selection.get("next_after")
-    remaining = selection.get("remaining", 0)
-    if type(remaining) is not int or remaining < 0 or "next_after" not in selection:
+    if any(target not in names for target, _, _ in pending_keys):
         raise InvalidResponse
-    if next_after is not None:
-        # The cursor continues after the last target of this page, and only a page of the selection has one.
-        if key is not None or not names or next_after != names[-1]:
-            raise InvalidResponse
-    elif remaining:
+    _check_selection(selection, names, after, key is not None)
+    partial = selection["remaining"] or selection["unverified"] or waiting or any(
+        device["status"] != "complete" for device in devices)
+    if page["status"] != ("partial" if partial else "complete") or not seen_ids.isdisjoint(page_ids):
         raise InvalidResponse
-    return units, targets, pending, issues, next_after
+    seen_ids.update(page_ids)
+    return units, targets, waiting, issues, unknown, selection
 
 
 def _merge(units, found):
@@ -335,10 +455,6 @@ def _merge(units, found):
     for key, unit in found.items():
         if units.get(key, {}).get("status") not in COMPLETE_UNITS:
             units[key] = unit
-
-
-def _stop(issues, error):
-    issues.add(error.reason)
 
 
 def capture_state(helper, args, sleep=time.sleep):
@@ -351,51 +467,58 @@ def capture_state(helper, args, sleep=time.sleep):
         selection["kinds"] = list(dict.fromkeys(args.kinds))
     timeout = STATE_TIMEOUT_SECONDS + STATE_HTTP_MARGIN_SECONDS
     units, targets, issues, pending, seen_ids = {}, {}, set(), [], set()
+    unknown = set()
     position = {"pages": 0, "next_after": None, "complete": False}
-    covered = []
+    details = {}
+    covered = set()
+    previous_remaining = None
     after = None
-    for _ in range(MAX_PAGES):
+    # Each nonterminal page advances to its last name, even if the inventory grows.
+    while True:
         arguments = {**selection, "timeout_seconds": STATE_TIMEOUT_SECONDS, **({"after": after} if after else {})}
         try:
             page = helper.call("history_capture", arguments, timeout)
-            found, failed_targets, waiting, page_issues, after = _state_page(page, arguments, set(seen_ids))
+            found, failed_targets, waiting, page_issues, missing, counts = _state_page(page, arguments, seen_ids)
         except (CallFailed, InvalidResponse) as error:
             # Keep what earlier pages confirmed; the next run starts again (a call with an unknown effect is never
             # repeated: its snapshots, if any, are found by history_changes).
-            _stop(issues, error)
+            issues.add(error.reason)
+            details = error.details
             break
-        seen_ids.update(unit["snapshot_id"] for unit in found.values() if unit.get("snapshot_id"))
-        covered.extend(target for target, *_ in found)
-        covered.extend(failed_targets)
+        # A change on either side of the cursor can leave a gap in an otherwise valid sweep.
+        tail = counts["returned"] + counts["remaining"]
+        if after is not None and (tail != previous_remaining or counts["matched"] - tail != len(covered)):
+            issues.add("selection_changed")
+        previous_remaining = counts["remaining"]
+        after = counts["next_after"]
+        covered.update(device["target"] for device in page["devices"])
         _merge(units, found)
         targets.update(failed_targets)
         issues.update(page_issues)
+        unknown.update(missing)
         pending.extend(waiting)
         position["pages"] += 1
         position["next_after"] = after
-        if not after:
+        if after is None:
             position["complete"] = True
             break
-    else:
-        issues.add("page_limit")
     if position["complete"] and "targets" in selection:
-        for target in set(selection["targets"]) - set(covered):
+        for target in set(selection["targets"]) - covered:
             targets[target] = {"target": target, "status": "failed", "reason": "target_missing"}
-    if issues & STOPPED:
-        # The run stopped: pending units are not continued.
-        for item in pending:
-            key = _unit_key(item["target"], item)
-            if units.get(key, {}).get("status") not in COMPLETE_UNITS:
-                units.setdefault(key, _pending_unit(item, key))["reason"] = item.get("reason") or "pending"
-        pending = []
+    # Keep no_units for an unresolved target that initially reported only pending work.
+    pending_only = {item["target"] for item in pending}
+    if pending_only:
+        pending_only.difference_update(target for target, _, _ in units)
     retry = {}
     for item in pending:
         key = _unit_key(item["target"], item)
         units.setdefault(key, _pending_unit(item, key))
-        if units[key].get("status") in COMPLETE_UNITS:
-            continue
-        units[key]["reason"] = item.get("reason") or units[key].get("reason") or "pending"
-        _retry_after(retry, key, item)
+        if issues & STOPPED:
+            # Keep pending work in the summary, but never continue after a stopped page.
+            units[key]["reason"] = item.get("reason") or "pending"
+        else:
+            units[key]["reason"] = item.get("reason") or units[key].get("reason") or "pending"
+            _retry_after(retry, key, item)
 
     # Continue every pending unit by its exact (target, kind, serial) until it is captured, stops for another
     # reason or the run has made MAX_RETRIES continuation calls; a unit pending again (read_limit, timeout, or
@@ -422,22 +545,27 @@ def capture_state(helper, args, sleep=time.sleep):
                          "managed_switches": [serial] if serial else []}
             try:
                 page = helper.call("history_capture", arguments, timeout)
-                found, failed_targets, waiting, page_issues, _ = _state_page(page, arguments, set(seen_ids), key)
+                found, failed_targets, waiting, page_issues, missing, _ = _state_page(page, arguments, seen_ids, key)
             except (CallFailed, InvalidResponse) as error:
-                _stop(issues, error)
+                issues.add(error.reason)
+                details = error.details
                 units[key]["reason"] = error.reason
                 continue
-            seen_ids.update(unit["snapshot_id"] for unit in found.values() if unit.get("snapshot_id"))
             _merge(units, found)
             targets.update(failed_targets)
             issues.update(page_issues)
+            unknown.update(missing)
             if units[key].get("status") in COMPLETE_UNITS:
                 continue
             for item in waiting:
                 units[key]["reason"] = item.get("reason") or units[key]["reason"]
                 _retry_after(retry, key, item)
+    for item in pending:
+        target = item["target"]
+        if target in pending_only and not units[_unit_key(target, item)]["trend"]:
+            targets.setdefault(target, {"target": target, "status": "failed", "reason": "no_units"})
     return {"units": list(units.values()), "targets": list(targets.values()), "issues": sorted(issues),
-            "position": position}
+            "position": position, **details, **({"unknown_inventory_groups": sorted(unknown)} if unknown else {})}
 
 
 def _pending_unit(item, key):
@@ -456,12 +584,15 @@ def _retry_after(retry, key, item):
 
 def _config_targets(helper, args):
     if args.target:
-        return sorted(set(args.target))
+        return sorted(set(args.target)), None
     status = helper.call("helper_status", {}, 30)
-    aliases = status.get("aliases")
-    if not isinstance(aliases, list):
-        raise GatewayError("helper_status lists no targets")
-    return sorted(alias for alias in aliases if isinstance(alias, str))
+    aliases = _name_set(status.get("target_aliases"))
+    if "aliases" in status and _name_set(status["aliases"]) != aliases:
+        raise InvalidResponse
+    invalid = status.get("invalid_target_count", 0)
+    if status.get("ok", True) is not True or type(invalid) is not int or invalid < 0:
+        raise InvalidResponse
+    return sorted(aliases), invalid
 
 
 def _config_scope(scope, target):
@@ -473,76 +604,161 @@ def _config_scope(scope, target):
     inventory = {} if inventory is None else inventory
     access = inventory.get("config_access") if isinstance(inventory, dict) else False
     access = [] if access is None else access
-    if scope.get("target", target) != target or not isinstance(groups, list) or not isinstance(access, list) \
-            or not all(isinstance(group, str) for group in groups):
+    if scope.get("ok", True) is not True or scope.get("target", target) != target or "ssh_platform" not in scope:
         raise InvalidResponse
-    return groups, access, scope.get("ssh_platform")
+    platform = scope["ssh_platform"]
+    rights = _name_set(access)
+    if not rights <= CONFIG_RIGHTS or (platform is not None and not _text(platform)):
+        raise InvalidResponse
+    return _name_set(groups), rights, platform
 
 
-def _config_outcome(result, target, seen_ids):
-    """The unit status of a config_backup reply: ok, incomplete or failed with its reason."""
-    if result.get("target") != target:
-        raise InvalidResponse  # a backup of another (or an unnamed) target
-    status = result.get("status")
-    if status in ("ok", "complete", "incomplete"):
-        identity = result.get("snapshot_id")
-        if result.get("ok") is not True:
-            raise InvalidResponse  # a stored status with ok=false
-        if not isinstance(identity, str) or SNAPSHOT_ID["config"].fullmatch(identity) is None or identity in seen_ids:
-            return {"status": "failed", "reason": "unconfirmed_write"}
+def _config_platform(platform):
+    """Only the Fortinet alias differs from the platform of the stored backup."""
+    return "fortios" if platform == "fortinet" else platform
+
+
+def _failed_receipt(result):
+    return (result.get("status") == "failed" and result.get("ok") is False
+            and result.get("history_retained", False) is False
+            and not any(key in result for key in ("snapshot_id", "captured_at", "bytes", "retention", "identical_to"))
+            and ("error_code" not in result or "reason" not in result or result["error_code"] == result["reason"]))
+
+
+def _config_outcome(result, target, platform, seen_ids):
+    """Check a backup receipt before counting the write or allowing a retry."""
+    if result.get("target") != target or _config_platform(result.get("platform")) != _config_platform(platform):
+        raise InvalidResponse
+
+    # Reserve even a disputed ID for this run. A failed unit keeps it for lookup but never counts as stored.
+    identity = result.get("snapshot_id")
+    valid_id = isinstance(identity, str) and SNAPSHOT_ID["config"].fullmatch(identity) is not None
+    fresh = valid_id and identity not in seen_ids
+    invalid = {"status": "failed", "reason": "invalid_response"}
+    if valid_id:
         seen_ids.add(identity)
+        invalid["snapshot_id"] = identity
+
+    status = result.get("status")
+    reason = result.get("reason")
+    if status in ("ok", "complete", "incomplete"):
+        if (result.get("ok") is not True or result.get("history_retained", True) is not True
+                or "error_code" in result or reason == "capture_busy"):
+            return invalid
+        if not fresh:
+            return {**invalid, "reason": "unconfirmed_write"}
         return {"status": "incomplete" if status == "incomplete" else "ok", "snapshot_id": identity,
-                **({"reason": result["reason"]} if _text(result.get("reason")) else {})}
-    if status != "failed" or result.get("ok", False) is not False:
-        raise InvalidResponse
-    reason = result.get("reason") or result.get("error_code")
-    return {"status": "failed", "reason": reason if _text(reason) else "backup_failed"}
+                **({"reason": reason} if _text(reason) else {})}
+
+    if not _failed_receipt(result):
+        return invalid
+    code = result.get("error_code", reason)
+    if code == "capture_busy" and set(result) <= FAILED_BACKUP_FIELDS:
+        return {"status": "failed", "reason": code, **_refusal(code)}
+    return {"status": "failed", "reason": "effect_unknown"}
+
+
+def _tool_failure(name, arguments, result):
+    """Only a marked, matching busy receipt can enter the existing backup retry loop."""
+    meta = result.get("_meta")
+    marker = meta.get(REFUSAL_KEY) if isinstance(meta, dict) else None
+    structured = result.get("structuredContent")
+    if (not isinstance(marker, dict) or set(marker) != {"tool", "reason"} or marker["tool"] != name
+            or set(meta) - {REFUSAL_KEY, "netops/redactions", "netops/device-output-trust"}
+            or not isinstance(result.get("content"), list) or not result["content"]
+            or not all(isinstance(item, dict) and item.get("type") == "text" and isinstance(item.get("text"), str)
+                       for item in result["content"])
+            or set(result) - {"content", "isError", "_meta", "structuredContent"}):
+        raise CallFailed()
+    reason = marker["reason"]
+    if "structuredContent" not in result and set(meta) == {REFUSAL_KEY} and _known(reason, ADMISSION_REASONS):
+        raise CallFailed(reason)
+    if (reason in ("delegated-results-denied", "read-scope-denied") and isinstance(structured, dict)
+            and structured.get("ok") is False and structured.get("reason") == reason
+            and set(structured) <= PROJECTION_FIELDS | {"ok", "reason"}):
+        raise CallFailed(reason)
+    if name != "config_backup" or not _known(reason, BACKUP_REFUSALS) or not isinstance(structured, dict):
+        raise CallFailed()
+    if (set(structured) - FAILED_BACKUP_FIELDS or structured.get("target") != arguments["target"]
+            or _config_platform(structured.get("platform")) != _config_platform(arguments["platform"])
+            or structured.get("origin", "backup") != "backup" or structured.get("error_code") != reason
+            or not _failed_receipt(structured)):
+        raise CallFailed()
+    if reason == "capture_busy":
+        wait = structured.get("retry_after_seconds", CONFIG_RETRY_SECONDS)
+        if type(wait) is int and 0 <= wait <= MAX_RETRY_SECONDS:
+            return structured
+        raise CallFailed()
+    if "retry_after_seconds" in structured:
+        raise CallFailed()
+    raise CallFailed(reason)
 
 
 def capture_config(helper, args, sleep=time.sleep):
     units, seen_ids = [], set()
     groups = set(args.inventory_group or ())
-    for target in _config_targets(helper, args):
+    unmatched = groups.copy()
+    targets, invalid = _config_targets(helper, args)
+    skipped, issues = [], set()
+    if invalid:
+        issues.add("invalid_targets")
+    for target in targets:
         unit = {"target": target, "kind": "config"}
         try:
             scope_groups, access, platform = _config_scope(helper.call("target_scope", {"target": target}, 30), target)
         except InvalidResponse:
             units.append({**unit, "status": "failed", "reason": "invalid_response"})
             continue
-        except (httpx.HTTPError, GatewayError):
-            units.append({**unit, "status": "failed", "reason": "target_scope_unavailable"})
+        except (httpx.HTTPError, GatewayError) as error:
+            details = error.details if isinstance(error, CallFailed) else {}
+            units.append({**unit, "status": "failed", "reason": "target_scope_unavailable", **details})
             continue
-        if groups and not groups.intersection(scope_groups):
+        unmatched.difference_update(scope_groups)
+        if groups and groups.isdisjoint(scope_groups):
             continue
-        if "read" not in access or "compare" not in access or not isinstance(platform, str):
-            units.append({**unit, "status": "failed", "reason": "policy_scope"})
+        if platform is None or access != CONFIG_RIGHTS:
+            if args.target:
+                units.append({**unit, "status": "failed", "reason": "policy_scope"})
+                issues.add("policy_scope")
+            else:
+                skipped.append({"target": target, "reason": "policy_scope"})
             continue
         for attempt in (1, 2):
             try:
                 result = helper.call("config_backup", {"target": target, "platform": platform}, CONFIG_HTTP_SECONDS)
-                if result.get("status") == "failed" and "capture_busy" in (result.get("reason"),
-                                                                            result.get("error_code")):
-                    # Another backup of this target holds its slot: nothing was stored, a later attempt is safe.
-                    wait = _wait(result.get("retry_after_seconds"))
+                outcome = _config_outcome(result, target, platform, seen_ids)
+                if outcome["status"] in DATA_UNITS and _retention_failed(result):
+                    issues.add("retention_failed")
+                if outcome.get("reason") == "capture_busy":
+                    wait = _wait(result.get("retry_after_seconds", CONFIG_RETRY_SECONDS))
+                    if wait is None or wait > MAX_RETRY_SECONDS:
+                        raise InvalidResponse
                     if attempt == 1:
-                        sleep(min(CONFIG_RETRY_SECONDS if wait is None else wait, MAX_RETRY_SECONDS))
+                        sleep(wait)
                         continue
-                outcome = _config_outcome(result, target, seen_ids)
             except (CallFailed, InvalidResponse) as error:
-                outcome = {"status": "failed", "reason": error.reason}
+                outcome = {"status": "failed", "reason": error.reason, **error.details}
             break
         units.append({**unit, **outcome})
-    return {"units": units}
+    if unmatched:
+        issues.add("unmatched_inventory_groups")
+    if not args.target and not units and (skipped or not issues):
+        issues.add("no_authorized_targets")
+    return {"units": units, "skipped": skipped, "issues": sorted(issues),
+            **({"invalid_target_count": invalid} if invalid is not None else {}),
+            **({"unmatched_inventory_groups": sorted(unmatched)} if unmatched else {})}
 
 
 def summary(units, targets=(), issues=()):
-    """complete: every unit stored complete and nothing else is open; incomplete: at least one unit stored data
-    (or an empty selection without an issue); failed: no unit stored data."""
+    """A run without stored data fails except for empty state selections and explicit policy exclusions."""
     stored = [unit for unit in units if unit.get("status") in DATA_UNITS and unit.get("snapshot_id")]
     if units and len(stored) == len(units) and not targets and not issues \
             and all(unit["status"] in COMPLETE_UNITS for unit in units):
         return "complete"
     if stored or not (units or targets or issues):
+        return "incomplete"
+    if (units and set(issues) - {"unmatched_inventory_groups"} == {"policy_scope"}
+            and all(unit.get("reason") == "policy_scope" for unit in units)):
         return "incomplete"
     return "failed"
 
@@ -591,10 +807,11 @@ def _run(args, result, client_factory, sleep):
             helper = HelperClient(client, args.endpoint, sleep)
             helper.initialize()
             outcome = (capture_config if args.kind == "config" else capture_state)(helper, args, sleep)
-        units, targets, issues = outcome["units"], outcome.get("targets", []), outcome.get("issues", [])
-        result.update(status=summary(units, targets, issues), units=units)
-        if args.kind == "state":
-            result.update(targets=targets, issues=issues, position=outcome["position"])
+        result.update(outcome, status=summary(outcome["units"], outcome.get("targets", []), outcome["issues"]))
+    except InvalidResponse:
+        result["reason"] = "invalid_response"
+    except CallFailed as error:
+        result.update(reason="gateway_unavailable", **error.details)
     except (httpx.HTTPError, InputError, OSError, ValueError):
         result["reason"] = "gateway_unavailable"
     print(json.dumps(result, allow_nan=False))

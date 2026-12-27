@@ -20,7 +20,8 @@ import pytest
 from netops_core import disclosure_strict
 from netops_core.platforms import normalize as core_platform
 from netops_helper import config_visibility, configuration
-from netops_helper.config_indented import EosStreamRedactor, NxosStreamRedactor
+from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
+from netops_helper.config_indented import NxosStreamRedactor, bind_redactor
 from strict_diff_support import (HEADER, HIDDEN_LINES, assert_diff_subset, edited, edits, replaced, side,
                                  with_hidden_line)
 from test_config_backup import (CAPTURES, archive_paths, backup, call, capture_specs, drift, restart,  # noqa: F401
@@ -153,7 +154,7 @@ def _with_capture_records(platform, identity, device_text):
     """The stored snapshot with the hidden records (one per masked value) of its capture consumer. The engine keeps
     none for the captures of 1.0.19, so ``secrets_changed`` stays empty there; the comparison still reads the records
     a snapshot carries."""
-    redactor = {"arista_eos": EosStreamRedactor, "cisco_nxos": NxosStreamRedactor}[platform]((), "all")
+    redactor = {"arista_eos": bind_redactor(EosStreamRedactor), "cisco_nxos": NxosStreamRedactor}[platform]((), "all")
     redactor.feed(device_text[device_text.index("! Command" if platform == "arista_eos" else "!Command"):].encode())
     _, hidden, _ = redactor.finish()
     configuration._SNAPSHOTS[identity] = dataclasses.replace(configuration._SNAPSHOTS[identity], hidden=hidden)

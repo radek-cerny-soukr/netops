@@ -62,8 +62,13 @@ def syslog_changes(changes):
         raise refuse("linux_request_invalid", "syslog-host takes only port and protocol")
     port = changes.get("port", 514)
     protocol = changes.get("protocol", "udp")
-    if isinstance(port, str) and port.isdigit():
-        port = int(port)
+    if isinstance(port, str) and port.isdecimal():
+        # Accept leading zeros without converting an unbounded string to an integer.
+        digits, port = port, 0
+        for digit in digits:
+            port = port * 10 + int(digit)
+            if port > 65535:
+                break
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise refuse("linux_request_invalid", "port must be an integer 1..65535")
     if protocol not in PROTOCOLS:

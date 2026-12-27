@@ -1,4 +1,3 @@
-import copy
 import hashlib
 import json
 import os
@@ -13,6 +12,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import redteam
+import test_health_bootstrap_profile as base
 from test_health_bootstrap_namespace_scope import scope_fixture
 
 CID = "a" * 64
@@ -22,54 +22,16 @@ ORIGINAL = {"id": CID, "image": IMAGE, "pid": 100, "running": True, "restarts": 
 SECRET = "SYNTHETIC_PRIVATE_STDERR_MUST_NOT_BE_REPORTED"
 
 
-def valid_trace(cycles=2):
-    cgroup = "/docker/" + CID
-    rows = []
-    for pid, uid, argv, parent in ((100, 51000, ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "serve"], [90, 900]),
-                                   (101, 51001, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "helper"], [100, 1000]),
-                                   (102, 51002, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "auditor"], [100, 1000]),
-                                   (103, 51003, ["/usr/local/bin/python", "-IBu", "-m", "netops", "worker", "admin"], [100, 1000])):
-        binding = {"method": "procdir+pidfd", "key_before": [pid, 1000], "key_after": [pid, 1000],
-                   "procdir_identity": [9, pid], "procdir_identity_after": [9, pid], "cgroup": cgroup, "bound_at": 100.0}
-        rows.append({"key": [pid, 1000], "parent": parent, "argv": argv, "binding": binding,
-                     "uids": [uid] * 4, "gids": [uid] * 4, "groups": [51004] if argv[-1] in ("helper", "admin") else [], "nnp": 1,
-                     "caps": dict.fromkeys(("inh", "prm", "eff", "bnd", "amb"), 0)})
-    shim = {"key": [90, 900], "exe_identity": [8, 1001], "exe": "/usr/bin/containerd-shim-runc-v2",
-            "argv": ["/usr/bin/containerd-shim-runc-v2", "-namespace", "moby", "-id", CID, "-address", "synthetic-socket"]}
-    samples = []
-    for index in range(851):
-        now = 100 + index / 10
-        observed = copy.deepcopy(rows)
-        for row in observed:
-            row.update(read_started_at=now, read_finished_at=now)
-        samples.append({"time": now, "complete": True, "shim": copy.deepcopy(shim), "pids": [100, 101, 102, 103],
-                        "processes": observed, "exited": [], "exit_proofs": [], "races": [], "failures": []})
+def valid_trace(cycles=2, *, command=base.HEALTH):
+    trace = base.fixture()
     for first, pid in ((100, 200), (400, 201))[:cycles]:
-        birth = int(samples[first]["time"] * 100)
-        binding = {"method": "procdir+pidfd", "key_before": [pid, birth], "key_after": [pid, birth],
-                   "procdir_identity": [9, pid], "procdir_identity_after": [9, pid], "cgroup": cgroup,
-                   "bound_at": samples[first]["time"]}
-        health = {"key": [pid, birth], "parent": [90, 900],
-                  "argv": ["/usr/local/bin/python", "-IBu", "/usr/local/bin/netops", "health"],
-                  "binding": binding, "uids": [51000] * 4, "gids": [51000] * 4,
-                  "groups": [], "nnp": 1, "caps": dict.fromkeys(("inh", "prm", "eff", "bnd", "amb"), 0)}
-        for sample in samples[first:first + 3]:
-            row = copy.deepcopy(health)
-            row.update(read_started_at=sample["time"], read_finished_at=sample["time"])
-            sample["processes"].append(row)
-            sample["pids"].append(pid)
-        ended = samples[first + 3]
-        ended["exited"] = [[pid, birth]]
-        ended["exit_proofs"] = [{"kind": "reaped", "key": [pid, birth], "binding": copy.deepcopy(binding),
-                                 "proc_missing": True, "poll_before": 17, "poll_after": 17, "replacement_key": None,
-                                 "read_started_at": ended["time"], "read_finished_at": ended["time"]}]
-    predicate_sha = hashlib.sha256(Path(redteam.__file__).with_name("health_bootstrap_profile.py").read_bytes()).hexdigest()
-    trace = {"collector_schema": "health-bootstrap-trace-v4", "predicate_sha256": predicate_sha, "container_id": CID, "clock": "CLOCK_BOOTTIME",
-            "uid_namespace": "container", "ticks_per_second": 100, "health_interval": 30, "health_timeout": 10,
-            "begin": 100.0, "end": 185.0, "init": [100, 1000], "cgroup": cgroup, "samples": samples,
-            "initial_metadata": copy.deepcopy(ORIGINAL), "final_metadata": copy.deepcopy(ORIGINAL),
-            "assessment": {"passed": True}}
-    return scope_fixture(trace)
+        birth = int(trace["samples"][first]["time"] * 100)
+        child = base.process(pid, birth, 51000, command, base.SHIM)
+        base.insert(trace, first, first + 3, child, exited=True)
+    predicate = Path(redteam.__file__).with_name("health_bootstrap_profile.py")
+    trace.update(predicate_sha256=hashlib.sha256(predicate.read_bytes()).hexdigest(),
+                 initial_metadata=dict(ORIGINAL), final_metadata=dict(ORIGINAL), assessment={"passed": True})
+    return scope_fixture(base.observed_fixture(trace))
 
 
 class Context:
@@ -161,6 +123,17 @@ class ProcessProfileInvocation(unittest.TestCase):
         self.assertEqual(summary["role_uids"], {"gateway": 51000, "helper": 51001, "auditor": 51002, "admin": 51003})
         self.assertNotIn(CID, item[3])
         self.assertNotIn("argv", item[3])
+
+    def test_released_health_trace_remains_readable_but_cannot_qualify_the_current_image(self):
+        from health_bootstrap_profile import assess_trace
+        trace = valid_trace(command=base.HEALTH[:-1])
+        current = trace["predicate_sha256"]
+        trace["predicate_sha256"] = "05bc52295a54a7182391b1201d6d9ddcd4376a215f72e24c7472eaf6087728eb"
+        self.assertTrue(assess_trace(trace)["passed"])
+        self.assertEqual(self.invoke(trace)[0][2], "FAIL")
+        trace["predicate_sha256"] = current
+        self.assertFalse(assess_trace(trace)["passed"])
+        self.assertEqual(self.invoke(trace)[0][2], "FAIL")
 
     def test_legacy_header_cannot_downgrade_canonical_scope(self):
         trace = valid_trace()

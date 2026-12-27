@@ -263,9 +263,48 @@ class Repository(unittest.TestCase):
         # Review O4 finding 2: profiles of v1.0.12 restored under the texts of PR #17.
         self.pr17(**self.profiles_1012)
         self.write_report()
+        report = json.loads(self.enrollment.read_text())
+        result = dict(report, re_enroll_state="no")
+        rows = docs_gate.check_upgrade(docs_gate.Tree(self.repo), "1.0.13", "1.0.12", result)
+        self.assertIn(("FAIL", "upgrade-instruction", "README.md requires re-enrollment, but enrollment_diff "
+                       "1.0.12 -> 1.0.13 finds the binding unchanged"), rows)
+        self.pr17(**self.silent_documents())
+        (status, _, detail), = docs_gate.check_upgrade(docs_gate.Tree(self.repo), "1.0.13", "1.0.12", result)
+        self.assertEqual(status, "PASS")
+        self.assertIn("re-enroll not required", detail)
+
+    @staticmethod
+    def silent_documents():
+        return {"README.md": "NetOps 1.0.13\n", "docs/quickstart-1.0.md": "Start 1.0.13.\n",
+                "release/notes-1.0.13.md": fixture("1.0.13-notes-1.0.13.md")}
+
+    def test_an_unknown_effect_confirms_no_instruction(self):
+        # This tree has no plugin sources, so the enrollments with their own binding cannot be compared.
+        for documents in ({}, self.silent_documents()):
+            self.pr17(**dict(self.profiles_1012, **documents))
+            self.write_report()
+            report = json.loads(self.enrollment.read_text())
+            self.assertEqual((report["re_enroll"], report["re_enroll_state"]), (False, "unknown"))
+            for enrollment in (True, False):
+                with self.subTest(silent=bool(documents), enrollment=enrollment):
+                    rc, out = self.run_gate("--enforce", enrollment=enrollment)
+                    self.assertEqual(rc, 1, out)
+                    self.assertIn("docs_gate: FAIL upgrade-instruction 1.0.12 -> 1.0.13: the effect on the enrollment "
+                                  "is unknown (", out)
+                    self.assertIn("renew the binding snapshot (--write-snapshot) and the report (--output)", out)
+                    self.assertNotIn("binding unchanged", out)
+                    self.assertNotIn("not required", out)
+                    self.assertNotIn("PASS upgrade-instruction", out)
+
+    def test_a_report_that_calls_an_unknown_effect_unchanged_fails(self):
+        self.pr17(**self.profiles_1012)
+        self.write_report()
+        report = json.loads(self.enrollment.read_text())
+        self.enrollment.write_text(json.dumps(dict(report, re_enroll_state="no")))
         rc, out = self.run_gate("--enforce")
         self.assertEqual(rc, 1, out)
-        self.assertIn("README.md requires re-enrollment, but enrollment_diff 1.0.12 -> 1.0.13 finds the binding unchanged", out)
+        self.assertIn("FAIL enrollment-report", out)
+        self.assertIn("it says re-enroll=no, the recomputation re-enroll=unknown", out)
 
     def test_stale_enrollment_result_of_the_same_versions_fails(self):
         # Review O4 finding 2, reproduction: the old result of the same version pair passed with --enforce.
@@ -276,8 +315,8 @@ class Repository(unittest.TestCase):
         self.assertEqual(rc, 1, out)
         self.assertIn("FAIL enrollment-report the enrollment_diff result for 1.0.12 -> 1.0.13 was computed from other "
                       "binding inputs: the to fingerprint", out)
-        self.assertIn("it says re-enroll=yes, the recomputation re-enroll=no", out)
-        self.assertIn("README.md requires re-enrollment, but enrollment_diff 1.0.12 -> 1.0.13 finds the binding unchanged", out)
+        self.assertIn("it says re-enroll=yes, the recomputation re-enroll=unknown", out)
+        self.assertIn("FAIL upgrade-instruction 1.0.12 -> 1.0.13: the effect on the enrollment is unknown", out)
 
     def test_result_without_fingerprints_fails(self):
         self.pr17()
@@ -294,6 +333,32 @@ class Repository(unittest.TestCase):
         rc, out = self.run_gate()
         self.assertEqual(rc, 2, out)
         self.assertIn("compares 1.0.11 -> 1.0.12, not 1.0.12 -> 1.0.13", out)
+
+    def test_a_report_that_contradicts_itself_is_refused(self):
+        self.pr17()
+        self.write_report()
+        report = json.loads(self.enrollment.read_text())
+        self.assertEqual((report["re_enroll"], report["re_enroll_state"]), (True, "yes"))
+        for flag, state in ((False, "yes"), (True, "no"), (True, "unknown"), (True, None), (False, "maybe")):
+            with self.subTest(flag=flag, state=state):
+                self.enrollment.write_text(json.dumps(dict(report, re_enroll=flag, re_enroll_state=state)))
+                rc, out = self.run_gate("--enforce")
+                self.assertEqual(rc, 2, out)
+                self.assertIn("contradicts itself: re_enroll=%s, re_enroll_state=%s" % (
+                    json.dumps(flag), json.dumps(state)), out)
+        # An older result has no state. Its flag must still equal the recomputed one.
+        del report["re_enroll_state"]
+        for flag, expected in ((True, 0), (False, 1)):
+            self.enrollment.write_text(json.dumps(dict(report, re_enroll=flag)))
+            rc, out = self.run_gate("--enforce")
+            self.assertEqual(rc, expected, out)
+
+    def test_the_flag_of_a_report_must_equal_the_recomputation(self):
+        computed = enrollment_diff.compare(*(enrollment_diff.snapshot(docs_gate.Tree(self.repo, ref))
+                                             for ref in ("v1.0.12", "v1.0.13")))
+        self.assertEqual([row[0] for row in docs_gate.check_report(computed, computed)], ["PASS"])
+        (status, check, _), = docs_gate.check_report(dict(computed, re_enroll=False), computed)
+        self.assertEqual((status, check), ("FAIL", "enrollment-report"))
 
     def test_change_of_tagged_notes_fails(self):
         notes = fixture("1.0.13-notes-1.0.13.md").replace("1.0.13", "1.0.13 (corrected)", 1)

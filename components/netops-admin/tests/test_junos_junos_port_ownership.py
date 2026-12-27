@@ -13,13 +13,16 @@ import pytest
 from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos, fixture
 
-from netops_admin import access, exec_junos, execute, junos
+from netops_admin import access, execute, plugin_host
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from test_access import Shell, device_access
 from test_junos import CHANGE, COMPARE, EMPTY, ENTER, LEAVE, NAME, PROBE, SCREEN, make_runtime, steps
 from approved_apply import approved_apply
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
 
 COUNTER = iter(range(1, 10000))
 SELECTED = fixture("show-configuration-system-display-set-selected__junos_port_ownership-after.txt")

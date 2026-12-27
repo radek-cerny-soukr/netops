@@ -151,6 +151,11 @@ def run_fixture(args):
 # checked. A rehearsal only: it closes no acceptance report.
 XT_STEPS = ("xt-source", "xt-export", "xt-import", "xt-start", "xt-admin")
 XT_UNKNOWN_STEPS = ("xt-source", "xt-export-unknown", "xt-import-unknown")
+# The Admin devices of the fixture, of which xt-source enrolls two, and the VLAN that xt-admin creates.
+XT_PENDING = ["edge", "exos-pending", "switch-engine"]
+XT_ENROLLED = 2
+XT_VLAN = "3999"
+XT_SUMMARY_LINE = "Imported NetOps export: "
 
 
 def xt_image(image, revision):
@@ -171,13 +176,20 @@ def xt_values(raw):
 
 
 def declared_profiles(source):
-    """The profiles of the fingerprint record in the declaration from the source release to the next one."""
+    """The profiles of the fingerprint record in the declaration from the source release to the next one; an empty
+    list when it has no record, so the measured difference must be empty too (xt_verdict)."""
     sys.path.insert(0, str(HERE.parent))
     import api_changes
     import enrollment_diff
 
     major, minor, patch = source.split(".")
     return sorted(enrollment_diff.declared(ROOT / api_changes.declaration_path(source, f"{major}.{minor}.{int(patch) + 1}")))
+
+
+def tree_profiles(tree):
+    import enrollment_diff
+
+    return enrollment_diff.profile_count(enrollment_diff.Tree(tree))
 
 
 def tree_version(tree):
@@ -187,23 +199,46 @@ def tree_version(tree):
     return match[1]
 
 
-def xt_verdict(results, unknown, declared):
-    """The checks of plan 6.3 on the measured values; an empty list is PASS."""
+def xt_verdict(results, unknown, declared, profiles):
+    """The checks of plan 6.3 on the measured values; an empty list is PASS. profiles: the number of Admin profiles
+    in the source and the target tree."""
+    found = []
+    source, export = results["xt-source"], results["xt-export-unknown" if unknown else "xt-export"]
+    if source.get("admin_devices") != len(XT_PENDING) or source.get("enrolled") != XT_ENROLLED:
+        found.append("source state not measured")
+    if type(export.get("export_bytes")) is not int or export["export_bytes"] <= 0:
+        found.append("export not measured")
     if unknown:
         step = results["xt-import-unknown"]
-        return [] if step["import_rc"] == 2 and step["written_files"] == 0 else ["unknown platform ID not refused"]
-    found = []
+        if step["import_rc"] != 2 or step["written_files"] != 0:
+            found.append("unknown platform ID not refused")
+        return found
     imported, admin = results["xt-import"], results["xt-admin"]
     # Without a matching import summary the list is empty, which must not pass for an empty declaration.
-    if imported["changed_profiles"] != declared or imported.get("summary_matches") is False:
+    if not any(line.startswith(XT_SUMMARY_LINE) for line in imported.get("summary", [])):
+        found.append("import summary not found")
+    if imported["changed_profiles"] != declared or imported.get("summary_matches", True) is not True:
         found.append("changed fingerprints differ from the declaration")
+    # The declaration cannot record these, as in enrollment_diff.check_declared.
+    added, removed = imported.get("added_profiles"), imported.get("removed_profiles")
+    if not isinstance(added, list) or not isinstance(removed, list):
+        found.append("added and removed profiles not measured")
+    elif added or removed:
+        found.append("profiles added or removed, which the declaration cannot record")
+    if not all(profiles) or (imported.get("source_profiles"), imported.get("target_profiles")) != tuple(profiles):
+        found.append("number of measured profiles differs from the trees")
+    if imported["import_rc"] != 0 or sorted(imported["pending_enrollments"]) != XT_PENDING:
+        found.append(f"pending enrollments after one import are not exactly {', '.join(XT_PENDING)}")
     helper, auditor = imported["helper_platforms"], imported["auditor_platforms"]
     if (helper.get("switch-engine") != "exos" or auditor.get("fabric-engine") != "fabric_engine"
             or imported["auditor_catalog"] != "fabric_engine"):
         found.append("platform aliases not mapped to canonical IDs")
     if (admin["write_refused"] != ["enrollment_required"] or admin["writes_before_enrollment"] != 0
-            or admin["enrollment"] != "valid" or admin["write_after_enrollment"] != "confirmed"):
+            or admin["enrollment_check"] != ["missing"] or admin["enrollment"] != "valid"
+            or admin["write_after_enrollment"] != "confirmed"):
         found.append("Admin write not refused until the manual enrollment")
+    if str(admin["vlan"]) != XT_VLAN:
+        found.append(f"VLAN {XT_VLAN} not written after the enrollment")
     if (admin["identity_platform"] != "exos" or admin["identity_firmware"] is not True
             or admin["support_platforms"] != ["Switch Engine"]):
         found.append("identity or support status")
@@ -218,6 +253,7 @@ def run_xt(args):
                               check=True, timeout=15).stdout.strip()
     source, candidate = xt_image(args.xt_source, revision), xt_image(args.image, args.commit)
     declared = declared_profiles(tree_version(tree))
+    profiles = tree_profiles(tree), tree_profiles(ROOT)
     steps = XT_UNKNOWN_STEPS if args.xt_unknown else XT_STEPS
     run = secrets.token_hex(16)
     volume = f"{args.prefix}-{run}"
@@ -258,10 +294,10 @@ def run_xt(args):
         removed = docker("volume", "rm", volume)
     if removed != volume:
         raise ValueError("unexpected volume removal")
+    found = xt_verdict(results, args.xt_unknown, declared, profiles)
     for step, key, label in (("xt-import", "summary", "import summary"), ("xt-import-unknown", "refusal", "refusal")):
         for line in results.get(step, {}).pop(key, []):
             print(f"{label}: {line}")
-    found = xt_verdict(results, args.xt_unknown, declared)
     # The closed report keeps measured values only; file names lose their suffix (the public text rules of the
     # report gate read a dotted word as a host name). The masked summary is in the transcript above.
     if "xt-import" in results:

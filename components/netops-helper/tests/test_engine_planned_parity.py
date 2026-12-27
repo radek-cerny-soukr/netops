@@ -26,7 +26,7 @@ def fixture(name, digest):
 
 
 c = fixture("read_planned_cases.py", "1805db30295b6848c379efdac0c44da2598196b878865dafafe095951298fd87")
-pins = fixture("read_planned_pins.py", "77752792a2ee9f92bc2c784bc08b72537b889717d6716edc6e45b7a652a2cdf8")
+pins = fixture("read_planned_pins.py", "f7ab267da66a842f3dbc9a8331fc27900b68f52fefdfcdb86e2044729af485be")
 ft = fixture("ft_planned_cases.py", "64891f76aa9cfbd475def5334f673cf6a0d4aa28fea1aabd36e19fcfe7cab50e")
 
 

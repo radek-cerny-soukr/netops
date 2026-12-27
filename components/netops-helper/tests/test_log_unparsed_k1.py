@@ -21,7 +21,7 @@ import pytest
 from conftest import _target
 from netops import worker
 from netops_helper import engine
-from netops_helper.log_cisco import EosUnreadableLines
+from netops_core.plugins.ar.read.hcfg import EosUnreadableLines
 from test_log_cisco_unparsed import (  # noqa: F401
     LOGGED, MASK, NXOS, NXOS_LOG, NXOS_PREFIX, XE, _empty_page_cache, device, eos_read, nxos_read, xe_read,
 )

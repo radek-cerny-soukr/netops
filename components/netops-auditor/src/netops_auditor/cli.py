@@ -232,6 +232,11 @@ def _read_config(path: Path) -> tuple:
     return text, hashlib.sha256(data).hexdigest()
 
 
+def _catalog_read_failure(platform: str, error: OSError) -> Failure:
+    # The OSError text also names the installed path of the catalog.
+    return Failure("cannot read catalog %s: %s" % (platform, error.strerror or type(error).__name__))
+
+
 def _load_rules(platform: str) -> tuple:
     """The rules of the catalog and their version, both from one read of the catalog file."""
     try:
@@ -239,8 +244,7 @@ def _load_rules(platform: str) -> tuple:
     except CatalogError as error:
         raise Failure("catalog %s: %s" % (platform, error))
     except OSError as error:
-        # The reason only: the OSError text also names the installed path of the catalog.
-        raise Failure("cannot read catalog %s: %s" % (platform, error.strerror or type(error).__name__)) from None
+        raise _catalog_read_failure(platform, error) from None
     except ValueError as error:
         raise Failure("catalog %s is not readable JSON: %s" % (platform, error))
     return rules, "%s:%d:%s" % (platform, len(rules), digest)
@@ -444,7 +448,10 @@ def _summary(findings) -> dict:
 
 
 def _report(tenant, device, platform, digest: str, rules_version: str, findings, result, rule_status) -> dict:
+    from . import query
+
     states = dict(result.states)
+    entries = [_finding_entry(finding, states) for finding in findings]
     report = {
         "tool": "netops-auditor",
         "platform": platforms.public_id(platform),
@@ -453,8 +460,8 @@ def _report(tenant, device, platform, digest: str, rules_version: str, findings,
         "snapshot_sha256": digest,
         "rules_version": rules_version,
         "summary": _summary(findings),
-        "states": {name: result.counts[name] for name in STATE_ORDER},
-        "findings": [_finding_entry(finding, states) for finding in findings],
+        "states": query._state_counts(entries, result),
+        "findings": entries,
         "gone": [_gone_entry(item) for item in result.gone],
         "suppressions": {
             "orphaned": [_suppression_entry(item) for item in result.orphaned_suppressions],
@@ -638,8 +645,14 @@ def _command_schema_check(args) -> int:
             try:
                 policy = management.load_policy(args.policy, "fortios") if args.policy else None
             except (OSError, ValueError):
+                if not management.RULES["fortios"]:
+                    # Failed discovery can make valid required rules look unknown.
+                    _load_rules("fortios")
                 raise Failure("scoped catalog policy cannot be loaded") from None
-            catalog_findings, catalog_states = scoped_fortios.run(library, tree, args.tenant, args.device, policy)
+            try:
+                catalog_findings, catalog_states = scoped_fortios.run(library, tree, args.tenant, args.device, policy)
+            except OSError as error:
+                raise _catalog_read_failure("fortios", error) from None
             findings += [finding.as_dict() for finding in catalog_findings]
             required = set((policy or {}).get("required_rules", []))
             catalog_coverage = {}
@@ -736,8 +749,12 @@ def _status_report(args, last, now: datetime, coverage_report=None) -> dict:
 
 
 def _command_status(args) -> int:
-    if not args.stale_after_hours > 0:
-        raise Failure("--stale-after-hours must be positive, got %r" % (args.stale_after_hours,))
+    from . import query
+
+    try:
+        args.stale_after_hours = query._checked_hours(args.stale_after_hours)
+    except query.QueryError:
+        raise Failure("--stale-after-hours must be positive and finite") from None
     path = _store_path(args.store, True)
     try:
         with Store(path) as store:

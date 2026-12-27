@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_cisco_build_state, family_eos_build_state, family_junos_build_state, plugin_host
+from netops_admin import family_cisco_build_state, plugin_host
 from netops_admin.errors import (
     ACTION_UNSUPPORTED, ATTRIBUTE_UNSUPPORTED, OBJECT_EXISTS, OBJECT_IN_USE, OBJECT_MISSING, OUTSIDE_PROFILE, Rejected,
     VALUE_INVALID,
@@ -17,6 +17,8 @@ def plan_state(p):
     from netops_admin.profiles import LIST_TYPES
     from netops_admin.request import list_items
     # The steps of the plugin families, asked at the place where each applies.
+    family_eos_build_state = plugin_host.family_layer("eos", "adapter.family_eos_build_state")
+    family_junos_build_state = plugin_host.family_layer("junos", "adapter.family_junos_build_state")
     ft = plugin_host.family_layer("fortios", "plan.build_state_fortinet")
     ru = plugin_host.ru_layer("plan.build_state_ruckus")
     xt = plugin_host.family_layer("exos", "plan.build_state_extreme")

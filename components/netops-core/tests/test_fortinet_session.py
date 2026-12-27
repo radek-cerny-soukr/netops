@@ -451,8 +451,10 @@ def test_consumer_limit_withholds_output_and_closes_session(fake_ssh):
         assert "CANARY" not in str(error.value)
         assert not error.value.said and not error.value.final
         assert not Path(shell.workspace()).exists()
-        with pytest.raises(session.SessionError, match="already closed"):
+        assert not error.value.unsent
+        with pytest.raises(session.SessionError, match="already closed") as closed:
             shell.run(command.decode())
+        assert closed.value.unsent
 
     assert delivered == body.replace(b"\r\n", b"\n").splitlines(keepends=True)[:1]
     assert events() == ["ssh"]
@@ -497,6 +499,7 @@ def test_terminal_fault_during_captured_command(fake_ssh, monkeypatch, operation
                 assert error.value.code == error_code
                 assert "CANARY" not in str(error.value) and not error.value.final
                 assert not workspace.exists()
+                assert error.value.unsent  # both faults come before the command is written
 
     assert faults == [operation]
     assert not workspace.exists()

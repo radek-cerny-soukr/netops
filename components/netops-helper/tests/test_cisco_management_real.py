@@ -168,6 +168,7 @@ def test_nxos_snmp_community_values_hidden_in_every_page_and_json(monkeypatch):
         assert 'with spaces' not in json.dumps(result)
         if result['next_offset'] is None:
             break
+        assert type(result['next_offset']) is int and result['next_offset'] > offset, 'paging does not advance'
         sha=result['content_sha256']
         offset=result['next_offset']
     assert calls == ['show version','show snmp']

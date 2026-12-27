@@ -110,8 +110,9 @@ def test_phase1_config_read_allowances_are_exact(tmp_path: Path, name: str, patt
     source = tmp_path / "src/netops_helper"
     source.mkdir(parents=True)
     (source / "server.py").write_text("", encoding="utf-8")
-    if name.startswith("config_forti") or name == "config_exos_adapter.py":
-        relative = Path("netops-core/src/netops_core/plugins/%s/disclosure" % ("ft" if "forti" in name else "xt")) / name
+    folders = {"config_exos_adapter.py": "xt/disclosure", "config_arista_eos_adapter.py": "ar/read"}
+    if name.startswith("config_forti") or name in folders:
+        relative = Path("netops-core/src/netops_core/plugins") / folders.get(name, "ft/disclosure") / name
         source_file = PRODUCT / "components" / relative
         allowed = tmp_path.parent / relative
         allowed.parent.mkdir(parents=True, exist_ok=True)

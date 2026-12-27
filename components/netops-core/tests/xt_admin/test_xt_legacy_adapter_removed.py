@@ -43,7 +43,7 @@ FROZEN = {
     "auditor": "cebcfbc9a02a9a4154ceb9888db9f3cea75bb166c56e03b92cbc5c7c5d2c8245",
     # The offline plan includes the Admin version and the EXOS-VM profile evidence. The Admin process no longer loads
     # the Auditor (other_roles); the rest of the summary is unchanged.
-    "admin": "7490a4233f5a0227b86a6dc906b6b463a40bc19d9c0f51853002e579205e4d4e",
+    "admin": "0d2897325d3a49de6cd1a2bb89de995d26f38e563bc8ab481b4f1c0054d47ece",
 }
 
 
@@ -89,8 +89,8 @@ def request(device, table, op, key):
 
 
 @pytest.mark.parametrize("kind", ["Preview", "Apply", "Pair"])
-def test_a_request_without_a_runtime_is_refused_before_the_plugin(kind):
-    from netops_admin import legacy as admin_legacy
+def test_a_request_without_a_runtime_is_refused_before_the_plugin(kind, monkeypatch):
+    from netops_admin import legacy as admin_legacy, plugin_host
 
     if kind == "Pair":
         operation = Operation(Role.ADMIN, "fabric_engine", "pair:virtual-ist:create")
@@ -105,14 +105,19 @@ def test_a_request_without_a_runtime_is_refused_before_the_plugin(kind):
         target = "sw"
     assert call.runtime is None
     with pytest.raises(MissingOperation) as refused:
-        admin_legacy.extreme_request(operation, capability, target, None, call)
+        admin_legacy.checked_request(operation, capability, target, None, call)
+    assert refused.value.operation == operation
+    # Exercise the actual dispatch path as well. A rejected request must not even need a host.
+    monkeypatch.setattr(plugin_host, "operation_host", lambda *_: pytest.fail("unexpected host lookup"))
+    with pytest.raises(MissingOperation) as refused:
+        plugin_host.plugin_call(operation.name, operation.os, call, target=target)
     assert refused.value.operation == operation
     # The same call with a runtime that knows the devices passes the check: the missing runtime caused the refusal.
     devices = {name: SimpleNamespace(platform=operation.os) for name in ("sw", "left", "right")}
     runtime = SimpleNamespace(config=SimpleNamespace(devices=devices))
-    assert admin_legacy.extreme_request(operation, capability, target, runtime, call).runtime is runtime
+    assert admin_legacy.checked_request(operation, capability, target, runtime, call).runtime is runtime
     with_runtime = dataclasses.replace(call, runtime=runtime)
-    assert admin_legacy.extreme_request(operation, capability, target, None, with_runtime).runtime is runtime
+    assert admin_legacy.checked_request(operation, capability, target, None, with_runtime).runtime is runtime
 
 
 # Each role reaches exos and fabric_engine through its registry, with the result measured before this change ----------

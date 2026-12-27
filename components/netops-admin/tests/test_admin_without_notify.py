@@ -26,15 +26,20 @@ def read_audit(path):
 def check_notification_results(events, expected):
     """Match the events to the operations by change ID: expected is [(change_id, op, result)], one each.
 
-    A set of notification values cannot tell one valid record from several: every operation needs its own start
-    (op) and exactly one result carrying notification not-required; a missing or duplicate record fails."""
+    Operations can overlap. Each expected ID must have exactly one start followed by exactly one result
+    with notification not-required. No other ID may start or finish in this batch.
+    """
     assert expected and len({change for change, _, _ in expected}) == len(expected)
-    results = [event for event in events if event["event"] == "result"]
-    assert sorted(event["change_id"] for event in results) == sorted(change for change, _, _ in expected), results
+    pairs = {change: [] for change, _, _ in expected}
+    for event in events:
+        if event["event"] in ("start", "result"):
+            assert event["change_id"] in pairs, event
+            pairs[event["change_id"]].append(event)
     for change, op, result in expected:
-        starts = [event for event in events if event["event"] == "start" and event["change_id"] == change]
-        assert [event["op"] for event in starts] == [op], (change, starts)
-        (final,) = [event for event in results if event["change_id"] == change]
+        pair = pairs[change]
+        assert [event["event"] for event in pair] == ["start", "result"], (change, pair)
+        start, final = pair
+        assert start["op"] == op, start
         assert (final["result"], final["status"], final["notification"]) == (result, "finished", "not-required"), final
 
 
@@ -110,6 +115,29 @@ def test_the_notification_check_reads_json_and_matches_each_operation(tmp_path):
         check_notification_results(read_audit(path), EXPECTED)
 
 
+def test_the_notification_check_accepts_interleaved_operations():
+    events = audit_events()
+    # Finish the second operation while the first is still in progress.
+    first_result = events.pop(2)
+    events.insert(5, first_result)
+    check_notification_results(events, EXPECTED)
+
+
+@pytest.mark.parametrize("change", ["c9", "c1"], ids=["foreign", "duplicate"])
+def test_the_notification_check_rejects_an_extra_start(change):
+    events = audit_events()
+    events.append(dict(events[0], change_id=change))
+    with pytest.raises(AssertionError):
+        check_notification_results(events, EXPECTED)
+
+
+def test_the_notification_check_rejects_a_result_before_its_start():
+    events = audit_events()
+    events[0], events[2] = events[2], events[0]
+    with pytest.raises(AssertionError):
+        check_notification_results(events, EXPECTED)
+
+
 def test_the_notification_check_fails_for_a_missing_duplicate_or_wrong_record():
     def without(kind, change):
         return [event for event in audit_events() if (event["event"], event["change_id"]) != (kind, change)]
@@ -128,6 +156,7 @@ def test_the_notification_check_fails_for_a_missing_duplicate_or_wrong_record():
         "record of another change": audit_events() + [dict(first, change_id="c9")],
         "missing start": without("start", "c2"),
         "wrong operation": changed("start", "c3", op="create"),
+        "wrong status": changed("result", "c2", status="pending"),
         "wrong notification": changed("result", "c2", notification="sent"),
         "wrong result": changed("result", "c3", result="failed"),
     }

@@ -10,6 +10,7 @@ from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 from conftest import request_bytes
@@ -168,17 +169,59 @@ def test_incomplete_or_ambiguous_listing_is_refused_not_guessed(damage, reason):
     assert reason in " ".join(err.value.reasons)
 
 
-def test_truncated_listing_and_pager_are_not_a_snapshot(tmp_path):
+def test_truncated_listing_and_pager_are_not_a_snapshot():
     target = FakeRuckus()
     target.truncate_listing = True
-    with pytest.raises((Rejected, SnapshotRejected)):
+    with pytest.raises(Rejected) as caught:
         target.snapshot()
-    assert exec_ruckus.read(lambda command: command + "\nOK\n--More--\n", "show wlan all") if False else True
-    with pytest.raises(Rejected):
-        exec_ruckus.read(lambda command: command + "\nPart\n--More--\nruckus# ", "show wlan all")
-    with pytest.raises(Rejected):
-        exec_ruckus.read(lambda command: command + "\nThe command is either unrecognized or incomplete.\nruckus# ",
-                         "show wlan all")
+    assert caught.value.reason_codes == ["device_answer_unreadable"]
+    command = "show wlan all"
+    assert exec_ruckus.read(lambda cmd: cmd + "\nOK\nruckus# ", command) == "OK"
+    for tail in ("OK\n", "OK\n--More--\n", "OK\n--More--\nruckus# ",
+                 "The command is either unrecognized or incomplete.\nruckus# "):
+        with pytest.raises(Rejected) as caught:
+            exec_ruckus.read(lambda cmd, reply=tail: cmd + "\n" + reply, command)
+        assert caught.value.reason_codes == ["device_answer_unreadable"]
+
+
+@pytest.mark.parametrize("tail", [
+    pytest.param("ruckus# ", id="complete"),
+    pytest.param("", id="missing-prompt"),
+    pytest.param("--More--\n", id="pager-at-eof"),
+    pytest.param("--More--\nruckus# ", id="pager-before-prompt"),
+])
+def test_wlan_listing_read_before_planning(tmp_path, monkeypatch, tail):
+    target = FakeRuckus()
+    runtime = make_runtime(tmp_path, target)
+    original = target.query
+
+    def query(command):
+        answer = original(command)
+        if command == "show wlan all":
+            assert answer.endswith("ruckus# ")
+            return answer.removesuffix("ruckus# ") + tail
+        return answer
+
+    target.query = query
+    target.queries.clear()
+    build = Mock(wraps=engine.build_plan_with_operation)
+    monkeypatch.setattr(engine, "build_plan_with_operation", build)
+    req = request()
+    preview = execute.preview(runtime, "ap", req)
+    assert "show wlan all" in target.queries
+    if tail == "ruckus# ":
+        assert preview["result"] == "ready" and preview["plan_sha256"] and preview["commands"]
+        assert build.called
+    else:
+        assert preview["result"] == "rejected"
+        assert preview["reason_codes"] == ["device_answer_unreadable"]
+        assert {"plan", "plan_sha256", "commands"}.isdisjoint(preview)
+        with pytest.raises(Rejected) as caught:
+            execute.apply(runtime, "ap", req, expected_plan_sha256="0" * 64)
+        assert caught.value.reason_codes == ["device_answer_unreadable"]
+        build.assert_not_called()
+    assert runtime.store.records() == []
+    assert target.applied == [] and target.sent == []
 
 
 def test_firmware_is_read_from_sysinfo_only_when_it_has_one_version():

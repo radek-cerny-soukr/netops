@@ -23,13 +23,15 @@ _LEGACY_SUBCODES = {"tls_pin_mismatch", "tls_verification_failed", "http_status"
 _LEGACY_HTTP = {"authentication_failed", "authorization_failed", "http_server_error"}
 
 
-def wifi_get(services, endpoint, budget_seconds=None, *, planned, cancelled=None, digest_text):
+def wifi_get(services, endpoint, budget_seconds=None, *, planned, cancelled=None, digest_text, reached=None):
     """One bounded GET of a monitor endpoint, parsed. `planned` is true inside a planned read (VLAN fields);
-    `cancelled` is the planned budget's cancel check, or None."""
+    `cancelled` is the planned budget's cancel check, or None; `reached` is that of `wifi_rest.get`, or None."""
     # Without a shared deadline the call is unchanged (TIMEOUT applies).
     options = {} if budget_seconds is None else {"budget_seconds": budget_seconds}
     if planned and cancelled is not None:
         options["cancelled"] = cancelled
+    if reached is not None:
+        options["reached"] = reached
     document = wifi_rest.get(services, endpoint, **options)
     records, unparsed = wifi_rest.parse_counted(endpoint, document, services=services, include_vlan=planned)
     firmware = {}

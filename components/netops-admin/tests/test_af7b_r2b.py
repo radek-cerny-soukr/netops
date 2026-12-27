@@ -91,7 +91,8 @@ def test_iosxe_stackwise_virtual_link_is_refused(tmp_path, monkeypatch, action):
 
 def _session(platform, key, action):
     """Commands of the off step and the prompts of a session that answers every line."""
-    from netops_admin import exec_ios, exec_junos, plugin_host
+    from netops_admin import exec_ios, plugin_host
+    exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
     exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
     table = {"ios": action, "exos": action, "junos": "inline-power" if action == "poe-cycle" else action}[platform]
@@ -190,7 +191,8 @@ def test_real_device_access_sends_the_whole_off_step_once():
 
 @pytest.mark.parametrize("action", ACTIONS)
 def test_junos_recovery_instruction_names_the_on_step_that_restores_the_port(tmp_path, monkeypatch, action):
-    from netops_admin import exec_junos
+    from netops_admin import plugin_host
+    exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 
     device, runtime, wanted, shown = approved(tmp_path, monkeypatch, "junos", action)
     step = execute._step
@@ -353,6 +355,12 @@ def test_action_never_waits_longer_than_its_phase_limits(tmp_path, monkeypatch, 
             monkeypatch.setattr(switch, "check_query", lambda query: previous if query == command else check(query))
 
         device.on_apply = delay_readback
+    elif platform == "junos":
+        # Apply builds a new driver. Change the two observations it binds for this operation.
+        from netops_core.plugins.ju.adapter import junos_cycle
+
+        monkeypatch.setattr(junos_cycle, "_action_off", lambda *_args: False)
+        monkeypatch.setattr(junos_cycle, "_action_restored", lambda *_args: False)
     else:
         driver = oneshot.driver_for({"platform": platform})
         monkeypatch.setattr(driver, "off", lambda *_args: False)

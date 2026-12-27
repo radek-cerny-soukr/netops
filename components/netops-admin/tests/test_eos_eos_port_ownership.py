@@ -11,9 +11,11 @@ import pytest
 from fake_eos import FakeEos, eos_port_maintenance_answer
 from test_eos import make_runtime, request, steps
 
-from netops_admin import eos, execute
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.engine import verify
+
+eos = plugin_host.family_layer("eos", "plan.eos")
 
 DEVICE = "lab-ceos"
 VLAN = "3931"

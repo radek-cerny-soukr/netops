@@ -71,6 +71,8 @@ def test_documented_tables_and_unknown_line(fixture):
         fields = set(t.FIELDS[table])
         if table == 'lldp_neighbor' and profile != 'exos':
             fields.remove('neighbor_port_subtype')
+        if table == 'route' and profile == 'linux':
+            fields |= {'metric', 'linkdown', 'dead'}
         assert set(result['records'][0]) == fields
         assert len(result['sources'][0]['content_sha256']) == 64
         unknown = t.parse(profile, table, 'fixture', output.rstrip('\n') + '\nNEW UNRECOGNIZED OUTPUT\n')   # live captures end without a newline

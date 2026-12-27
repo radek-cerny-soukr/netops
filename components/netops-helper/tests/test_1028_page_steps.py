@@ -45,13 +45,14 @@ MOVED = {
 
 
 def _text(name):
-    path = SOURCE / (name + ".py")
+    path = Path(_family(name).__file__)
     assert path.is_file(), path.name + " is missing"
     return path.read_text(encoding="utf-8")
 
 
 def _family(name):
-    return importlib.import_module("netops_helper." + name)
+    packages = {"family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
+    return importlib.import_module(packages.get(name, "netops_helper") + "." + name)
 
 
 @pytest.mark.parametrize("name,line", [(name, line) for name, lines in MOVED.items() for line in lines])

@@ -269,6 +269,9 @@ def _wlans(command, read, issues, *, host):
     return rows
 
 
+_STATION_UNKNOWN = {"-", "n/a", "none"}
+
+
 def _station_rows(text, wlan, issues, command, *, host):
     if not text or not text.strip():
         return []
@@ -291,10 +294,16 @@ def _station_rows(text, wlan, issues, command, *, host):
                 raise ValueError
             mac = host.normalization.normalize_mac(fields[0])
             channel = int(fields[channel_column])
+            if channel < 0:
+                raise ValueError
             signal = int(fields[signal_column])
             ip = (str(ipaddress.ip_address(fields[ip_column]))
-                  if ip_column is not None and fields[ip_column].lower() not in {"-", "n/a", "none"} else None)
-            vlan_id = _vlan(fields[vlan_column]) if vlan_column is not None else None
+                  if ip_column is not None and fields[ip_column].lower() not in _STATION_UNKNOWN else None)
+            vlan_id = None
+            if vlan_column is not None and fields[vlan_column].lower() not in _STATION_UNKNOWN:
+                vlan_id = _vlan(fields[vlan_column])
+                if vlan_id is None:
+                    raise ValueError
         except ValueError:
             issues.append(command)
             continue
@@ -338,11 +347,11 @@ def _radios(command, read, issues, *, host):
 
 
 _SYSLOG_FIELDS = {
-    "server ip": ("host", r"[^\s]+|<not specified>"),
-    "server port": ("port", r"[0-9]{1,5}"),
-    "server protocol": ("protocol", r"UDP|TCP"),
-    "network log level": ("network_log_level", r"[0-7]"),
-    "local log level": ("local_log_level", r"[0-7]"),
+    "server ip": ("host", r"\S+|<not specified>", lambda value: None if value.lower() == "<not specified>" else value),
+    "server port": ("port", r"[0-9]{1,5}", int),
+    "server protocol": ("protocol", r"UDP|TCP", str.lower),
+    "network log level": ("network_log_level", r"[0-7]", int),
+    "local log level": ("local_log_level", r"[0-7]", int),
 }
 
 
@@ -351,28 +360,45 @@ def _syslog(command, read, issues, *, host):
     if text is None:
         return []
     row, vendor = {}, {}
+    invalid = object()  # None is a valid, explicitly unspecified destination.
+    disputed = set()
+    has_setting = False
+
+    def store(field, value):
+        nonlocal has_setting
+        target = vendor if field in {"daemon_running", "network_log_level", "local_log_level"} else row
+        if target is row and value is not invalid:
+            has_setting = True
+        if value is invalid or (field in target and target[field] != value):
+            disputed.add(field)
+            issues.append(command)
+        target[field] = None if field in disputed else value
+
     for line in text.splitlines():
-        if not line.strip() or line.strip() == "Syslog Info:":
+        line = line.strip()
+        if not line or line == "Syslog Info:":
             continue
-        if status := _fullmatch(r"Syslog is (enabled|disabled)", line):
-            row["enabled"] = status[1].lower() == "enabled"
-        elif daemon := _fullmatch(r"Busybox syslog daemon is (running|not running)(?: \[[0-9]+\])?", line):
-            vendor["daemon_running"] = daemon[1].lower() == "running"
+        if re.match(r"Syslog is\b", line, re.I):
+            status = _fullmatch(r"Syslog is (enabled|disabled)", line)
+            store("enabled", status[1].lower() == "enabled" if status else invalid)
+        elif re.match(r"Busybox syslog daemon is\b", line, re.I):
+            daemon = _fullmatch(r"Busybox syslog daemon is (running|not running)(?: \[[0-9]+\])?", line)
+            store("daemon_running", daemon[1].lower() == "running" if daemon else invalid)
         else:
             label, _, value = line.partition(":")
-            if setting := _SYSLOG_FIELDS.get(label.strip().lower()):
-                field, pattern = setting
-                if match := _fullmatch(pattern, value):
-                    value = match[0]
-                    target = vendor if field.endswith("_level") else row
-                    target[field] = (int(value) if field == "port" or field.endswith("_level")
-                                     else value.lower() if field == "protocol"
-                                     else None if value == "<not specified>" else value)
-                    continue
-            issues.append(command)
-    if "enabled" not in row:
+            setting = _SYSLOG_FIELDS.get(label.strip().lower())
+            if setting is None:
+                issues.append(command)
+                continue
+            field, pattern, convert = setting
+            match = _fullmatch(pattern, value)
+            parsed = convert(match[0]) if match else invalid
+            if field == "port" and match and not 1 <= parsed <= 65535:
+                parsed = invalid
+            store(field, parsed)
+    if "enabled" not in row or (row["enabled"] and not {"host", "port", "protocol"} <= row.keys()):
         issues.append(command)
-    return [{**row, "zoneflex": vendor}] if row else []
+    return [{**row, "zoneflex": vendor}] if has_setting else []
 
 
 _SNMPV3_ROLES = ("ro", "rw", "trap")
@@ -437,12 +463,19 @@ def _ntp_server(value):
     return value
 
 
+_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+
+
 def _ntp_time(value):
     try:
-        datetime.strptime(value, "%a %b %d %H:%M:%S %Y")  # measured: Mon Oct 16 23:55:34 2023
+        day, month, rest = value.split(maxsplit=2)
+        weekday = _WEEKDAYS.index(day.lower())
+        number = _MONTHS.index(month.lower()) + 1
+        stamp = datetime.strptime(f"{number} {rest}", "%m %d %H:%M:%S %Y")
     except ValueError:
         return None
-    return value
+    return value if stamp.weekday() == weekday else None
 
 
 # A converter returns None for a value it does not recognize.

@@ -64,7 +64,7 @@ def _exos_answer(text: str) -> str:
 
 
 def _eos(text: str) -> str:
-    from netops_admin import eos_save
+    eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
     return "\n".join(eos_save._public_line("+" + line) for line in text.splitlines())
 
 
@@ -95,7 +95,7 @@ def _junos_aaa(text: str, monkeypatch) -> str:
 
 
 def _junos_login(text: str) -> str:
-    from netops_admin.junos_management_profiles import LOGIN, OBJECTS
+    from netops_core.plugins.ju.plan.junos_management_profiles import LOGIN, OBJECTS
 
     entry = OBJECTS[LOGIN].entries([text, "set system login user operator uid 1400"])["operator"]
     assert entry.attributes["uid"] == "1400"

@@ -11,10 +11,14 @@ from conftest import request_bytes
 from fake_junos import BASELINE, FIRMWARE, FakeJunos
 from test_junos import NAME, make_runtime, steps
 
-from netops_admin import exec_junos, execute, junos, junos_dhcp
+from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
+junos = plugin_host.family_layer("junos", "plan.junos")
+junos_dhcp = plugin_host.family_layer("junos", "plan.junos_dhcp")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "junos_junos_dhcp"
 POOL = "NETOPS-JUNOS-DHCP-POOL"

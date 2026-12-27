@@ -16,6 +16,11 @@ DISCLOSURE = "audit.disclosure_role"
 INVENTORY = "audit.inventory_role"
 FAMILIES = {"exos": "xt", "fabric-engine": "xt", "fortiadc": "ft", "fortios": "ft", "fortiswitch": "ft", "linux": "lx",
             "ruckus": "ru"}
+DISCLOSURE_MODULES = {name: f"netops_core.plugins.{family}.{DISCLOSURE}" for name, family in FAMILIES.items()}
+DISCLOSURE_MODULES.update({
+    "arista-eos": "netops_core.plugins.ar.audit.uaudit",
+    "juniper-junos": "netops_core.plugins.ju.audit.uaudit",
+})
 MOVED = {
     ("fortios", DISCLOSURE): (
         "SCHEMA_REFERENCE", "DANGLING_REFERENCE", "RULE_CLASSES", "FORTI_FIELDS", "FORTI_TABLES", "FORTI_FIRMWARE",
@@ -63,15 +68,14 @@ def test_the_role_defines_no_moved_function_or_class():
 
 def test_every_platform_asks_the_plugin_of_its_family():
     asked = {platform: module and module.__name__ for platform, module in disclosure.DISCLOSURE_ROLE.items()}
-    assert asked == {name: "netops_core.plugins.%s.%s" % (FAMILIES[name], DISCLOSURE) if name in FAMILIES else None
-                     for name in platforms.PLATFORMS}
+    assert asked == {name: DISCLOSURE_MODULES.get(name) for name in platforms.PLATFORMS}
 
 
 def test_the_class_table_keeps_its_order_and_takes_the_rows_of_the_plugins():
     assert list(disclosure.EVIDENCE_CLASSES) == [
         "arista-eos", "cisco-ios", "cisco-nxos", "exos", "fabric-engine", "fortiadc", "fortios", "fortiswitch",
         "juniper-junos", "linux", "ruckus"]
-    for platform in FAMILIES:
+    for platform in DISCLOSURE_MODULES:
         rows = plugin_host.family_layer(platform, DISCLOSURE).EVIDENCE_CLASSES
         assert disclosure.EVIDENCE_CLASSES[platform] is rows[platform]
 

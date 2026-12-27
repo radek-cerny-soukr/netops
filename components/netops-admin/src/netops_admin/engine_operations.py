@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_eos_operations as eos, family_junos_operations as junos, plugin_host
+from netops_admin import plugin_host
 from netops_admin.engine_values import BATCH_UNSUPPORTED, EXOS_SAVE_MODE
 from netops_admin.errors import Rejected
 from netops_core import tested
@@ -23,6 +23,9 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
     from netops_admin import family_cisco_operations as cisco
     from netops_admin.request import BATCH
     fortinet = plugin_host.family_layer("fortios", "plan.operations_fortinet")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_operations")
+    eos_plan = plugin_host.family_layer("eos", "plan.aplan")
+    junos_plan = plugin_host.family_layer("junos", "plan.aplan")
     BATCH_PLATFORMS = netops_admin.engine._batch_platforms()
     BATCH_ROLLBACK = netops_admin.engine._batch_rollback()
 
@@ -34,7 +37,7 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
     fortinet.check_batch_request(platform, request, text, firmware)
     text = cisco.batch_text(platform, text, firmware)
     start = text
-    junos.check_batch_undo(platform, undo_plan, snapshot_raw)
+    junos.check_batch_undo(platform, undo_plan, snapshot_raw, verify=netops_admin.engine.verify)
     steps = []
     originals = list(reversed(undo_plan["batch_steps"])) if undo_plan else []
     seen_objects = set()
@@ -42,7 +45,7 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
         junos.check_batch_change(change)
         cisco.check_batch_change(platform, change)
         profile = netops_admin.engine.find_profile(platform, change.table, _batch_firmware(platform, adapter, text, firmware))
-        if platform in (*eos.BATCH_ONE_STEP, *fortinet.BATCH_PLATFORMS, *cisco.BATCH_ONE_STEP):
+        if eos_plan.engine_operations__build_batch(platform, fortinet.BATCH_PLATFORMS, cisco.BATCH_ONE_STEP):
             # one object, one step: a second step would be planned against a prediction the device does not confirm
             if (change.table, change.key) in seen_objects:
                 raise Rejected(["batch step %d repeats %s %s" % (index + 1, change.table, change.key)],
@@ -81,8 +84,8 @@ def build_batch(platform, snapshot_raw, request, firmware=None, protected=None, 
                 request_sha256=request.fingerprint(), batch_steps=steps, ignored_attributes=[],
                 inverse_identity_changes=[],
                 rollback_evidence={**BATCH_ROLLBACK, **fortinet.BATCH_ROLLBACK}[platform],
-                prechecks=(list(junos.BATCH_PRECHECKS) if platform in junos.PLATFORMS
-                           else ["Each step is checked again on the device before it writes"]),
+                prechecks=junos_plan.engine_operations__build_batch(
+                    platform, ["Each step is checked again on the device before it writes"]),
                 predicted={side: {str(i): step["predicted"][side] for i, step in enumerate(steps, 1)}
                            for side in ("before", "after")},
                 commands=_batch_commands(platform, steps, "commands"),
@@ -113,8 +116,10 @@ def _snapshot_after(platform, adapter, text, step):
 
 
 def _batch_commands(platform, steps, field):
-    if platform in junos.PLATFORMS:
-        return junos.batch_commands(steps, field)
+    plan = plugin_host.family_layer("junos", "plan.aplan")
+    commands = plan.engine_operations__batch_commands(platform, steps, field)
+    if commands is not None:
+        return commands
     return [line for step in steps for line in step[field]]
 
 
@@ -124,14 +129,15 @@ def _batch_step_restored(platform, step, text, side):
     fortinet = plugin_host.family_layer("fortios", "plan.operations_fortinet")
     if platform in fortinet.BATCH_PLATFORMS:
         return fortinet.batch_step_restored(step, result)
-    return result["object_matches"] if platform in junos.PLATFORMS else result["result"] == "match"
+    plan = plugin_host.family_layer("junos", "plan.aplan")
+    return plan.engine_operations__batch_step_restored(platform, result)
 
 
 def build_save_plan(device, snapshot_text, request, before):
     from netops_admin import family_cisco_operations as cisco
 
     platform = device.platform
-    family = cisco if platform in cisco.PLATFORMS else eos
+    family = cisco if platform in cisco.PLATFORMS else plugin_host.family_layer("eos", "adapter.family_eos_operations")
     save = family.save_module(platform)
     snapshot = netops_admin.engine.adapter_for(platform).load(snapshot_text, device.firmware)
     profile = netops_admin.engine.find_profile(platform, save.TABLE, snapshot.firmware)
@@ -165,6 +171,8 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
                      checksum=None) -> dict:
     from netops_admin import family_cisco_operations as cisco
 
+    eos = plugin_host.family_layer("eos", "adapter.family_eos_operations")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_operations")
     fields = plugin_host.family_layer("fortios", "plan.operations_fortinet").clear(
         device, snapshot_text, request, target, before, firmware=firmware, model=model, checksum=checksum)
     if fields is None:
@@ -195,6 +203,8 @@ def build_clear_plan(device, snapshot_text, request, target, before, *, firmware
 def _clear_tables(platform=None):
     # The execution export requests all tables. A reader needs only the current family.
     from netops_admin import family_cisco_operations as cisco
+    eos = plugin_host.family_layer("eos", "adapter.family_eos_operations")
+    junos = plugin_host.family_layer("junos", "adapter.family_junos_operations")
     extreme = plugin_host.family_layer("exos", "plan.operations_extreme")
 
     return {**extreme.clear_tables(adapters=netops_admin.engine._adapters()),

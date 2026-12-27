@@ -79,6 +79,24 @@ class Changes(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api_changes.parse(json.dumps(dict(base, behavior=[bad])))
 
+    def test_a_fingerprint_record_holds_only_sha256_of_the_same_profiles(self):
+        path = RELEASE / "acceptance/api-changes-1.0.27-1.0.28.json"
+        name = "fabric-engine-smlt.json"
+
+        def edited(change):
+            doc = json.loads(path.read_text(encoding="utf-8"))
+            record, = (item for item in doc["behavior"] if item.get("point") == "fingerprint")
+            change(record)
+            return json.dumps(doc)
+
+        self.assertEqual(api_changes.parse(edited(lambda record: None)), api_changes.read(None, path))
+        for side in ("before", "after"):
+            for bad in ({}, None, [], "", "0", "A" * 64, "0" * 63, "0" * 64 + "\n", 0, True):
+                with self.subTest(side=side, bad=bad), self.assertRaisesRegex(ValueError, "SHA-256 maps"):
+                    api_changes.parse(edited(lambda record: record[side].update({name: bad})))
+            with self.subTest(side=side, bad="absent"), self.assertRaisesRegex(ValueError, "SHA-256 maps"):
+                api_changes.parse(edited(lambda record: record[side].pop(name)))
+
     def test_invalid_documents_and_duplicates(self):
         base = dict(PAIR, changes=[])
         invalid = [[], PAIR, {"changes": []}, dict(base, typo=[]), dict(base, to="x"), dict(base, changes={}),

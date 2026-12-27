@@ -9,7 +9,6 @@ from netops_core.read.triage_health import (  # noqa: F401
     REASONS, VERDICTS, _keep_unparsed, _key, _lines, _nonblank_lines, _once as _core_once, _utc, missing_read,
 )
 
-from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 # Parts moved out of this module into their own files; their names stay importable from here.
 from .fhrp import (  # noqa: F401
     NXOS_GATEWAY_QUERIES, XE_DETAIL_KEYS, _FHRP_AFTER_AUTH, _FHRP_AUTH, _NXOS_GATEWAY_IGNORED, _NXOS_HSRP_GROUP,
@@ -19,12 +18,13 @@ from .fhrp import (  # noqa: F401
     xe_redact_fhrp, xe_tracking,
 )
 from .log_cisco import (  # noqa: F401
-    EOS_SEVERITIES, _EOS_LOG_INTERFACE, _EOS_LOG_LINE, _EOS_LOG_LOCAL_FIELDS, _EOS_LOG_TAG, _HELPER_NOTE,
+    EOS_SEVERITIES, _HELPER_NOTE,
     _IOS_LOG_PAGER, _IOS_LOG_SEVERITY, _IOS_LOG_TIMESTAMP, _NXOS_LOG_ENTRY, _NXOS_LOG_IFACE, _NXOS_MONTHS,
-    _XE_CLOCK_DATE, _XE_LOG_BUFFER, _XE_LOG_ENTRY, _XE_LOG_INTERFACE, _XE_MONTHS, _eos_log_local_interfaces,
-    _xe_log_clock, _xe_log_stamp, eos_filter_log_interface, eos_log_summary, ios_log_warnings, nxos_log_history,
+    _XE_CLOCK_DATE, _XE_LOG_BUFFER, _XE_LOG_ENTRY, _XE_LOG_INTERFACE, _XE_MONTHS,
+    _xe_log_clock, _xe_log_stamp, ios_log_warnings, nxos_log_history,
     nxos_logging_info, xe_log_history,
 )
+from .normalization import parse_identity
 
 # The host itself binds these rules. Loading one must not construct the host again.
 _NO_HOST = SimpleNamespace(host=None)
@@ -121,148 +121,13 @@ def run(read, clock):
     return _parse(_fortios().run, read, clock, call=plugin_host.plugin_call)
 
 
-def _junos_alarms(text):
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if lines == ["No alarms currently active"]:
-        return []
-    count = re.fullmatch(r"(\d+) alarms? currently active", lines[0]) if lines else None
-    if (not count or len(lines) < 2 or lines[1].split() != ["Alarm", "time", "Class", "Description"]
-            or len(lines) - 2 != int(count[1])):
-        raise Unparsed()
-    alarms = []
-    for line in lines[2:]:
-        item = re.fullmatch(r"(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d \S+)\s+(\w+)\s+(.+)", line)
-        if not item:
-            raise Unparsed()
-        alarms.append({"time": item[1], "class": item[2], "description": item[3].strip('"')})
-    return alarms
-
-
-def _junos_routing_engine(text):
-    engines = []
-    for block in re.split(r"(?m)^Routing Engine status:[ \t]*$", text)[1:]:
-        for slot in re.split(r"(?m)(?=^[ \t]+Slot \d+:)", block):
-            if not slot.strip():
-                continue
-            position = re.search(r"(?m)^[ \t]*Slot (\d+):", slot)
-            memory = int(_once(r"^[ \t]*Memory utilization[ \t]+(\d{1,3}) percent[ \t]*$", slot))
-            cpu = re.search(
-                r"(?m)^[ \t]*(5 min CPU utilization|CPU utilization):[ \t]*\n"
-                r"(?:[ \t]+\w+[ \t]+\d{1,3} percent[ \t]*\n)*?"
-                r"[ \t]+Idle[ \t]+(\d{1,3}) percent[ \t]*$", slot,
-            )
-            if not cpu or memory > 100 or int(cpu[2]) > 100:
-                raise Unparsed()
-            engines.append({"slot": int(position[1]) if position else None, "memory_used_percent": memory,
-                            "cpu_used_percent": 100 - int(cpu[2]),
-                            "cpu_sample": "5_minutes" if cpu[1].startswith("5 min") else "reported"})
-    if not engines:
-        raise Unparsed()
-    return engines
-
-
-def _junos_environment(text):
-    lines = [line.strip() for line in text.splitlines() if line.strip()]
-    if len(lines) < 2 or lines[0].split() != ["Class", "Item", "Status", "Measurement"]:
-        raise Unparsed()
-    rows = []
-    for line in lines[1:]:
-        columns = re.split(r"[ \t]{2,}", line, maxsplit=2)
-        if len(columns) < 2 or columns[1].lower() not in {
-            "ok", "testing", "failed", "check", "abnormal", "alarm", "absent", "present", "offline", "online",
-        }:
-            raise Unparsed()
-        rows.append({"item": columns[0], "status": columns[1].lower(),
-                     "measurement": columns[2] if len(columns) == 3 else None})
-    return rows
-
-
-def _junos_ntp(text):
-    state = _once(r"^associd=0 status=[0-9a-fA-F]{4} \w+, (sync_\w+),", text)
-    stratum = int(_once(r"\bstratum=(\d{1,2}),", text))
-    if stratum > 16:
-        raise Unparsed()
-    return {"synchronized": state not in {"sync_unspec", "sync_alarm"} and 1 <= stratum < 16,
-            "stratum": stratum, "source": state}
-
-
-def junos_checks(profile, tool, read, clock, parsers, parameters=None):
-    """Read enrolled Junos facts and keep each observed result when another step fails."""
-    from netops_core import tested
-    from . import normalization
-    from .query_catalog.junos import TESTED_JUNOS_PLATFORM
-
-    identity = read("version", None)
-    if not identity.get("ok"):
-        raise UnsupportedPlatform("config_platform_not_supported: the Junos identity read failed")
-    try:
-        ident = normalization.parse_identity(profile, identity["text"])
-    except normalization.IdentityError:
-        raise UnsupportedPlatform("config_platform_not_supported: Junos identity could not be read") from None
-    support = tested.support("Junos", ident["os_version"], TESTED_JUNOS_PLATFORM, model=ident["model"], function=tool)
-    sources = {"version": {"query": "version", "content_sha256": identity["content_sha256"], "captured_at": _utc(clock())}}
-    missing = []
-    parsed, coverage = {}, {}
-    for query, parser in parsers.items():
-        moment = clock()
-        answer = read(query, (parameters or {}).get(query))
-        if not answer.get("ok"):
-            missing.append(missing_read(query, answer))
-            continue
-        sources[query] = {"query": query, "content_sha256": answer["content_sha256"], "captured_at": _utc(moment)}
-        try:
-            parsed[query] = parser(answer["text"])
-        except (Unparsed, ValueError):
-            missing.append({"step": query, "reason": "empty" if not answer["text"].strip() else "unparsed"})
-            if tool == "triage_health":
-                _keep_unparsed(coverage, query, _nonblank_lines(answer["text"]))
-    result = {"ok": True, "platform": profile, "identity": ident, "checked": ["version", *parsed],
-              "missing": missing, "sources": sources, **firmware_fields(support)}
-    if tool == "triage_health":
-        result["coverage"] = coverage
-    return result, parsed
-
-
-def junos_verdict(result, findings):
-    result["findings"] = findings
-    result["verdict"] = ("incomplete" if result["missing"] else
-                         "fault_found" if findings else "no_fault_in_checked_data")
-    return result
-
-
-def run_junos(profile, read, clock):
-    result, parsed = junos_checks(profile, "triage_health", read, clock, {
-        "routing_engine": _junos_routing_engine, "environment": _junos_environment,
-        "system_alarms": _junos_alarms, "chassis_alarms": _junos_alarms, "ntp_status": _junos_ntp,
-    })
-    result["chain"] = parsed
-    findings = []
-
-    def add(rule, query, fact):
-        findings.append({"rule": rule, "fact": fact, "sources": [result["sources"][query]]})
-
-    for query in ("system_alarms", "chassis_alarms"):
-        for alarm in parsed.get(query, ()):
-            add("active_alarm", query, alarm)
-    for engine in parsed.get("routing_engine", ()):
-        if engine["memory_used_percent"] >= 90:
-            add("high_memory_utilization", "routing_engine", engine)
-        if engine["cpu_sample"] == "5_minutes" and engine["cpu_used_percent"] >= 90:
-            add("high_cpu_utilization", "routing_engine", engine)
-    for item in parsed.get("environment", ()):
-        if item["status"] in {"failed", "check", "abnormal", "alarm"}:
-            add("environment_fault", "environment", item)
-    if "ntp_status" in parsed and not parsed["ntp_status"]["synchronized"]:
-        add("ntp_not_synchronized", "ntp_status", parsed["ntp_status"])
-    return junos_verdict(result, findings)
-
-
 def _once(pattern, text):
     return _parse(_core_once, pattern, text)
 
 
 def firmware_fields(support):
     return {"firmware_support": support}
+
 
 
 # IOS and IOS XE health counters and operational detail. The process commands include a
@@ -511,171 +376,6 @@ def exos_firmware(identity, version_text, function, *builds):
 def run_exos(read, clock):
     from . import normalization
     return _exos().run_exos(read, clock, normalization=normalization)
-
-
-_TOP_LOAD = re.compile(r"top - \S+ up .*load average: ([\d.]+), ([\d.]+), ([\d.]+)\s*")
-_TOP_TASKS = re.compile(r"Tasks:\s+(\d+) total,\s+(\d+) running,\s+(\d+) sleeping,\s+(\d+) stopped,\s+(\d+) zombie\s*")
-_TOP_CPU = re.compile(r"%Cpu\(s\):\s*" + r",\s*".join(r"([\d.]+) " + key for key in
-                                                       ("us", "sy", "ni", "id", "wa", "hi", "si", "st")) + r"\s*")
-_TOP_MEM = re.compile(r"(KiB|MiB) Mem :\s+([\d.]+) total,\s+([\d.]+) free,\s+([\d.]+) used,\s+([\d.]+) buff/cache\s*")
-_TOP_SWAP = re.compile(r"(KiB|MiB) Swap:\s+([\d.]+) total,\s+([\d.]+) free,\s+([\d.]+) used\.\s+([\d.]+) avail Mem\s*")
-_TOP_HEAD = re.compile(r"\s*PID\s+USER\s+PR\s+NI\s+VIRT\s+RES\s+SHR\s+S\s+%CPU\s+%MEM\s+TIME\+\s+COMMAND\s*")
-_TOP_ROW = re.compile(r"\s*(\d+)\s+(\S+)\s+(\S+)\s+(-?\d+)\s+(\S+)\s+(\S+)\s+(\S+)\s+([A-Z])\s+([\d.]+)\s+([\d.]+)"
-                      r"\s+(\S+)\s+(\S.*?)\s*")
-CPU_IDLE_MIN_PERCENT = 10.0
-MEMORY_AVAILABLE_MIN_PERCENT = 10.0
-
-
-def eos_cpu(text):
-    """Structure `show processes top once` (cEOS 4.36.1F, procps top batch frame): load, tasks, CPU states,
-    memory and the five busiest processes. Findings use fixed limits: CPU idle below 10 %, available memory below
-    10 % of total, zombie processes. The frame is one snapshot as the switch prints it, not an average."""
-    lines = _lines(text)
-    found = {}
-    for name, pattern in (("load", _TOP_LOAD), ("tasks", _TOP_TASKS), ("cpu", _TOP_CPU), ("mem", _TOP_MEM),
-                          ("swap", _TOP_SWAP), ("head", _TOP_HEAD)):
-        hits = [index for index, line in enumerate(lines) if pattern.fullmatch(line)]
-        if len(hits) != 1:
-            return {"state": "unparsed", "findings": []}
-        found[name] = (hits[0], pattern.fullmatch(lines[hits[0]]))
-    rows, unreadable = [], 0
-    for line in lines[found["head"][0] + 1:]:
-        if not line.strip():
-            continue
-        row = _TOP_ROW.fullmatch(line)
-        if not row:
-            unreadable += 1
-            continue
-        rows.append({"pid": int(row[1]), "user": row[2], "cpu_percent": float(row[9]), "memory_percent": float(row[10]),
-                     "command": row[12]})
-    load, tasks, cpu, mem, swap = (found[name][1] for name in ("load", "tasks", "cpu", "mem", "swap"))
-    scale = 1 / 1024 if mem[1] == "KiB" else 1
-    memory = {"total_mib": round(float(mem[2]) * scale, 1), "free_mib": round(float(mem[3]) * scale, 1),
-              "used_mib": round(float(mem[4]) * scale, 1), "buff_cache_mib": round(float(mem[5]) * scale, 1),
-              "available_mib": round(float(swap[5]) * (1 / 1024 if swap[1] == "KiB" else 1), 1)}
-    cpu_states = dict(zip(("user", "system", "nice", "idle", "iowait", "hardware_irq", "software_irq", "steal"),
-                          (float(value) for value in cpu.groups())))
-    task_counts = dict(zip(("total", "running", "sleeping", "stopped", "zombie"), (int(value) for value in tasks.groups())))
-    findings = []
-    if cpu_states["idle"] < CPU_IDLE_MIN_PERCENT:
-        findings.append({"id": "F-EOS-CPU-BUSY", "fact": "CPU idle %.1f %% < %.0f %%" % (cpu_states["idle"], CPU_IDLE_MIN_PERCENT)})
-    if memory["total_mib"] and memory["available_mib"] * 100 / memory["total_mib"] < MEMORY_AVAILABLE_MIN_PERCENT:
-        findings.append({"id": "F-EOS-MEMORY-LOW", "fact": "available memory %.1f of %.1f MiB < %.0f %%" % (
-            memory["available_mib"], memory["total_mib"], MEMORY_AVAILABLE_MIN_PERCENT)})
-    if task_counts["zombie"]:
-        findings.append({"id": "F-EOS-ZOMBIE", "fact": "%d zombie processes" % task_counts["zombie"]})
-    return {"state": "incomplete" if unreadable or len(rows) != task_counts["total"] else "ok",
-            "load_average": [float(value) for value in load.groups()], "tasks": task_counts,
-            "cpu_percent": cpu_states, "memory": memory, "process_count": len(rows), "unreadable_lines": unreadable,
-            "top_processes": sorted(rows, key=lambda row: (-row["cpu_percent"], row["pid"]))[:5],
-            "findings": findings}
-
-
-def eos_reload_cause(text):
-    """Structure `show reload cause` (cEOS 4.36.1F): titled sections underlined with dashes. The Reload Cause
-    section is required; Recommended Action and Debugging Information are listed when present."""
-    lines = _lines(text)
-    sections, current = {}, None
-    for index, line in enumerate(lines):
-        if not line.strip():
-            continue
-        if re.fullmatch(r"-+", line.strip()):
-            if current is None or sections[current]:
-                return {"state": "unparsed", "causes": []}
-            continue
-        title = re.fullmatch(r"(\S[^:]*):", line.strip())
-        if title and index + 1 < len(lines) and re.fullmatch(r"-+", lines[index + 1].strip()):
-            current = title[1]
-            if current in sections:
-                return {"state": "unparsed", "causes": []}
-            sections[current] = []
-            continue
-        if current is None:
-            return {"state": "unparsed", "causes": []}
-        sections[current].append(line.strip())
-    if "Reload Cause" not in sections:
-        return {"state": "unparsed", "causes": []}
-    known = {"Reload Cause", "Recommended Action", "Debugging Information"}
-    return {"state": "ok" if set(sections) <= known else "incomplete",
-            "causes": sections["Reload Cause"],
-            "recommended_action": sections.get("Recommended Action") or [],
-            "debugging_information_lines": len(sections.get("Debugging Information", ())),
-            "other_sections": sorted(set(sections) - known)}
-
-
-def eos_ntp_status(text):
-    """Structure `show ntp status`. `NTP is disabled.` is measured on cEOS 4.36.1F; the synchronized form
-    `synchronized to NTP server (<address>) at stratum <n>` and the state word `unsynchronised` follow the Arista
-    Switch Administration Commands guide (https://www.arista.com/en/um-eos/eos-switch-administration-commands)."""
-    body = [line.strip() for line in _lines(text) if line.strip()]
-    if body == ["NTP is disabled."]:
-        return {"state": "ok", "enabled": False, "synchronized": None, "server": None, "stratum": None, "findings": []}
-    head = body[0] if body else ""
-    found = re.fullmatch(r"synchroni[sz]ed to (?:NTP server|local clock) ?(?:\(([0-9A-Fa-f:.]+)\))? at stratum (\d+)", head)
-    if found:
-        return {"state": "ok", "enabled": True, "synchronized": True, "server": found[1], "stratum": int(found[2]),
-                "findings": []}
-    if re.fullmatch(r"unsynchroni[sz]ed\b.*", head):
-        return {"state": "ok", "enabled": True, "synchronized": False, "server": None, "stratum": None,
-                "findings": [{"id": "F-EOS-NTP-UNSYNC", "fact": head}]}
-    return {"state": "unparsed", "enabled": None, "synchronized": None, "server": None, "stratum": None, "findings": []}
-
-
-_EOS_ENVIRONMENT_FIELDS = {
-    "System temperature status is": "temperature_status",
-    "Action on overheat": "action_on_overheat",
-    "Recovery mode when power-cycle upon overheat": "overheat_recovery_mode",
-    "Restrict recovery when ambient temperature is at or above": "overheat_recovery_limit",
-    "System cooling status is": "cooling_status",
-    "Number of cooling zones is": "cooling_zones",
-}
-_EOS_NO_POWER_SUPPLIES = re.compile(r"% There seem to be no power supplies connected\.(?: at line \d+)?")
-
-
-def eos_environment(text):
-    """Extract available environment fields from the cEOS 4.36.1F capture."""
-    fields, unreadable = {}, 0
-    for raw in _lines(text):
-        line = raw.strip()
-        if not line or line == "> show system environment all":
-            continue
-        if _EOS_NO_POWER_SUPPLIES.fullmatch(line):
-            fields["power_supplies_present"] = False
-            continue
-        label, _, value = line.partition(":")
-        key = _EOS_ENVIRONMENT_FIELDS.get(label)
-        value = value.strip()
-        if not key or not value or key in fields or (key == "cooling_zones" and not re.fullmatch(r"[0-9]{1,9}", value)):
-            unreadable += 1
-            continue
-        fields[key] = int(value) if key == "cooling_zones" else value
-    state = "unparsed" if not fields else "incomplete"
-    if not unreadable and {"temperature_status", "cooling_status"} <= fields.keys() and "power_supplies_present" not in fields:
-        state = "ok"
-    return {"state": state, **fields, "unreadable_lines": unreadable}
-
-
-def eos_health_payload(query, text, capture_state, start=0, end=0, parameters=None, unreadable=0):
-    """The structured eos health object of one EOS ssh_read; only a complete capture is summarized as measured."""
-    if query in EOS_LOG_WINDOW_QUERIES:
-        summary = eos_log_summary(text, start, end, parameters, unreadable=unreadable)
-        key = "log_summary"
-    elif query == "cpu":
-        summary, key = eos_cpu(text), "cpu_summary"
-    elif query == "reload_cause":
-        summary, key = eos_reload_cause(text), "reload_cause_summary"
-    elif query == "ntp_status":
-        summary, key = eos_ntp_status(text), "ntp_summary"
-    elif query == "environment":
-        summary, key = eos_environment(text), "environment_summary"
-    else:
-        return {}
-    if query not in EOS_LOG_WINDOW_QUERIES:
-        # These reads already deliver the redacted CLI capture in the main output pages.
-        summary["unparsed_lines_text"] = []
-    if capture_state not in (None, "ok", "empty") and summary["state"] in ("ok", "empty"):
-        summary["state"] = "incomplete"
-    return {key: summary}
 
 
 NXOS_HEALTH_QUERIES = ("version", "system_resources", "environment", "modules", "processes_cpu",

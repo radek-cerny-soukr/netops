@@ -15,6 +15,8 @@ VENDORS = {"fortios", "fortiadc", "ruckus", "exos", "ios", "iosxe", "nxos", "eos
 
 
 def family(name):
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_build_state")
     if name == "ft":
         return plugin_host.family_layer("fortios", "plan.build_state_fortinet")
     if name == "ru":

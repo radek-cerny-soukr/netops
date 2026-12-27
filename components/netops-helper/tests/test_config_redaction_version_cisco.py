@@ -25,7 +25,8 @@ PLATFORMS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos")
 
 def _adapter(platform):
     import importlib
-    return importlib.import_module("netops_helper.config_%s_adapter" % platform)
+    package = "netops_core.plugins.ar.read" if platform == "arista_eos" else "netops_helper"
+    return importlib.import_module(f"{package}.config_{platform}_adapter")
 
 
 @pytest.mark.parametrize("platform", PLATFORMS)

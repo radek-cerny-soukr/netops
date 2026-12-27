@@ -31,6 +31,7 @@ import pytest
 from conftest import _plain_query, _target
 from netops_core.audit import Recorder
 from netops_core.secret_classes import BY_ID, CLASSES, PLATFORMS
+from netops_core.plugins.ju.read.hcfg import redact_junos_sa_keys
 from netops_core.plugins.lx.disclosure import sanitize_linux
 from netops_core.plugins.ru.disclosure import sanitize_ruckus
 import netops_helper.audit as audit
@@ -106,7 +107,8 @@ def config_capture(platform: str, text: str):
     from netops_helper import config_cisco_ios, config_indented
     from netops_core.plugins.xt.disclosure import config_exos, config_fabric_engine_adapter
     from netops_core.plugins.ft.disclosure import config_fortiadc
-    from netops_helper.config_junos_adapter import JunosSetRedactor
+    from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
+    from netops_core.plugins.ju.read.config_junos_adapter import JunosSetRedactor
     if platform == "ios":
         return _stream(config_cisco_ios.StreamRedactor((), "all"),
                        "Building configuration...\n\nCurrent configuration : 512 bytes\n!\nversion 15.9\n!\n"
@@ -116,12 +118,13 @@ def config_capture(platform: str, text: str):
                        "\n!Command: show running-config\n!Time: Sat Nov 14 18:01:46 2026\n\nversion 9.3(12)\n"
                        + text)
     if platform == "eos":
-        return _stream(config_indented.EosStreamRedactor((), "all"),
+        return _stream(config_indented.bind_redactor(EosStreamRedactor)((), "all"),
                        "! Command: show running-config\n!\n" + text + "!\nend\n")
     if platform == "exos":
         return _stream(config_exos.StreamRedactor((), "all"), CONFIG_BASE["exos"].read_text() + text)
     if platform == "junos":
-        return _stream(JunosSetRedactor((), "all"), CONFIG_BASE["junos"].read_text() + text)
+        return _stream(config_indented.bind_redactor(JunosSetRedactor)((), "all"),
+                       CONFIG_BASE["junos"].read_text() + text)
     if platform == "fortios":
         return _stream(configuration.StreamRedactor((), "all"), CONFIG_BASE["fortios"].read_text()
                        + fortios_block(text))
@@ -165,7 +168,7 @@ def _ipsec(text):
 
 
 def _junos_diff(text):
-    from netops_helper.config_junos_adapter import compare_lines
+    from netops_core.plugins.ju.read.config_junos_adapter import compare_lines
 
     section = "system login user operator authentication" if text.startswith("encrypted-password ") else "snmp"
     closing = "+ }\n" if text.rstrip().endswith("{") else ""
@@ -185,7 +188,7 @@ READ_STEPS = (
         "12/05/2026 10:00:00.00 " + text, sanitize.redact_device_log)),
     ("exos", r"^Shared secret", lambda text: plugin_host.xt_layer("read.read_exos_services").redact_credentials(
         text, mask_log_values=sanitize._mask_log_values)),
-    ("junos", r"Encryption key", sanitize.redact_junos_sa_keys),
+    ("junos", r"Encryption key", redact_junos_sa_keys),
     ("junos", r"^encrypted-password|^community .*\{$", _junos_diff),
     ("junos", r"^snmp\s*\{", lambda text: text),
     ("arubaos-switch", r"", lambda text: text),

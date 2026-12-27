@@ -5,20 +5,16 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
-from netops_core import legacy
+from netops_core import api, legacy
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role, Variant
 from netops_core.platforms import MANIFEST
+from netops_core.read.query import Slots as Slots
 from netops_core.registry import Handler, Registry
 
 from . import read_policy, read_visibility, tables
 from .inventory import HelperSection
 from .query_catalog import READ_QUERIES, slot_contract
-
-
-@dataclass(frozen=True, slots=True)
-class Slots:
-    """Return the slot contract of the bound query."""
 
 
 @dataclass(frozen=True, slots=True, repr=False)
@@ -53,17 +49,44 @@ class ParseTable:
 
 
 @dataclass(frozen=True, slots=True, repr=False)
-class Disclosure:
+class Disclosure(api.ReadDisclosure):
     """Strict projection of standard, already redacted query output."""
 
-    query: str
-    text: str
+
+QUERY_SERVICES = (Render, OverviewCost, RateCost, ParseTable)
 
 
 def _parser(profile: str, name: str) -> Callable | None:
     if callable(tables.PARSERS.get(profile)):
         return tables.parse
     return None
+
+
+def _serve(profile, name, request, render, overview_cost, parse):
+    match request:
+        case Render():
+            return render(profile, name, request.parameters, request.inventory)
+        case OverviewCost():
+            return overview_cost(profile, name, request.parameters, request.inventory)
+        case RateCost():
+            args = request.arguments
+            if args.get("platform") != profile or args.get("query") != name:
+                raise ValueError("rate cost arguments do not match the bound query")
+            # The proxy itself obtains its family from this registry.
+            from .proxy import Proxy
+            return Proxy._rate_cost("ssh_read", request.rest_token, request.section, args)
+        case ParseTable() if parse is not None:
+            return parse(profile, request.table, name, request.text, rc=request.rc, status=request.status,
+                         filters=request.filters, command=request.command, refused=request.refused,
+                         identity=request.identity)
+    raise TypeError("invalid Helper query request")
+
+
+def serve_query(profile: str, name: str, definition: object, request: object) -> object:
+    """Apply Helper policy to the exact catalogue entry selected by the native handler."""
+    if definition is None or definition is not READ_QUERIES[profile].get(name):
+        raise TypeError("invalid Helper query request")
+    return _serve(profile, name, request, read_policy.render_read_query, read_policy.overview_read_cost, tables.parse)
 
 
 def _query(profile: str, name: str) -> Handler:
@@ -76,25 +99,11 @@ def _query(profile: str, name: str) -> Handler:
         raise ValueError(f"missing query implementation for {profile}/{name}")
 
     def invoke(resources: PluginResources[object, object, Callable], request: object) -> object:
-        match request:
-            case Slots():
-                return slot_contract(definition)
-            case Render():
-                return render(profile, name, request.parameters, request.inventory)
-            case OverviewCost():
-                return overview_cost(profile, name, request.parameters, request.inventory)
-            case RateCost():
-                args = request.arguments
-                if args.get("platform") != profile or args.get("query") != name:
-                    raise ValueError("rate cost arguments do not match the bound query")
-                # The proxy itself obtains its family from this registry.
-                from .proxy import Proxy
-                return Proxy._rate_cost("ssh_read", request.rest_token, request.section, args)
-            case ParseTable() if table_parser:
-                return parse(profile, request.table, name, request.text, rc=request.rc, status=request.status,
-                             filters=request.filters, command=request.command, refused=request.refused,
-                             identity=request.identity)
-        raise TypeError("invalid Helper query request")
+        if request is None:
+            return definition
+        if isinstance(request, api.Slots):
+            return slot_contract(definition)
+        return _serve(profile, name, request, render, overview_cost, parse if table_parser else None)
 
     return invoke
 
@@ -105,7 +114,7 @@ def _disclosure(profile: str) -> Handler:
         raise ValueError(f"missing disclosure implementation for {profile}")
 
     def invoke(resources: PluginResources, request: object) -> object:
-        if not isinstance(request, Disclosure):
+        if not isinstance(request, api.ReadDisclosure):
             raise TypeError("invalid Helper disclosure request")
         return project(profile, request.query, request.text)
 
@@ -114,6 +123,7 @@ def _disclosure(profile: str) -> Handler:
 
 def build_registry() -> Registry:
     """Construct the Helper process registry at startup, before accepting any calls."""
+    # Core filters native keys from the current registration.
     catalogs = legacy.helper(READ_QUERIES)
     bindings = {}
     variant = Variant().name

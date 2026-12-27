@@ -35,11 +35,13 @@ from copy import deepcopy
 import hashlib
 import io
 import json
+import linecache
 from pathlib import Path
 import re
 import runpy
 import subprocess
 import tempfile
+import traceback
 import unittest
 import unittest.mock
 from contextlib import redirect_stderr, redirect_stdout
@@ -174,6 +176,14 @@ def coverage(rules, gaps=()):
             "not_applicable_reasons": {k: "not-applicable" for k, v in rules.items() if v == "not_applicable"}}
 
 
+def rule_status(outcomes):
+    """CLI states for a complete evaluation, including rules outside the requested policy."""
+    reasons = {"not_evaluated": "policy-not-configured", "not_applicable": "not-applicable"}
+    return {rule: dict(status="not-evaluated" if result in reasons else "evaluated",
+                       required=result not in reasons, reason=reasons.get(result, ""))
+            for rule, result in outcomes.items()}
+
+
 def fortinet_table(query, records, version):
     """switch_read interface of a FortiGate or a managed switch. The product never answers coverage.complete true
     here: the commands print no trunk and no VLAN (measured with captured output on 1.0.25)."""
@@ -287,7 +297,7 @@ class Fake:
                       snapshot_sha256=hashlib.sha256((device + version).encode()).hexdigest(),
                       rules_version=f"{platform}:27:" + ("f3eb" if version == OLD else "a48b") * 16,
                       summary={"total": 1}, findings=[{"rule_id": platform + ".fixture", "first_seen": version}],
-                      evaluation_complete=True, coverage=coverage(outcomes))
+                      evaluation_complete=True, coverage=coverage(outcomes), rule_status=rule_status(outcomes))
         return self.mutate(version, "auditor collect", {"device": device}, report)
 
     def role(self, args):
@@ -740,6 +750,7 @@ class Parity(Case):
                 rule = "fortiswitch.l2.storm-control-off"
                 rules = dict(data["coverage"]["rule_outcomes"], **{rule: "not_evaluated"})
                 data.update(evaluation_complete=False, coverage=coverage(rules, [rule]))
+                data["rule_status"][rule].update(status="not-evaluated", reason="port-role-unproven")
             return data
         self.fake.mutate = mutate
 
@@ -1048,8 +1059,9 @@ class InstanceCollection(Case):
 
         def run(argv, **options):
             seen.append((argv, options))
-            report = {"device": "adc.example.net", "evaluation_complete": True, "coverage": {"complete": True}}
-            return type("Done", (), {"returncode": 3, "stdout": json.dumps(report), "stderr": ""})()
+            report = dict(device="adc.example.net", evaluation_complete=True,
+                          coverage=dict(complete=True, actionable_gaps=[]))
+            return subprocess.CompletedProcess(argv, 0, json.dumps(report))
         endpoint = self.config[RC]
         report = self.scenario["instance_collect"](RC, endpoint, "adc.example.net", run=run)
         self.assertEqual(report["device"], "adc.example.net")
@@ -1060,10 +1072,29 @@ class InstanceCollection(Case):
         seen.clear()
         self.scenario["instance_collect"](RC, endpoint, "adc.example.net", policy=AUDIT_POLICY, run=run)
         self.assertEqual(seen[0][0][-5:], ["--device", "adc.example.net", "--policy", AUDIT_POLICY, "--json"])
-        for code, stdout in ((2, "{}"), (0, "not json"), (0, "[]")):
-            failing = lambda argv, **o: type("Done", (), {"returncode": code, "stdout": stdout, "stderr": ""})()
-            with self.assertRaisesRegex(ValueError, "auditor collect"):
+        for code, stdout in ((2, json.dumps(report)), (0, "not json"), (0, "[]"), (0, "{}"),
+                             (0, '{"coverage": []}'), (0, '{"coverage": {}}'),
+                             (3, '{"coverage": {"actionable_gaps": "unknown"}}')):
+            failing = lambda argv, **o: subprocess.CompletedProcess(argv, code, stdout)
+            with self.subTest(code=code, stdout=stdout), self.assertRaisesRegex(ValueError, "auditor collect"):
                 self.scenario["instance_collect"](RC, endpoint, "adc.example.net", run=failing)
+
+    def test_collection_exit_status_tracks_only_actionable_gaps(self):
+        gap = dict(rule_id="fortiadc.tls.factory-certificate", reason="factory-provenance-unproven")
+        for actionable, inherent in (([], []), ([], [gap]), ([dict(gap, reason="permission-denied")], [])):
+            report = dict(coverage=dict(actionable_gaps=actionable, inherent_gaps=inherent),
+                          findings=[dict(rule_id="fortiadc.tls.legacy-versions")])
+            for rc in (0, 3):
+                def collect():
+                    return self.scenario["instance_collect"](
+                        RC, self.config[RC], "adc.example.net",
+                        run=lambda argv, **kw: subprocess.CompletedProcess(argv, rc, json.dumps(report)))
+                with self.subTest(rc=rc, actionable=len(actionable), inherent=len(inherent)):
+                    if rc == (3 if actionable else 0):
+                        self.assertEqual(collect(), report)
+                    else:
+                        with self.assertRaisesRegex(ValueError, "auditor collect"):
+                            collect()
 
     def test_compose_names_are_masked_in_the_report(self):
         values = self.scenario["private_values"](self.config)
@@ -2295,7 +2326,7 @@ def drop(name, *path):
 class Inherited(GroupCase):
     """The checks of the 1.0.24 scenario (#23 S1-S4, N4, N5) on the replies of 1.0.25."""
 
-    def reject(self, group, step, change, message=None, version=OLD):
+    def reject(self, group, step, change, message=None, version=OLD, *, failed_check=None):
         """change(tool, args, data) alters the replies of both versions, so the comparison cannot find it."""
         self.use(group)
         self.fake.mutate = lambda v, tool, args, data: change(tool, args, data) or data
@@ -2305,6 +2336,12 @@ class Inherited(GroupCase):
                          [(version, step)], error)
         if message:
             self.assertEqual(str(error), message)
+        if failed_check:
+            # All coverage guards report the same public error. Identify the failing
+            # require call without pinning the scenario to particular line numbers.
+            (caller, line), (guard, _) = list(traceback.walk_tb(error.__traceback__))[-2:]
+            self.assertIs(guard.f_code, self.scenario["require"].__code__)
+            self.assertIn(failed_check, linecache.getline(caller.f_code.co_filename, line))
         return protocol
 
     def query(self, name, change):
@@ -2372,76 +2409,264 @@ class Inherited(GroupCase):
         body = text("ha").replace("SSS00SSS00000001, SSS", "Primary : SSS00SSS00000001, SSS").replace(
             "SSS00SSS00000002, SSS", "Secondary : SSS00SSS00000002, SSS")
         self.assertIn("Primary :", body)
-        self.scenario["check_ha"](body)
+        for good in (text("ha"), body):
+            # The two kinds of index need not agree, even with labelled cluster rows.
+            good = good.replace("HA cluster index = 0", "HA cluster index = 7")
+            self.scenario["check_ha"](good)
+            cluster = next(line for line in good.splitlines() if "HA cluster index = 7" in line)
+            cases = (good.replace(cluster, ""), good.replace(cluster, cluster + "\n" + cluster),
+                     good.replace(cluster, cluster.replace("SSS00SSS00000001", "node03")),
+                     good.replace("HA cluster index = 1", "HA cluster index = 07"),
+                     good.replace("HA operating index = 1", "HA operating index = 00"),
+                     good + "\nPrimary: node03, HA operating index = ?\n",
+                     good + "\nSecondary: unreadable\n",
+                     *(good.replace(header, "") for header in (
+                         "HA Health Status: OK", "Model: FortiGate-80F", "Mode: HA A-P", "number of member: 2")))
+            for index, bad in enumerate(cases):
+                with self.subTest(labelled="Primary :" in good, case=index):
+                    self.assertNotEqual(bad, good)
+                    self.reject("fortios-kit", "kit-ha.ha", self.query("ha_status", lambda d: d.update(
+                        untrusted_device_output=bad)))
+                    self.assertEqual(self.sent("ssh_read")[-1]["query"], "ha_status")
 
     # S3
     def test_invalid_coverage(self):
-        rules = {"r.a": "pass", "r.b": "fail", "r.c": "not_evaluated", "r.d": "not_applicable"}
-        gap = [{"rule_id": "r.c", "reason": "x"}]
+        for group, passed, failed, optional, excluded in (
+                ("fortios-60f", "fortios.mgmt.idle-timeout", "fortios.mgmt.lockout-threshold",
+                 "fortios.aaa.external-login", "fortios.ports.unused-up"),
+                ("fortiadc", "fortiadc.tls.legacy-versions", "fortiadc.mgmt.trusted-hosts-open",
+                 "fortiadc.tls.factory-certificate", "fortiadc.tls.certificate-expiry")):
+            rules = {passed: "pass", failed: "fail", optional: "not_evaluated", excluded: "not_applicable"}
+            report = dict(evaluation_complete=True, coverage=coverage(rules))
+            if group == "fortiadc":
+                report["rule_status"] = rule_status(rules)
+            self.check_collection(group, report, valid=True)
 
-        def invalid(change):
-            def update(data):
-                data.update(evaluation_complete=True, coverage=coverage(rules))
-                change(data, data["coverage"])
-            return update
-        cases = [lambda d, c: d.update(evaluation_complete=False), lambda d, c: d.update(evaluation_complete=1),
-                 lambda d, c: c.update(complete=1), lambda d, c: c.update(actionable_gaps=gap),
-                 lambda d, c: c.update(inherent_gaps=gap), lambda d, c: c.update(actionable_gaps=1),
-                 lambda d, c: c["rule_outcomes"].update({"r.a": "not_evaluated"}),
-                 lambda d, c: c["rule_outcomes"].update({"r.a": "unknown"}),
-                 lambda d, c: c["outcomes"].update(not_evaluated=0), lambda d, c: c.update(rule_outcomes=[]),
-                 lambda d, c: c.update(counts=None), lambda d, c: c["counts"].update(not_evaluated=1),
-                 lambda d, c: (d.update(evaluation_complete=False), c.update(complete=False)),
-                 lambda d, c: (d.update(evaluation_complete=False),
-                               c.update(complete=False, actionable_gaps=[{"rule_id": "r.a"}])),
-                 *[lambda d, c, v=v: c["counts"].update(evaluated=v) for v in (-1, True, 2.0, "2")]]
-        for index, case in enumerate(cases):
-            with self.subTest(case=index):
-                self.reject("fortios-60f", "firewall.collect", self.tool("audit_collect", invalid(case)), "coverage")
-                self.reject("fortiadc", "adc.collect", self.tool("auditor collect", invalid(case)), "coverage")
+            cases = (
+                ("type(complete)", lambda d, c: d.update(evaluation_complete=False)),
+                ("type(complete)", lambda d, c: d.update(evaluation_complete=1)),
+                ("type(complete)", lambda d, c: c.update(complete=1)),
+                ("isinstance(group, list)", lambda d, c: c.update(actionable_gaps=1)),
+                ("set(results)", lambda d, c: c["rule_outcomes"].update({passed: "not_evaluated"})),
+                ("result in", lambda d, c: c["rule_outcomes"].update({passed: "unknown"})),
+                ("set(results)", lambda d, c: c["outcomes"].update(not_evaluated=0)),
+                ("isinstance(value, dict)", lambda d, c: c.update(rule_outcomes=[])),
+                ("isinstance(value, dict)", lambda d, c: c.update(counts=None)),
+                ('counts["evaluated"]', lambda d, c: c["counts"].update(not_evaluated=1)),
+                ("complete is not bool(gaps)", lambda d, c: (d.update(evaluation_complete=False),
+                                                            c.update(complete=False))),
+                *(("type(value) is int", lambda d, c, v=v: c["counts"].update(evaluated=v))
+                  for v in (-1, True, 2.0, "2")))
+            for index, (check, change) in enumerate(cases):
+                with self.subTest(group=group, case=index, check=check):
+                    bad = deepcopy(report)
+                    change(bad, bad["coverage"])
+                    self.check_collection(group, bad, failed_check=check)
+
+            # Start each gap case from a valid partial report, including CLI statuses.
+            for rule, reason in ((optional, "permission-denied"), (passed, "truncated")):
+                outcomes = {**rules, rule: "not_evaluated"}
+                c = coverage(outcomes, [rule])
+                c["actionable_gaps"][0]["reason"] = reason
+                partial = dict(evaluation_complete=False, coverage=c)
+                if group == "fortiadc":
+                    partial["rule_status"] = rule_status(outcomes)
+                    partial["rule_status"][rule].update(required=True, reason=reason)
+                with self.subTest(group=group, rule=rule):
+                    self.check_collection(group, partial, valid=True)
+                    if rule == passed:
+                        del c["actionable_gaps"][0]["reason"]
+                        self.check_collection(group, partial, failed_check="isinstance(rule, str)")
+                        continue
+                    self.reject_complete_with_gap(group, partial)
+                    c["inherent_gaps"], c["actionable_gaps"] = c["actionable_gaps"], []
+                    if group == "fortiadc":
+                        reason = "factory-provenance-unproven"
+                        c["inherent_gaps"][0]["reason"] = reason
+                        partial["rule_status"][rule]["reason"] = reason
+                        self.check_collection(group, partial, valid=True)
+                        self.reject_complete_with_gap(group, partial)
+                    else:
+                        self.check_collection(group, partial, failed_check="factory ==")
+
+    def reject_complete_with_gap(self, group, partial):
+        bad = deepcopy(partial)
+        bad["evaluation_complete"] = bad["coverage"]["complete"] = True
+        self.check_collection(group, bad, failed_check="complete is not bool(gaps)")
 
     def test_counters_with_an_unchanged_sum(self):
-        """pass and not_evaluated with evaluated 1, not_evaluated 0 and unsupported 1: the sum still fits."""
-        rules = {"r.a": "pass", "r.b": "not_evaluated"}
-        for gaps in ((), ["r.b"]):
-            def moved(data, gaps=gaps):
-                data.update(evaluation_complete=not gaps, coverage=coverage(rules, gaps))
-                data["coverage"]["counts"].update(not_evaluated=0, unsupported=1)
+        optional = "fortios.aaa.external-login"
+        rules = {"fortios.mgmt.idle-timeout": "pass", optional: "not_evaluated"}
+        for gaps in ((), [optional]):
             with self.subTest(gaps=gaps):
-                self.reject("fortios-60f", "firewall.collect", self.tool("audit_collect", moved), "coverage")
-        # A scope gate leaves every other rule unsupported; the gate failed and is the reason of the gaps.
-        for gate in ("fortios.scope.vdom-unsupported", "fortiadc.scope.unsupported-version"):
-            data = {"evaluation_complete": False, "coverage": coverage({gate: "fail", "r.b": "not_evaluated"}, ["r.b"])}
-            data["coverage"]["counts"].update(not_evaluated=0, unsupported=1)
-            with self.assertRaisesRegex(ValueError, "coverage"):
-                self.scenario["check_coverage"](data)
-            data["coverage"]["actionable_gaps"][0]["reason"] = gate
-            self.assertEqual(self.scenario["check_coverage"](data)["evaluation"], "partial")
-            # The other direction: a rule stopped by the gate is unsupported, never only not evaluated.
-            data["coverage"]["counts"].update(not_evaluated=1, unsupported=0)
-            with self.subTest(gate=gate), self.assertRaisesRegex(ValueError, "coverage"):
-                self.scenario["check_coverage"](data)
+                c = coverage(rules, gaps)
+                if gaps:
+                    c["actionable_gaps"][0]["reason"] = "admin-visibility-unproven"
+                report = dict(evaluation_complete=not gaps, coverage=c)
+                self.check_collection("fortios-60f", report, valid=True)
+                c["counts"].update(not_evaluated=0, unsupported=1)
+                self.check_collection("fortios-60f", report, failed_check='counts["unsupported"]')
+
+    def check_collection(self, group, report, *, valid=False, failed_check=None):
+        role, tool = {"fortios-60f": ("firewall", "audit_collect"), "fabric-engine": ("fabric-engine", "audit_collect"),
+                      "fortiadc": ("adc", "auditor collect")}[group]
+        change = self.tool(tool, lambda data: data.update(deepcopy(report)))
+        if not valid:
+            self.reject(group, role + ".collect", change, "coverage", failed_check=failed_check)
+            return
+        self.use(group)
+        self.fake.mutate = lambda v, tool, args, data: change(tool, args, data) or data
+        protocol, error, _ = self.run_group(group)
+        self.assertIsNone(error, error)
+        return [r for r in protocol["steps"] if r["step"] == role + ".collect"]
+
+    def test_scope_gates_are_platform_specific(self):
+        for group, gate, rule in (
+                ("fortios-60f", "fortios.scope.vdom-unsupported", "fortios.mgmt.idle-timeout"),
+                ("fortiadc", "fortiadc.scope.unsupported-version", "fortiadc.tls.legacy-versions"),
+                ("fortiadc", "fortiadc.scope.vdom-unsupported", "fortiadc.tls.legacy-versions")):
+            outcomes = {gate: "fail", rule: "not_evaluated"}
+            c = coverage(outcomes, [rule])
+            c["counts"].update(not_evaluated=0, unsupported=1)
+            report = dict(evaluation_complete=False, coverage=c)
+            if group == "fortiadc":
+                report["rule_status"] = rule_status(outcomes)
+                report["rule_status"][rule].update(status="unsupported", required=True, reason=gate)
+            with self.subTest(gate=gate):
+                self.check_collection(group, report)
+                c["actionable_gaps"][0]["reason"] = gate
+                self.check_collection(group, report, valid=True)
+                self.check_collection("fabric-engine", report)
+                c["counts"].update(not_evaluated=1, unsupported=0)
+                self.check_collection(group, report)
+
+    def test_gate_must_explain_all_blocked_rules(self):
+        gate, first, second = "fortios.scope.vdom-unsupported", "fortios.mgmt.idle-timeout", "fortios.ref.dangling"
+        c = coverage({gate: "fail", first: "not_evaluated", second: "not_evaluated"}, [first, second])
+        c["counts"].update(not_evaluated=0, unsupported=2)
+        for gap in c["actionable_gaps"]:
+            gap["reason"] = gate
+        # The FortiOS gate finding is itself a scope marker in both releases.
+        c["actionable_gaps"].append(dict(rule_id=gate, reason="snapshot-incomplete"))
+        report = dict(evaluation_complete=False, coverage=c)
+        self.check_collection("fortios-60f", report, valid=True)
+        with self.subTest(case="wrong reason"):
+            c["actionable_gaps"][1]["reason"] = "permission-denied"
+            self.check_collection("fortios-60f", report)
+        with self.subTest(case="missing gap"):
+            c["actionable_gaps"].pop(1)
+            self.check_collection("fortios-60f", report)
+
+    def test_a_finding_cannot_block_other_rules(self):
+        for failed in ("fortios.mgmt.idle-timeout", "fortiadc.scope.unsupported-version"):
+            rule = "fortios.mgmt.default-admin-account"
+            c = coverage({failed: "fail", rule: "not_evaluated"}, [rule])
+            c["counts"].update(not_evaluated=0, unsupported=1)
+            c["actionable_gaps"][0]["reason"] = failed
+            with self.subTest(failed=failed):
+                self.check_collection("fortios-60f", dict(evaluation_complete=False, coverage=c))
 
     def test_coverage_labels(self):
         """A rule that was not evaluated is named in the protocol, also when the evaluation is complete."""
-        for gaps, label in (((), "complete"), (["fortios.b"], "partial")):
-            self.use("fortios-60f")
-            rules = {"fortios.a": "pass", "fortios.b": "not_evaluated"}
-            self.fake.mutate = lambda v, tool, args, data: dict(
-                data, evaluation_complete=not gaps, coverage=coverage(rules, gaps)) if tool == "audit_collect" else data
-            protocol, error, _ = self.run_group("fortios-60f")
-            self.assertIsNone(error, protocol)
-            self.assertEqual([(r["evaluation"], r["not_evaluated"]) for r in protocol["steps"]
-                              if r["step"] == "firewall.collect"], [(label, 1)] * 2)
+        for gaps, label in (((), "complete"), (["fortios.aaa.external-login"], "partial")):
+            rules = {"fortios.mgmt.idle-timeout": "pass", "fortios.aaa.external-login": "not_evaluated"}
+            c = coverage(rules, gaps)
+            if gaps:
+                c["actionable_gaps"][0]["reason"] = "admin-visibility-unproven"
+            steps = self.check_collection("fortios-60f", dict(evaluation_complete=not gaps, coverage=c), valid=True)
+            self.assertEqual([(r["evaluation"], r["not_evaluated"]) for r in steps], [(label, 1)] * 2)
+
+    def test_delegated_gap_reasons_belong_to_their_rule(self):
+        for group, rule, other, reason, other_reason in (
+                ("fortios-60f", "fortios.mgmt.idle-timeout", "fortios.mgmt.default-admin-account",
+                 "value-not-numeric", "admin-visibility-unproven"),
+                ("fabric-engine", "fabric-engine.mgmt.telnet-enabled", "fabric-engine.time.ntp-unsynchronized",
+                 "section-incomplete", "permission-denied")):
+            c = coverage({rule: "not_evaluated", other: "not_evaluated"}, [rule, other])
+            report = dict(evaluation_complete=False, coverage=c)
+            gap, second = c["actionable_gaps"]
+            gap["reason"], second["reason"] = reason, other_reason
+            self.check_collection(group, report, valid=True)
+            for bad in ([second], [dict(gap, rule_id=other), dict(second, rule_id=rule)],
+                        [dict(gap, rule_id=[]), second],
+                        *([dict(gap, reason=value), second] for value in (
+                            "unrecognized", " ", "factory-provenance-unproven", "snapshot-incomplete"))):
+                with self.subTest(group=group, gaps=bad):
+                    c["actionable_gaps"] = bad
+                    self.check_collection(group, report)
+
+    def test_cli_gaps_match_required_rule_status_before_projection(self):
+        first, second, optional = ("fortiadc.tls.legacy-versions", "fortiadc.tls.factory-certificate",
+                                   "fortiadc.tls.certificate-expiry")
+        outcomes = dict.fromkeys((first, second, optional), "not_evaluated")
+        report = dict(evaluation_complete=False, coverage=coverage(outcomes, [first, second]),
+                      rule_status=rule_status(outcomes))
+        for gap, reason in zip(report["coverage"]["actionable_gaps"], ("permission-denied", "truncated")):
+            gap["reason"] = reason
+            report["rule_status"][gap["rule_id"]].update(required=True, reason=reason)
+        self.check_collection("fortiadc", report, valid=True)
+        for index, change in enumerate((
+                lambda gaps, states: gaps.append(gaps[0]), lambda gaps, states: gaps.pop(),
+                lambda gaps, states: gaps[1].update(rule_id=optional),
+                lambda gaps, states: gaps[0].update(reason=""),
+                lambda gaps, states: gaps[0].update(reason=None),
+                lambda gaps, states: gaps[0].update(reason="truncated"),
+                lambda gaps, states: states[first].update(status="unsupported"),
+                lambda gaps, states: states[first].update(status="evaluated"),
+                lambda gaps, states: states[first].update(required=False),
+                lambda gaps, states: states[optional].update(required=True),
+                lambda gaps, states: states.pop(first))):
+            bad = deepcopy(report)
+            change(bad["coverage"]["actionable_gaps"], bad["rule_status"])
+            with self.subTest(case=index):
+                self.check_collection("fortiadc", bad)
+        self.reject("fortiadc", "adc.collect", self.tool("auditor collect", drop("rule_status")), "coverage")
+
+    def test_inherent_gaps_only_cover_factory_provenance(self):
+        for rule in ("fortiadc.tls.factory-certificate", "fortiadc.tls.legacy-versions"):
+            for reason in ("factory-provenance-unproven", "factory-provenance-unproven:detail"):
+                c = coverage({rule: "not_evaluated"})
+                gap = dict(rule_id=rule, reason=reason)
+                c.update(complete=False, inherent_gaps=[gap])
+                report = dict(evaluation_complete=False, coverage=c, rule_status={
+                    rule: dict(status="not-evaluated", reason=reason, required=True)})
+                with self.subTest(rule=rule, reason=reason):
+                    with self.subTest(kind="inherent"):
+                        self.check_collection("fortiadc", report, valid=rule.endswith("factory-certificate"))
+                    with self.subTest(kind="overlap"):
+                        c["actionable_gaps"] = [gap]
+                        self.check_collection("fortiadc", report)
+                    with self.subTest(kind="actionable"):
+                        c["inherent_gaps"] = []
+                        self.check_collection("fortiadc", report)
 
     def test_incomplete_snapshot_is_a_gap_of_its_marker(self):
-        data = {"evaluation_complete": False, "coverage": coverage({"fortios.a": "pass"})}
-        data["coverage"].update(complete=False, actionable_gaps=[
-            {"rule_id": "fortios.snapshot.incomplete", "reason": "snapshot-incomplete"}])
-        self.assertEqual(self.scenario["check_coverage"](data)["evaluation"], "partial")
-        data["coverage"]["actionable_gaps"][0]["reason"] = "other"
-        with self.assertRaisesRegex(ValueError, "coverage"):
-            self.scenario["check_coverage"](data)
+        marker = dict(rule_id="fortios.snapshot.incomplete", reason="snapshot-incomplete")
+        c = coverage({"fortios.mgmt.idle-timeout": "pass"})
+        c.update(complete=False, actionable_gaps=[marker])
+        report = dict(evaluation_complete=False, coverage=c)
+        self.check_collection("fortios-60f", report, valid=True)
+        for bad in (dict(marker, reason="other"), dict(marker, rule_id="fortiadc.snapshot.incomplete"),
+                    dict(marker, rule_id="fortios.mgmt.idle-timeout"), dict(marker, rule_id="unknown")):
+            with self.subTest(bad=bad):
+                c["actionable_gaps"] = [bad]
+                self.check_collection("fortios-60f", report)
+
+    def test_cli_snapshot_marker_requires_its_finding(self):
+        rule = "fortiadc.tls.legacy-versions"
+        reason = "snapshot-incomplete"
+        c = coverage({rule: "not_evaluated"}, [rule])
+        marker = "fortiadc.snapshot.incomplete"
+        c["actionable_gaps"][0]["reason"] = reason
+        c["actionable_gaps"].append(dict(rule_id=marker, reason=reason))
+        report = dict(evaluation_complete=False, coverage=c, findings=[dict(rule_id=marker)],
+                      rule_status={rule: dict(status="not-evaluated", required=True, reason=reason)})
+        self.check_collection("fortiadc", report, valid=True)
+        with self.subTest(missing="finding"):
+            self.check_collection("fortiadc", dict(report, findings=[]))
+        with self.subTest(missing="gap"):
+            c["actionable_gaps"].pop()
+            self.check_collection("fortiadc", report)
 
     def test_run_id_of_a_collection(self):
         for value in (0, -1, True, None):
@@ -2476,6 +2701,27 @@ class Inherited(GroupCase):
         for case in (lambda d: d["records"][1].update(port=d["records"][0]["port"]), lambda d: d["records"][0].update(port=" "),
                      lambda d: d["coverage"].update(parsed_records=True)):
             self.reject("switch-engine", "switch-engine.interface_errors", self.tool("switch_read", case))
+
+    def test_interface_unparsed_counts_are_integer_zeros(self):
+        check = self.scenario["check_table"]
+        for opaque in (False, True):
+            data = dict(ok=True, target="switch", table="interface", status="ok", has_more=False,
+                        coverage=dict(complete=True, parsed_records=1, unparsed_lines=0))
+            if opaque:
+                data.update(strict_coverage="opaque", page=dict(counts=dict(records=1, unparsed=0)))
+            else:
+                data.update(records=[dict(name="port")], unparsed=[])
+            check(data, "switch", "interface")
+            for parent, key in ((data["coverage"], "unparsed_lines"),
+                                (data["page"]["counts"] if opaque else data, "unparsed")):
+                for value in (False, True, 0.0, "0", -1, 1, None, 0 if parent is data else []):
+                    with self.subTest(opaque=opaque, key=key, value=value):
+                        original = parent.pop(key)
+                        if value is not None:
+                            parent[key] = value
+                        with self.assertRaises(ValueError):
+                            check(data, "switch", "interface")
+                    parent[key] = original
 
     def test_parsed_records_of_an_opaque_table(self):
         table_rows = self.scenario["table_rows"]

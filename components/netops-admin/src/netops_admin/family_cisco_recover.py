@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import netops_admin
 from netops_admin import cisco_bgp_profiles, cisco_capture_profiles, cisco_routing, iosxe_wlc_profiles
-from netops_admin import engine, eos_identity
+from netops_admin import engine, plugin_host
 from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected
 
 
@@ -64,10 +64,8 @@ def account_after(runtime, adapter, access, device, record, plan, text, steps, u
     is_after = (cisco_accounts.matches_after(runtime, adapter, access, device, record, plan, text)
                 and "cisco_management_login_verified" in steps)
     if is_after and "confirm_start" in steps and not unverified:
-        if device.platform == "eos":
-            if not eos_identity.verify_remote_logins(access, plan, text):
-                eos_identity.fresh_logins(access)
-        else:
+        acs = plugin_host.family_layer("eos", "adapter.acs")
+        if not acs.family_cisco_recover__account_after(plugin_host.as_api(access), device, plan, text):
             engine.cisco_management_auth.fresh_logins(access, device.platform, plan, netops_admin.execute._spec(record))
         cisco_accounts.fresh_check(access, device.platform)
     return is_after

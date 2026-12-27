@@ -38,7 +38,7 @@ ACTIVE_VALUES = {  # DERIVED: non-empty reported scalars for the existing labels
 
 
 def _summarize(text, capture_state="ok"):
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     return switch_mlag_eos.summarize(text, capture_state)
 
 
@@ -236,7 +236,7 @@ def test_derived_capture_state_downgrades_but_keeps_valid_data(capture_state):
 
 
 def test_payload_only_for_eos_mlag_detail():
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     assert switch_mlag_eos.payload("arista_eos", "mlag_detail", REAL, "ok") == {"mlag": _summarize(REAL)}
     for platform, query in (("arista_eos", "mlag_config_sanity"), ("arista_eos", "version"),
                             ("cisco_nxos", "vpc_status"), ("cisco_nxos", "mlag_detail"), ("fortinet", "mlag_detail")):
@@ -373,7 +373,7 @@ def _same(current, previous, text):
 
 
 def test_key_value_regex_is_equivalent_on_every_real_eos_line_and_derived_text():
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     current = switch_mlag_eos._KEY_VALUE
     real = sorted(path for path in (HERE / "fixtures/real/arista_eos").rglob("*.txt"))
     assert REAL_DIR / "mlag_detail.txt" in real and REAL_DIR / "mlag_config_sanity.txt" in real
@@ -393,7 +393,7 @@ def test_key_value_regex_is_equivalent_on_every_real_eos_line_and_derived_text()
 
 def test_key_value_regex_is_equivalent_on_all_short_strings():
     from itertools import product
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
     alphabet = ("a", "1", " ", "\t", ":", "(", "-", "!", "\n", "\r")
     count = 0
     for length in range(6):
@@ -411,7 +411,7 @@ def test_key_value_regex_is_equivalent_on_all_short_strings():
 ], ids=["label-spaces", "label-after-words", "value-spaces", "value-mixed-blanks"])
 def test_key_value_regex_is_linear_on_long_blank_runs(text):
     import signal
-    from netops_helper import switch_mlag_eos
+    from netops_core.plugins.ar.read import switch_mlag_eos
 
     def expired(*_):
         raise AssertionError("switch_mlag_eos._KEY_VALUE exceeded the 10 s hard stop")

@@ -13,9 +13,9 @@ from typing import Any
 from netops_core import api
 
 from . import engine as _engine
-from . import plugin_host
+from . import deferred, plugin_host
 from . import derived_visibility, progress
-from . import family_cisco_triage, family_eos_triage, family_fortinet_triage, family_junos_triage
+from . import family_cisco_triage, family_fortinet_triage
 from .auth import TargetAuth
 from . import normalization
 
@@ -24,14 +24,14 @@ _audit_device_call = _engine._audit_device_call
 # Where the diagnostics of a family are registered. The file of the family lists in DIAGNOSTICS the platforms that each
 # diagnostic serves and holds the steps that only this family has: a file of the role by its PLATFORMS, a module of a
 # plugin by its platform here. A diagnostic without a step of its name runs the common course below.
-_ROLE_STEPS = {platform: family for family in (
-    family_cisco_triage, family_eos_triage, family_fortinet_triage, family_fortinet_triage.FORTIADC,
-    family_junos_triage) for platform in family.PLATFORMS}
+_role_steps = deferred.once(lambda: {platform: family for family in (
+    family_cisco_triage, plugin_host.ar_page()._TRIAGE_STEPS, family_fortinet_triage, family_fortinet_triage.FORTIADC,
+    plugin_host.ju_page()._TRIAGE_STEPS) for platform in family.PLATFORMS})
 _PLUGIN_STEPS = {"exos": "read.triage_run_exos", "fabric_engine": "read.triage_run_fabric_engine",
                  "ruckus_unleashed": "read.triage_run_ruckus"}
 # Lambdas, because every function defined in a part is a name that engine.py hands out.
 _family = lambda platform: (  # noqa: E731
-    plugin_host.family_layer(platform, _PLUGIN_STEPS[platform]) if platform in _PLUGIN_STEPS else _ROLE_STEPS.get(platform))
+    plugin_host.family_layer(platform, _PLUGIN_STEPS[platform]) if platform in _PLUGIN_STEPS else _role_steps().get(platform))
 # The family that serves the diagnostic on this platform, None when the diagnostic refuses the platform.
 _serving = lambda platform, tool: (  # noqa: E731
     family if (family := _family(platform)) is not None and platform in family.DIAGNOSTICS.get(tool, ()) else None)
@@ -245,6 +245,8 @@ def triage_health(auth: TargetAuth) -> dict[str, Any]:
     from . import triage_health as triage
     clock = lambda: datetime.now(timezone.utc)
     family = _serving(auth.ssh_platform, "triage_health")
+    if family is plugin_host.ju_page()._TRIAGE_STEPS:
+        return plugin_host.ju_page().triage_health(plugin_host.junos_diagnostic_services(), auth, clock)
     if hasattr(family, "triage_health"):
         return family.triage_health(_engine, auth, triage, clock)
     if hasattr(family, "health_profile"):
@@ -291,6 +293,8 @@ def triage_routing(auth: TargetAuth, address: str, vrf: str | None = None,
         enrolled = False
     if not enrolled:
         raise ValueError("address must be one enrolled IPv4 address")
+    if family is plugin_host.ju_page()._TRIAGE_STEPS:
+        return plugin_host.ju_page().triage_routing(plugin_host.junos_diagnostic_services(), auth, lambda: datetime.now(timezone.utc), address)
     if hasattr(family, "triage_routing"):
         return family.triage_routing(_engine, auth, triage, lambda: datetime.now(timezone.utc), address)
 
@@ -360,6 +364,16 @@ def triage_port(auth: TargetAuth, interface: str, domain: str = 's0') -> dict[st
     """Correlate authorized EXOS or EOS port reads; the EXOS domain is enrolled in services."""
     from . import triage_port as triage
     family = _serving(auth.ssh_platform, "triage_port")
+    if family is plugin_host.ar_page()._TRIAGE_STEPS:
+        from . import tables
+        return plugin_host.ar_page().triage_port(
+            auth, interface, domain, ssh_read_state=_engine._ssh_read_state, request=tables.request, parse=tables.parse,
+            record_table=derived_visibility.record_table, switch_read=_engine.switch_read, ssh_read=_engine.ssh_read)
+    if family is plugin_host.ju_page()._TRIAGE_STEPS:
+        from .read_policy import _validate_slot
+        services = SimpleNamespace(_validate_slot=_validate_slot, _ssh_read_state=_engine._ssh_read_state,
+                                   ssh_read=_engine.ssh_read)
+        return plugin_host.ju_page().triage_port(services, auth, interface, domain)
     if hasattr(family, "triage_port"):
         return family.triage_port(_engine, auth, triage, interface, domain)
     if family is None:

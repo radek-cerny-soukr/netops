@@ -163,10 +163,12 @@ def _publish(directory, arguments, stream):
             remaining = remaining[count:]
         os.fsync(opened)
         if policy:
-            from netops_auditor.management import load_audit_policy
+            from netops_auditor.management import RULES, load_audit_policy
             try:
                 load_audit_policy("/proc/self/fd/" + str(opened), options.platform)
             except (ValueError, UnicodeError):
+                if options.platform == "fortios" and not RULES["fortios"]:
+                    raise ImportRefused("Auditor catalog fortios is unavailable") from None
                 raise ImportRefused("Invalid Auditor management policy") from None
         else:
             _publish_snapshot_disclosure(descriptor, name)

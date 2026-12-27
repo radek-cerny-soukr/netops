@@ -4,13 +4,14 @@ import re
 
 from netops_admin import plugin_host
 import netops_admin
-from netops_admin import cisco_management_auth as management, cisco_snmp_profile as snmp, eos_identity
+from netops_admin import cisco_management_auth as management, cisco_snmp_profile as snmp
+_eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
 fortios_secrets = plugin_host.exports("fortios_secrets")
 
 USER = "local-account"
 ROLE = "management-role"
 AAA = "management-aaa"
-TABLES = (USER, ROLE, AAA, eos_identity.KEY)
+TABLES = (USER, ROLE, AAA, *_eos_accounts.cisco_accounts__TABLES)
 SLOT = "password"
 FIELD = "cisco_account"
 AAA_PREFIX = "aaa authentication login default"
@@ -28,22 +29,23 @@ NX_COMPANION = re.compile(r"snmp-server user (\S+) (\S+) auth md5 \S+ priv \S+ l
 def supports(platform, table):
     return (platform in ("ios", "iosxe", "nxos") and table == USER
             or platform == "nxos" and table in (ROLE, AAA)
-            or platform == "eos" and table in eos_identity.TABLES)
+            or _eos_accounts.cisco_accounts__supports(platform, table))
 
 
 def secret_slot(platform, table, op):
     if op not in ("create", "update"):
         return None
-    if platform == "eos" and table == eos_identity.KEY:
-        return eos_identity.PUBLIC_SLOT
+    if (slot := _eos_accounts.cisco_accounts__secret_slot(platform, table)) is not None:
+        return slot
     return SLOT if table == USER else None
 
 
 def load(platform, text, firmware):
-    from netops_admin import eos, ios, nxos
+    from netops_admin import ios, nxos
 
-    if platform == "eos":
-        return eos.load(text, firmware)
+    result = _eos_accounts.cisco_accounts__load(platform, text, firmware)
+    if result is not NotImplemented:
+        return result
 
     snapshot = (nxos if platform == "nxos" else ios).load(text, firmware)
     if platform != "nxos":
@@ -52,8 +54,9 @@ def load(platform, text, firmware):
 
 
 def scope(snapshot, table, key):
-    if getattr(snapshot, "platform", None) == "eos":
-        return eos_identity.scope(snapshot, table, key)
+    result = _eos_accounts.cisco_accounts__scope(snapshot, table, key)
+    if result is not NotImplemented:
+        return result
     if table == ROLE:
         return [line for block in snapshot.blocks if block.header == "role name " + key
                 for line in (block.header, *block.children)]
@@ -63,8 +66,9 @@ def scope(snapshot, table, key):
 
 
 def read(platform, table, key, lines):
-    if platform == "eos":
-        return eos_identity.read(table, key, lines)
+    result = _eos_accounts.cisco_accounts__read(platform, table, key, lines)
+    if result is not NotImplemented:
+        return result
     if table == AAA:
         if not lines:
             return {}
@@ -125,8 +129,9 @@ def verify_companion(access, key, state):
 
 
 def render(platform, table, key, before, after, *, ref=None):
-    if platform == "eos":
-        return eos_identity.render(table, key, before, after, ref=ref)
+    result = _eos_accounts.cisco_accounts__render(platform, table, key, before, after, ref=ref)
+    if result is not NotImplemented:
+        return result
     if table == USER:
         if after is None:
             lines = ["no username " + key]
@@ -150,8 +155,9 @@ def render(platform, table, key, before, after, *, ref=None):
 
 
 def validate(access, device, snapshot, table, key, before, after, *, undo=False):
-    if device.platform == "eos":
-        return eos_identity.validate(access, device, snapshot, table, key, before, after)
+    result = _eos_accounts.cisco_accounts__validate(plugin_host.as_api(access), device, snapshot, table, key, before, after)
+    if result is not NotImplemented:
+        return result
     if table == USER:
         logins = [getattr(getattr(access, name, None), "login", None) for name in ("credential", "check_credential")]
         if not all(logins) or key.casefold() in ({name.casefold() for name in logins} | {"admin"}):
@@ -210,17 +216,16 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
     snapshot = load(platform, text, device.firmware)
     profile = find_profile(platform, table, snapshot.firmware)
     if (op not in profile.ops or not profile.key_pattern.fullmatch(key)
-            or platform != "eos" and request.endpoint_impact is not None
+            or _eos_accounts.unexpected_impact(platform, request)
             or any(key.casefold() == name.casefold() for name in device.protected.get(table, ()))):
         raise management.refuse("the Cisco identity target or operation is outside the profile")
     before_lines = scope(snapshot, table, key)
     before = read(platform, table, key, before_lines)
-    if platform == "eos" and before is not None and request.endpoint_impact != key:
-        raise eos_identity.refuse("acknowledge the login or account impact", "endpoint_impact_required")
+    _eos_accounts.cisco_accounts__plan_change(platform, before, request, key)
     if (before is None) != (op == "create"):
         raise management.refuse("the Cisco identity is already present or missing")
     changes = engine.canonical_changes(profile, request.changes)
-    normalize_local = platform == "eos" or (platform == "nxos" and not undo)
+    normalize_local = _eos_accounts.normalize_local(platform) or (platform == "nxos" and not undo)
     if table == AAA and normalize_local and changes.get("login-method") == "local":
         # EOS and NX-OS omit the default local authentication order.
         changes["login-method"] = None
@@ -237,8 +242,7 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
                 after.pop(name, None)
             else:
                 after[name] = value
-        if table == eos_identity.KEY and ref is None:
-            raise eos_identity.refuse("set the primary SSH public key from a vault slot")
+        _eos_accounts.require_key_ref(table, ref)
         if table == USER and (ref is None or not after):
             raise management.refuse("an account write requires a password slot and a privilege or role")
         if table == ROLE and not after:
@@ -247,7 +251,7 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
             raise management.refuse("the Cisco identity already has the requested state")
     validate(access, device, snapshot, table, key, before, after, undo=undo)
     commands = render(platform, table, key, before, after, ref=ref)
-    inverse = ([] if table in (USER, eos_identity.KEY) and op != "create"
+    inverse = ([] if (table == USER or _eos_accounts.cisco_accounts__check_plan(table)) and op != "create"
                else render(platform, table, key, after, before))
     rest = snapshot.rest_digest(table, key)
     tag_key = runtime.store.secret_tag_key()
@@ -317,7 +321,8 @@ def check_plan(plan):
         if set(state) != set(fields) or any(not isinstance(value, str) or not fields[name].pattern.fullmatch(value)
                                            for name, value in state.items()):
             raise management.refuse("invalid Cisco identity state")
-    inverse = [] if table in (USER, eos_identity.KEY) and op != "create" else render(platform, table, key, after, before)
+    inverse = ([] if (table == USER or _eos_accounts.cisco_accounts__check_plan(table)) and op != "create"
+               else render(platform, table, key, after, before))
     if plan["commands"] != render(platform, table, key, before, after, ref=binding.get("ref")) or plan["inverse"] != inverse:
         raise management.refuse("invalid Cisco identity command scope")
 
@@ -334,8 +339,9 @@ def predicted_lines(plan):
     if not after:
         return []
     platform = plan["platform"]
-    if platform == "eos":
-        return eos_identity.predicted_lines(plan)
+    result = _eos_accounts.cisco_accounts__predicted_lines(platform, plan)
+    if result is not NotImplemented:
+        return result
     if table == USER:
         # Auditor rules need the account and privilege, never the vault value.
         if platform == "nxos":
@@ -350,8 +356,9 @@ def predicted_lines(plan):
 
 
 def omit_scope(lines, table, key, *, platform=None):
-    if platform == "eos":
-        return list(eos_identity.omit(lines, table, key))
+    result = _eos_accounts.cisco_accounts__omit_scope(platform, lines, table, key)
+    if result is not NotImplemented:
+        return result
     prefix = {USER: "username " + key, ROLE: "role name " + key, AAA: AAA_PREFIX}[table]
     kept, in_role = [], False
     for line in lines:
@@ -374,8 +381,9 @@ def observe(access, plan):
     from netops_admin.cisco_port_settings import _check_query
 
     platform, table, key = (plan[field] for field in ("platform", "table", "key"))
-    if platform == "eos":
-        return eos_identity.observe(access, plan)
+    result = _eos_accounts.cisco_accounts__observe(platform, plugin_host.as_api(access), plan)
+    if result is not NotImplemented:
+        return result
     if table == ROLE:
         pattern = f"^hostname |^role name {key}$"
         text = _check_query(access, platform, f'show running-config | section "{pattern}"')
@@ -416,8 +424,9 @@ def fresh_subject(access, spec, plan, text):
     binding = plan[FIELD]
     if "ref" not in binding:
         return
-    if plan["platform"] == "eos":
-        return eos_identity.fresh_subject(access, spec, plan, text, binding)
+    result = _eos_accounts.cisco_accounts__fresh_subject(plugin_host.as_api(access), spec, plan, text, binding)
+    if result is not NotImplemented:
+        return result
     from netops_admin import cisco_port_settings, ios, nxos
 
     platform = plan["platform"]
@@ -519,3 +528,7 @@ def finalize(runtime, device, observed):
     runtime.store.save_baseline(device.name, observed["accounts"],
                                 cisco_inventory={"names": observed["names"], "configured": sorted(device.accounts),
                                                  "enrolled_accounts": anchor})
+
+
+plugin_host.family_layer("eos", "plan.eos_identity").bind_accounts(
+    placeholder_for=fortios_secrets.placeholder, slot=secret_slot, write_spec=spec_for_write)

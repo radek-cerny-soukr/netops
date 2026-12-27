@@ -119,7 +119,8 @@ def test_a_request_outside_its_operation_is_refused(platform, asked, action, tex
 
 
 def test_the_individual_tables_of_eos_accept_only_their_operations():
-    from netops_admin import eos_maintenance, eos_snmp_user
+    eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
+    eos_snmp_user = plugin_host.family_layer("eos", "plan.eos_snmp_user")
 
     eos = device("eos")
     refused(lambda: execute._action(eos, request(eos_snmp_user.TABLE, "clear"), None),
@@ -247,7 +248,8 @@ def test_a_poe_cycle_and_a_change_do_not_share_a_request():
 
 
 def test_only_an_undo_of_a_junos_account_needs_the_opt_in():
-    from netops_admin import config, junos_aaa
+    from netops_admin import config
+    junos_aaa = plugin_host.family_layer("junos", "plan.junos_aaa")
 
     table = sorted(set(junos_aaa.TABLES) & set(config.OPT_IN_TABLES))[0]
     text = "table %r is not enabled for device lab (opt_in)" % table

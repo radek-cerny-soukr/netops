@@ -28,7 +28,8 @@ from pathlib import Path
 import pytest
 
 from netops_core import config_compare
-from netops_helper import configuration, engine, switch_mlag_eos_interfaces
+from netops_core.plugins.ar.read import switch_mlag_eos_interfaces
+from netops_helper import configuration, engine
 from netops_helper.config_buffers import ChangedRecords, ContentBuilder, HiddenRecords
 from support.work_count import hard_stop, profile
 

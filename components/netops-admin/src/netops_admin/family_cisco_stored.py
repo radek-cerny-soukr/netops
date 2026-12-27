@@ -6,11 +6,13 @@ import re
 
 from netops_admin import (
     cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_edge_gateway, cisco_maintenance,
-    cisco_port_settings, cisco_restore, cisco_routing, cisco_snmp_profile, cisco_snmp_vacm, eos_save, ios, ios_save,
-    nxos,
+    cisco_port_settings, cisco_restore, cisco_routing, cisco_snmp_profile, cisco_snmp_vacm, ios, ios_save,
+    nxos, plugin_host,
 )
 from netops_admin.errors import Rejected, STATE_UNREADABLE
 from netops_admin.profiles import CISCO_EXEC_ACTIONS
+
+eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
 
 # the fields that only a plan of the family may hold
 OPTIONAL_FIELDS = frozenset((

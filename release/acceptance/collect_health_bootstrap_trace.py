@@ -14,7 +14,7 @@ import time
 
 from health_bootstrap_profile import assess_trace, HEALTH, SERVE, WORKER, runtime_exec_argv, InvalidProfile, verified_exit, observed_permissions, runtime_permissions
 
-PREDICATE_SHA = "05bc52295a54a7182391b1201d6d9ddcd4376a215f72e24c7472eaf6087728eb"
+PREDICATE_SHA = "0a8261e5e7277351bb3d2842881d009d469a45b05a4d5f3220c3e2d268a0d021"
 IDENTITY_MAP = [0, 0, 4294967295]
 REFERENCE = {}
 DOCKER_FORMAT = ('{"id":{{json .Id}},"image":{{json .Image}},'
@@ -632,9 +632,12 @@ def inspect(cid):
     info = json.loads(result.stdout)
     require(info["id"] == cid and info["running"] is True and type(info["pid"]) is int and info["pid"] > 0,
             "container-not-running-or-identity-mismatch")
-    health = info["health"]
-    require(health["Test"] == ["CMD", "/usr/local/bin/netops", "health"] and health["Interval"] == 30000000000 and
-            health["Timeout"] == 10000000000, "unreviewed-health-configuration")
+    health = info.get("health")
+    settings = {"Interval": 30000000000, "Timeout": 10000000000, "StartPeriod": 20000000000, "Retries": 3}
+    require(type(health) is dict and health.keys() == settings.keys() | {"Test"} and
+            health["Test"] == ["CMD", *HEALTH[2:]] and
+            all(type(health[k]) is int and health[k] == value for k, value in settings.items()),
+            "unreviewed-health-configuration")
     return {key: info[key] for key in ("id", "image", "pid", "running", "restarts", "runtime")}
 
 

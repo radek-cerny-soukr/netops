@@ -55,7 +55,7 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(value["version"], __version__)
         roles = value["roles"]
-        self.assertEqual(value["version"], "1.0.28")
+        self.assertEqual(value["version"], "1.0.29")
         self.assertEqual(set(roles), {"helper", "auditor", "admin"})
         admin = ADMIN_TOOLS if changeset.implementation() is None else ADMIN_TOOLS | CHANGESET_TOOLS
         for role, expected in (("helper", HELPER_TOOLS), ("auditor", AUDITOR_TOOLS), ("admin", admin)):
@@ -70,6 +70,21 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
                 value["roles"][role]["names"][0] = "renamed_tool"
                 with self.assertRaises(AssertionError):
                     self.check_manifest(value)
+
+    async def test_missing_shipped_tool_fails_selftest(self):
+        from unittest.mock import patch
+        from netops_helper import server
+
+        listed = await server.mcp.list_tools()
+        remaining = [tool for tool in listed if tool.name != "topology"]
+        output, error = io.StringIO(), io.StringIO()
+        with (
+            patch.object(server.mcp, "list_tools", return_value=remaining),
+            contextlib.redirect_stdout(output), contextlib.redirect_stderr(error),
+        ):
+            self.assertNotEqual(await cli.selftest(), 0)
+        self.assertNotIn("topology", json.loads(output.getvalue())["roles"]["helper"]["names"])
+        self.assertIn("topology", error.getvalue())
 
     async def test_shipped_manifest_matches_documented_helper_tools(self):
         await self.manifest()

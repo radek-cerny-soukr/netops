@@ -4,15 +4,19 @@ from __future__ import annotations
 
 import ipaddress
 import json
+from functools import partial
 
 from netops_core.api import Rejected
 
+from ..audit.checks_linux import _address as _parse_address
 from . import common, linux_network
 from .common import (ADDRESS, HEADER, IFNAME, ROUTE, VLAN, VLAN_NAME, _ipv4_interface, _ipv4_network,
                      _kernel_addresses, _kernel_link, _kernel_route, _protected, refuse, route_changes)
 
 SECTIONS = {"ethernet": "ethernets", "vlan": "vlans", "bridge": "bridges", "bond": "bonds"}
 FAMILY = "netplan"
+VLAN_KEY_ERROR = ("Use PARENT.ID for a Linux VLAN (at most 15 characters total). "
+                  "PARENT must be 1 to 10 characters long. ID must be 1 to 4094 without leading zeros.")
 # Debian installs netplan in /usr/sbin, outside the PATH of an account: every command names it with its path
 RELOAD = ("/usr/sbin/netplan generate", "/usr/sbin/netplan apply")
 # the networkd file netplan generated for an interface
@@ -65,7 +69,7 @@ def parse_key(table, key):
     if table == VLAN:
         found = VLAN_NAME.fullmatch(key)
         if found is None or not 1 <= int(found.group(2)) <= 4094 or found.group(2) != str(int(found.group(2))):
-            raise refuse("linux_request_invalid", "vlan key is PARENT.ID with ID 1..4094 (at most 15 characters)")
+            raise refuse("linux_request_invalid", VLAN_KEY_ERROR)
         return {"name": key, "link": found.group(1), "id": int(found.group(2))}
     return {"to": _ipv4_network(key)}
 
@@ -126,7 +130,7 @@ def _section_of(facts, model, name):
     return _definition(facts, name)
 
 
-def _address(device, facts, model, op, key, parsed, changes, interfaces, servers, clients, checks):
+def _address(device, facts, model, op, key, parsed, changes, interfaces, servers, clients, checks, *, restoring):
     name, address = parsed["interface"], parsed["address"]
     if changes:
         raise refuse("linux_request_invalid", "ip-address takes no changes")
@@ -149,10 +153,16 @@ def _address(device, facts, model, op, key, parsed, changes, interfaces, servers
                 if item.get("family") == "inet" and item.get("local") == str(address.ip):
                     raise refuse("linux_object_exists", "address %s is already used on %s" % (address.ip,
                                                                                              other["ifname"]))
+        if not restoring:
+            gateways = (route.get("via") for entries in model.values() for owner in entries.values()
+                        for route in owner.get("routes", ()))
+            common.reject_gateway_address(address, gateways)
         listed.append(str(address))
     else:
         if str(address) not in listed:
             raise refuse("linux_not_owned", "address %s on %s was not created by NetOps Admin" % (address, name))
+        common.require_route_gateways(common.connected_addresses(listed, kernel), address,
+                                      (route.get("via") for route in entry.get("routes", ())))
         listed.remove(str(address))
         _prune(model, section, definition, "addresses")
     checks.append("interface %s: netplan %s %s, rendered by systemd-networkd" % (name, section, definition))
@@ -211,7 +221,7 @@ def _vlan(device, facts, model, op, key, parsed, changes, interfaces, servers, c
     return ({**present, "present": op == "create"}, {**present, "present": op != "create"}, {}, False)
 
 
-def _route(device, facts, model, op, key, parsed, changes, interfaces, servers, clients, checks):
+def _route(device, facts, model, op, key, parsed, changes, interfaces, servers, clients, checks, *, restoring):
     network = parsed["to"]
     _protected(device, ROUTE, key)
     if network.prefixlen == 0:
@@ -231,13 +241,11 @@ def _route(device, facts, model, op, key, parsed, changes, interfaces, servers, 
         kernel = _kernel_addresses(facts, name)
         if kernel is None and name not in model.get("vlans", {}):
             raise refuse("linux_interface_unknown", "interface %s does not exist" % name)
-        if not any(via in item.network for item in (kernel or ())) and not any(
-                via in ipaddress.ip_interface(text).network
-                for text in model.get("vlans", {}).get(name, {}).get("addresses", ())):
-            raise refuse("linux_gateway_unreachable", "gateway %s is not in a connected subnet of %s" % (via, name))
         section, definition = _section_of(facts, model, name)
-        model.setdefault(section, {}).setdefault(definition, {}).setdefault("routes", []).append(
-            {"to": str(network), "via": str(via)})
+        entry = model.setdefault(section, {}).setdefault(definition, {})
+        addresses = common.connected_addresses(entry.get("addresses", ()), kernel)
+        common.require_gateway(facts, via, addresses, restoring=restoring)
+        entry.setdefault("routes", []).append({"to": str(network), "via": str(via)})
         inverse = {}
         checks.append("route %s via %s on %s: netplan %s %s" % (network, via, name, section, definition))
     else:
@@ -267,24 +275,69 @@ def _route(device, facts, model, op, key, parsed, changes, interfaces, servers, 
     return ({**present, "present": op == "create"}, {**present, "present": op != "create"}, inverse, impact)
 
 
+def _valid_address(item):
+    if not isinstance(item, dict):
+        return False
+    local, prefix = item.get("local"), item.get("prefixlen")
+    if not isinstance(local, str) or type(prefix) is not int:
+        return False
+    address = _parse_address(local)
+    if address is None:
+        return False
+    family = "inet" if address.version == 4 else "inet6"
+    return item.get("family") == family and 0 <= prefix <= address.max_prefixlen
+
+
+def _read_addresses(rows, interface):
+    """Only an explicit list on one matching interface can prove absence."""
+    if not isinstance(rows, list) or not all(
+            isinstance(row, dict) and isinstance(row.get("ifname"), str) for row in rows):
+        raise refuse("linux_read_incomplete", "the kernel interface list is incomplete")
+    matches = [row for row in rows if row["ifname"] == interface]
+    if len(matches) != 1:
+        raise refuse("linux_read_incomplete", "the kernel address read must identify the interface exactly once")
+    items = matches[0].get("addr_info")
+    if not isinstance(items, list) or not all(_valid_address(item) for item in items):
+        raise refuse("linux_read_incomplete", "the kernel address list is incomplete")
+    return items
+
+
+def _empty_main_table(rows):
+    """ip omits the main table ID by default. An empty second dump proves nothing."""
+    return isinstance(rows, list) and bool(rows) and all(
+        isinstance(row, dict) and isinstance(row.get("dst"), str) and row["dst"]
+        and isinstance(row.get("table"), (str, int)) and not isinstance(row["table"], bool)
+        and row["table"] not in ("", "main", "254", 254) for row in rows)
+
+
 def observed(expect, reads) -> bool:
     kind = expect["kind"]
     if kind == "address":
-        addresses = next((link for link in reads["addresses"] if link.get("ifname") == expect["interface"]), None)
-        found = addresses is not None and any(
-            "%s/%s" % (item.get("local"), item.get("prefixlen")) == expect["address"]
-            for item in addresses.get("addr_info", ()) if item.get("family") == "inet")
+        addresses = _read_addresses(reads.get("addresses"), expect["interface"])
+        found = any(f"{item['local']}/{item['prefixlen']}" == expect["address"]
+                    for item in addresses if item["family"] == "inet")
     elif kind == "vlan":
-        link = next((item for item in reads["links"] if item.get("ifname") == expect["name"]), None)
+        links = reads.get("links")
+        if (not isinstance(links, list) or not all(isinstance(row, dict) and isinstance(row.get("ifname"), str)
+                                                   and row["ifname"] for row in links)
+                or not any(row["ifname"] == expect["link"] for row in links)):
+            raise refuse("linux_read_incomplete", "the kernel link read must include the VLAN parent")
+        link = next((item for item in links if item["ifname"] == expect["name"]), None)
         info = (link or {}).get("linkinfo") or {}
         found = link is not None
         if found and (info.get("info_kind") != "vlan" or (info.get("info_data") or {}).get("id") != expect["id"]
                       or link.get("link") != expect["link"]):
             return False
     else:
+        routes = reads.get("routes")
+        if (not isinstance(routes, list) or not all(isinstance(row, dict) and isinstance(row.get("dst"), str)
+                                                    and row["dst"] for row in routes)
+                or (not routes and not expect["present"]
+                    and not _empty_main_table(reads.get("all_routes")))):
+            raise refuse("linux_read_incomplete", "the kernel route read is incomplete")
         found = any(route.get("dst") == (expect["to"] if not expect["to"].endswith("/32") else expect["to"][:-3])
                     and route.get("gateway") == expect["via"] and route.get("dev") == expect["dev"]
-                    for route in reads["routes"])
+                    for route in routes)
     return found == expect["present"]
 
 
@@ -304,8 +357,9 @@ def _generated_owner(facts, name):
         raise refuse("linux_mixed_ownership", "interface %s does not run on a file netplan generated" % name)
 
 
-def plan(device, facts, table, op, key, changes, endpoint_impact=None):
-    planner = {ADDRESS: _address, VLAN: _vlan, ROUTE: _route}.get(table)
+def plan(device, facts, table, op, key, changes, endpoint_impact=None, *, undo=False):
+    planner = {ADDRESS: partial(_address, restoring=undo), VLAN: _vlan,
+               ROUTE: partial(_route, restoring=undo)}.get(table)
     if planner is None:
         raise refuse("linux_request_invalid", "no Linux network profile for table %s" % table)
     if op not in ("create", "delete"):

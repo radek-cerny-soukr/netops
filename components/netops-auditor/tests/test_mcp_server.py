@@ -4,6 +4,7 @@ import json
 import sqlite3
 import subprocess
 import sys
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +15,7 @@ from support.rule_engine import substitute
 
 pytest.importorskip("fastmcp")
 
-from fastmcp.exceptions import ToolError
+from fastmcp.exceptions import ToolError, ValidationError
 
 from netops_auditor import mcp_server, query
 from netops_auditor.engine import load_catalog
@@ -336,6 +337,65 @@ def test_audit_status_reads_the_tenant_and_takes_its_parameters(configured):
     assert stale["devices"][0]["state"] == query.STATUS_STALE
     unknown = mcp_server.audit_status(device="fw-z.example.invalid")
     assert unknown["never_audited"] == ("fw-z.example.invalid",)
+
+
+@pytest.mark.parametrize("hours", [True, "6"])
+def test_invalid_hours_cannot_be_coerced_by_mcp(configured, hours):
+    with pytest.raises(ValidationError, match="stale_after_hours"):
+        asyncio.run(mcp_server.mcp.call_tool("audit_status", {"stale_after_hours": hours}))
+
+
+def test_valid_hours_accept_whole_numbers_over_mcp(configured):
+    status = asyncio.run(mcp_server.mcp.call_tool("audit_status", {"stale_after_hours": 6}))
+    assert status.structured_content["stale_after_hours"] == 6.0
+
+
+@pytest.mark.parametrize("hours", [float("inf"), float("nan"), -1, True, "6", pytest.param(10**5000, id="overflow")])
+def test_invalid_hours_do_not_open_the_store(configured, monkeypatch, hours):
+    monkeypatch.setattr(mcp_server, "open_store", lambda: pytest.fail("unexpected store access"))
+    with pytest.raises(ToolError, match="stale_after_hours"):
+        mcp_server.audit_status(stale_after_hours=hours)
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("active", STATE_SUPPRESSED), ("expired", STATE_NEW), ("foreign", STATE_NEW), ("none", STATE_NEW),
+])
+def test_three_views_share_the_suppression_file_and_expiry(suppressed, monkeypatch, case, expected):
+    audited = suppressed.audited
+    expires = datetime(2099, 1, 1, tzinfo=timezone.utc)
+    now = expires if case == "expired" else expires - timedelta(seconds=1)
+    monkeypatch.setattr(mcp_server, "_now", lambda: now)
+    if case == "none":
+        mcp_server.configure(_environment(audited))
+    elif case == "foreign":
+        document = json.loads(suppressed.path.read_text(encoding="utf-8"))
+        entry = document["suppressions"][0]
+        entry["device"] = OTHER_DEVICE
+        entry["fingerprint"] = fingerprint_of("L1-003", 1, TENANT, OTHER_DEVICE, "system dns")
+        suppressed.path.write_text(json.dumps(document), encoding="utf-8")
+    finding = _finding("L1-003", "system dns", severity="low")
+    with Store(audited.path) as store:
+        latest = store.record_run(
+            TENANT, DEVICE, "sha-third", "history/third.conf", RULES_VERSION,
+            (finding, replace(finding, line=13)), started_at=_moment(now, 1),
+        )
+
+    def call(tool, **filters):
+        response = asyncio.run(mcp_server.mcp.call_tool(tool, {"device": DEVICE, **filters}))
+        assert response.structured_content["suppressions_configured"] is (case != "none")
+        return response.structured_content
+
+    status = call("audit_status")["devices"][0]
+    listing = call("list_findings")
+    summary = call("findings_summary", state=expected)
+    assert status["run_id"] == listing["run_id"] == latest
+    assert status["findings_total"] == len(listing["findings"]) == summary["total_matching"] == 2
+    assert [row["line"] for row in listing["findings"]] == [12, 13]
+    assert listing["counts"][expected] == 2
+    assert listing["counts"][STATE_GONE] == 1
+    assert summary["counts_before_filter"]["state"] == {**listing["counts"], "not-evaluated": 0}
+    assert summary["counts_after_filter"]["state"][STATE_GONE] == 0
+    assert status["state_counts"] == listing["counts"]
 
 
 def test_audit_status_returns_what_query_returns(configured):

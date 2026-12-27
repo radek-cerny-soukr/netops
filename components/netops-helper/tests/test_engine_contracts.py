@@ -978,7 +978,7 @@ def test_vendor_lldp_commands_use_supported_local_read_queries() -> None:
 
 
 def test_phase1_catalog_has_no_configuration_export() -> None:
-    from netops_helper.query_catalog.junos import CONFIG_COMMANDS
+    from netops_core.plugins.ju.read.query_catalog.junos import CONFIG_COMMANDS
 
     forbidden = (
         "running-config",
@@ -1216,9 +1216,12 @@ def test_phase1_server_and_engine_expose_no_generic_body_reads() -> None:
         (root / "src/netops_helper/server.py").read_text(encoding="utf-8")
     )
     source = root / "src/netops_helper"
+    plugins = root.parent / "netops-core/src/netops_core/plugins"
+    moved = [plugins / package / "read" / f"family_{family}_{part}.py"
+             for package, family in (("ar", "eos"), ("ju", "junos")) for part in ("engine", "page")]
     engine_tree = ast.Module([
         node
-        for path in (source / "engine.py", *_engine_parts(source))
+        for path in (source / "engine.py", *_engine_parts(source), *moved)
         for node in ast.parse(path.read_text(encoding="utf-8")).body
     ], [])
     auth_tree = ast.parse(

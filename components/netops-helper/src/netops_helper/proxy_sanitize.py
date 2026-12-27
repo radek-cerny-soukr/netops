@@ -8,7 +8,9 @@ import re
 from typing import Any
 from netops.redaction import ENABLE_CRYPT_VALUE, PASSPHRASE_ASSIGNMENT, distinct_dict, json_envelope
 from netops.redaction_spans import Marked
-from netops_core.secret_classes import JUNOS_SNMP_BLOCK, SNMP_HOST_START, SNMP_LABELED_COMMUNITY_PREFIX
+from netops_core.api import Family
+from netops_core.registry import layer
+from netops_core.secret_classes import SNMP_HOST_START, SNMP_LABELED_COMMUNITY_PREFIX
 
 # The Helper's span operations: the same results as netops.redaction_spans for
 # credential ranges, linear in the number of ranges, and they carry tracked ranges.
@@ -294,7 +296,8 @@ _SNMP_DOCUMENT_VALUE = re.compile(r"(?i)(?<![\w-])(?:snmp(?:-server)?[ \t]+commu
 
 def _contains_snmp(value, *, document=False):
     if isinstance(value, str):
-        if _SNMP_CANDIDATE.search(value.replace("\r", "\n")) or JUNOS_SNMP_BLOCK.search(value):
+        if (_SNMP_CANDIDATE.search(value.replace("\r", "\n"))
+                or layer(Family.JUNIPER, "disclosure.kmask").JUNOS_SNMP_BLOCK.search(value)):
             return True
         if document and _SNMP_DOCUMENT_VALUE.search(value):
             return True

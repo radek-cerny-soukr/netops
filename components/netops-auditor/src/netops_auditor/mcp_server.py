@@ -362,19 +362,24 @@ def _selected_rules(platform, current):
 @_tool_errors
 def audit_status(
     device: str | None = None,
-    stale_after_hours: float = query.DEFAULT_STALE_AFTER_HOURS,
+    stale_after_hours: Annotated[float, Field(strict=True, description=(
+        "Age in hours above which the last run is stale. Must be a finite number greater than 0."
+    ))] = query.DEFAULT_STALE_AFTER_HOURS,
     platform: str | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     current = configuration()
     platform = None if platform is None else _catalog(platform)
     _selected_rules(platform, current)
+    # Opening the read transaction already reads the store schema.
+    hours = query._checked_hours(stale_after_hours)
     with open_store() as store:
         return query.audit_status(
             store,
             current.tenant,
             device=device,
+            suppressions=suppressions(),
             now=_now(),
-            stale_after_hours=stale_after_hours,
+            stale_after_hours=hours,
             platform=platform,
             suppressions_configured=suppressions_configured(),
         )

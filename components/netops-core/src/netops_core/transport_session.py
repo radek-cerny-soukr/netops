@@ -24,6 +24,9 @@ READ_BYTES = 4096
 
 
 class SessionError(Exception):
+    # True when the command of the failed call certainly did not reach the device.
+    unsent = False
+
     def __init__(self, message, transcript_bytes=0, final="", *, code=None):
         super().__init__(message)
         self.transcript_bytes = transcript_bytes
@@ -308,9 +311,11 @@ class Session:
         self.close()
         return False
 
-    def _alive(self) -> None:
+    def _alive(self, *, reading=False) -> None:
         if self._closed or self._fd is None:
-            raise SessionError("the session to %s is already closed" % self.host)
+            error = SessionError("the session to %s is already closed" % self.host)
+            error.unsent = not reading  # A read says nothing about the line sent before it.
+            raise error
 
     def discard(self, data) -> int:
         if isinstance(data, str):
@@ -344,7 +349,7 @@ class Session:
     def expect(self, patterns, timeout_seconds, *, quiet_seconds=None, on_wait=None,
                capture_max_bytes=None, idle_timeout_seconds=None) -> tuple:
         """Consume through a match. If supplied, call on_wait with elapsed seconds before each terminal poll."""
-        self._alive()
+        self._alive(reading=True)
         awaited = _checked_patterns(patterns)
         seconds = ssh_module._checked_timeout(timeout_seconds)
         quiet = 0.0 if quiet_seconds is None else ssh_module._checked_timeout(quiet_seconds)

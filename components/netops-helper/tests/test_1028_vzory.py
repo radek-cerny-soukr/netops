@@ -8,7 +8,7 @@ import pytest
 
 from netops_helper import log_cisco, proxy, read_policy
 
-SOURCE = Path(__file__).resolve().parents[1] / "src/netops_helper"
+PACKAGES = {"family_eos_slots": "netops_core.plugins.ar.read", "family_junos_slots": "netops_core.plugins.ju.read"}
 MOVED = {
     "family_cisco_slots": (
         "_CISCO_IOS_RESERVED", "_CISCO_NXOS_RESERVED", "_canonical_cisco_ethernet", "_canonical_cisco_ios_interface",
@@ -23,8 +23,12 @@ MOVED = {
 PAIRS = [(module, name) for module, names in MOVED.items() for name in names]
 
 
+def _module(module):
+    return importlib.import_module(PACKAGES.get(module, "netops_helper") + "." + module)
+
+
 def defined(module):
-    path = SOURCE / f"{module}.py"
+    path = Path(_module(module).__file__)
     names = []
     for node in ast.parse(path.read_text(encoding="utf-8")).body if path.is_file() else ():
         if isinstance(node, ast.FunctionDef):
@@ -42,10 +46,11 @@ def test_only_the_family_file_defines_the_name(module, name):
 
 @pytest.mark.parametrize("role", [read_policy, proxy])
 def test_the_policy_and_the_proxy_use_the_objects_of_the_family_file(role):
-    shared = [(module, name) for module, name in PAIRS if hasattr(role, name)]
+    owners = {"family_cisco_slots": role, "family_eos_slots": role._ar, "family_junos_slots": role._ju}
+    shared = [(module, name) for module, name in PAIRS if hasattr(owners[module], name)]
     assert {module for module, _ in shared} == set(MOVED)
     for module, name in shared:
-        assert getattr(role, name) is getattr(importlib.import_module(f"netops_helper.{module}"), name), name
+        assert getattr(owners[module], name) is getattr(_module(module), name), name
 
 
 def test_both_canonicalizer_tables_hold_the_same_cisco_functions():

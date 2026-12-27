@@ -16,6 +16,8 @@ from netops_admin.request import parse_request
 _ft = plugin_host.exports("readiness")
 _fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
 _extreme = plugin_host.xt_layer("adapter.readiness_extreme")
+_eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
+_junos_accounts = plugin_host.family_layer("junos", "adapter.aacct")
 # The role's links to the families whose enrollment has steps in the role.
 _LINKS = {"linux": family_linux, "ruckus_zoneflex": family_ruckus}
 PROTOCOL = "netops-enrollment/1"
@@ -27,11 +29,11 @@ PROBE_PREFIX = _fortinet.PROBE_PREFIX
 # objects are only updated)
 PROBES = {
     "exos": lambda key, probe: ("vlan", "create", {"tag": probe}),
-    "eos": lambda key, probe: ("interface", "update", {"description": key}),
+    **_eos_accounts.enrollment__PROBES,
     "ios": lambda key, probe: ("interface", "update", {"description": key}),
     "iosxe": lambda key, probe: ("interface", "update", {"description": key}),
     "nxos": lambda key, probe: ("interface", "update", {"description": key}),
-    "junos": lambda key, probe: ("interface", "update", {"description": key}),
+    **_junos_accounts.enrollment__PROBES,
     # wireless wlans: Unleashed creates the selected WLAN named by the probe, disabled, and returns it in the same run
     "ruckus": lambda key, probe: ("wlan", "create", {"ssid": probe, "service": "disabled"}),
 }
@@ -44,8 +46,7 @@ EOS_1_0_15_MARKER = "eos_legacy_profiles"
 
 
 def eos_1_0_15_baseline(device, baseline) -> bool:
-    """Whether an EOS account baseline still carries the 1.0.16 migration of an enrollment issued by 1.0.15."""
-    return device.platform == "eos" and isinstance(baseline, dict) and EOS_1_0_15_MARKER in baseline
+    return _eos_accounts.enrollment__eos_1_0_15_baseline(device, baseline, EOS_1_0_15_MARKER)
 
 
 def _recovered_eos_baseline(runtime, device, accounts):
@@ -56,7 +57,7 @@ def _recovered_eos_baseline(runtime, device, accounts):
     from netops_admin import execute
 
     baseline = runtime.store.baseline_document(device.name)
-    if not eos_1_0_15_baseline(device, baseline):
+    if _eos_accounts.enrollment__recovered_eos_baseline(device, baseline, EOS_1_0_15_MARKER):
         return None
     enrolled = admin_accounts.account_hash(accounts)
     if baseline.get("accounts") != enrolled:
@@ -113,7 +114,7 @@ def _matched(runtime, device, accounts, firmware, certificate):
     """Return whether a matching certificate needs a fingerprint update, or None for a mismatch."""
     if certificate.get("binding") == binding(device, accounts, firmware, runtime.config):
         return False
-    if device.platform in ("ios", "iosxe", "nxos", "eos"):
+    if device.platform in ("ios", "iosxe", "nxos") or _eos_accounts.enrollment__matched(device):
         baseline = runtime.store.baseline_document(device.name)
         if baseline and (baseline["accounts"] == accounts
                          or cisco_accounts.transition(runtime, device, baseline, accounts) is not None):
@@ -275,7 +276,7 @@ def complete(runtime, device, access, record):
     certificate = {"protocol": PROTOCOL, "binding": binding(device, accounts, plan["firmware"], runtime.config),
                    "firmware": plan["firmware"], "change_id": record["change_id"], "completed_at": audit.now_utc()}
     certificate.update(_fortinet.certificate_fields(accounts, admin_accounts.Fingerprints))
-    recovered = _recovered_eos_baseline(runtime, device, accounts) if device.platform == "eos" else None
+    recovered = _recovered_eos_baseline(runtime, device, accounts) if _eos_accounts.enrollment__complete(device) else None
     if recovered is not None:
         # _apply removed the previous certificate before the self-test. Until save_enrollment, the device has no
         # certificate and every write requires enrollment.

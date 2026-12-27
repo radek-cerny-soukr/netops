@@ -6,20 +6,26 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import InitVar, dataclass, field, replace
 from functools import cache
+from inspect import signature
 from types import MappingProxyType, ModuleType
+from typing import TYPE_CHECKING
 
 from . import legacy
-from .api import (Capability, Family, MissingOperation, OperatingSystem, PluginResources, PluginV1, TestedIdentity,
-                  require_one)
-from .domain import Operation, Role
+from .api import (Capability, Family, MissingOperation, OperatingSystem, OperationContext, PluginResources,
+                  PluginV1, TestedIdentity, require_one)
+from .domain import Operation, Role, RoleKeys
 from .platforms import MANIFEST
 from .tools import PlanArgumentError as PlanArgumentError
+
+if TYPE_CHECKING:
+    # Handler input types for api without loading the audit or profile machinery at startup.
+    from .profile_request import Request as Request
+    from .rules import AuditContext as AuditContext
 
 type Handler = Callable[[PluginResources, object], object]
 type Bindings = Mapping[tuple[Operation, str], Handler]
 
-# The full fixed list of all roles, bound on first use by _fixed_list (plugins import Family.adapted, which reads
-# this module). A registry builds only its own role's declarations unless a caller binds this name.
+# Only an explicit override binds this name here. The plugins package caches the union.
 PLUGINS: tuple[PluginV1, ...]
 
 
@@ -71,6 +77,8 @@ def _package(family: Family) -> ModuleType | None:
 
     if "PACKAGES" in vars(plugins):
         return next((package for package in plugins.PACKAGES if package.FAMILY is family), None)
+    if not isinstance(family, Family) or family.value not in plugins.PACKAGE_NAMES:
+        return None
     if family is Family.FORTINET:
         from .plugins import ft as found
     elif family is Family.EXTREME:
@@ -79,6 +87,10 @@ def _package(family: Family) -> ModuleType | None:
         from .plugins import lx as found
     elif family is Family.RUCKUS:
         from .plugins import ru as found
+    elif family is Family.ARISTA:
+        from .plugins import ar as found
+    elif family is Family.JUNIPER:
+        from .plugins import ju as found
     else:
         return None
     return found
@@ -90,7 +102,6 @@ def layer(family: Family, name: str) -> ModuleType:
     `name` is relative to the package, "<layer>.<module>" with a layer of its LAYERS, e.g. "identity.fabric_engine".
     The package lists its modules itself (module(name), literal imports, so the Core import check sees every plugin
     module the registry loads) and imports only the named one. Loading a layer does not build declarations.
-    An empty module is the reserved target of a pending move.
     """
     package = _package(family)
     if package is None or name.partition(".")[0] not in getattr(package, "LAYERS", ()):
@@ -128,22 +139,18 @@ def firmware_records(os: str) -> object | None:
     return _family_rows(os, "firmware_records")
 
 
+def lag_members(os: str) -> object | None:
+    """What the plugin of an OS (canonical name) declares about its aggregate members; None while it declares nothing."""
+    return _family_rows(os, "lag_members")
+
+
 def _fixed_list(role: Role | None = None) -> tuple[PluginV1, ...]:
-    """The fixed plugin list, imported on first use. Tests may replace PLUGINS for every role.
-
-    With a role, only that role's declarations (other roles' bindings stay unimported).
-    Without one, the explicit union of all roles, bound to PLUGINS.
-    """
-    global PLUGINS
-    try:
+    """Load only the requested role's bindings unless a caller explicitly overrides PLUGINS."""
+    if "PLUGINS" in globals():
         return PLUGINS
-    except NameError:
-        from . import plugins
+    from . import plugins
 
-        if role is not None:
-            return plugins.declarations(role)
-        PLUGINS = plugins.union()
-        return PLUGINS
+    return plugins.union() if role is None else plugins.declarations(role)
 
 
 def __getattr__(name: str) -> object:
@@ -152,9 +159,41 @@ def __getattr__(name: str) -> object:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
+def _validate_manifest(plugins: tuple[PluginV1, ...]) -> None:
+    for plugin in plugins:
+        for system in plugin.systems:
+            spec = MANIFEST.get(system.name)
+            if spec is None or system.role_keys != RoleKeys(spec.helper, spec.auditor, spec.admin):
+                raise ValueError(f"OS or role keys disagree with the manifest: {system.name}")
+
+
+def _validate_handler(handler: Handler, key: tuple[Operation, str]) -> None:
+    """Check the call made by pin without invoking the handler."""
+    try:
+        signature(handler).bind(None, None)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"invalid handler signature for {key}") from error
+
+
+def _validate_controllers(controllers: Mapping[str, str | None]) -> None:
+    checked = set()
+    for name in controllers:
+        path = set()
+        current = name
+        while current is not None and current not in checked:
+            if current not in controllers:
+                raise ValueError(f"unknown controller OS: {current}")
+            if current in path:
+                raise ValueError(f"controller cycle at {current}")
+            path.add(current)
+            current = controllers[current]
+        checked.update(path)
+
+
 def _validate(plugins: tuple[PluginV1, ...]) -> None:
     families = set()
     names = set()
+    controllers = {}
     variants = set()
     selectors = set()
     for plugin in plugins:
@@ -164,6 +203,7 @@ def _validate(plugins: tuple[PluginV1, ...]) -> None:
             raise ValueError(f"duplicate plugin: {plugin.id}")
         families.add(plugin.id)
         for system in plugin.systems:
+            controllers[system.name] = system.controller_os
             for name in (system.name, *system.aliases):
                 # Inventory normalizes OS names and aliases to lowercase.
                 if name.lower() in names:
@@ -183,6 +223,9 @@ def _validate(plugins: tuple[PluginV1, ...]) -> None:
                 selectors.add(selector)
                 if len(set(cap.slots)) != len(cap.slots):
                     raise ValueError(f"duplicate slot for {key}")
+                if cap.handler is not None:
+                    _validate_handler(cap.handler, key)
+    _validate_controllers(controllers)
 
 
 @dataclass(frozen=True, slots=True)
@@ -205,10 +248,12 @@ class Registry:
     def __post_init__(self, bindings: Bindings | None, catalogs: legacy.Catalogs | None) -> None:
         if not isinstance(self.role, Role):
             raise TypeError("role must be a Role")
-        plugins = tuple(_fixed_list(self.role))
-        if catalogs is not None:
-            plugins += legacy.declarations(self.role, catalogs)
+        fixed = tuple(_fixed_list(self.role))
+        adapted = legacy.declarations(self.role, catalogs) if catalogs is not None else ()
+        plugins = fixed + adapted
         _validate(plugins)
+        # Explicit test models may use their own OS names and catalogue keys.
+        _validate_manifest(adapted if "PLUGINS" in globals() else plugins)
         pending = dict(bindings) if bindings is not None else {}
         systems = {}
         aliases = {}
@@ -227,6 +272,7 @@ class Registry:
                         handler = pending.pop(key, None)
                         if not callable(handler):
                             raise ValueError(f"missing handler for {key}")
+                        _validate_handler(handler, key)
                         cap = replace(cap, handler=handler)
                     operations.setdefault(op, []).append(cap)
         if pending:
@@ -264,7 +310,14 @@ class Registry:
     ) -> Iterator[Callable[[object], object]]:
         """Keep one handler and one host-owned target/session for the entire scope."""
         with resources as bound:
-            handler = self.select(operation, model=model, version=version, build=build).handler
+            selected = self.select(operation, model=model, version=version, build=build)
+            context = bound.services
+            if isinstance(context, OperationContext):
+                if context.operation != operation:
+                    raise MissingOperation(operation)
+            elif selected.requires_host:
+                raise MissingOperation(operation)
+            handler = selected.handler
             if not callable(handler):
                 raise MissingOperation(operation)
 

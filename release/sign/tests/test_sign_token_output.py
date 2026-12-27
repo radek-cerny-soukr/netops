@@ -20,11 +20,6 @@ def acceptance_rows(output):
 class SignTokenOutput(fixture.SignTool):
     locals().update({name: None for name in dir(fixture.SignTool) if name.startswith("test_")})
 
-    def setUp(self):
-        super().setUp()
-        for row in TOKEN_ROWS:
-            self.reports[row] = {"checks": [{"check": "token-output-bytes", "status": "PASS"}]}
-
     def test_token_output_rows_are_only_the_actions_rows(self):
         self.assertEqual(len(TOKEN_ROWS), 2)
         self.assertEqual(len(set(fixture.ROWS) - set(TOKEN_ROWS)), EXPECTED_REQUIRED - 2)
@@ -53,16 +48,19 @@ class SignTokenOutput(fixture.SignTool):
     def test_failed_token_report_refuses(self):
         for row in TOKEN_ROWS:
             with self.subTest(row=row):
-                self.reports[row] = {"checks": [{"check": "token-output-bytes", "status": "FAIL"}]}
+                report = self.reports[row]
+                report["checks"][0]["status"] = "FAIL"
+                report["summary"] = {"FAIL": 1}
                 out = self.assert_refused("OVERALL: FAIL")
-                self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL" % re.escape(row))
-                self.reports[row] = {"checks": [{"check": "token-output-bytes", "status": "PASS"}]}
+                self.assertRegex(out, r"(?m)^acceptance %s\s+FAIL\s+1 of 1 checks failed: token-output-bytes" % re.escape(row))
+                self.reports[row] = fixture.default_report(row)
 
     def test_token_report_for_another_commit_or_image_refuses(self):
         row = "actions-arm64-token-output"
-        self.reports[row] = {"checks": [{"check": "token-output-bytes", "status": "PASS"}], "candidate_commit": "b" * 40}
+        report = self.reports[row]
+        self.reports[row] = dict(report, candidate_commit="b" * 40)
         self.assert_refused("report is not for this commit")
-        self.reports[row] = {"checks": [{"check": "token-output-bytes", "status": "PASS"}], "candidate_image": "sha256:" + "9" * 64}
+        self.reports[row] = dict(report, candidate_image="sha256:" + "9" * 64)
         self.assert_refused("report is not for this image index")
 
     def test_token_report_not_matching_the_signed_file_refuses(self):
@@ -72,6 +70,7 @@ class SignTokenOutput(fixture.SignTool):
             stream.write("\n")
         rc, out = self.run_tool(build=False)
         self.assertEqual(rc, 1, out)
+        self.assertIn("acceptance-actions-amd64-token-output.json SHA-256 differs", out)
         self.assertNotIn("OVERALL: PASS", out)
 
 

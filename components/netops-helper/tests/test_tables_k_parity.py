@@ -179,6 +179,26 @@ def variants():
     return [(rc, extra) for rc, extra in PARSE['variants']]
 
 
+# Since 1.0.29 these whole replies are a complete table without rows. The recording of 1.0.23 stays as it is.
+JUNOS_NOT_CONFIGURED = {'lacp_interfaces': 'warning: lacp subsystem not running - not needed by configuration.',
+                        'ospf_neighbors': 'OSPF instance is not running', 'ospfv3_neighbors': 'OSPF instance is not running'}
+NOT_CONFIGURED = {
+    'juniper_junos': JUNOS_NOT_CONFIGURED, 'juniper_junos_els': JUNOS_NOT_CONFIGURED,
+    'cisco_ios': {'bgp_summary': '% BGP not active'}, 'cisco_xe': {'bgp_summary': '% BGP not active'},
+    'arista_eos': {'bgp_summary': '> show ip bgp summary\n% BGP inactive at line 1',
+                   'ipv6_bgp_summary': '> show ipv6 bgp summary\n% BGP inactive at line 1'},
+}
+
+
+def before_1029(item, profile, query, text):
+    """The result as 1.0.23 recorded it: the same reply without `ok` and without complete coverage."""
+    if (text.strip() != NOT_CONFIGURED.get(profile, {}).get(query) or item[0] != 'value'
+            or item[1]['status'] != 'not_applicable'):
+        return item
+    value = item[1]
+    return type(item)((item[0], {**value, 'ok': False, 'coverage': {**value['coverage'], 'complete': False}}))
+
+
 def test_parse_equals_the_reference_on_captured_and_rough_output():
     check_parse(partial(k.parse, S))
 
@@ -191,6 +211,7 @@ def check_parse(parse):
         text = texts[text_digest]
         results = as_recorded([outcome(parse, current_profile(profile), table, query, text, rc=rc, **extra)
                                for rc, extra in variants()], current_profile(profile), profile)
+        results = [before_1029(item, profile, query, text) for item in results]
         assert digest(results)[:16] == reference, (number, profile, table, query)
         if str(number) in PARSE['samples']:
             assert results == PARSE['samples'][str(number)], (profile, table, query)

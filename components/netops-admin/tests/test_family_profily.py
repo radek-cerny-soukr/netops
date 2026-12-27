@@ -45,6 +45,8 @@ PIN = "SHA256:" + "A" * 43
 def rules(family):
     if family in PLUGINS:
         return registry.layer(PLUGINS[family], f"plan.profile_rules_{family}")
+    if family in ("eos", "junos"):
+        return plugin_host.family_layer(family, f"adapter.family_{family}_profile_rules")
     return importlib.import_module(f"netops_admin.family_{family}_profile_rules")
 
 

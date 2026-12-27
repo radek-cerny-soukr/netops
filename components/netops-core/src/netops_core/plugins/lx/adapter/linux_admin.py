@@ -169,6 +169,8 @@ def check_reads(checker, expect):
         reads["links"] = protocol._json(checker, protocol.LINKS, "links")
     elif kind == "route":
         reads["routes"] = protocol._json(checker, protocol.ROUTES, "routes")
+        if not expect["present"] and reads["routes"] == []:
+            reads["all_routes"] = protocol._json(checker, protocol.ALL_ROUTES, "all IPv4 routes")
     elif kind == "ntp":
         return ntp_io.check_reads(checker, expect)
     else:
@@ -550,6 +552,8 @@ def _profile(request, version, *, undo=False):
     if request.key in profile.protected_keys and request.table in (linux_accounts.USER, linux_accounts.KEY):
         raise netplan.refuse("linux_protected", "the account is protected by the Linux profile")
     if not profile.key_pattern.fullmatch(request.key) or request.key in profile.protected_keys:
+        if request.table == netplan.VLAN:
+            raise netplan.refuse("linux_request_invalid", netplan_family.VLAN_KEY_ERROR)
         raise Rejected(["the key does not match the Linux %s profile" % request.table], reason_codes=["linux_request_invalid"])
     unknown = set(request.changes) - set(profile.attributes)
     if unknown:
@@ -586,7 +590,8 @@ def prepared(runtime, device, request, writer, checker, *, original=None):
         else:
             change = linux_accounts.plan(device, request, writer, checker, logins, original)
     elif request.table == netplan.NTP:
-        change = ntp_io.prepare(device, request, writer, checker, host, verify_file, variant)
+        item = ntp.RestoreServer(request) if original is not None and request.op == "create" else request
+        change = ntp_io.prepare(device, item, writer, checker, host, verify_file, variant)
     elif request.table == netplan.SYSLOG:
         change = syslog_io.prepare(device, request, writer, checker, host, verify_file)
     elif host.manager == system.NETWORKMANAGER:
@@ -601,7 +606,8 @@ def prepared(runtime, device, request, writer, checker, *, original=None):
 
         change = linux_network.plan(device, facts, host.manager, request.table, request.op, request.key,
                                     dict(request.changes), request.endpoint_impact, read_owned,
-                                    lambda path, name: linux_network_io.match_base(writer, path, name))
+                                    lambda path, name: linux_network_io.match_base(writer, path, name),
+                                    undo=original is not None)
         verify_file(change.path, change.before)
         for path, (before, _after) in change.extra_files.items():
             verify_file(path, before)
@@ -612,7 +618,7 @@ def prepared(runtime, device, request, writer, checker, *, original=None):
         netplan.parse_own("netplan", facts.files.get(netplan.NETPLAN_FILE))
         verify_file(netplan.NETPLAN_FILE, facts.files.get(netplan.NETPLAN_FILE))
         change = netplan_family.plan(device, facts, request.table, request.op, request.key, dict(request.changes),
-                                     request.endpoint_impact)
+                                     request.endpoint_impact, undo=original is not None)
     if original is not None:
         stored = original["linux_change"]
         if (stored["family"] != change.family or stored["path"] != change.path

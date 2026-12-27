@@ -261,16 +261,19 @@ def test_https_identity_scopes_collection_and_reads(tmp_path, monkeypatch, caplo
                 await exercise_calls(boundary, private, state, owner_id)
             finally:
                 await lifespan.aclose()
-            audit = boundary.audit.current.read_text()
+            protected = boundary.audit.current.read_text()
+            delegated = boundary.audit.read_current.read_text()
+            assert '"auditor_caller":' not in protected
             if case == "scope":
-                assert '"auditor_caller":"collector"' in audit and '"auditor_caller":"observer"' in audit
-                assert '"interface":"[REDACTED]"' in audit
+                assert '"auditor_caller":"collector"' in delegated and '"auditor_caller":"observer"' in delegated
+                assert '"interface":"[REDACTED]"' in delegated
             if case in ("fabric_engine", "linux"):
-                assert "audit_collect" in audit and "list_findings" in audit
+                assert "audit_collect" in delegated and "list_findings" in delegated
                 assert PROFILE_PASSWORD not in caplog.text
-            if case == "linux":
-                assert CANARY not in audit and CANARY not in caplog.text
-            assert not any(secret in audit for secret in (OWNER, COLLECTOR, OBSERVER, OUTSIDER, PROFILE_PASSWORD))
+            for audit in (protected, delegated):
+                if case == "linux":
+                    assert CANARY not in audit and CANARY not in caplog.text
+                assert not any(secret in audit for secret in (OWNER, COLLECTOR, OBSERVER, OUTSIDER, PROFILE_PASSWORD))
         finally:
             worker_task.cancel()
             await asyncio.gather(worker_task, return_exceptions=True)

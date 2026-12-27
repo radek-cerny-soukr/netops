@@ -229,9 +229,13 @@ def test_eos_unfiltered_unreadable_line_stays_in_the_text_only(device):
 
 
 def test_eos_filter_keeps_the_engine_signature():
-    from netops_helper.log_cisco import eos_filter_log_interface, eos_log_summary
+    from functools import partial
+    from netops_core.plugins.ar.read import hcfg
+    from netops_helper.log_cisco import EOS_SEVERITIES, _HELPER_NOTE
 
-    text, unreadable = eos_filter_log_interface("odd line\n" + EOS["log_messages_range_ro"]["text"], "Ethernet12")
+    eos_log_summary = partial(hcfg.eos_log_summary, EOS_SEVERITIES=EOS_SEVERITIES, _HELPER_NOTE=_HELPER_NOTE)
+
+    text, unreadable = hcfg.eos_filter_log_interface("odd line\n" + EOS["log_messages_range_ro"]["text"], "Ethernet12")
     assert isinstance(text, str) and isinstance(unreadable, int) and unreadable == 1
     assert eos_log_summary(text, 0, len(text), unreadable=unreadable)["unparsed_lines_text"] == ["odd line"]
     assert eos_log_summary(text, 0, len(text), unreadable=2)["unparsed_lines_text"] == []

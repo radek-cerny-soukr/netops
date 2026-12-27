@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+from netops_core.plugins.ar.read import hcfg
 from netops_helper import config_buffers, configuration
 from netops_helper.config_buffers import Content, HiddenRecords
 from netops_helper.config_limits import ConfigurationLimits
@@ -322,7 +323,8 @@ DIALECTS = {
 # ---------------------------------------------------------------------------------------------
 
 def redactor_class(dialect):
-    return getattr(module(), DIALECTS[dialect][0])
+    name = DIALECTS[dialect][0]
+    return module().bind_redactor(getattr(hcfg, name)) if dialect == "eos" else getattr(module(), name)
 
 
 def doc(dialect, rows, eol="\n"):
@@ -414,8 +416,7 @@ def pad(dialect):
 def test_api_matches_the_ios_consumer_and_shares_building_blocks():
     mod = module()
     from netops_helper import config_cisco_ios
-    for name in ("NxosStreamRedactor", "EosStreamRedactor"):
-        cls = getattr(mod, name)
+    for cls in (mod.NxosStreamRedactor, redactor_class("eos")):
         assert cls is not config_cisco_ios.StreamRedactor
         assert not issubclass(cls, config_cisco_ios.StreamRedactor)
         for method in ("feed", "finish", "close", "summary"):
@@ -432,7 +433,7 @@ def test_api_matches_the_ios_consumer_and_shares_building_blocks():
                                       "unverified_truncated": False}
         redactor.close()
     assert mod.NxosStreamRedactor.MARKER == mod.NXOS_MARKER == R
-    assert mod.EosStreamRedactor.MARKER == mod.EOS_MARKER == R
+    assert redactor_class("eos").MARKER == hcfg.EOS_MARKER == R
     assert mod.REDACTION_VERSION == 2
     assert mod.ContentBuilder is config_buffers.ContentBuilder
     assert mod.HiddenRecords is config_buffers.HiddenRecords
@@ -443,11 +444,18 @@ def test_api_matches_the_ios_consumer_and_shares_building_blocks():
 
 
 def test_module_is_used_only_by_the_nxos_and_eos_config_read_path():
-    # JUNOS-CONFIG: the Junos display-set redactor reuses the bounded scaffolding and the secret checks.
-    users = {path.name for path in SOURCE.glob("*.py")
+    # Only the host binds the Junos grammar. EOS retains the historical policy descriptor.
+    from netops_core.plugins.ar.read import config_arista_eos_adapter
+    from netops_core.plugins.ju.read import config_junos_adapter
+
+    adapters = (Path(config_arista_eos_adapter.__file__), Path(config_junos_adapter.__file__))
+    users = {path.name for path in (*SOURCE.glob("*.py"), *adapters)
              if path.name != "config_indented.py" and "config_indented" in path.read_text()}
-    assert users == {"config_arista_eos_adapter.py", "config_cisco_nxos_adapter.py", "config_junos_adapter.py",
-                     "family_cisco_engine.py"}
+    assert users == {"config_arista_eos_adapter.py", "config_cisco_nxos_adapter.py", "family_cisco_engine.py"}
+    from netops_helper import engine
+
+    for platform in ("juniper_junos", "juniper_junos_els"):
+        assert engine._ios_family_redactor(platform) is module().bind_redactor(config_junos_adapter.JunosSetRedactor)
 
 
 # ---------------------------------------------------------------------------------------------

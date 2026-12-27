@@ -33,6 +33,8 @@ def linux():
 
 
 def role(name):
+    if name in ("eos", "junos"):
+        return plugin_host.family_layer(name, f"adapter.family_{name}_dispatch")
     return importlib.import_module("netops_admin.family_%s_dispatch" % name)
 
 
@@ -71,9 +73,12 @@ def test_the_part_no_longer_names_what_the_family_decides(part, names):
 # Adapters and kinds ----------------------------------------------------------------------------------------------------
 
 def test_the_registered_adapters_keep_their_order_and_identity():
-    from netops_admin import exec_eos, exec_ios, exec_junos, exec_nxos
+    from netops_admin import exec_ios, exec_nxos
+    exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
+    exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 
-    assert role("eos").adapters() == {"eos": exec_eos} and role("junos").adapters() == {"junos": exec_junos}
+    assert (role("eos").adapters() == {"eos": exec_eos._target}
+            and role("junos").adapters() == {"junos": exec_junos._target})
     assert dict(execute._adapters()) == {
         "eos": exec_eos, "ios": exec_ios, "iosxe": exec_ios, "nxos": exec_nxos, "junos": exec_junos,
         "ruckus": family_ruckus.execution(), "fortios": exec_fortios, "fortiadc": exec_fortiadc,
@@ -230,8 +235,9 @@ def test_the_token_evidence_is_for_the_fortios_adapter_only():
 def test_a_running_junos_reboot_ends_under_both_locks(monkeypatch):
     kind = role("junos").irreversible_kinds()[0]
     record = {"change_id": "c", "device": "lab", "kind": kind, "status": "running"}
-    assert role("junos").running_check(dict(record, kind="other")) is None
-    assert role("junos").running_check(dict(record, status="finished")) is None
+    dispatch = role("junos")
+    assert dispatch.running_check(dict(record, kind="other"), verify_reboot=dispatch.verify_reboot) is None
+    assert dispatch.running_check(dict(record, status="finished"), verify_reboot=dispatch.verify_reboot) is None
     order = []
 
     class Lock(nullcontext):
@@ -246,7 +252,8 @@ def test_a_running_junos_reboot_ends_under_both_locks(monkeypatch):
     device = SimpleNamespace(name="lab")
     runtime = SimpleNamespace(store=store, access_factory=object(), config=SimpleNamespace(devices={"lab": device}))
     monkeypatch.setattr(execute, "_target_lock", lambda found: Lock("target"))
-    monkeypatch.setattr("netops_admin.family_junos_clear._verify_junos_reboot", lambda *arguments: order.append(arguments) or "ended")
+    monkeypatch.setattr("netops_core.plugins.ju.adapter.family_junos_clear._verify_junos_reboot",
+                        lambda *arguments, **callbacks: order.append(arguments) or "ended")
     assert execute.status_record(runtime, record) == "ended"
     assert order == ["device", "target", (runtime, device, record)]
 

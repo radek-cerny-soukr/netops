@@ -6,7 +6,7 @@ import pytest
 
 from netops_core.disclosure_strict import markers, project
 from netops_core.disclosure_strict.projection import split_lines
-from netops_helper.config_junos_adapter import JunosSetRedactor, compare_lines
+from netops_core.plugins.ju.read.config_junos_adapter import compare_lines
 
 CAPTURES = (Path(__file__).resolve().parents[2] / 'netops-helper' / 'tests' / 'fixtures' / 'real'
             / 'juniper_junos_els' / 'junos_config_vjunosswitch_26.2R1.7')
@@ -20,7 +20,9 @@ def _standard(name, kind):
     if kind == 'diff':
         lines, _ = compare_lines(raw.decode())
         return ''.join(line + '\n' for line in lines)
-    capture = JunosSetRedactor((), 'all')
+    from netops_helper.engine import _ios_family_redactor
+
+    capture = _ios_family_redactor('juniper_junos')((), 'all')
     try:
         capture.feed(raw)
         content, _, _ = capture.finish()

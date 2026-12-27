@@ -6,10 +6,12 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cisco_bgp_profiles, execute, execute_clear, junos_maintenance, plugin_host
+from netops_admin import cisco_bgp_profiles, execute, execute_clear, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_core import api
+
+junos_maintenance = plugin_host.family_layer("junos", "adapter.junos_maintenance")
 
 PACKAGE = Path(execute.__file__).parent
 MOVED = {
@@ -25,6 +27,8 @@ VENDOR_MODULES = {
 
 
 def family(name):
+    if name in ("family_junos_clear", "family_eos_clear"):
+        return plugin_host.family_layer(name.split("_")[1], "adapter." + name)
     if name == "clear_extreme":
         return plugin_host.xt_layer("adapter.clear_extreme")
     if name == "clear_fortinet":
@@ -67,7 +71,7 @@ def test_the_family_answers_the_questions_of_the_shared_clear(module, platform, 
 
 
 def test_the_tables_of_fortios_and_eos_choose_their_steps():
-    from netops_admin import eos_clear
+    eos_clear = plugin_host.family_layer("eos", "adapter.eos_clear")
 
     fortios, wireless = plugin_host.exports("fortios"), plugin_host.exports("fortios_ap")
     traits = family("clear_fortinet").clear_traits

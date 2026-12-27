@@ -125,7 +125,7 @@ def test_strict_comparison_refused_by_the_grammar_has_no_counts(env):
     standard = _compare(env, STANDARD)
     # The grammar refuses a line it cannot verify (here a denial line, which the device answer never passes on).
     refused = {**standard, OUTPUT: standard[OUTPUT] + "/* ACCESS-DENIED */\n"}
-    strict = config_visibility._device_comparison(refused, 48000)
+    strict = config_visibility._strict_comparison(refused, PLATFORM, [], 48000)
     assert strict["strict_refused"] == "unverified-format" and not set(COUNTS) & set(strict)
     assert "identical" not in strict and "content_changed" not in strict
     assert strict["comparison_complete"] is False and strict["missing"] == ["difference_unverified"]

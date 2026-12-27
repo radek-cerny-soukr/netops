@@ -12,6 +12,7 @@ import re
 import pytest
 
 from netops_core.disclosure import secret_syntax_cisco as cisco
+from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
 from netops_helper import config_cisco_ios, config_indented
 
 R = cisco.REDACTED
@@ -39,7 +40,8 @@ SECRET_LINE = re.compile(r"^(?:enable secret|username \S+ .*(?:secret|password)|
 
 def _capture(dialect, data):
     redactor = (config_cisco_ios.StreamRedactor if dialect == "ios" else
-                config_indented.NxosStreamRedactor if dialect == "nxos" else config_indented.EosStreamRedactor)((), "all")
+                config_indented.NxosStreamRedactor if dialect == "nxos" else
+                config_indented.bind_redactor(EosStreamRedactor))((), "all")
     try:
         redactor.feed(data)
         content, hidden, count = redactor.finish()

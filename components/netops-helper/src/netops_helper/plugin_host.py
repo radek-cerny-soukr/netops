@@ -23,7 +23,7 @@ calls on a returned object runs those calls in `converting()`, which converts th
 
 from __future__ import annotations
 
-from contextlib import nullcontext
+from contextlib import ExitStack, nullcontext
 from functools import cache, wraps
 from inspect import isfunction
 from types import ModuleType, SimpleNamespace
@@ -33,6 +33,8 @@ from netops_core import api
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.host import HelperHost, bind_group, converting_errors, operation_context
+
+from . import deferred
 
 if TYPE_CHECKING:
     from netops_core.registry import Registry
@@ -117,6 +119,15 @@ def family_layer(platform: str, name: str) -> ModuleType | None:
         family = role_family(platform, Role.HELPER)
     except KeyError:
         raise _refused(platform) from None
+    if family is api.Family.ARISTA and name == "read.hdiag":
+        return ar_diagnostics()
+    if family is api.Family.JUNIPER:
+        if name == "read.htab":
+            return _ju_diagnostic_tables()
+        if name == "read.hdiag":
+            return ju_diagnostics()
+        if name == "read.hpage":
+            return ju_page()
     return None if family is None else layer(family, name)
 
 
@@ -156,20 +167,28 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
     services replaces the context only for the operations that take the read-specific services of one call
     instead of the host (triage_flow, triage_vpn, triage_wifi, wifi_rest, history, diagnostics and planning
     reads of the proxy); the caller builds them for that call."""
+    from . import legacy
+
     view = registry()
     os = view.aliases.get(platform, platform) if isinstance(platform, str) else None
     if os not in view.systems:
         raise _refused(platform)
     operation = Operation(Role.HELPER, os, name)
-    try:
-        view.select(operation, model=model, version=version, build=build)
-    except api.OperationError:
-        raise _refused(platform) from None
     context = operation_context(operation, host()) if services is None else services
-    resources = PluginResources(target, device, session, context)
-    with converting():
-        with view.pin(operation, nullcontext(resources), model=model, version=version, build=build) as invoke:
-            return invoke(request)
+    scope = nullcontext(PluginResources(target, device, session, context))
+    with converting(), ExitStack() as stack:
+        try:
+            invoke = stack.enter_context(view.pin(operation, scope, model=model, version=version, build=build))
+        except api.OperationError:
+            raise _refused(platform) from None
+        # The plugin supplies the catalogue entry. Rendering, pricing and table
+        # parsing remain Helper services and never trigger a second selection.
+        if isinstance(request, legacy.QUERY_SERVICES):
+            if not all(cap.kind is api.CapabilityKind.QUERY for cap in view.operations[operation]):
+                raise TypeError("invalid Helper query request")
+            profile = view.systems[os].role_keys.helper
+            return legacy.serve_query(profile, name, invoke(None), request)
+        return invoke(request)
 
 
 def capability(name: str, platform: str, **context) -> object:
@@ -262,3 +281,153 @@ def fortios_overview_services() -> SimpleNamespace:
         lambda table, text: plugin_call("fortiswitch_ports.parse", "fortinet", dict(table=table, text=text)),
         capability("switch_mclag.summarize", "fortinet"), wifi_parse.parse_wtp_status)
     return SimpleNamespace(host=dict(overview_model=model, parsers=parsers))
+
+
+def _diagnostics(family):
+    """Supply the stateless parsers before a page or a table can call a diagnostic."""
+    from netops_core.registry import layer
+    from . import triage_health, triage_port, triage_routing
+
+    rules = layer(family, "read.hdiag")
+    if family is api.Family.ARISTA:
+        rules.bind_health(triage_health.EOS_SEVERITIES, triage_health._HELPER_NOTE)
+        rules.bind_port(triage_port._raw_text, triage_port.normalize_port)
+        rules.bind_routing(triage_routing._ar_tables)
+    else:
+        rules.bind_health(triage_health.parse_identity, triage_health.firmware_fields)
+        rules.bind_port(triage_port._raw_text, triage_port._port_errors)
+        rules.bind_routing(triage_routing._ju_tables)
+    return rules
+
+
+@deferred.once
+def ar_diagnostics():
+    return _diagnostics(api.Family.ARISTA)
+
+
+@deferred.once
+def _ju_diagnostic_tables():
+    """Supply the Helper's capture clock without loading the table registry."""
+    from netops_core.registry import layer
+    from . import normalization
+
+    rules = layer(api.Family.JUNIPER, "read.htab")
+    rules.bind_envelope(normalization.response_envelope)
+    return rules
+
+
+@deferred.once
+def ju_diagnostics():
+    _ju_diagnostic_tables()
+    return _diagnostics(api.Family.JUNIPER)
+
+
+@deferred.once
+def ar_page():
+    from netops_core.registry import layer
+    ar_diagnostics()
+    return layer(api.Family.ARISTA, "read.hpage")
+
+
+@deferred.once
+def ju_page():
+    from netops_core.registry import layer
+    ju_diagnostics()
+    return layer(api.Family.JUNIPER, "read.hpage")
+
+
+@deferred.once
+def capture_families():
+    return {platform: family for family in (ar_page(), ju_page()) for platform in family.PLATFORMS}
+
+
+def _junos_count_matches(auth, profile, query, expected, *, pattern="[[:graph:]]"):
+    from . import engine
+
+    return ju_page().family_junos_engine._junos_count_matches(
+        auth, profile, query, expected, pattern=pattern,
+        _engine=SimpleNamespace(READ_QUERIES=engine.READ_QUERIES, read_from_device=engine.read_from_device))
+
+
+def _junos_platform_output(auth, profile, query, output, rc, parameters, clock_read):
+    from . import engine
+
+    return ju_page().family_junos_engine._junos_platform_output(
+        auth, profile, query, output, rc, parameters, clock_read, _engine=SimpleNamespace(
+            _SSH_CAPTURE_MAX_BYTES=engine._SSH_CAPTURE_MAX_BYTES, output_status=engine.normalization.output_status,
+            permission_refused=engine.normalization.permission_refused, _cli_refused=engine._cli_refused,
+            _redact_output=engine._redact_output, _triage_read=engine._triage_read,
+            redact_device_log=engine.redact_device_log, _redaction_secret_forms=engine._redaction_secret_forms,
+            pseudonymize=engine.login_pseudonyms.pseudonymize, READ_QUERIES=engine.READ_QUERIES,
+            read_from_device=engine.read_from_device))
+
+
+def _junos_triage(auth, tool, run, *, total):
+    from . import engine
+
+    return ju_page().family_junos_engine._junos_triage(auth, tool, run, total=total, _engine=SimpleNamespace(
+        Steps=engine.progress.Steps, triage_health_read=engine.triage_health_read, PolicyScopeError=engine.PolicyScopeError,
+        _run_triage=engine._run_triage))
+
+
+def junos_table_services():
+    from . import engine, tables
+    from .read_policy import is_private_table_query
+    return SimpleNamespace(is_private_table_query=is_private_table_query, PolicyScopeError=engine.PolicyScopeError,
+                           tables=SimpleNamespace(PRIVATE_BINDINGS=tables.PRIVATE_BINDINGS, parse=tables.parse))
+
+
+def junos_classified_services():
+    return SimpleNamespace(_junos_platform_output=_junos_platform_output)
+
+
+def junos_structured_services():
+    from . import engine
+
+    return SimpleNamespace(_firmware_fields=engine._firmware_fields, _junos_count_matches=_junos_count_matches)
+
+
+def junos_diagnostic_services():
+    return SimpleNamespace(_junos_triage=_junos_triage)
+
+
+def _eos_relay_counters():
+    from netops_core.registry import layer
+    return layer(api.Family.ARISTA, "read.hport").eos_relay_counters
+
+
+def _members(source, names):
+    return {name: lambda key=name: getattr(source(), key) for name in names.split()}
+
+
+# The public engine hands out the original functions. Only the internal calls above bind services.
+_ENGINE_EXPORTS = {
+    "EOS_LOG_WINDOW_QUERIES": lambda: ar_page().LOG_WINDOW_QUERIES,
+    "eos_management_status": lambda: ar_page().family_eos_page.eos_management_status,
+    "eos_relay_counters": _eos_relay_counters,
+    "mlag_eos_payload": lambda: ar_page().mlag_eos_payload,
+    **_members(lambda: ar_page().family_eos_engine, """
+        _eos_health_routing_payload _eos_management_payload _triage_port_eos
+    """),
+    "JUNOS_CONFIG_READS": lambda: ju_page().junos.CONFIG_READ_QUERIES,
+    "JUNOS_CONFIG_COMMANDS": lambda: ju_page().junos.CONFIG_COMMANDS,
+    "JUNOS_PROFILES": lambda: ju_page().junos.PROFILES,
+    **_members(ju_page, "junos_poe junos_redundancy _JUNOS_REFUSAL"),
+    **_members(lambda: ju_page().junos, """
+        FILTER_BINDING_QUERY JUNOS_PLATFORM_QUERIES JUNOS_SECURITY_QUERIES
+        LOG_HISTORY_COMMAND LOG_HISTORY_QUERY TESTED_JUNOS_PLATFORM TRACEROUTE_MAX_HOPS
+    """),
+    **_members(lambda: ju_page().family_junos_engine, """
+        _JUNOS_TRACEROUTE_TIMEOUT_SECONDS _JUNOS_LAST_PAGER_MARK _is_junos_traceroute _JUNOS_TRACEROUTE_HOP
+        _JUNOS_TRACE_ADDRESS _JUNOS_TRACE_RTT _JUNOS_TRACEROUTE_PROBE _JUNOS_TRACEROUTE_BANNER
+        _JUNOS_TRACEROUTE_FULL_HOP _junos_traceroute_summary _junos_traceroute_rows_complete _junos_count_matches
+        _junos_counter_count_matches _junos_platform_output _junos_triage _JUNOS_LOGIN_PROMPT _JUNOS_EDIT_FOOTER
+        _junos_candidate_compare _junos_live_diff
+    """),
+}
+resolve_engine_name = deferred.attributes("netops_helper.engine", **_ENGINE_EXPORTS)
+
+
+def declare_engine(module):
+    deferred.declare(module, (*_ENGINE_EXPORTS, "_SSH_TRANSPORTS", "_CLI_REFUSALS", "_OTHER_DIFF_PLATFORMS",
+                              "_MARKER_DIFF_PLATFORMS", "_HOSTNAME_SUPPLEMENTS"))

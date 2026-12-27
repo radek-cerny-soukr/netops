@@ -120,13 +120,15 @@ def test_the_identity_query_of_a_planned_read(profile, query):
 
 
 @pytest.mark.parametrize(("profile", "query", "count"), [
-    ("fabric_engine", "version", 2), ("exos", "version", 1), ("fortinet", "system_status", 1)])
+    ("fabric_engine", "version", 3), ("fabric_engine", "lag", 7), ("exos", "version", 1), ("fortinet", "system_status", 1)])
 def test_the_command_count_of_a_read(profile, query, count):
     assert sources.commands(sources.source(profile, query), {}) == count
 
 
 @pytest.mark.parametrize(("tool", "platform", "cap"), [
     ("topology", "exos", 27), ("topology", "fortinet", tools.MULTI_TARGET["topology"]),
+    ("topology", "juniper_junos", 11), ("topology", "juniper_junos_els", 15),
+    ("history_capture", "juniper_junos_els", tools.MULTI_TARGET["history_capture"]),
     ("history_capture", "exos", tools.MULTI_TARGET["history_capture"])])
 def test_the_command_cap_of_one_target(tool, platform, cap):
     assert tools.multi_target_command_cap(tool, platform) == cap

@@ -27,13 +27,14 @@ def _cisco(handler):
     return OperatingSystem("cisco_ios", RoleKeys(helper="cisco_ios"), (cap,))
 
 
-# Extreme is native since 1.0.25, Linux and Ruckus since 1.0.27 (netops_core.plugins.xt, .lx and .ru in the fixed list).
+# Arista and Juniper follow Linux and Ruckus in the fixed list, but precede them in Family.
 @pytest.mark.parametrize("family, adapted", [
     (Family.FORTINET, False),
     (Family.EXTREME, False),
     (Family.CISCO, True),
-    (Family.ARISTA, True),
-    (Family.JUNIPER, True),
+    # Keep the released pytest IDs when the expected registration changes.
+    pytest.param(Family.ARISTA, False, id="ar-True"),
+    pytest.param(Family.JUNIPER, False, id="ju-True"),
     (Family.RUCKUS, False),
     (Family.LINUX, False),
 ])
@@ -44,9 +45,9 @@ def test_adapted_matches_the_released_values(family, adapted):
 
 def test_native_families_come_from_the_fixed_plugin_list():
     assert registry.native_families() == {package.FAMILY for package in plugins.PACKAGES} == {
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS}
+        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER}
     assert tuple(package.FAMILY for package in plugins.PACKAGES) == (
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS)
+        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER)
     assert {plugin.id for plugin in plugins.PLUGINS} == registry.native_families()
 
 
@@ -58,7 +59,7 @@ def test_a_native_test_declaration_changes_adapted_without_code_changes(monkeypa
 
     assert Family.CISCO.adapted is False
     assert {family for family in Family if not family.adapted} == {
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.CISCO}
+        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER, Family.CISCO}
     assert package.declaration().id is Family.CISCO
     # The native contract now applies to the declared family: no role binding may fill a gap.
     with pytest.raises(ValueError, match="native capabilities require a handler"):
@@ -67,7 +68,7 @@ def test_a_native_test_declaration_changes_adapted_without_code_changes(monkeypa
     monkeypatch.undo()
     assert Family.CISCO.adapted is True
     assert {family for family in Family if not family.adapted} == {
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS}
+        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER}
     assert PluginV1(Family.CISCO, "1.0", "cisco", (_cisco(None),)).id is Family.CISCO
 
 
@@ -87,4 +88,4 @@ def test_any_import_order_resolves_without_a_cycle(first):
             "from netops_core.api import Family; print(''.join(f.value for f in Family if not f.adapted))")
     result = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ftxtrulx"
+    assert result.stdout.strip() == "ftxtarjurulx"

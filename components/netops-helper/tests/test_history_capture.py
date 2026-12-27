@@ -3,11 +3,14 @@
 The SSH transport answers captured device output.
 """
 
+from contextlib import contextmanager
 import gzip
 import json
+from threading import Event
 
 import pytest
 
+from netops_core import session as core_session, ssh as core_ssh
 from netops_core.plugins.ft.identity import dialog as fortinet_dialog
 from netops_helper import registry
 from netops_helper.history import capture, kinds, store
@@ -56,6 +59,10 @@ def test_capture_stores_one_snapshot_per_unit_with_measured_reads(history):
         "dhcp_binding": "unsupported_platform"}
     assert result["status"] == "complete" and result["pending"] == []
     assert result["device_output_trust"] == "untrusted"
+    with store.global_lock(create=False, shared=True):
+        usage = store.usage()
+    for key in ("used_bytes", "budget_bytes"):
+        assert result["retention"][key] == usage[key]
     files = stored(history.store)
     assert set(files) == set(units)
     counters, = files["counters"]
@@ -82,6 +89,99 @@ def test_capture_stores_one_snapshot_per_unit_with_measured_reads(history):
         intent, done = items if items[0]["status"] == "failed" else items[::-1]
         assert intent["missing"] == [{"id": intent["step"]["id"], "reason": "in_progress"}]
         assert done["snapshot_id"] == capture.completion_id(intent["snapshot_id"])
+
+
+@pytest.mark.parametrize("final, failed_write", [(1400, None), (800, None), (1000, 1), (1000, 4)])
+def test_capture_retention_after_reversed_writes(history, monkeypatch, final, failed_write):
+    """B finishes before A, but the reply lists A first. Each target stores an intent and a completion."""
+    history.configure(exos("exos-a", 10), exos("exos-b", 11))
+    b_done = Event()
+    writes, events = [], []
+    write, lock, clean = store.write_snapshot, store.global_lock, store._clean_staging
+
+    def cleanup(root, files):
+        if len(writes) + 1 == failed_write:
+            raise OSError("cleanup failed")
+        clean(root, files)
+
+    def ordered_write(auth, record):
+        if auth.alias == "exos-a":
+            assert b_done.wait(timeout=5)
+        receipt = write(auth, record)
+        writes.append(auth.alias)
+        # Distinct cleanup counts and planned sizes make lost or stale receipts visible.
+        index = len(writes)
+        receipt["retention"].update(expired=index, pruned=1, deleted=index + 1, used_bytes=1000, budget_bytes=2000)
+        if auth.alias == "exos-b" and record["status"] == "ok":
+            b_done.set()
+        return receipt
+
+    @contextmanager
+    def observed_lock(*, create=True, shared=False):
+        with lock(create=create, shared=shared) as root:
+            if shared:
+                events.append(("lock", create, len(writes)))
+            yield root
+        if shared:
+            events.append("unlock")
+
+    def usage():
+        events.append("usage")
+        return {"used_bytes": final, "budget_bytes": 2100}
+
+    monkeypatch.setattr(store, "_clean_staging", cleanup)
+    monkeypatch.setattr(store, "write_snapshot", ordered_write)
+    monkeypatch.setattr(store, "global_lock", observed_lock)
+    monkeypatch.setattr(store, "usage", usage)
+    result = structured(history.call("history_capture", {"targets": ["exos-a", "exos-b"], "kinds": ["mac"]}))
+    assert result["status"] == "complete"
+    assert [device["target"] for device in result["devices"]] == ["exos-a", "exos-b"]
+    assert writes == ["exos-b", "exos-b", "exos-a", "exos-a"]
+    retention = result["retention"]
+    assert (retention["expired"], retention["pruned"], retention["deleted"]) == (10, 4, 14)
+    assert retention["used_bytes"] == final
+    assert retention["ok"] is (failed_write is None)
+    assert retention["budget_bytes"] == 2100
+    assert events == [("lock", False, 4), "usage", "unlock"]
+
+
+@pytest.mark.parametrize("failure", ["lock", "usage"])
+def test_capture_retention_measurement_failure_keeps_the_snapshot(history, monkeypatch, failure):
+    history.configure(exos("exos-a", 10))
+    lock = store.global_lock
+
+    def failing_lock(*, create=True, shared=False):
+        if shared:
+            raise OSError("lock unavailable")
+        return lock(create=create, shared=shared)
+
+    def unreadable():
+        raise store.StoreError("store_unreadable")
+
+    if failure == "lock":
+        monkeypatch.setattr(store, "global_lock", failing_lock)
+    else:
+        monkeypatch.setattr(store, "usage", unreadable)
+    result = structured(history.call("history_capture", {"targets": ["exos-a"], "kinds": ["mac"]}))
+    snapshot, = stored(history.store)["mac"]
+    assert result["status"] == "complete"
+    assert result["devices"][0]["units"][0]["snapshot_id"] == snapshot["snapshot_id"]
+    assert result["retention"]["used_bytes"] is None
+    assert result["retention"]["budget_bytes"] is None
+    assert result["retention"]["ok"] is False
+
+
+def test_capture_retention_without_writes_skips_measurement(history, monkeypatch):
+    history.configure(exos("exos-a", 10))
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("nothing was stored")
+
+    monkeypatch.setattr(store, "global_lock", unexpected)
+    monkeypatch.setattr(store, "usage", unexpected)
+    result = structured(history.call("history_capture", {"targets": ["exos-a"], "kinds": ["poe"]}))
+    assert result["devices"][0]["units"] == []
+    assert result["retention"] == {"expired": 0, "pruned": 0, "deleted": 0, "used_bytes": None, "budget_bytes": None}
 
 
 @pytest.mark.parametrize("patch", [14, 15])
@@ -566,3 +666,28 @@ def test_an_explicit_kind_alone_without_any_plan_is_missing_and_required(history
     # The same unit in a mixed selection is reported the same way.
     mixed = structured(history.call("history_capture", {"targets": ["exos-a"], "kinds": ["mac", "poe"]}))
     assert mixed["devices"][0]["missing"] == device["missing"]
+
+
+@pytest.mark.parametrize("platform", ["exos", "arista_eos", "fortinet"])
+def test_a_refused_login_does_not_name_the_identity_read_as_used(history, monkeypatch, platform):
+    """The identity read precedes the table on these platforms; without a login neither reached the device."""
+    device, unit, main = {
+        "exos": (exos("switch", 10), "mac", "mac_table"),
+        "arista_eos": (eos("switch", 10), "counters", "interfaces_counters_errors"),
+        "fortinet": (fortigate("switch", 10), "counters@" + SERIAL, "managed_switch_port_stats"),
+    }[platform]
+    history.configure(device)
+    request = {"targets": ["switch"], "kinds": [unit.partition("@")[0]]}
+
+    def refused(*_args, **_options):
+        if platform == "fortinet":
+            raise core_session.SessionError("the device refused the SSH credential", code="credential_refused")
+        raise core_ssh.SshError("ssh failed", 255, final="Permission denied (password).")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(core_session, "fortinet_session", refused)
+        patch.setattr(core_ssh, "run_command", refused)
+        assert structured(history.call("history_capture", request))["status"] == "partial"
+    record, = [item for item in records(history.store)[unit] if item["missing"][0]["reason"] != "in_progress"]
+    assert record["status"] == "failed"
+    assert [source["query"] for source in record["source_scope"]] == [main]

@@ -14,7 +14,8 @@ import runpy
 import pytest
 
 from netops_core import credential_attributes
-from netops_core.credential_attributes import mask_credential_attributes, mask_junos_leaf, mask_set_line
+from netops_core.credential_attributes import mask_credential_attributes, mask_set_line
+from netops_core.plugins.ju.disclosure.kmask import mask_junos_leaf
 from netops_core.secret_classes import (BY_ID, NOT_SECRET, classify, credential_name, credential_value_exception,
                                         secret_at)
 

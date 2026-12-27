@@ -27,8 +27,11 @@ as Python backslash escapes and a line holding one also has its backslashes doub
 import codecs
 import hashlib
 import re
+from functools import cache
 import sys
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from .config_buffers import ContentBuilder, ContentLimitError, HiddenRecords
 from .config_limits import ConfigurationLimits
 from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,
@@ -38,7 +41,7 @@ from netops_core.disclosure import secret_syntax_cisco as cisco
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
 
 # The replacement of one secret value on NX-OS and EOS, and the redaction version of their captures.
-NXOS_MARKER = EOS_MARKER = cisco.REDACTED
+NXOS_MARKER = cisco.REDACTED
 REDACTION_VERSION = SECRET_CLASS_REDACTION_VERSION
 MAX_HIDDEN_RECORDS = 1 << 20
 
@@ -47,15 +50,12 @@ _PAGER = re.compile(r'--\s*More\s*--', re.I)
 _NEWLINE = re.compile('[\r\n]')
 _BLANK = re.compile('[ \t]*')
 _QUOTED_STOP = re.compile(r'[\\"]')
-_END = re.compile(r'end[ ]*')
 
 # Multi-line records.
 _BANNER_WORD = re.compile(r'banner(?:[ \t]|$)')
 _NXOS_BANNER = re.compile(r'banner[ ]+[a-z][a-z0-9-]{0,31}[ ]+(.+)', re.S)
-_EOS_BANNER = re.compile(r'banner (?:login|motd)[ ]*')
 _CARET = re.compile(r'\^[@A-Z\[\\\]^_]')
 _PRINTABLE = re.compile(r'[\x21-\x7e]')
-_HEREDOC = re.compile(r'(?:action bash|comment)[ ]*')
 _HEREDOC_END = 'EOF'
 _PEM_BEGIN = '-----BEGIN'
 _PEM_END = '-----END'
@@ -317,11 +317,8 @@ class _IndentedStreamRedactor:
         if self._block == 'banner':
             if self._delimiter in line:
                 self._block = self._delimiter = None
-        elif self._block == 'eof':
-            if line == _HEREDOC_END:
-                self._block = None
-        elif self._block == 'heredoc':
-            if line.strip(' ') == _HEREDOC_END:
+        elif self._block in ('eof', 'heredoc'):
+            if layer(Family.ARISTA, "read.hcfg").block_line(self._block, line, _HEREDOC_END):
                 self._block = None
         elif self._block == 'pem':
             body = line.lstrip(' ')
@@ -622,72 +619,11 @@ class NxosStreamRedactor(_MaskingStreamRedactor):
         return self._phase == 'body'
 
 
-class EosStreamRedactor(_MaskingStreamRedactor):
-    """Arista EOS ``show running-config``: three-space indentation, ``!`` separators, final ``end``."""
-
-    MARKER = EOS_MARKER
-    DIALECT = 'arista-eos'
-    RULES = 'eos'
-    UNIT = 3
-
-    def _preamble(self, line, end):
-        return False  # the '! Command:' / '! device:' comment frame is an ordinary comment
-
-    def _end(self, line, end):
-        if not _END.fullmatch(line):
-            return False
-        self._phase = 'ended'
-        self._out(self._masker.text(line), end)
-        return True
-
-    def _banner(self, line, end):
-        if not _EOS_BANNER.fullmatch(line):
-            raise ValueError('unknown banner form')
-        # EOS ends the banner text with an exact, unindented 'EOF' line.
-        self._commands = False
-        self._open('eof', line, end)
-
-    def _heredoc(self, body):
-        return _HEREDOC.fullmatch(body) is not None
-
-    def _last_line(self):
-        self._line('')
-
-    def _complete(self):
-        return self._phase == 'ended'
-
-
-class EosComparisonRedactor(EosStreamRedactor):
-    """Read a framed EOS capture and omit the command-specific transport header from comparisons."""
-
-    def __init__(self, forbidden, section, *, limits, command):
-        super().__init__(forbidden, section, limits=limits)
-        self._command = command
-        self._header = re.compile(r'! Command: ' + re.escape(command) + r'(?: at line [0-9]+)?')
-        self._frame = 'start'
-
-    def _logical(self, line, end):
-        if self._frame == 'body':
-            super()._logical(line, '\n')
-            return
-        if self._frame == 'start':
-            if _BLANK.fullmatch(line):
-                return
-            if line == '> ' + self._command:
-                self._frame = 'command'
-                return
-        if self._frame in ('start', 'command') and self._header.fullmatch(line):
-            self._frame = 'device'
-            return
-        if self._frame == 'device':
-            if line.startswith(('! Startup-config last modified at ', '! Time: ')):
-                return
-            if re.fullmatch(r'! device: [^ ]+ \([A-Za-z0-9_.+-]+, EOS-[^\r\n]+\)', line):
-                self._frame = 'body'
-                return
-        if line.lstrip(' ').startswith('%'):
-            raise ConfigurationRefusedError()
-        raise self._failure('stream-incomplete')
-
-    def _last_line(self):
-        raise self._failure('stream-incomplete')
+@cache
+def bind_redactor(redactor):
+    """Combine the plugin's stream grammar with the corresponding bounded decoder once."""
+    base = _MaskingStreamRedactor if hasattr(redactor, 'RULES') else _IndentedStreamRedactor
+    return type(redactor.__name__, (redactor, base), {
+        '_BLANK': _BLANK,
+        'ConfigurationRefusedError': ConfigurationRefusedError,
+    })

@@ -16,8 +16,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import backup_junos, cli
+from netops_admin import cli, plugin_host
 from netops_core import session as core_session, ssh as core_ssh
+
+backup_junos = plugin_host.family_layer("junos", "adapter.backup_junos")
 
 FIX = Path(__file__).parent / 'fixtures' / 'junos_junos_config'
 CONFIG = (FIX / 'config_hierarchical_admin.out').read_text()
@@ -199,13 +201,11 @@ def lab(tmp_path, monkeypatch):
     monkeypatch.setenv('NETOPS_BACKUP_KEY', 'c1' * 32)
     monkeypatch.setenv('NETOPS_BACKUP_PASSWORD', PASSWORD)
     device = FakeJunos()
-    monkeypatch.setattr(backup_junos.hostkey, 'scan', lambda host, port, pin, timeout:
+    monkeypatch.setattr(cli.hostkey, 'scan', lambda host, port, pin, timeout:
                         HOST + ' ssh-ed25519 Zml4dHVyZQ==')
-    monkeypatch.setattr(backup_junos.ssh, 'run_command', device.run_command)
-    # Only the module attribute of backup_junos: the shared netops_core.session.Session stays the real class, so a
-    # module imported later in the same process (a lazy import of the CLI) can still subclass it.
-    monkeypatch.setattr(backup_junos, 'session', SimpleNamespace(Session=device.session,
-                                                                 SessionError=core_session.SessionError))
+    monkeypatch.setattr(cli.ssh, 'run_command', device.run_command)
+    # Replace only cli.session so modules loaded later can still subclass netops_core.session.Session.
+    monkeypatch.setattr(cli, 'session', SimpleNamespace(Session=device.session, SessionError=core_session.SessionError))
     return destination, device
 
 
@@ -410,7 +410,7 @@ def test_configuration_framing():
 
 def test_the_rescue_row_of_the_real_commit_history_is_no_commit():
     # REAL show system commit right after rescue save: the last row names the rescue configuration
-    from netops_admin import junos
+    junos = plugin_host.family_layer("junos", "plan.junos")
     text = (FIX / 'commits_with_rescue_admin.out').read_text()
     assert text.splitlines()[-1].startswith('rescue  ')
     found = junos.commits(text)
@@ -427,7 +427,7 @@ def test_a_rescue_save_without_a_rescue_configuration_is_refused(lab, capsys, mo
             device.calls.append(command)
             return core_ssh.Result(rc=0, stdout=b'', said='', started_at='t0', finished_at='t1')
         return original(host, port, login, credential, known, command, **options)
-    monkeypatch.setattr(backup_junos.ssh, 'run_command', ignoring)
+    monkeypatch.setattr(cli.ssh, 'run_command', ignoring)
     flags = ['backup-junos', '--host', HOST, '--login', 'user01', '--ssh-sha256', PIN, '--directory',
              str(destination), '--rescue']
     preview = _invoke(capsys, flags)

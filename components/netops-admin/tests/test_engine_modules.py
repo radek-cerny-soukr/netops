@@ -7,13 +7,13 @@ from pathlib import Path
 import pytest
 
 import netops_admin
-from netops_admin import engine
+from netops_admin import engine, plugin_host
 
 SOURCE = Path(netops_admin.__file__).parent
 PARTS = ("values", "state", "digest", "build", "operations", "read", "verify")
 ENTRY = {
     "_Planner", "fortios", "_adapters", "adapter_for", "_port_tables", "_impact_platforms", "_batch_platforms",
-    "_batch_rollback", "_plan_ops",
+    "_batch_rollback", "_plan_ops", "__getattr__",
 }
 # Tests and callers replace these on the entry module, so the parts must look them up there on every call.
 REPLACED = ("find_profile", "firmware_support", "canonical_changes", "plan_digest", "build_clear_plan",
@@ -36,11 +36,17 @@ def _definitions(name):
 
 def test_the_entry_module_defines_only_the_adapters():
     assert sorted(_definitions("engine")) == sorted(ENTRY)
+    for name in ("junos", "junos_g140"):
+        assert name not in vars(engine)
+        layer = plugin_host.family_layer("junos", "plan." + name)
+        assert layer is not None and getattr(engine, name) is layer
+    with pytest.raises(AttributeError):
+        getattr(engine, "unknown_planner")
 
 
 def test_every_definition_has_one_place():
     names = [name for module in ("engine", *("engine_" + part for part in PARTS)) for name in _definitions(module)]
-    assert len(names) == 74
+    assert len(names) == 75  # 74 original definitions and the lazy Junos export hook
     assert len(set(names)) == len(names)
 
 

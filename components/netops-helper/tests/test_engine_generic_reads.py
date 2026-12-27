@@ -24,7 +24,7 @@ def clear_rules_after_registry_change():
 
 def without_fortinet(monkeypatch):
     # Build the actual adapted-family registry, retaining the already validated static catalogues.
-    monkeypatch.setattr(registry, "PLUGINS", ())
+    monkeypatch.setitem(vars(registry), "PLUGINS", ())
     view = legacy.build_registry()
     assert "fortios" not in view.systems and "cisco_ios" in view.systems
     monkeypatch.setattr(plugin_host, "registry", lambda: view)

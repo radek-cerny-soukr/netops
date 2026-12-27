@@ -1,0 +1,73 @@
+{
+ "from": "1.0.28",
+ "to": "1.0.29",
+ "changes": [
+  {
+   "tool": "audit_status",
+   "kind": "definition",
+   "reason": "The input schema now describes stale_after_hours: the age in hours above which the last run is stale, a finite number greater than 0. The value must be a JSON number. Numeric strings and booleans are refused; they were converted before.",
+   "added_keys": {
+    "/inputSchema/properties/stale_after_hours/description": {
+     "sha256": "7d8c042daba4f7c9372be2e56d5c56fa730b0055d0d4dc3e200a057c51aaddca"
+    }
+   }
+  },
+  {
+   "tool": "config_backup",
+   "kind": "definition",
+   "reason": "The result schema now limits the delay of a busy backup to 120 seconds, and its description names the default of 30 seconds. The service still returns 30.",
+   "added_keys": {
+    "/outputSchema/properties/retry_after_seconds/maximum": {
+     "sha256": "2abaca4911e68fa9bfbf3482ee797fd5b9045b841fdff7253557c5fe15de6477",
+     "value": 120
+    }
+   },
+   "changed_keys": {
+    "/outputSchema/properties/retry_after_seconds/description": {
+     "sha256": "764431ee5d5a62f1d39df51a2e3c993ab6296d4392c640e7994e0833b5eb09fe",
+     "value": "Seconds to wait before retrying a busy backup. Defaults to 30."
+    }
+   }
+  },
+  {
+   "tool": "history_capture",
+   "kind": "definition",
+   "reason": "The retention summary has a new optional field ok. It is false when any cleanup or the final measurement of the store failed. The descriptions state that usage is measured once after all writes and that the storage budget and usage are null after a failed measurement.",
+   "added_keys": {
+    "/outputSchema/properties/retention/properties/ok": {
+     "sha256": "3338931e9ad3407fb268f628e54899fee97f1bdb26f903d6247a24d17481ed33"
+    }
+   },
+   "changed_keys": {
+    "/outputSchema/properties/retention/description": {
+     "sha256": "2b293d2daa1d6923d3eb4b491e350b2b3b19056f8c68ac502da81c3f16bc4a40"
+    },
+    "/outputSchema/properties/retention/properties/budget_bytes/description": {
+     "sha256": "29684080b2ad46b09b38d37a2511ab162be5399c5867e7abf2965c0ae5b9cd0b"
+    },
+    "/outputSchema/properties/retention/properties/used_bytes/description": {
+     "sha256": "a32d8c2cb7da9ac0efb4702ce38ed8da906b814598da99415eabd493a151d932"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "definition",
+   "reason": "The input schema publishes the limits that the service already enforced for query_prefix: at most 64 characters, only lowercase letters, digits and underscores. An empty prefix still matches all query names.",
+   "added_keys": {
+    "/inputSchema/properties/query_prefix/maxLength": {
+     "sha256": "a68b412c4282555f15546cf6e1fc42893b7e07f271557ceb021821098dd66c1b",
+     "value": 64
+    },
+    "/inputSchema/properties/query_prefix/pattern": {
+     "sha256": "cf1cf462d1d6520fbb96dbfa06b1e4dc6b975e93657c51fb050cffa5c4db9fe4",
+     "value": "^[a-z0-9_]*$"
+    }
+   }
+  }
+ ],
+ "inputs": {
+  "before": "7cde4da913e4e333031c2e8143a0f9de557ff746b046da61ef7c5406853c4f43",
+  "after": "4ec893b70f14e5abc337ca2fa6cef6f9a6cb47da3a8c1868b7ce912371ed4814"
+ }
+}

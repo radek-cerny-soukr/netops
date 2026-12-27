@@ -10,6 +10,10 @@ class CaptureBusy(ValueError):
     pass
 
 
+class RefusedBackup(dict):
+    """Internal distinction for the server. The same receipt codes can occur after a read."""
+
+
 @contextmanager
 def _capture_slot(directory):
     from netops.files import check_regular
@@ -41,22 +45,31 @@ def capture(auth, arguments):
         return {**response, "ok": False, "status": "failed", "history_retained": False, "error_code": code, **fields}
 
     if platform == "fortiadc" and not configuration.fortiadc_history_enabled(auth):
-        return failed("fortiadc_backup_key_missing")
+        return RefusedBackup(failed("fortiadc_backup_key_missing"))
+    started = False
     try:
         directory = configuration._history_directory(auth, platform)
         if directory is None:
-            return failed("history_not_retained")
+            return RefusedBackup(failed("history_not_retained"))
         with _capture_slot(directory), configuration.backup_started():
+            started = True
             retained = engine._config_read(auth, platform, "all", True, limit=1, redaction="full",
                                            include_defaults=platform in configuration.family_rule(
                                                platform, "DEFAULTS_IN_BACKUP", ()), persist=True)
-    except (CaptureBusy, configuration.ConfigurationCaptureBusy):
-        return failed("capture_busy", retry_after_seconds=30)
+    except (CaptureBusy, configuration.ConfigurationCaptureBusy) as exc:
+        # CaptureBusy belongs to the archive slot. The adapter takes its own lock before reading the device.
+        if started and isinstance(exc, CaptureBusy):
+            return failed("configuration_capture_failed")
+        return RefusedBackup(failed("capture_busy", retry_after_seconds=30))
     except store.StoreError as exc:
+        if not started and exc.reason == "history_unavailable":
+            return RefusedBackup(failed("history_unavailable"))
         return failed(exc.reason)
     except engine.PaginationRefused as exc:
         return failed(exc.code)
     except (OSError, ValueError, RuntimeError) as exc:
+        if not started and isinstance(exc, OSError) and not isinstance(exc, TimeoutError):
+            return RefusedBackup(failed("history_unavailable"))
         transport = engine._transport_cause(exc)
         if transport:
             return failed(transport)

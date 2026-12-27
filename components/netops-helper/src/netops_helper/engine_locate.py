@@ -11,12 +11,13 @@ from typing import Any
 from netops_core.read import sources as core_sources
 
 from . import engine as _engine
-from . import family_cisco_locate
+from . import deferred, family_cisco_locate, plugin_host
 from . import normalization
 
 
-# The identity supplement that prints the host name where `show version` does not (EXOS sysName).
-_HOSTNAME_SUPPLEMENTS = {"exos": "switch", "arista_eos": "hostname"}
+# Identity supplements that supply a host name missing from the version output.
+__getattr__ = deferred.attributes(__name__, _HOSTNAME_SUPPLEMENTS=deferred.once(
+    lambda: {"exos": "switch", **plugin_host.ar_page()._HOSTNAME_SUPPLEMENTS}))
 
 
 def _locate_firmware(profile, status):
@@ -155,7 +156,7 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
         if auth.alias in identified:
             return identified[auth.alias]
         profile, status = verified[auth.alias]
-        query = _HOSTNAME_SUPPLEMENTS.get(profile)
+        query = _engine._HOSTNAME_SUPPLEMENTS.get(profile)
         try:
             hostname = normalization.parse_identity(profile, status)["hostname"] if profile in normalization.IDENTITY_PROFILES else None
             if hostname is None and query in auth.enabled_queries:

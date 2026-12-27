@@ -1,7 +1,9 @@
 """Fixed plugin list in release order."""
 
-from ..api import PluginV1
+from ..api import Family, PluginV1
 from ..domain import Role
+
+PACKAGE_NAMES = ("ft", "xt", "lx", "ru", "ar", "ju")
 
 # PACKAGES is bound on first use (module __getattr__): plugin packages in release order. Each declares its native
 # family in FAMILY; the registry reads it before the declarations below are built. A direct Extreme layer lookup
@@ -38,9 +40,13 @@ def __getattr__(name: str) -> object:
     if name == "PLUGINS":
         return union()
     if name == "PACKAGES":
-        from . import ft, lx, ru, xt
+        # Use the same literal imports as a first layer lookup, in release order.
+        from ..registry import _package
 
-        globals()[name] = (ft, xt, lx, ru)
+        packages = tuple(_package(Family(key)) for key in PACKAGE_NAMES)
+        if None in packages:
+            raise RuntimeError("unregistered plugin in the fixed package list")
+        globals()[name] = packages
     else:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     return globals()[name]

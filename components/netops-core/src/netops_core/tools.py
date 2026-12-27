@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import json
 import re
 from collections.abc import Mapping
@@ -88,33 +89,67 @@ _SHA256 = re.compile(SHA256_PATTERN)
 _SNAPSHOT_ID = re.compile(SNAPSHOT_ID_PATTERN)
 
 
+def _callback(package: Any, table: str, name: str, positional: int) -> tuple[Any, str | None]:
+    """Check the dispatch call without executing a callback or exposing its value in diagnostics."""
+    callbacks = getattr(package, table, None)
+    if not isinstance(callbacks, Mapping):
+        return None, f"missing {table} mapping for {name}"
+    label = f"{table}[{name}]"
+    if name not in callbacks:
+        return None, f"missing {label}"
+    function = callbacks[name]
+    if not callable(function):
+        return None, f"{label} is not callable"
+    try:
+        inspect.signature(function).bind(*([None] * positional))
+    except (TypeError, ValueError):
+        return None, f"{label} has no verifiable signature accepting {positional} positional arguments"
+    return function, None
+
+
+def _implementation(tool: str, packages: Mapping[str, Any]):
+    return _callback(packages.get(tool), "TOOLS", tool, 2 if tool in CONFIGURATION_TOOLS else 4)
+
+
 def implementation(tool: str, packages: Mapping[str, Any]) -> Any:
-    """The implementation of a new tool, or None while its package does not provide one."""
-    package = packages.get(tool)
-    return None if package is None else package.TOOLS.get(tool)
+    """Return a handler that accepts the tool's positional arguments, or None."""
+    return _implementation(tool, packages)[0]
 
 
-# The planner that lists the authorized reads of one target for a selection tool. The store-backed tools are
-# scoped by the reads that history_capture would make now: a stored snapshot outside them is withheld.
+# Changes share the capture planner. Inventory has its own planner for its source kinds.
 SCOPE_PLANNERS = {"history_capture": "history_capture", "history_changes": "history_capture",
                   "client_inventory": "client_inventory", "topology": "topology"}
 
 
-def planner(tool: str, packages: Mapping[str, Any]) -> Any:
-    """The planner that scopes `tool`, or None while the package that plans it does not provide one."""
+def _planner(tool: str, packages: Mapping[str, Any]):
     name = SCOPE_PLANNERS.get(tool)
-    package = packages.get(name) if name is not None else None
-    return None if package is None else getattr(package, "PLANNERS", {}).get(name)
+    if name is None:
+        return None, None
+    return _callback(packages.get(name), "PLANNERS", name, 2)
+
+
+def planner(tool: str, packages: Mapping[str, Any]) -> Any:
+    """Return the scope planner only when it accepts (scope, arguments)."""
+    return _planner(tool, packages)[0]
+
+
+def registration_errors(packages: Mapping[str, Any]) -> dict[str, str]:
+    """Explain each hidden tool, including every user of a shared planner."""
+    errors = {}
+    for tool in NEW_TOOLS:
+        reason = _implementation(tool, packages)[1] or _planner(tool, packages)[1]
+        if reason:
+            errors[tool] = reason
+    return errors
 
 
 def published(packages: Mapping[str, Any]) -> frozenset[str]:
     """The new tools that this build serves: implemented, and planned where the tool selects targets."""
-    return frozenset(tool for tool in NEW_TOOLS if implementation(tool, packages) is not None
-                     and (tool not in SCOPE_PLANNERS or planner(tool, packages) is not None))
+    return NEW_TOOLS - unpublished(packages)
 
 
 def unpublished(packages: Mapping[str, Any]) -> frozenset[str]:
-    return NEW_TOOLS - published(packages)
+    return frozenset(registration_errors(packages))
 
 
 def disk_mode(tool: str, arguments: dict[str, Any]) -> bool:

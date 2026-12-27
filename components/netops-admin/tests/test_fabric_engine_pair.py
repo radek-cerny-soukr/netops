@@ -74,6 +74,7 @@ class Lab:
         self.checker_uptime = None
         self.writes = [0, 0]
         self.clock = 10000.0
+        self.first_write_delay = 0.0
         for index in range(2):
             remote = f"198.51.100.{2 - index}"
             updated = f"198.51.100.{4 - index}"
@@ -106,6 +107,12 @@ class Lab:
 
     def advance(self, seconds):
         self.clock += seconds
+
+    def use_clock(self, monkeypatch, runtime):
+        """Keep both executors and the polling loop on the simulated countdown clock."""
+        runtime.monotonic = lambda: self.clock
+        runtime.sleep = self.advance
+        monkeypatch.setattr(pair_module, "_executor", partial(pair_module._executor, clock=runtime.monotonic))
 
     def operational(self, index, command):
         sides = self.sides
@@ -212,6 +219,11 @@ class Transport(Shell):
         inverse = lab.writes[index] == 2
         lab.events.append(("inverse" if inverse else "write", index))
         lab.sides[index] = 0 if inverse else 1
+        if index == 0 and not inverse:
+            lab.advance(lab.first_write_delay)
+            if lab.failure == "foreign-timer":
+                # A replacement timer still shows the full interval after the write.
+                lab.deadlines[index] += lab.first_write_delay
 
     def execute(self, command):
         if command == save.COMMAND:
@@ -256,13 +268,12 @@ def peers_and_runtime(monkeypatch, mode, failure=None):
         adjacent = fabric.isis_adjacencies(adjacency_result())
         system_id = fabric.local_system_id(configs.running)
         peers.append(pair.Peer(device, writer, reader, proof, configs, change, system_id, adjacent, {}, {}))
-    monkeypatch.setattr(pair_module, "_executor", partial(pair_module._executor, clock=lambda: lab.clock))
     monkeypatch.setattr(pair_module, "WAIT", 1)
     monkeypatch.setattr(plugin_host.host().execute, "fabric_engine_audit_after", lambda *args: {})
     monkeypatch.setattr(plugin_host.host().execute, "step", lambda runtime, record, name, detail: lab.events.append((name, detail)))
     monkeypatch.setattr(plugin_host.host().execute, "finish", lambda runtime, record, result, *args, **kwargs: dict(record, result=result))
-    runtime = SimpleNamespace(monotonic=lambda: lab.clock, sleep=lab.advance, notifier=None,
-                              store=SimpleNamespace(save=lambda record: None))
+    runtime = SimpleNamespace(notifier=None, store=SimpleNamespace(save=lambda record: None))
+    lab.use_clock(monkeypatch, runtime)
     return peers, runtime, lab
 
 
@@ -623,6 +634,7 @@ def mcp_pair_lab(tmp_path, monkeypatch, mode="create", automatic_id=False, timer
             yield Transport(lab, self.index, check=check)
 
     runtime = execute.Runtime(config.load_config(cfg), Access, require_export=False)
+    lab.use_clock(monkeypatch, runtime)
     monkeypatch.setattr(mcp_server, "configured_runtime", lambda: runtime)
     monkeypatch.setattr(cli, "build_runtime", lambda *args, **kwargs: runtime)
     for name in names:
@@ -638,6 +650,27 @@ def mcp_pair_lab(tmp_path, monkeypatch, mode="create", automatic_id=False, timer
         body.update(table="smlt", op="update", key="63", endpoint_impact="63", user_request="Remove SMLT",
                     peers=[dict(device=name, changes={"configured": "no"}) for name in names])
     return lab, runtime, body, names
+
+
+@pytest.mark.parametrize("delay,failure", [(2.51, None), (2.69, None), (2.51, "foreign-timer")])
+def test_mcp_pair_countdown_after_first_write(tmp_path, monkeypatch, delay, failure):
+    lab, runtime, body, _ = mcp_pair_lab(tmp_path, monkeypatch)
+    lab.first_write_delay = delay
+    lab.failure = failure
+    started = lab.clock
+    preview = mcp_server.admin_fabric_engine_pair_preview(**body)
+    assert preview["result"] == "ready", preview
+    result = mcp_server.admin_fabric_engine_pair_apply(**body, expected_plan_sha256=preview["plan_sha256"])
+    assert lab.clock == started + delay
+    if failure:
+        assert result["result"] == "unknown"
+        assert result["reason_codes"] == ["fabric_engine_timer_ownership_unknown"]
+        assert lab.writes == [1, 0] and lab.armed == [True, True]
+    else:
+        assert result["result"] == "confirmed", result.get("reason_codes")
+        assert lab.writes == [1, 1] and not any(lab.armed)
+    record = runtime.store.operation_for_request(body["request_id"])
+    assert [tx["arming_started"] for tx in record["pair_transactions"]] == [started, started]
 
 
 @pytest.mark.parametrize("mode,automatic_id,timer_seconds", [
