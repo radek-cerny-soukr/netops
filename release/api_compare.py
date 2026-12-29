@@ -230,6 +230,51 @@ def _helper_constants(module, read_text):
     Substitute().visit(module)
 
 
+def _admin_constants(module, assignments, read_text):
+    """Resolve Cisco description fragments without importing the adapter."""
+    def acli_name(node):
+        if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Call):
+            call = node.value
+            if isinstance(call.func, ast.Name) and call.func.id == "_acli" and not call.args and not call.keywords:
+                return node.attr
+        return None
+
+    source = read_text(CORE + "/plugins/cs/adapter/acli.py")
+    if source is None:
+        # Older releases have inline text. In partial trees _text fingerprints unresolved expressions.
+        return
+    constants = _assignments(ast.parse(source))
+    tables = {}
+    for alias, assignment in assignments.items():
+        name = acli_name(assignment.value)
+        if name in ("mcp_server__admin_apply", "mcp_server__admin_preview"):
+            table = _literal(constants, name, None)
+            if not isinstance(table, dict):
+                raise ValueError(f"expected a description dictionary for {name}")
+            tables[alias] = table
+
+    class Substitute(ast.NodeTransformer):
+        def visit_Subscript(self, node):
+            if isinstance(node.value, ast.Name) and node.value.id in tables:
+                key = ast.literal_eval(node.slice)
+                text = tables[node.value.id].get(key) if isinstance(key, str) else None
+                if not isinstance(text, str):
+                    raise ValueError(f"expected a description string for {ast.unparse(node)}")
+                return ast.Constant(value=text)
+            return self.generic_visit(node)
+
+        def visit_Attribute(self, node):
+            name = acli_name(node)
+            if name == "mcp_server__CHANGESET_PREVIEW_DESCRIPTION":
+                text = _literal(constants, name, None)
+                if not isinstance(text, str):
+                    raise ValueError(f"expected a description string for {name}")
+                return ast.Constant(value=text)
+            return self.generic_visit(node)
+
+    Substitute().visit(module)
+
+
 def server_tools(role, source, read_text=None):
     """Read @mcp.tool declarations and each implemented slot in SLOT_TOOLS.
 
@@ -239,6 +284,8 @@ def server_tools(role, source, read_text=None):
     if role == "helper" and read_text is not None:
         _helper_constants(module, read_text)
     assignments = _assignments(module)
+    if role == "admin" and read_text is not None and "_acli" in source:
+        _admin_constants(module, assignments, read_text)
     tools, functions = {}, {}
     for node in module.body:
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

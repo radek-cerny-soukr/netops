@@ -10,7 +10,6 @@ from inspect import signature
 from types import MappingProxyType, ModuleType
 from typing import TYPE_CHECKING
 
-from . import legacy
 from .api import (Capability, Family, MissingOperation, OperatingSystem, OperationContext, PluginResources,
                   PluginV1, TestedIdentity, require_one)
 from .domain import Operation, Role, RoleKeys
@@ -30,12 +29,7 @@ PLUGINS: tuple[PluginV1, ...]
 
 
 def native_families() -> frozenset[Family]:
-    """Families declared by the plugin packages of the fixed list. All others are adapted.
-
-    Reads each package's FAMILY field, not the built declarations, so it also answers
-    while the fixed list is being declared (PluginV1 validation asks Family.adapted).
-    The plugin list is imported lazily for the same reason.
-    """
+    """Read the fixed list without building role declarations."""
     from . import plugins
 
     return frozenset(package.FAMILY for package in plugins.PACKAGES)
@@ -91,6 +85,8 @@ def _package(family: Family) -> ModuleType | None:
         from .plugins import ar as found
     elif family is Family.JUNIPER:
         from .plugins import ju as found
+    elif family is Family.CISCO:
+        from .plugins import cs as found
     else:
         return None
     return found
@@ -234,26 +230,23 @@ class Registry:
 
     A binding is keyed by canonical operation and variant name. The host supplies
     exactly the missing handlers for its role, never overrides of fixed handlers.
-    Supplying role catalogues adds the adapted families to the fixed list.
     """
 
     role: Role
     bindings: InitVar[Bindings | None] = None
-    catalogs: InitVar[legacy.Catalogs | None] = field(default=None, kw_only=True)
     plugins: tuple[PluginV1, ...] = field(init=False)
     systems: Mapping[str, OperatingSystem] = field(init=False)
     aliases: Mapping[str, str] = field(init=False)
     operations: Mapping[Operation, tuple[Capability, ...]] = field(init=False)
 
-    def __post_init__(self, bindings: Bindings | None, catalogs: legacy.Catalogs | None) -> None:
+    def __post_init__(self, bindings: Bindings | None) -> None:
         if not isinstance(self.role, Role):
             raise TypeError("role must be a Role")
-        fixed = tuple(_fixed_list(self.role))
-        adapted = legacy.declarations(self.role, catalogs) if catalogs is not None else ()
-        plugins = fixed + adapted
+        plugins = tuple(_fixed_list(self.role))
         _validate(plugins)
         # Explicit test models may use their own OS names and catalogue keys.
-        _validate_manifest(adapted if "PLUGINS" in globals() else plugins)
+        if "PLUGINS" not in globals():
+            _validate_manifest(plugins)
         pending = dict(bindings) if bindings is not None else {}
         systems = {}
         aliases = {}

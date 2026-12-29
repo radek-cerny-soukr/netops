@@ -20,8 +20,12 @@ from fake_ios import FakeIos
 from fake_nxos import FakeNxos
 from test_changeset import call, document, lab  # noqa: F401
 
-from netops_admin import exec_nxos, execute, plugin_host, readiness
+from netops_admin import execute, plugin_host, readiness
 from netops_admin.errors import Rejected
+from netops_core import registry
+from netops_core.api import Family
+
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 UNSAVED, OTHER = "unsaved_configuration", "precondition_failed"
 FOREIGN = "ip host foreign 192.0.2.77"
@@ -63,7 +67,7 @@ def subject(request, tmp_path, monkeypatch):
         unsave, firmware = lambda: _line(device.lines), "4.35.0F"
     else:
         device, module, name = FakeNxos(), test_nxos, "lab-nxos"
-        monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
+        monkeypatch.setattr(exec_module, "PAUSE", device.advance)
         unsave, firmware = lambda: device.body.append(FOREIGN), "10.3(4a)"
     return SimpleNamespace(platform=platform, device=device, name=name, change=module.request(),
                            runtime=lambda mixed=False: module.make_runtime(tmp_path, device), unsave=unsave,

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 if __name__ == "__main__":
@@ -293,6 +294,60 @@ class SupportMatrixTest(unittest.TestCase):
         for client in ("Codex CLI", "Claude Code"):
             self.assertIn(f"the overview needs one version of {client} for {version}", output)
 
+    def admin_registry_tree(self):
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        admin = root / "components/netops-admin/src/netops_admin/profiles.py"
+        plugin = root / "components/netops-core/src/netops_core/plugins/cs/plan/areq.py"
+        for path in (admin, plugin):
+            path.parent.mkdir(parents=True)
+        admin.write_text('''_cs = plugin_host.cisco_layer("plan.areq")
+PLATFORM_NAMES = {"local": display(), **_cs.profiles__PLATFORM_NAMES, **_cs.profiles__NXOS_NAME}
+''', encoding="utf-8")
+        plugin.write_text('''raise AssertionError("must not import the plugin")
+profiles__PLATFORM_NAMES = {"ios": "IOS", "iosxe": "XE"}
+profiles__NXOS_NAME = {"nxos": "NX"}
+''', encoding="utf-8")
+        self.enterContext(patch.object(sm, "auditor_registry", return_value={}))
+        return root, admin, plugin
+
+    def test_admin_platforms_and_aliases_read_both_cisco_dicts_from_checked_tree(self):
+        root, _, plugin = self.admin_registry_tree()
+        expected = {"local", "ios", "iosxe", "nxos"}
+        self.assertEqual(sm.role_platforms(root)["Admin"], expected)
+        self.assertEqual(sm.role_aliases(root)["Admin"], {name: name for name in expected})
+        plugin.write_text(plugin.read_text(encoding="utf-8").replace('"nxos"', '"custom"'), encoding="utf-8")
+        self.assertEqual(sm.role_platforms(root)["Admin"], {"local", "ios", "iosxe", "custom"})
+
+    def test_admin_platforms_require_cisco_source(self):
+        root, _, plugin = self.admin_registry_tree()
+        plugin.unlink()
+        with self.assertRaisesRegex(FileNotFoundError, "areq.py"):
+            sm.role_platforms(root)
+
+    def test_admin_platforms_reject_unknown_sources_and_dynamic_keys(self):
+        root, admin, plugin = self.admin_registry_tree()
+        for path, old, new in (
+            (admin, "plan.areq", "other"),
+            (admin, "_cs =", "other ="),
+            (admin, ", **_cs.profiles__NXOS_NAME", ""),
+            (admin, "_cs.profiles__NXOS_NAME", "_cs.profiles__PLATFORM_NAMES"),
+            (admin, "_cs.profiles__NXOS_NAME", "other.profiles__NXOS_NAME"),
+            (admin, "_cs.profiles__NXOS_NAME", "_cs.unknown"),
+            (admin, "_cs.profiles__NXOS_NAME", "mapping()"),
+            (admin, '"local"', "key"),
+            (plugin, "profiles__PLATFORM_NAMES", "other"),
+            (plugin, "profiles__NXOS_NAME", "other"),
+            (plugin, '{"nxos": "NX"}', "mapping()"),
+            (plugin, '"ios"', "key"),
+            (plugin, '"nxos": "NX"', "**other"),
+        ):
+            original = path.read_text(encoding="utf-8")
+            path.write_text(original.replace(old, new), encoding="utf-8")
+            with self.subTest(path=path.name, old=old, new=new):
+                with self.assertRaisesRegex(sm.EvidenceError, path.name):
+                    sm.role_platforms(root)
+            path.write_text(original, encoding="utf-8")
+
     def test_auditor_registry_is_read_from_the_derived_catalogs(self):
         registered = sm.role_platforms(ROOT)
         self.assertEqual(registered["Auditor"], {
@@ -534,7 +589,8 @@ class SupportMatrixTest(unittest.TestCase):
                    "022b8e78c5e12df9fd93651ff5376a087b30817f": ("1.0.25", 9),
                    "0676752e7fe454e46f667858c7a5a6d38d1edda7": ("1.0.27", 25),
                    "63edb3b73b5abd87ebeaba5e62d204580b390e53": ("1.0.26", 30),
-                   "80701f2ff0b2e757cbe146f5336f135acfe0871d": ("1.0.26", 1)}
+                   "80701f2ff0b2e757cbe146f5336f135acfe0871d": ("1.0.26", 1),
+                   "736c108163b713de9bd3826fc42080047296acc8": ("1.0.30", 6)}
         counts = {}
         for m in fortinet:
             counts[m["commit"], m["release"]] = counts.get((m["commit"], m["release"]), 0) + 1
@@ -767,10 +823,10 @@ class SupportMatrixTest(unittest.TestCase):
 
     def test_missing_nxos_trunk_catalogue_query_is_rejected(self):
         root = self.check_tree()
-        helper = root / "components/netops-helper"
-        helper.unlink()
-        shutil.copytree(ROOT / "components/netops-helper/src", helper / "src")
-        catalog = helper / "src/netops_helper/query_catalog/cisco.py"
+        core = root / "components/netops-core"
+        core.unlink()
+        shutil.copytree(ROOT / "components/netops-core/src", core / "src")
+        catalog = core / "src/netops_core/plugins/cs/read/query_catalog/cisco.py"
         lines = catalog.read_text(encoding="utf-8").splitlines(keepends=True)
         query = next(line for line in lines if '"interfaces_trunk": Query("show interface trunk",' in line)
         lines.remove(query)

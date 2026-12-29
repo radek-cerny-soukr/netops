@@ -3,10 +3,12 @@ import base64
 import fcntl
 import hashlib
 from importlib.metadata import PackageNotFoundError, distribution
+from itertools import pairwise
 import json
 import os
 from pathlib import Path
 import pty
+import re
 import secrets
 import subprocess
 import sys
@@ -239,13 +241,14 @@ store.block('other', None, 'administrator table')
     def test_old_volumes_refused_before_lock_or_export(self):
         from netops import __version__
 
+        self.assertEqual(__version__, distribution("netops").version)
         previous, candidate = transfer_versions(__version__)
         advice = f"Using NetOps image {previous}, run netops export --check, then netops export.".encode()
         path = self.state / "gateway/config.json"
         settings = json.loads(path.read_bytes())
         (self.state / "gateway/instance.lock").unlink()
         older, _ = transfer_versions(previous)
-        for version in transfer_versions(older):
+        for version in (*transfer_versions(older), previous):
             path.write_text(json.dumps(dict(settings, product_version=version)))
             for args in ((), ("--check",)):
                 with self.subTest(version=version, args=args):
@@ -280,24 +283,28 @@ store.block('other', None, 'administrator table')
 
 
 class TransferVersionTests(unittest.TestCase):
+    candidate = distribution("netops").version
+    series, patch = candidate.rsplit(".", 1)
+    previous = f"{series}.{int(patch) - 1}"
+    sample = "1.0.22"  # Fixed export used by the offline transfer check.
+
     def test_supported_pairs(self):
-        for source, target in (("1.0.23", "1.0.24"), ("1.0.24", "1.0.25"), ("1.0.25", "1.0.26"),
-                               ("1.0.26", "1.0.27"), ("1.0.27", "1.0.28"),
-                               ("1.0.28", "1.0.29")):
+        releases = (f"{self.series}.{number}" for number in range(23, int(self.patch) + 1))
+        for source, target in pairwise(releases):
             with self.subTest(source=source, target=target):
                 self.assertEqual(transfer_versions(target), (source, target))
 
     def test_older_sample_is_independent(self):
-        check_transfer("1.0.28", "1.0.29", "1.0.29", sample="1.0.22", expected_sample="1.0.22")
+        check_transfer(self.previous, self.candidate, self.candidate, sample=self.sample, expected_sample=self.sample)
 
     def test_wrong_predecessor(self):
-        with self.assertRaisesRegex(SystemExit, "Expected a NetOps 1[.]0[.]28 export"):
-            check_transfer("1.0.22", "1.0.29", "1.0.29", sample="1.0.22", expected_sample="1.0.22")
+        with self.assertRaisesRegex(SystemExit, f"Expected a NetOps {re.escape(self.previous)} export"):
+            check_transfer(self.sample, self.candidate, self.candidate, sample=self.sample, expected_sample=self.sample)
 
     def test_wrong_candidate(self):
-        with self.assertRaisesRegex(SystemExit, "NetOps 1[.]0[.]29 candidate"):
-            check_transfer("1.0.28", "1.0.29", "1.0.28", sample="1.0.22", expected_sample="1.0.22")
+        with self.assertRaisesRegex(SystemExit, f"NetOps {re.escape(self.candidate)} candidate"):
+            check_transfer(self.previous, self.candidate, self.previous, sample=self.sample, expected_sample=self.sample)
 
     def test_wrong_sample(self):
         with self.assertRaisesRegex(SystemExit, "sample"):
-            check_transfer("1.0.28", "1.0.29", "1.0.29", sample="1.0.28", expected_sample="1.0.22")
+            check_transfer(self.previous, self.candidate, self.candidate, sample=self.previous, expected_sample=self.sample)

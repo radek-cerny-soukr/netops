@@ -214,7 +214,8 @@ def test_nxos_bounce_recover_needs_the_link_up_now(tmp_path, monkeypatch, case):
     from oneshot_endpoint_replay import replay_check
     from test_downstream_switch_execution import setup
 
-    device, runtime, name, port, adapter, req, answers, safety, _, _ = setup("nxos", tmp_path, monkeypatch)
+    device, runtime, name, port, _, req, answers, safety, _, _ = setup("nxos", tmp_path, monkeypatch)
+    adapter = plugin_host.cisco_layer("adapter.exec_nxos")
     state_cmd = f"show interface {port} | json"
     up = json.loads(answers[state_cmd])
     down = json.loads(answers[state_cmd])
@@ -238,15 +239,16 @@ def test_nxos_bounce_recover_needs_the_link_up_now(tmp_path, monkeypatch, case):
     request = req(port)
     preview = adapter.preview(runtime, name, "port-bounce", request)
     assert preview["result"] == "ready", preview
-    persist = execute._persist
+    execution = plugin_host.host().execute
+    persist = execution.persist
 
     def interrupt(*_args, **_kwargs):
         raise Interrupted
 
-    monkeypatch.setattr(execute, "_persist", interrupt)
+    monkeypatch.setattr(execution, "persist", interrupt)
     with pytest.raises(Interrupted):
         adapter.apply(runtime, name, "port-bounce", request, expected_plan_sha256=preview["plan_sha256"])
-    monkeypatch.setattr(execute, "_persist", persist)
+    monkeypatch.setattr(execution, "persist", persist)
     running, = runtime.store.running(name)
     assert running["cycle"]["after"]["neighbor_chassis"] == ["0000.5e00.53a1"]
     assert running["cycle"]["after"]["link"] == "up"

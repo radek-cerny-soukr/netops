@@ -42,14 +42,18 @@ from netops_core.disclosure.config_strict import (  # noqa: F401  (the public na
 from netops_core.api import Family
 from netops_core.registry import layer
 
-from . import config_cisco_nxos_adapter, configuration, disclosure
+from . import configuration, deferred, disclosure
 
-# The constants and the pure parts of the strict view are the Core's (``netops_core.disclosure.config_strict``); what is
-# left here is the part of the other families (the NX-OS frame, the Cisco sections, the Junos comparison).
-SECTION_PLATFORMS = frozenset(("cisco_ios", "cisco_xe", "cisco_nxos"))
-# The frame of the NX-OS running configuration (the command of the adapter) that the grammar requires as its first
-# line.
-NXOS_FRAME = "!Command: " + config_cisco_nxos_adapter.COMMAND + "\n"
+
+def _rules():
+    return layer(Family.CISCO, "read.hcfg")
+
+
+__getattr__ = deferred.attributes(
+    __name__, SECTION_PLATFORMS=lambda: _rules().config_visibility__SECTION_PLATFORMS,
+    NXOS_FRAME=lambda: _rules().config_visibility__NXOS_FRAME)
+
+
 # The line counts of a Junos comparison read from the device.
 DEVICE_COUNTS = ("added_lines", "removed_lines", "hidden_added_lines", "hidden_removed_lines", "unparsed_lines")
 _coverage = strict.coverage
@@ -66,7 +70,7 @@ def _strict_fields(projection) -> dict[str, Any]:
 
 def _snapshot_projection(platform: str, snapshot):
     """(projection, strict text) of a stored snapshot."""
-    frame = NXOS_FRAME if platform == "cisco_nxos" and "comparison_view" in dict(snapshot.metadata) else ""
+    frame = _rules().config_visibility___snapshot_projection(platform, snapshot)
     projection = _project(platform, frame + _whole_text(snapshot.text), snapshot.firmware, snapshot.origin)
     text = projection.text
     if frame:
@@ -75,20 +79,18 @@ def _snapshot_projection(platform: str, snapshot):
     return projection, text
 
 
+def bind_visibility():
+    rules = _rules()
+    rules.bind_visibility(configuration=configuration, disclosure=disclosure, _project=_project,
+                          _whole_text=_whole_text, _strict_fields=_strict_fields)
+    return rules
+
+
 def capture_section(auth, identity: str, platform: str, section: str, whole, stored, firmware) -> None:
     """At the capture of a Cisco section in the strict mode: store the section selected from the strict view of the
     whole capture as the strict view of the section snapshot (``stored``: its standard text)."""
-    from . import config_cisco_projection
-
-    if disclosure.mode(auth.alias) != disclosure.STRICT:
-        return
-    configuration._budget(8 * whole.total)
-    projection = _project(platform, _whole_text(whole), firmware, "read")
-    selected, matches = config_cisco_projection.select(configuration.strict_content(projection.text), platform,
-                                                       section, auth.redaction_secrets)
-    configuration.put_strict_view(auth, identity, platform, configuration.content_digest(stored),
-                                  projection.strict_layer, _whole_text(selected),
-                                  {**_strict_fields(projection), "section_matches": matches})
+    return bind_visibility().config_visibility__capture_section(
+        auth, identity, platform, section, whole, stored, firmware)
 
 
 def _view(auth, identity: str, platform: str, section: str, source: str):
@@ -96,7 +98,7 @@ def _view(auth, identity: str, platform: str, section: str, source: str):
     view = configuration.get_strict_view(auth, identity, platform, source, layer)
     if view is not None:
         return view
-    if section != "all" and platform in SECTION_PLATFORMS:
+    if section != "all" and _rules().config_visibility___view(platform):
         # The grammar needs the whole capture; only the section is stored.
         raise ValueError(STRICT_VIEW_EXPIRED)
     with configuration.capture(auth.configuration_limits, target=configuration.scope(auth, platform)):

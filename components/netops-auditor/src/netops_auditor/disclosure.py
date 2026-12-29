@@ -50,17 +50,9 @@ CORE_PLATFORMS = dict(sorted({spec.auditor: os for os, spec in reversed(MANIFEST
 # a plugin. Every name of a module except its EVIDENCE_CLASSES is optional; the shared answer holds without it.
 DISCLOSURE_ROLE = {platform: family_layer(platform, "audit.disclosure_role") for platform in CORE_PLATFORMS}
 
-# The class of every evidence field a catalog declares, for the platforms without a plugin.
-_ROLE_CLASSES: dict[str, dict[str, str]] = {
-    "cisco-ios": dict.fromkeys(
-        ("count", "expected", "level", "protocol", "seconds", "state", "storage_type", "version", "vlan"), FACTS),
-    "cisco-nxos": dict.fromkeys(
-        ("count", "expected", "level", "minutes", "port", "privacy", "protocols", "state", "vlan"), FACTS),
-}
-
 # The class of every evidence field a catalog declares, per platform.
 EVIDENCE_CLASSES: dict[str, dict[str, str]] = {
-    platform: (_ROLE_CLASSES if role is None else role.EVIDENCE_CLASSES)[platform]
+    platform: role.EVIDENCE_CLASSES[platform]
     for platform, role in DISCLOSURE_ROLE.items()
 }
 

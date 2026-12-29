@@ -4,8 +4,10 @@ Reach the functions of the other parts and every name the tests replace as netop
 
 from __future__ import annotations
 
+from netops_core.host import role_callback
+
 import netops_admin
-from netops_admin import family_cisco_dispatch, family_cisco_return, plugin_host
+from netops_admin import plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import BLOCKING_REASONS
@@ -20,10 +22,12 @@ def _return_extreme():
 def _persist(runtime, adapter, access, record) -> bool:
     extreme = _return_extreme()
 
-    plan = record["plan"]
-    if family_cisco_return.restores_baseline(adapter, record, plan):
+    with plugin_host.converting():
+        plan, restored, running_only = plugin_host.cisco_layer("adapter.aback").execute_return___persist(
+            runtime, adapter, access, record)
+    if restored:
         return True
-    if (family_cisco_return.running_only(plan)
+    if (running_only
             or (extreme.configures(plan) and netops_admin.execute._exos_save_mode(plan) == EXOS_RUNNING_ONLY)):
         netops_admin.execute._step(runtime, record, "running_configuration_only")
         return True
@@ -45,6 +49,7 @@ def _keeps_safeguard(adapter) -> bool:
     return getattr(adapter, "REVERT_NOW_KEEPS_SAFEGUARD", False) is True
 
 
+@plugin_host.converting()
 def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_forced=False, recovering=False):
     """Return a failed change at once with the own on-device safeguard (IOS: configure revert now, NX-OS: rollback
     to the own checkpoint file); None when the adapter could not prove it (the safeguard is not the own one or
@@ -53,6 +58,10 @@ def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_fo
     before, unless the inverse only restores the planned objects."""
     from netops_admin import admin_accounts
     from netops_admin.access import fresh_ssh_readback
+
+    steps = plugin_host.cisco_layer("adapter.aback").execute_return___revert_now(
+        runtime, adapter, access, record, plan, reason, enrollment_forced=enrollment_forced, recovering=recovering)
+    steps = plugin_host.cisco_steps(steps)
 
     netops_admin.execute._step(runtime, record, "revert_now_start", reason)
     keeps = _keeps_safeguard(adapter)
@@ -71,8 +80,8 @@ def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_fo
         returned = access.snapshot()
         verdict = admin_accounts.verify(runtime, plan, returned.encode("utf-8"), "before")
         if verdict["object_matches"]:
-            family_cisco_return.require_notify_binding(access, plan)
-        lost = family_cisco_return._exec_banner_lost(access, record, plan, returned, verdict)
+            steps.require_notify_binding()
+        lost = steps.banner_lost(access, record, plan, returned, verdict)
     except Exception as exc:
         netops_admin.execute._step(runtime, record, "revert_unverified", netops_admin.execute._error_detail(plan, exc, type(exc).__name__))
         if keeps:
@@ -80,7 +89,7 @@ def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_fo
             return None
         return netops_admin.execute._finish(runtime, record, "unknown", reason)
     if lost:
-        return family_cisco_return._block_exec_banner_loss(runtime, record, verdict)
+        return steps.block_banner_loss(verdict)
     if keeps:
         whole = recovering and (not getattr(adapter, "REVERT_NOW_OBJECT_ONLY", False) or
                                 not _return_extreme().same_dump_end(access, record))
@@ -98,10 +107,10 @@ def _revert_now(runtime, adapter, access, record, plan, reason, *, enrollment_fo
         if not netops_admin.execute._persist(runtime, adapter, access, record):
             return netops_admin.execute._finish(runtime, record, "reverted", "not persisted")
         if enrollment_forced:
-            return netops_admin.execute._finish(runtime, record, "reverted", reason, reason_code=family_cisco_dispatch.IOS_ENROLLMENT_FORCED, block=True)
+            return netops_admin.execute._finish(runtime, record, "reverted", reason, reason_code=steps.forced_code(), block=True)
         return netops_admin.execute._finish(runtime, record, "reverted", reason)
     if verdict["object_matches"]:
-        unverified = family_cisco_return.unverified_return(plan)
+        unverified = steps.unverified_return()
         if unverified is not None:
             return netops_admin.execute._finish(runtime, record, "unknown", unverified, verdict["differences"])
         kept = reason if reason in BLOCKING_REASONS else "foreign change"
@@ -123,6 +132,7 @@ def _adopt_change_head(runtime, adapter, access, record, until) -> None:
         netops_admin.execute._step(runtime, record, "change_head_adopted", record["safeguard"].get("device_expiry"))
 
 
+@plugin_host.converting()
 def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_failure="not persisted", failure=None,
                          at_once=None):
     """Return a change by its safeguard. at_once: recover decided whether an interrupted change is returned now or by the
@@ -133,7 +143,7 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
     fortinet = plugin_host.family_layer("fortios", "adapter.return_fortinet")
 
     # Timed cycles pass the caught plugin error as data, outside the raising boundary.
-    if failure is not None and plan.get("platform") in ("eos", "junos"):
+    if failure is not None:
         failure = plugin_host.to_role(failure)
     if isinstance(failure, SSHConnectionRefused):
         failure = failure.rejection()
@@ -165,10 +175,14 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
             settled = _revert_now(runtime, adapter, access, record, plan, reason, recovering=at_once is True)
             if settled is not None:
                 return settled
-    enrollment = family_cisco_return.awaits_enrollment(adapter, record, reason)
+    steps = plugin_host.cisco_layer("adapter.aback").execute_return___settle_after_expiry(
+        runtime, plugin_host.cisco_access(access), record, plan, reason, due,
+        persist_failure=persist_failure, failure=failure, at_once=at_once)
+    steps = plugin_host.cisco_steps(steps)
+    enrollment = steps.awaits_enrollment(adapter, reason)
     deadline = None
     if enrollment:
-        deadline, refusal = family_cisco_return.enrollment_deadline(runtime, access, record, due)
+        deadline, refusal = steps.enrollment_deadline(due)
         if refusal is not None:
             code, detail, forced = refusal
             netops_admin.execute._step(runtime, record, code, detail)
@@ -182,7 +196,7 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
     def settle_read(query, *args):
         if deadline is None:
             return query(access, *args)
-        return family_cisco_return.bounded_read(deadline, access, query, *args)
+        return steps.bounded_read(deadline, query, *args)
 
     try:
         if not enrollment:
@@ -191,9 +205,9 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
         after_expiry, verdict = netops_admin.execute._returned_snapshot(
             runtime, access, lambda: settle_read(lambda reader: reader.snapshot()),
             lambda text: admin_accounts.verify(runtime, plan, text.encode("utf-8"), "before"),
-            deadline, family_cisco_return.settlement_reserve() if enrollment else 0)
+            deadline, steps.settlement_reserve() if enrollment else 0)
         if verdict["object_matches"]:
-            family_cisco_return.require_notify_binding(access, plan)
+            steps.require_notify_binding()
         if admin_accounts.is_plan(plan) and verdict["object_matches"]:
             device = runtime.config.devices[record["device"]]
             accounts = admin_accounts.observe(runtime, adapter, access, device, after_expiry)
@@ -204,14 +218,13 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
             warnings = fortinet.checked_policy_return(as_api(access), plan, verdict, host=plugin_host.host())
             if warnings:
                 record["warnings"] = warnings
-        lost = settle_read(family_cisco_return._exec_banner_lost, record, plan, after_expiry, verdict)
-        if family_cisco_return.reads_disarmed(adapter, verdict, lost, enrollment):
-            disarmed = settle_read(adapter.safeguard_disarmed, record)
+        lost = settle_read(steps.banner_lost, record, plan, after_expiry, verdict)
+        disarmed = steps.read_disarmed(adapter, verdict, lost, enrollment, role_callback(settle_read))
     except Exception as exc:
         netops_admin.execute._step(runtime, record, "revert_unverified", netops_admin.execute._error_detail(plan, exc, type(exc).__name__))
         return netops_admin.execute._finish(runtime, record, "unknown", reason)
     if lost:
-        return family_cisco_return._block_exec_banner_loss(runtime, record, verdict)
+        return steps.block_banner_loss(verdict)
     if not verdict["object_matches"] and getattr(adapter, "REVERT_AFTER_EXPIRY", False) is True:
         # the timed return ran but the object is not in its state before (a line written late, or a change of
         # someone else after the return): the adapter returns to its own saved state before giving up
@@ -228,7 +241,7 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
             netops_admin.execute._step(runtime, record, "safeguard_token_revoked" if revoked else "safeguard_token_revoke_unverified")
         return netops_admin.execute._finish(runtime, record, "unknown", reason, verdict["differences"])
     if enrollment:
-        cleaned = family_cisco_return.timer_absent(settle_read, record)
+        cleaned = steps.timer_absent(role_callback(settle_read))
     else:
         cleaned = adapter.remove_safeguard(access, record, netops_admin.execute._spec(record))
     netops_admin.execute._step(runtime, record, "safeguard_removed" if cleaned else "safeguard_removal_unverified")
@@ -240,7 +253,7 @@ def _settle_after_expiry(runtime, access, record, plan, reason, due, *, persist_
             return netops_admin.execute._finish(runtime, record, "reverted", persist_failure)
         return netops_admin.execute._finish(runtime, record, "reverted", reason)
     if verdict["object_matches"]:
-        unverified = family_cisco_return.unverified_return(plan)
+        unverified = steps.unverified_return()
         if unverified is not None:
             return netops_admin.execute._finish(runtime, record, "unknown", unverified, verdict["differences"])
         kept = reason if reason in BLOCKING_REASONS else "foreign change"

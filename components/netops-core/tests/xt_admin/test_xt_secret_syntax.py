@@ -3,7 +3,7 @@
 import pytest
 
 from netops.bootstrap import provide_admin_configuration
-from netops_admin import errors, legacy, plugin_host
+from netops_admin import errors, operation_host, plugin_host
 from netops_core import api, registry
 from netops_core.host import ConvertingObject
 
@@ -18,9 +18,9 @@ def admin_configuration():
     ("fabric_engine", "disclosure.voss", "adapter.fabric_engine_save", "voss"),
 ))
 def test_admin_grammar_is_the_stable_layer(platform, layer, adapter, member):
-    grammar = plugin_host.plugin_call("secret_syntax", platform, legacy.Grammar())
+    grammar = plugin_host.plugin_call("secret_syntax", platform, operation_host.Grammar())
     assert grammar is plugin_host.xt_layer(layer)
-    assert grammar is plugin_host.plugin_call("secret_syntax", platform, legacy.Grammar())
+    assert grammar is plugin_host.plugin_call("secret_syntax", platform, operation_host.Grammar())
     assert isinstance(grammar, ConvertingObject)
     assert grammar is getattr(plugin_host.xt_layer(adapter), member)
     raw_adapter = registry.layer(api.Family.EXTREME, adapter)
@@ -37,7 +37,7 @@ def test_admin_converts_errors_when_the_grammar_reads_known_values(platform, mem
         def __iter__(self):
             raise failure
 
-    grammar = plugin_host.plugin_call("secret_syntax", platform, legacy.Grammar())
+    grammar = plugin_host.plugin_call("secret_syntax", platform, operation_host.Grammar())
     with pytest.raises(errors.StateUnreadable) as caught:
         getattr(grammar, member)("description edge", UnavailableValues())
     assert caught.value.__cause__ is failure

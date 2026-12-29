@@ -7,14 +7,15 @@ from dataclasses import dataclass
 from functools import cache
 
 from netops_admin import family_ruckus, plugin_host
-from netops_admin import cisco_accounts, cisco_identity, cisco_port_settings, cisco_snmp_profile
 from netops_admin.endpoint_neighbors import SWITCH_CLASS
 from importlib import resources
 
 from netops_admin.errors import ACTION_UNSUPPORTED, Rejected
 from netops_core import platforms, tested
 
-from netops_admin import family_cisco_profile_rules, live_admin_builds
+from netops_admin import live_admin_builds
+
+_cs = plugin_host.cisco_layer("plan.areq")
 
 _eos = plugin_host.family_layer("eos", "plan.areq")
 _junos = plugin_host.family_layer("junos", "plan.areq")
@@ -39,7 +40,8 @@ def family_rule(platform, name, default=None):
     if not _FAMILY_RULES:
         modules = (plugin_host.family_layer("fortios", "plan.profile_rules_fortinet"),
                    plugin_host.xt_layer("plan.profile_rules_extreme"), plugin_host.ru_layer("plan.profile_rules_ruckus"),
-                   family_cisco_profile_rules, plugin_host.family_layer("eos", "adapter.family_eos_profile_rules"),
+                   _cs.profiles__family_rule(platform, name, default),
+                   plugin_host.family_layer("eos", "adapter.family_eos_profile_rules"),
                    plugin_host.family_layer("junos", "adapter.family_junos_profile_rules"))
         _FAMILY_RULES.update({served: rules for rules in modules for served in rules.PLATFORMS})
     return getattr(_FAMILY_RULES.get(platform), name, default)
@@ -70,7 +72,7 @@ ATTRIBUTE_TYPES = ("ipv4-network", "ipv4-address", "ipv4-interface", "mac-addres
 # (", \, ?); wpa-passphrase also takes exactly 64 hexadecimal digits (a WPA2 PSK); otherwise secret_value_unsupported
 SECRET_ALPHABETS = {
     **_junos.profiles__SECRET_ALPHABETS,
-    "cisco-token": re.compile(r"[A-Za-z0-9_-]+"),
+    **_cs.profiles__SECRET_ALPHABETS,
     **_eos.profiles__SECRET_ALPHABETS(),
     "fortios-printable": re.compile(r'[!#-/0-9:->@-\[\]-~]+'),
     "wpa-passphrase": re.compile(r'[!#-/0-9:->@-\[\]-~]{8,63}|[0-9A-Fa-f]{64}'),
@@ -105,8 +107,7 @@ EVIDENCE_DATE = re.compile(r"20[0-9]{2}-[0-9]{2}(-[0-9]{2})?")
 # the suffix); there is no attribute value to compare.
 KEY_ONLY_TABLES = {"exos": ("ntp-server", "dns-server", "dns-suffix", "virtual-router", "dhcp-trusted-port",
                             "netlogin-port"),
-                   "ios": ("dhcp-exclusion", "dhcp-relay"),
-                   "iosxe": ("dhcp-exclusion", "dhcp-relay"),
+                   **_cs.profiles__KEY_ONLY_TABLES,
                    "linux": ("ip-address", "vlan", "ntp-server")}
 KEY_ONLY_TABLES["linux"] += ("ssh-key",)
 # a table changed only by its own operation (never by admin_apply or admin_preview)
@@ -123,8 +124,9 @@ MAINTENANCE_EVIDENCE = {
                         "write and the check account read show switch back; a restart is verified only by a later "
                         "status (Image and Config Booted equal the selected ones).",
 }
-ACTIONS = {"poe-cycle": ("exos", "eos", "fortios", "junos", "ios", "iosxe"), "port-bounce": ("exos", "eos", "fortios", "junos", "nxos", "ios", "iosxe")}
-CISCO_EXEC_ACTIONS = {"checkpoint": "cisco-checkpoint", "upgrade": "cisco-upgrade"}
+ACTIONS = {"poe-cycle": ("exos", "eos", "fortios", "junos", *_cs.profiles__ACTIONS["poe-cycle"]),
+           "port-bounce": ("exos", "eos", "fortios", "junos", *_cs.profiles__ACTIONS["port-bounce"])}
+CISCO_EXEC_ACTIONS = _cs.profiles__CISCO_EXEC_ACTIONS
 
 
 class ProfileError(Exception):
@@ -384,16 +386,14 @@ def parse_profile(data) -> Profile:
     _require(key_pattern.pattern.startswith("^") and key_pattern.pattern.endswith("$"),
              "key_pattern must be anchored")
     attributes_data = data["attributes"]
-    attribute_free = (save_profile or _eos.profiles__parse_profile(data)
-                      or (data["platform"] in ("ios", "iosxe") and data["table"] in ("ntp-server", "syslog-host")))
+    attribute_free = save_profile or _eos.profiles__parse_profile(data) or _cs.profiles__parse_profile(data)
     key_only = data["table"] in KEY_ONLY_TABLES.get(data["platform"], ())
     _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else
              attributes_data or key_only or family_has(data["platform"], "EMPTY_ATTRIBUTES")),
              "attribute-free operations need empty attributes" if attribute_free else
              "attributes must be a non-empty object")
-    account = cisco_accounts.supports(data["platform"], data["table"]) and data["table"] in (
-        cisco_accounts.USER, _eos.profiles__account_key())
-    account_slot = cisco_accounts.secret_slot(data["platform"], data["table"], "update")
+    with plugin_host.converting():
+        account, account_slot = _cs.profiles__account(data, _eos.profiles__account_key)
     secret_update = _eos.profiles__secret_update(data)
     attributes = {name: _attribute(name, value, secret_update=(family_has(data["platform"], "SECRET_UPDATE")
                                                               or secret_update or account and name == account_slot + "-ref"))
@@ -486,29 +486,40 @@ def parse_profile(data) -> Profile:
 def profile_sources():
     directory = _role_directory()
     plan = family_rule("exos", "profile_directory")(_extreme_layer)
-    sources = (directory, plan) if directory.is_dir() else (plan,)
-    entries = [(p.name, None, None, p) for source in sources
-               for p in source.iterdir() if p.name.endswith(".json")]
-    return sorted([*entries, *plugin_host.profile_files()], key=lambda item: item[0])
+    # The role and the plugin can ship the same file during a migration.
+    moved = _cs.profiles___checked_profiles()
+    files = {p.name: p for p in moved.iterdir() if p.name.endswith(".json")} if moved.is_dir() else {}
+    if directory.is_dir():
+        for path in directory.iterdir():
+            if not path.name.endswith(".json"):
+                continue
+            if path.name in files:
+                if path.read_bytes() != files[path.name].read_bytes():
+                    raise ProfileError("Admin profile %s exists in more than one profile directory" % path.name)
+            else:
+                files[path.name] = path
+    entries = [(p.name, None, None, p) for p in files.values()]
+    entries.extend((p.name, None, None, p) for p in plan.iterdir() if p.name.endswith(".json"))
+    # Once the host lists a migrated path, it is still a single source.
+    entries.extend(row for row in plugin_host.profile_files() if row[0] not in files or files[row[0]] != row[3])
+    return sorted(entries, key=lambda item: item[0])
 
 
 def check_secret_profiles(profiles: dict) -> None:
     """Check secret-ref write slots against the owning platform's registry."""
     RegistryError = family_rule("fortios", "RegistryError")
+    check_slots = _cs.profiles__check_secret_profiles(profiles)
     for (platform, table), profile in profiles.items():
         writes = family_rule("fortios", "secret_writes")(profile)
         if family_answer(platform, "check_secret_writes", platform, table, writes, error=RegistryError):
             continue
-        if platform in cisco_port_settings.PLATFORMS and table == cisco_snmp_profile.USER:
-            if writes != tuple(sorted(cisco_snmp_profile.USER_SLOTS)):
-                raise RegistryError("Cisco SNMPv3 users require both secret slots")
+        if check_slots(platform, table, writes, RegistryError):
             continue
         if _eos.profiles__check_secret_profiles(platform, table, writes, RegistryError):
             continue
-        if cisco_accounts.supports(platform, table):
-            slot = cisco_accounts.secret_slot(platform, table, "update")
-            if writes != ((slot,) if slot else ()):
-                raise RegistryError("local identity profile disagrees with its secret slots")
+        with plugin_host.converting():
+            account = _cs.profiles__check_account(platform, table, writes, RegistryError)
+        if account:
             continue
         if _junos.profiles__check_secret_profiles(platform, table, writes, RegistryError):
             continue
@@ -524,11 +535,8 @@ def _role_directory():
 
 def _check_role_profiles(profiles):
     """Only installations shipping the role catalog must include its Cisco and Junos tables."""
-    from netops_admin import cisco_routing
-
-    missing = cisco_routing.profile_keys() - profiles.keys()
-    if missing:
-        raise ProfileError("missing scoped Cisco profiles: %s" % sorted(missing))
+    with plugin_host.converting():
+        _cs.profiles___check_role_profiles(profiles)
 
     _junos.profiles__check_role_profiles(profiles, ProfileError)
 
@@ -549,13 +557,7 @@ def _checked_profiles() -> dict:
         except (ValueError, ProfileError) as exc:
             raise ProfileError("%s: %s" % (entry.name, exc)) from exc
         family_answer(profile.platform, "check_isolated_update", profile, entry.name, error=ProfileError)
-        if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_port_settings.TABLES:
-            _require(profile.ops == ("update",) and profile.table_scoped_key and
-                     set(profile.attributes) == cisco_port_settings.attributes(profile.platform, profile.table),
-                     "%s: Cisco port profile and adapter disagree" % entry.name)
-        if profile.platform in cisco_port_settings.PLATFORMS and profile.table in cisco_identity.TABLES:
-            _require(cisco_identity.supports(profile.platform, profile.table) and profile.table_scoped_key,
-                     "%s: Cisco identity profile and adapter disagree" % entry.name)
+        _cs.profiles__check_adapter(profile, entry, _require)
         family_answer(profile.platform, "check_contract", profile, entry.name, require=_require,
                       e23_attributes=family_ruckus.E23_ATTRIBUTES, contracts=family_ruckus.RUCKUS_PROFILE_CONTRACTS)
         identity = (profile.platform, profile.table)
@@ -606,7 +608,7 @@ def find_profile(platform: str, table: str, firmware: str) -> Profile:
 
 
 PLATFORM_NAMES = {"fortios": "FortiOS", "exos": platforms.display_name("exos"), "eos": "Arista EOS",
-                  "ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "fortiadc": "FortiADC", "nxos": "Cisco NX-OS",
+                  **_cs.profiles__PLATFORM_NAMES, "fortiadc": "FortiADC", **_cs.profiles__NXOS_NAME,
                   "junos": "Junos", "ruckus": "Ruckus Unleashed",
                   "fabric_engine": platforms.display_name("fabric_engine"),
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}

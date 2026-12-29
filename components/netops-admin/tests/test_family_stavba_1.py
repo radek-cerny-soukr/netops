@@ -1,7 +1,6 @@
 """The input of a plan by vendor: the plugins and the family_* files decide, the shared step keeps the order."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -13,6 +12,7 @@ from netops_admin import engine, engine_build, engine_build_input, errors, famil
 from netops_admin.request import parse_request
 from netops_core import registry
 from netops_core.api import Family
+from test_family_plan_cteni import planning_calls
 from test_ios import FakeIos, baseline, request as ios_request
 from test_junos import BASELINE, FIRMWARE, request as junos_request
 from test_port_inventory import FACTORY, FIRMWARE as EXOS_FIRMWARE, TWELVE, plan as exos_plan
@@ -50,7 +50,7 @@ def module(name):
     if name in ("eos", "junos"):
         return plugin_host.family_layer(name, f"adapter.family_{name}_build_input")
     if name == "cisco":
-        return importlib.import_module("netops_admin.family_cisco_build_input")
+        return registry.layer(Family.CISCO, "adapter.family_cisco_build_input")
     return registry.layer(Family[name.upper()], "plan.build_input_" + name)
 
 
@@ -64,6 +64,13 @@ def test_the_steps_of_a_vendor_are_in_its_module_and_the_shared_step_asks_for_ea
     found = module(name)
     asked = {node.func.attr for node in ast.walk(shared_step()) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) == name}
+    if name == "cisco":
+        steps = planning_calls(shared_step(), "engine_build_input__read_input", "family_cisco_build_input", "inputs")
+        assert steps == [
+            "mark_snapshot", "check_operation", "check_identity", "table_state", "scoped", "check_interface",
+            "port_action", "interface_table", "port_object", "protected_codes", "check_name", "entries", "own_entries",
+            "plan_notify", "convert_shared", "convert"]
+        asked.update(steps)
     assert asked == STEPS[name]
     assert all(getattr(found, step).__module__ == found.__name__ for step in STEPS[name])
 

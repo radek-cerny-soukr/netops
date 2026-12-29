@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 
-from netops_admin import audit_gate, engine, enrollment, execute, gate, nxos, oneshot, prediction, privileges
+from netops_admin import audit_gate, engine, enrollment, execute, gate, oneshot, prediction, privileges
 from netops_admin.access import AccessError, AuditSessionLost, fortiadc_audit_rejected, observed_model, operation
 from netops_admin.config import lab_device_enabled, summary as configuration_summary
 from netops_admin.errors import OBJECT_MISSING, PRECONDITION_FAILED, Rejected, StateUnreadable, shown
-from netops_admin.profiles import _eos, _junos, firmware_support, load_profiles
+from netops_admin.profiles import _cs, _eos, _junos, firmware_support, load_profiles
 from netops_core import api, readiness as core
 
 from netops_admin import family_linux, family_ruckus, plugin_host
@@ -28,8 +28,7 @@ UNVERIFIED = privileges.UNVERIFIED
 ADVISORY = (OK, WARNING, UNVERIFIED)
 RIGHTS = ("write account rights", "check account rights")
 IDENTITY_PROBES = {"fortios": ("firewall address", "all"), "exos": ("vlan", "Default"), **_eos.readiness__IDENTITY_PROBES,
-                   "nxos": ("interface", "Ethernet1/1"),
-                   "ios": ("interface", "description table"), "iosxe": ("interface", "description table"),
+                   **_cs.readiness__IDENTITY_PROBES,
                    **_junos.readiness__IDENTITY_PROBES,
                    "fortiadc": ("system status", "hostname"),
                    # Unleashed has no built-in WLAN: "*" asks only that the check account reads the WLAN listing
@@ -96,13 +95,13 @@ def _operations(platform, firmware, *, lab_measurement=False) -> dict:
     if table_operations is not None:
         return table_operations(platform, firmware, _profiles(platform), lab_measurement=lab_measurement)
     tables = {}
+    describe = _cs.readiness___operations(platform, firmware, lab_measurement=lab_measurement)
     for table, profile in _profiles(platform):
         operations = profile.action or " ".join(profile.ops)
         one_shot = oneshot.kind(profile, platform)
-        nxos_bounce = platform == "nxos" and table == nxos.BOUNCE_TABLE
-        if one_shot or nxos_bounce:
-            safeguard = "with a safeguard" if nxos_bounce else "one-shot, without a safeguard"
-            tables[table] = "%s (%s)" % (operations, safeguard)
+        described = describe(table, one_shot, operations)
+        if described is not None:
+            tables[table] = described
         elif not profile.measured and lab_measurement and not profile.action:
             tables[table] = "lab-measurement: enabled (CLI only)"
         else:
@@ -123,16 +122,14 @@ _listed_support = core._listed_support
 
 def _clear_versions(platform) -> dict:
     """The scoped clears whose plans carry the tested versions of their own module (engine clear plans)."""
-    from netops_admin import ios, nxos_clear
-
     clear_versions = audit_gate.own(platform, "clear_versions")
     if clear_versions is not None:
         return clear_versions(platform)
 
-    if platform in ios.PLATFORMS:
-        return {**{"clear " + table: versions for table, versions in ios.CLEAR_FIRMWARE.items()},
-                "clear " + ios.WIRELESS_CLIENT: ios.WIRELESS_FIRMWARE}
-    lists = {**_eos.readiness__clear_versions(), "nxos": ("clear", nxos_clear.FIRMWARE)}
+    versions = _cs.readiness___clear_versions(platform)
+    if versions is not None:
+        return versions
+    lists = {**_eos.readiness__clear_versions(), **_cs.readiness__gate_operations(platform, None)}
     return dict([lists[platform]]) if platform in lists else {}
 
 
@@ -368,6 +365,7 @@ def _no_leftovers(adapter, access):
         core._no_leftovers(adapter.leftovers(access))
 
 
+@plugin_host.converting()
 def _prechecks(adapter, access, device, text):
     if audit_gate.has(device.platform, "session_audit"):
         return _fortinet.prechecks(plugin_host.as_api(access))

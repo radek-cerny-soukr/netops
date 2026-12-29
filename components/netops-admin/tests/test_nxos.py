@@ -13,12 +13,18 @@ import pytest
 from conftest import request_bytes
 from fake_nxos import FIRMWARE, FakeNxos, fixture
 
-from netops_admin import audit_gate, execute, exec_nxos, nxos
+from netops_admin import audit_gate, execute, plugin_host
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.request import parse_request
+from netops_core import registry
+from netops_core.api import Family
 from approved_apply import approved_apply
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+nxos = plugin_host.cisco_layer("plan.nxos")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 ACCOUNTS = ("admin", "user01", "user02")
 SECRET_TEXT = "k7c Nx Vb8Wn"
@@ -28,7 +34,7 @@ KEY = "Ethernet1/48"
 @pytest.fixture
 def device(monkeypatch):
     fake = FakeNxos()
-    monkeypatch.setattr(exec_nxos, "PAUSE", fake.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", fake.advance)
     return fake
 
 
@@ -385,9 +391,8 @@ def test_a_foreign_change_right_before_the_confirmation_is_found(tmp_path, devic
 
 @pytest.mark.parametrize("name", ["nxos-interface", "nxos-vlan-membership"])
 def test_the_evidence_of_the_profile_names_the_safeguard_that_is_installed(name):
-    from importlib import resources
-
-    text = json.loads(resources.files("netops_admin").joinpath("profiles", name + ".json").read_text())["rollback_evidence"]
+    directory = plugin_host.cisco_layer("plan.areq").profiles___checked_profiles()
+    text = json.loads((directory / (name + ".json")).read_text(encoding="utf-8"))["rollback_evidence"]
     assert "'%s'" % exec_nxos.rollback_line("netops-<id>") in text and "writes the checkpoint file" in text
     assert "configure replace bootflash" not in text and "pred.cfg" not in text and "both files" not in text
 
@@ -509,7 +514,7 @@ def test_interrupted_change_is_recovered_by_the_job_while_someone_is_logged_in(t
         approved_apply(runtime, "lab-nxos", request(changes={"description": "netops-c6b-kill"},
                                                     request_id="req-kill-1"))
     assert device.interface(KEY) == ["description netops-c6b-kill"]
-    monkeypatch.setattr(exec_nxos, "foreign_sessions", lambda _access, _device: 1)
+    monkeypatch.setattr(exec_module, "foreign_sessions", lambda _access, _device: 1)
     settled = execute.recover(make_runtime(tmp_path, device), "lab-nxos")
     assert [record["result"] for record in settled] == ["reverted"], [steps(record) for record in settled]
     assert settled[0]["reason"] == "interrupted" and device.returns == 0 and len(device.logfile) == 1

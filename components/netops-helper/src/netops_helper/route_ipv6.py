@@ -10,13 +10,10 @@ recursive routes or multi-VDOM operation.
 """
 from __future__ import annotations
 
-import ipaddress
-import re
-
+from netops_core import registry
 from netops_core.api import Family
 from netops_core.registry import layer
 from . import deferred
-from netops_core import prompt as core_prompt
 
 
 # (profile, table, query) whose blank capture is not the recognized no-route answer.
@@ -47,106 +44,16 @@ def exos_routes(table, text):
     return plugin_host.xt_layer('read.routes_ipv6_exos').exos_routes(table, text, tables=tables)
 
 
-def ios_table(table, text):
-    """IOS IPv6 RIB: validate the printed entry count and emit one record per next hop."""
-    from . import tables as t
-    current = None
-    rows, unknown = [], []
-    numbered = list(enumerate(core_prompt.cleaned(text, 'cisco_ios').splitlines(), 1))
-    pending = []
-    header = None
-    expected_entries = parsed_entries = 0
-    legend = False
-    for number, raw in numbered:
-        value = raw.strip()
-        if not value:
-            continue
-        heading = re.fullmatch(r'IPv6 Routing Table - (?:(\S+) - )?(\d+) entr(?:y|ies)', value)
-        if heading:
-            if header is not None and expected_entries != parsed_entries:
-                unknown.append(header)
-            unknown.extend(pending)
-            current, pending = None, []
-            header = {'line': number, 'text': raw}
-            vrf = heading[1] or 'default'
-            expected_entries, parsed_entries = int(heading[2]), 0
-            continue
-        if value.startswith('Codes:'):
-            legend = True
-            continue
-        if legend and re.match(r'\s{5,}\S+ - ', raw):
-            continue
-        legend = False
-        # IOS XE 17.18.2 appends the route tag to BGP/redistributed entries:
-        # "B   2001:DB8::/64 [20/0], tag 65001" (measured, xe routing verification).
-        entry = re.fullmatch(r'([A-Z][A-Za-z0-9]*)\s+([0-9A-Fa-f:]+/\d+)\s+\[\d+/\d+\](?:, tag \d+)?', value)
-        if entry:
-            if pending:
-                unknown.extend(pending)
-            current = None
-            pending = [{'line': number, 'text': raw}]
-            protocol = {'C': 'connected', 'L': 'local', 'LC': 'local', 'S': 'static', 'B': 'bgp', 'R': 'rip',
-                        'O': 'ospf', 'OI': 'ospf', 'OE1': 'ospf', 'OE2': 'ospf', 'ON1': 'ospf', 'ON2': 'ospf',
-                        'D': 'eigrp', 'EX': 'eigrp', 'I1': 'isis', 'I2': 'isis', 'IA': 'isis',
-                        'ND': 'nd', 'NDp': 'nd'}.get(entry[1])
-            try:
-                if header is None or protocol is None:
-                    raise ValueError
-                current = (str(ipaddress.IPv6Network(entry[2], strict=False)), protocol, vrf)
-            except ValueError:
-                pass
-            continue
-        hop = re.fullmatch(r'via (\S+), (\S+(?: connected)?)', value)
-        if current and hop:
-            try:
-                if hop[2] in ('directly connected', 'receive'):
-                    interface, gateway = t.port(hop[1]), None
-                else:
-                    gateway, interface = str(ipaddress.IPv6Address(hop[1])), ('Null0' if hop[2] == 'Null' else _ios_port(hop[2]))
-                    if gateway == '::':
-                        gateway = None
-                rows.append(t.record('route', prefix=current[0], protocol=current[1], vrf=current[2],
-                                     next_hop=gateway, interface=interface))
-                if pending:
-                    parsed_entries += 1
-                pending = []
-                continue
-            except ValueError:
-                pass
-        unknown.extend(pending)
-        pending = []
-        current = None
-        unknown.append({'line': number, 'text': raw})
-    unknown.extend(pending)
-    if header is None:
-        return rows, [{'line': n, 'text': raw} for n, raw in numbered if raw.strip()]
-    if expected_entries != parsed_entries:
-        unknown.append(header)
-    return rows, sorted(unknown, key=lambda item: item['line'])
-
-
-def _ios_port(value):
-    from . import tables as t
-    if re.fullmatch(r'(?:Serial|Se|POS|ATM)[0-9]+(?:/[0-9]+){0,3}(?:\.[0-9]+)?', value):
-        return value
-    return t.port(value)
-
-
-def nxos(table, text):
-    """Measured NX-OS IPv6 RIB grammar, including an explicitly empty RIB.
-
-    A prefix without a next hop is an incomplete capture, never an empty RIB.
-    """
+def _tables():
     from . import tables
-    rows, unknown = tables.route_nxos(text)
-    if not re.search(r'^IPv6 Routing Table for VRF "[^\"]+"', text, re.M):
-        return [], [{'line': n, 'text': raw} for n, raw in enumerate(text.splitlines(), 1) if raw.strip()]
-    prefixes = {row['prefix'] for row in rows}
-    for number, raw in enumerate(text.splitlines(), 1):
-        match = re.match(r'([0-9a-fA-F:]+/\d+), ubest/mbest:', raw.strip())
-        if match and str(ipaddress.IPv6Network(match[1], strict=False)) not in prefixes:
-            unknown.append({'line': number, 'text': raw})
-    return rows, unknown
+    return tables
+
+
+@deferred.once
+def _route_parsers():
+    parsers = registry.layer(Family.CISCO, "read.route_ipv6")
+    parsers.bind(_tables)
+    return parsers
 
 
 def fortios_table(table, text):
@@ -154,4 +61,6 @@ def fortios_table(table, text):
     return plugin_host.plugin_call('fortios_routes.fortios_table', 'fortinet', dict(table=table, text=text))
 
 
-__getattr__ = deferred.attributes(__name__, QUERIES=_queries)
+__getattr__ = deferred.attributes(
+    __name__, QUERIES=_queries, _parsers=_route_parsers,
+    ios_table=lambda: _route_parsers().route_ipv6__ios_table, nxos=lambda: _route_parsers().route_ipv6__nxos)

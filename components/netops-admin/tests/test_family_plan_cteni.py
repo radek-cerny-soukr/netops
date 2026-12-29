@@ -9,6 +9,8 @@ import sys
 import pytest
 
 from netops_admin import engine, engine_read, errors, plugin_host
+from netops_core import registry
+from netops_core.api import Family
 from test_ios import FakeIos, baseline, request as ios_request
 from test_junos import BASELINE, FIRMWARE, request as junos_request
 from test_port_inventory import FACTORY, TWELVE, plan as exos_plan
@@ -16,7 +18,7 @@ from test_port_inventory import FACTORY, TWELVE, plan as exos_plan
 VENDOR = ("fortios", "fortiadc", "ruckus", "exos", "ios", "iosxe", "nxos", "eos", "junos")
 PLUGINS = {"stored_fortinet": "fortios", "stored_ruckus": "ruckus", "stored_extreme": "exos"}
 FAMILIES = ("cisco", "eos", "junos")
-STORED = {"cisco": "netops_admin.family_cisco_stored",
+STORED = {"cisco": "netops_core.plugins.cs.adapter.family_cisco_stored",
           "eos": "netops_core.plugins.ar.adapter.family_eos_stored",
           "junos": "netops_core.plugins.ju.adapter.family_junos_stored"}
 SHA = "a" * 64
@@ -73,6 +75,43 @@ def _reader():
     return ast.parse(inspect.getsource(engine_read))
 
 
+def cisco_hook(tree, layer, name, owner, binding=None):
+    """Follow a single role call to the planning hook and its imported family module."""
+    call, = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and ast.unparse(node.func) == f"plugin_host.cisco_layer('{layer}').{name}"]
+    if binding:
+        assignment, = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                       and call in ast.walk(node.value)]
+        assert ast.unparse(assignment.targets[0]) == binding
+    source = ast.parse(inspect.getsource(registry.layer(Family.CISCO, layer)))
+    hook, = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == name]
+    imported, = [alias for node in ast.walk(hook) if isinstance(node, ast.ImportFrom) for alias in node.names]
+    assert imported.name == owner
+    return hook
+
+
+def member_calls(tree, owner):
+    calls = [node for node in ast.walk(tree) if isinstance(node, ast.Call)
+             and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) == owner]
+    return [node.func.attr for node in sorted(calls, key=lambda node: (node.lineno, node.col_offset))]
+
+
+def planning_calls(tree, name, owner, binding):
+    """Expand only the callbacks actually invoked by the role, in source order."""
+    hook = cisco_hook(tree, "plan.aplan", name, owner, binding)
+    callbacks = {node.name: node for node in hook.body if isinstance(node, ast.FunctionDef)}
+    returned = {field.arg: field.value for field in hook.body[-1].value.keywords}
+    steps = []
+    for method in member_calls(tree, binding):
+        value = returned[method]
+        if isinstance(value, ast.Name):
+            steps.extend(member_calls(callbacks[value.id], "cisco"))
+        else:
+            assert ast.unparse(value.func) == "partial" and ast.unparse(value.args[0]) == "cisco." + method
+            steps.append(method)
+    return steps
+
+
 def test_the_reader_compares_no_platform_itself():
     tree = _reader()
     looked_up = {id(argument) for node in ast.walk(tree) if isinstance(node, ast.Call)
@@ -88,6 +127,17 @@ def test_the_reader_takes_vendor_modules_only_as_stored_plan_checks():
     names.update(node.args[1].value.removeprefix("adapter.") for node in ast.walk(_reader())
                  if isinstance(node, ast.Call) and getattr(node.func, "attr", None) == "family_layer"
                  and isinstance(node.args[1], ast.Constant))
+    for step in ("_optional_plan_fields", "_read_plan", "_read_secret_fields"):
+        reader = next(node for node in _reader().body if getattr(node, "name", None) == step)
+        binding = None if step == "_optional_plan_fields" else "checks"
+        hook = cisco_hook(reader, "plan.aread", "engine_read__" + step, "family_cisco_stored", binding)
+        names.update(alias.name for node in ast.walk(hook) if isinstance(node, ast.ImportFrom) for alias in node.names)
+        if binding:
+            used = {node.attr for node in ast.walk(reader) if isinstance(node, ast.Attribute)
+                    and getattr(node.value, "id", None) == binding}
+            assert used == {field.arg for field in hook.body[-1].value.keywords}
+        else:
+            assert ast.unparse(hook.body[-1].value) == "stored.OPTIONAL_FIELDS"
     assert {name for name in names if name in VENDOR or name.startswith(prefixes)} == {
         "family_%s_stored" % family for family in FAMILIES}
 

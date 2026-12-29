@@ -1,7 +1,6 @@
 """The command line and the MCP replies ask the family for its part; the role keeps the parser, the audit and the order."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -41,7 +40,7 @@ def family(name):
               "xt": lambda: plugin_host.xt_layer("adapter.cli_extreme"),
               "lx": lambda: plugin_host.lx_layer("adapter.cli_linux"),
               "ru": lambda: plugin_host.ru_layer("adapter.cli_ruckus")}
-    return layers[name]() if name in layers else importlib.import_module("netops_admin.family_%s_cli" % name)
+    return layers[name]() if name in layers else plugin_host.cisco_layer(f"adapter.family_{name}_cli")
 
 
 @pytest.mark.parametrize("name", OFFERED)
@@ -88,7 +87,7 @@ def test_the_command_line_finds_the_family_with_a_cycle_module(platform, command
 @pytest.mark.parametrize("platform", ("eos", "fortios", "junos", "nxos", "ios", "iosxe", "exos", "linux"))
 @pytest.mark.parametrize("action", ("port-bounce", "poe-cycle"))
 def test_mcp_routes_a_cycle_to_the_module_of_the_platform(platform, action):
-    from netops_admin import exec_nxos, ios_cycle
+    from netops_core.plugins.cs.adapter import exec_nxos, ios_cycle
     from netops_admin.fortinet_execution import exec_fortios
     eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
     junos_cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")

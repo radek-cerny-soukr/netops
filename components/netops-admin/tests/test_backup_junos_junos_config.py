@@ -13,11 +13,12 @@ import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import pytest
 
 from netops_admin import cli, plugin_host
-from netops_core import session as core_session, ssh as core_ssh
+from netops_core import hostkey, session as core_session, ssh as core_ssh
 
 backup_junos = plugin_host.family_layer("junos", "adapter.backup_junos")
 
@@ -227,6 +228,24 @@ def _restore(capsys, artifact, confirm=None, rc=0, minutes='5'):
     flags = ['restore-junos', '--host', HOST, '--login', 'user01', '--ssh-sha256', PIN, '--input', str(artifact),
              '--minutes', minutes]
     return _invoke(capsys, flags + (['--confirm', confirm] if confirm else []), rc)
+
+
+@pytest.mark.parametrize('error,reason', [
+    (hostkey.HostKeyUnavailable('no response'), 'backup_transport_failed'),
+    (hostkey.HostKeyError('wrong key'), 'backup_identity_mismatch'),
+])
+def test_junos_scan_failure_stops_backup_and_restore_before_login(lab, capsys, monkeypatch, error, reason):
+    destination, device = lab
+    preview, done = _backup(capsys, destination)
+    artifact = destination / done['artifact']
+    device.calls.clear()
+    monkeypatch.setattr(hostkey, 'scan', Mock(side_effect=error))
+    flags = ['backup-junos', '--host', HOST, '--login', 'user01', '--ssh-sha256', PIN, '--directory',
+             str(destination), '--keep', '3', '--rescue', '--confirm', preview['plan_sha256']]
+    assert _invoke(capsys, flags, 3)['reason_codes'] == [reason]
+    assert _restore(capsys, artifact, rc=3)['reason_codes'] == [reason]
+    assert device.calls == [] and device.sessions == 0
+    assert list(destination.iterdir()) == [artifact]
 
 
 def test_backup_with_rescue_is_sealed_private_and_unseals_to_the_device_text(lab, capsys):

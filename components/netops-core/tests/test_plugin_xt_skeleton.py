@@ -49,12 +49,11 @@ def test_write_layers_are_packages_without_imports(layer):
 
 
 def test_family_is_native_and_the_registry_is_unchanged():
-    """The family has left the adapted set. The operations remain unchanged."""
+    """The fixed list declares Extreme. The operations remain unchanged."""
     assert xt.FAMILY is Family.EXTREME
-    assert Family.EXTREME.adapted is False
-    assert plugins.PACKAGES == (plugins.ft, xt, plugins.lx, plugins.ru, plugins.ar, plugins.ju)
+    assert plugins.PACKAGES == (plugins.ft, xt, plugins.lx, plugins.ru, plugins.ar, plugins.ju, plugins.cs)
     assert registry.native_families() == frozenset({
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER})
+        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER, Family.CISCO})
 
 
 def test_package_import_builds_no_layer():
@@ -110,7 +109,9 @@ def test_native_profiles_are_counted_per_family():
     junos = {op for op in profiles if op.os == "juniper_junos"}
     assert len(eos) == 94 + 1
     assert len(junos) == 125 + 1
-    assert profiles == extreme | fortinet | ruckus | eos | junos
+    cisco = {op for op in profiles if op.os in plugins.cs.SYSTEMS}
+    assert len(cisco) == 453 - 3 - 1  # Exclude disclosure per OS and the NX-OS grammar.
+    assert profiles == extreme | fortinet | ruckus | eos | junos | cisco
 
 
 @pytest.mark.parametrize("role,entry", [
@@ -121,18 +122,19 @@ def test_native_startup_in_clean_process(role, entry):
     script = f"""
 from netops_core.api import Family, PluginResources
 from netops_core.domain import Operation, Role
-from netops_{role} import {entry}, legacy, plugin_host
+from netops_core import api
+from netops_{role} import {entry}, plugin_host
 view = plugin_host.registry()
-assert not Family.EXTREME.adapted
+assert [p.id for p in view.plugins].count(Family.EXTREME) == 1
 assert plugin_host.xt_layer("identity.fabric_engine")
 for os in ("exos", "fabric_engine"):
     cap = view.select(Operation(Role("{role}"), os, "disclosure"))
     if "{role}" == "auditor":
         if "{entry}" == "mcp_server":
             assert plugin_host._host is None
-        request = legacy.DisclosureRequest({{}}, "unknown", "withheld")
+        request = api.AuditDisclosure({{}}, "unknown", "withheld")
     elif "{role}" == "helper":
-        request = legacy.Disclosure("unknown", "withheld")
+        request = api.ReadDisclosure("unknown", "withheld")
     else:
         continue
     assert not cap.requires_host

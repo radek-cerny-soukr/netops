@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": null,
+    "model": "IOSv",
+    "os": "cisco_ios",
+    "version": "15.9(3)M12"
+  },
+  "digest": "sha256:e6ad426b559426ca4e0a456ef2b25e7d9b46ae8923e20e0171f9084963e7120d",
+  "digest_kind": "config",
+  "function": "interface",
+  "id": "iosv-15.9-3-m12.admin.interface.update.negative.preview",
+  "index_digest": null,
+  "kind": "preview",
+  "limits": "Virtual router, preview only, subsequent request rejected",
+  "operation": "update",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Admin",
+  "run": "ios-standalone-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

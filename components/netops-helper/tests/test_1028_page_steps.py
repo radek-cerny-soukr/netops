@@ -51,7 +51,8 @@ def _text(name):
 
 
 def _family(name):
-    packages = {"family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
+    packages = {"family_cisco_page": "netops_core.plugins.cs.read",
+                "family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
     return importlib.import_module(packages.get(name, "netops_helper") + "." + name)
 
 
@@ -68,7 +69,9 @@ def test_the_steps_run_in_the_fixed_order():
 
 
 def test_every_family_step_has_its_place_and_every_place_a_family():
-    asked = {node.args[1].value for node in ast.walk(ast.parse(_text("engine_page")))
+    hpage = Path(plugin_host.cs_layer("read.hpage").__file__)
+    asked = {node.args[1].value for source in (_text("engine_page"), hpage.read_text(encoding="utf-8"))
+             for node in ast.walk(ast.parse(source))
              if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_family_step"}
     offered = {node.name for name in FAMILIES for node in ast.parse(_text(name)).body if isinstance(node, ast.FunctionDef)}
     # A read without the common steps is no step: the platforms that have one are in _STANDALONE_READS.

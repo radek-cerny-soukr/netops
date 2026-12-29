@@ -140,7 +140,8 @@ def test_the_fortios_summary_lines_belong_to_fortios():
     assert [(row["neighbor"], row["state"], row["prefixes"], row["vrf"]) for row in rows] == [
         ("192.0.2.2", "Established", 7, "default")]
     # The common "local AS number" heading covers line 1; only the closing count is FortiOS alone.
-    assert [item["line"] for item in tables.bgp_peers(text, "ios")[1]] == [4]
+    cisco = registry.layer(Family.CISCO, "read.tables")
+    assert [item["line"] for item in cisco.tables__bgp_peers(text, "ios")[1]] == [4]
 
 
 def test_the_fortiadc_neighbor_table():

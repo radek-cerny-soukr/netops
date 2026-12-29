@@ -39,6 +39,7 @@ def test_engine_operations_select_a_unique_helper_binding():
     source = Path(engine.__file__).parent
     parts = [source / "engine.py", *sorted(source.glob("engine_*.py")), *sorted(source.glob("family_*_engine.py")),
              *sorted(source.glob("family_*_page.py")),
+             *(Path(plugin_host.cs_layer("read.family_cisco_" + part).__file__) for part in ("engine", "page")),
              # The Fortinet steps of ssh_read, triage_slb and the Wi-Fi tools call the engine from the plugin.
              *(Path(plugin_host.family_layer("fortinet", "read." + name).__file__)
                for name in ("page_fortinet", "triage_slb_run", "wifi_live"))]

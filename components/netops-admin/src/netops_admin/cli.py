@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from netops_admin import plugin_host
-from netops_admin import __version__, changeset, family_cisco_cli, gate, ios, public_output
+from netops_admin import __version__, changeset, gate, public_output
 from netops_admin.execute import run_maintenance
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import ACTION_UNSUPPORTED, ADMIN_CONFIGURATION_INVALID, OBJECT_MISSING, Rejected, VALUE_INVALID, shown
@@ -19,14 +19,25 @@ from netops_core.inputs import InputError, read_regular
 from netops_admin.request import parse_request
 
 fortios_maintenance = plugin_host.exports("fortios_maintenance")
-# Cisco keeps its command-line adapter in the role.
 cli_extreme = plugin_host.xt_layer("adapter.cli_extreme")
 cli_fortinet = plugin_host.family_layer("fortios", "adapter.cli_fortinet")
 cli_linux = plugin_host.lx_layer("adapter.cli_linux")
 cli_ruckus = plugin_host.ru_layer("adapter.cli_ruckus")
 family_eos_cli = plugin_host.family_layer("eos", "adapter.family_eos_cli")
 family_junos_cli = plugin_host.family_layer("junos", "adapter.family_junos_cli")
-CYCLE_FAMILIES = (family_eos_cli, cli_fortinet, family_junos_cli, family_cisco_cli)
+
+
+@plugin_host.dispatch_table
+def _cycle_families():
+    return (family_eos_cli, cli_fortinet, family_junos_cli,
+            plugin_host.cisco_layer("adapter.acli").cli__CYCLE_FAMILIES())
+
+
+def __getattr__(name):
+    if name == "CYCLE_FAMILIES":
+        return _cycle_families()
+    raise AttributeError(name)
+
 
 MAX_FILE_BYTES = 16 * 1024 * 1024 + 1
 POLICY_FIELDS = frozenset(("protected",))
@@ -191,19 +202,19 @@ def _operate(args, finish, *, require_export=True) -> int:
         return EXIT_NOT_CONFIRMED if any(r.get("result") == "unknown" and (r.get("plan") or {}).get("oneshot")
                                          for r in settled) else 0
     target = runtime.config.devices.get(args.device) if args.command in execute.CYCLE_KINDS else None
-    if target is not None and any(family.cycles(target.platform, args.command) for family in CYCLE_FAMILIES):
+    if target is not None and any(family.cycles(target.platform, args.command) for family in _cycle_families()):
         junos_cycle = plugin_host.family_layer("junos", "adapter.acli").cli__operate(target.platform)
         if junos_cycle is not None:
             cycle_adapter = _cycle_adapter(target.platform, junos_cycle)
         elif cli_fortinet.cycles(target.platform, args.command):
             from netops_admin.fortinet_execution import exec_fortios as cycle_adapter
-        elif target.platform == "nxos":
-            from netops_admin import exec_nxos as cycle_adapter
-        elif target.platform in ios.PLATFORMS:
-            from netops_admin import ios_cycle as cycle_adapter
         else:
-            module = plugin_host.family_layer("eos", "adapter.acli").cli__operate()
-            cycle_adapter = _cycle_adapter(target.platform, module)
+            module = plugin_host.cisco_layer("adapter.acli").cli___operate(target.platform)
+            if module is not None:
+                cycle_adapter = plugin_host.cisco_steps(module)
+            else:
+                module = plugin_host.family_layer("eos", "adapter.acli").cli__operate()
+                cycle_adapter = _cycle_adapter(target.platform, module)
         cycle = cycle_adapter.request(args.command, args.device, args.port, args.reason, args.user_request,
                                   args.request_id, args.endpoint_impact)
         if args.preview:
@@ -763,44 +774,15 @@ def _main(argv=None, *, require_export=True) -> int:
         if result is not None:
             _emit(result)
             return 0
-        if args.command == "backup-nxos":
-            from netops_admin import backup_nxos
-            _emit(backup_nxos.run(args.host, args.port, args.login, args.ssh_host_key, args.directory, args.keep,
-                                  args.confirm, status=args.status))
-            return 0
-        if args.command == "backup-xe":
-            from netops_admin import backup_xe
-            result = backup_xe.run(args.host, args.port, args.login, args.ssh_sha256, args.directory, args.keep,
-                                   args.confirm, legacy=args.legacy_ssh)
-            _emit(result)
-            return 0 if result.get("retention_ok", True) else EXIT_NOT_CONFIRMED
-        if args.command == "backup-xe-status":
-            from netops_admin import backup_xe
-            result = backup_xe.status(args.host, args.port, args.directory)
-            _emit(result)
-            return 0 if result["result"] == "confirmed" else EXIT_NOT_CONFIRMED
+        with plugin_host.converting():
+            code = plugin_host.cisco_layer("adapter.acli").cli___main(
+                args, emit=plugin_host._service(_emit), exit_not_confirmed=EXIT_NOT_CONFIRMED)
+        if code is not None:
+            return code
         if args.command == "backup-unseal":
-            if args.platform == "xe":
-                from netops_admin import backup_xe as backup
-            elif args.platform == "nxos":
-                from netops_admin import backup_nxos as backup
-            elif args.platform == "ios":
-                from netops_admin import backup_ios as backup
-            else:
-                from netops_admin import backup
+            from netops_admin import backup
             _emit(backup.unseal(args.input, args.output))
             return 0
-        if args.command == "backup-ios":
-            from netops_admin import backup_ios
-            result = backup_ios.run(args.host, args.port, args.login, args.ssh_sha256, args.directory,
-                                    args.keep, args.confirm, legacy=args.legacy_ssh)
-            _emit(result)
-            return EXIT_NOT_CONFIRMED if result.get("retention_ok") is False else 0
-        if args.command == "backup-ios-status":
-            from netops_admin import backup_ios
-            result = backup_ios.status(args.host, args.port, args.directory)
-            _emit(result)
-            return EXIT_NOT_CONFIRMED if result["result"] == "missing" else 0
         if args.command == cli_extreme.BACKUP_COMMAND:
             _emit(cli_extreme.backup(args))
             return 0

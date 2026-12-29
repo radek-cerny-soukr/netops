@@ -5,8 +5,9 @@ import pathlib
 
 import pytest
 
-from netops_helper import config_cisco_ios_adapter as ad
-from netops_helper.config_cisco_ios import MARKER, StreamRedactor
+from netops_core.plugins.cs.read import config_cisco_ios_adapter as ad
+from netops_core.plugins.cs.read.config_cisco_ios import MARKER, StreamRedactor
+from netops_helper import engine
 
 REAL = pathlib.Path(__file__).parent / 'fixtures' / 'real' / 'cisco_ios'
 IOSV = (REAL / 'iosv_15.9.3M12' / 'version.txt').read_text()
@@ -154,7 +155,9 @@ def test_assess_does_not_mutate_and_keeps_honesty():
 
 
 def test_real_consumer_summary_feeds_assess():
-    redactor = StreamRedactor((), 'all')
+    consumer = engine._ios_family_redactor(ad.PLATFORM)
+    assert consumer is StreamRedactor
+    redactor = consumer((), 'all')
     try:
         redactor.feed(b'hostname r1\n!\nbanner motd ^C hi ^C\nend\n')
         redactor.finish()

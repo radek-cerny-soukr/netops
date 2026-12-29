@@ -4,8 +4,7 @@ A role never imports a plugin. The Auditor uses the Core registry to select one 
 (Role.AUDITOR, OS, operation), pins it with `PluginResources` whose services are the operation context of this host
 (`operation_context`), and calls the handler once. The host is `AuditorHost` of `netops_core.host`; each group is
 bound by the collector when it loads. The read-only MCP process uses pure operations without collection services.
-The adapted bindings depend on the native rule engines, so static capabilities use the native registry during
-assembly. Both registries are cached per process.
+Static and runtime operations share one cached registry.
 
 Target and session of a call: a collection passes its own target (the inventory name), device and session
 identities, and they go unchanged into `PluginResources`. A call without a device operation (the rule engine and
@@ -24,6 +23,7 @@ from __future__ import annotations
 
 from contextlib import nullcontext
 from functools import cache, partial
+import logging
 from types import ModuleType, SimpleNamespace
 from typing import get_type_hints
 
@@ -66,16 +66,13 @@ def host() -> AuditorHost:
 
 @cache
 def native_registry() -> Registry:
-    """Static declarations needed before legacy.start can bind the adapted rules."""
+    """Build all Auditor declarations once per process."""
     return Registry(Role.AUDITOR)
 
 
 @cache
 def registry() -> Registry:
-    """The Auditor process registry: the native plugins and the adapted families."""
-    from .legacy import start
-
-    return start()
+    return native_registry()
 
 
 def xt_layer(name: str) -> ModuleType:
@@ -100,12 +97,34 @@ def ru_layer(name: str) -> ModuleType:
     return layer(api.Family.RUCKUS, name)
 
 
+def cisco_audit() -> ModuleType:
+    """Resolve the Cisco audit layer through the fixed registry."""
+    from netops_core import registry
+
+    return registry.layer(api.Family.CISCO, "audit.uaudit")
+
+
+def cisco_collection():
+    from . import l1_cli
+
+    audit = cisco_audit()
+    try:
+        return audit.FAMILY(RUNNING=l1_cli.RUNNING, SNMP_USERS=l1_cli.SNMP_USERS,
+                            ios_full_privilege=l1_cli.ios_full_privilege)
+    except ModuleNotFoundError as error:
+        if error.name != audit.__package__ + ".family_cisco":
+            raise
+        logging.getLogger(__name__).warning("Cisco SSH collection is unavailable: module %s is missing", error.name)
+        return None
+
+
 def family_layer(platform: str, name: str) -> ModuleType | None:
     """A layer module of the plugin that serves a platform (an Auditor platform such as "cisco-ios", or an OS), as xt_layer for the Extreme plugin.
 
-    The family comes from the platform table, so the caller names no vendor. None for a family without a plugin: its
-    code is in the role. An unknown platform is refused, an unknown layer is a KeyError of the registry. Plugin errors
-    are converted by the caller (converting())."""
+    The platform table determines the family. Return None if the fixed registry has no package for it
+    or if the family uses the shared collector or CLI without a separate layer for the request.
+    An unknown platform is refused. The registry raises KeyError for an unknown layer.
+    The caller converts plugin errors with converting()."""
     from netops_core.registry import layer, role_family
 
     try:
@@ -114,7 +133,7 @@ def family_layer(platform: str, name: str) -> ModuleType | None:
         raise _refused(platform) from None
     if family is None:
         return None
-    if family in (api.Family.ARISTA, api.Family.JUNIPER):
+    if family in (api.Family.ARISTA, api.Family.JUNIPER, api.Family.CISCO):
         # These plugins share collect_exec and have no CLI extensions.
         if name in ("audit.collect_role", "audit.cli_role"):
             return None
@@ -161,7 +180,7 @@ def plugin_call(name: str, platform: str, request: object = None, *, static: boo
                 device: object = None, session: object = None, model: str | None = None,
                 version: str | None = None, build: str | None = None) -> object:
     """Select the variant of operation `name` for the platform (an Auditor platform such as "fortios"), and call it
-    once with `request` in the context of this host. Static lookups bypass adapted rule assembly.
+    once with `request` in the context of this host. Static lookups use the same declarations.
     Generic plugin errors default to CheckError for calls made through `rule_engine`."""
     view = native_registry() if static else registry()
     operation = Operation(Role.AUDITOR, _operation_os(view, platform, device), name)

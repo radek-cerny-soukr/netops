@@ -53,7 +53,7 @@ def test_live_linux_capture_through_real_engine(monkeypatch, capture):
     fields = set(tables.FIELDS[capture['table']])
     records = expected['records']
     if capture['query'] == 'routes':
-        fields.update(('metric', 'linkdown', 'dead'))
+        fields = {'prefix', 'next_hop', 'interface', 'protocol', 'vrf', 'metric', 'linkdown', 'dead'}
         records = [dict(row, metric=metric, linkdown=down, dead=False)
                    for row, (metric, down) in zip(records, [(100, False), (None, True), (100, False), (100, False)],
                                                   strict=True)]

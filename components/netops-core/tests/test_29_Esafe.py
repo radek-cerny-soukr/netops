@@ -12,7 +12,7 @@ from unittest.mock import Mock, call
 import pytest
 
 from netops_core import api
-from netops_core.disclosure import secret_syntax_cisco as cisco
+from netops_core.disclosure import secret_syntax_indented as indented
 from netops_core.domain import Role
 from netops_core.host import converting_errors
 from netops_core.plugins.ar.adapter import backup_eos, eos_clear, eos_cycle, eos_maintenance, eos_save
@@ -188,14 +188,14 @@ def test_boot_requires_return_image():
 
 
 def test_save_redacts_display_and_hashes_original(monkeypatch):
-    monkeypatch.setattr(cisco, "_dialect_rules", kmask.dialect_rules)
-    cisco._rules.cache_clear()
+    monkeypatch.setattr(indented, "_dialect_rules", kmask.dialect_rules)
+    indented._rules.cache_clear()
     text = "\n".join((*eos_save.DIFF_HEADERS, "@@ -1 +1 @@", "-hostname leaf", "+description sample"))
     try:
-        with admin(configuration=SimpleNamespace(cisco_masker=cisco.Masker)):
+        with admin(configuration=SimpleNamespace(cisco_masker=indented.Masker)):
             state = eos_save.parse_diff(text.replace("\n", "\r\n"), secrets=("sample",))
     finally:
-        cisco._rules.cache_clear()
+        indented._rules.cache_clear()
     assert state["diff"] == [*eos_save.DIFF_HEADERS, "@@ -1 +1 @@", "-hostname leaf", "+description <REDACTED>"]
     assert state["diff_sha256"] == hashlib.sha256(text.encode()).hexdigest()
     assert state["snapshot_input"] == eos_save.SNAPSHOT_INPUT

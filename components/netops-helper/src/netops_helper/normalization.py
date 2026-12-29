@@ -2,22 +2,49 @@
 from __future__ import annotations
 
 import re
+from threading import RLock
 
+from netops_core import registry
 from netops_core.api import Family
 from netops_core.registry import layer
-from netops_core.cisco_identity import is_ios_xe
 from netops_core.read.normalization import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     IDENTITY_FIELDS, IdentityError, RESULT_STATES, _one, _optional, counter_delta, source_record,
     response_envelope as _response_envelope,
 )
 
 
-# One profile per OS; the device type (switch/router/firewall) is an inventory
-# attribute that only enables template groups, never an identity check.
-IDENTITY_PROFILES = frozenset({
-    "exos", "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos",
-    "juniper_junos", "juniper_junos_els", "linux", "fabric_engine",
-})
+# This file also runs without its package, so it cannot import Helper's deferred module.
+_lock = RLock()
+_family_rules = None
+
+
+def _hfam():
+    global _family_rules
+    if _family_rules is None:
+        with _lock:
+            if _family_rules is None:
+                _family_rules = registry.layer(Family.CISCO, "read.hfam")
+    return _family_rules
+
+
+def __getattr__(name):
+    with _lock:
+        if name in globals():
+            return globals()[name]
+        if name == "is_ios_xe":
+            value = layer(Family.CISCO, "identity.cisco_identity").is_ios_xe
+        elif name in ("_CISCO_RO_REFUSAL", "IOS_REFUSAL_HINT"):
+            value = getattr(_hfam(), "normalization__" + name)
+        elif name == "IDENTITY_PROFILES":
+            value = frozenset({
+                "exos", *_hfam().normalization__IDENTITY_PROFILES, "arista_eos",
+                "juniper_junos", "juniper_junos_els", "linux", "fabric_engine",
+            })
+        else:
+            raise AttributeError(name)
+        globals()[name] = value
+        return value
+
 
 # Platforms whose identity is read by a layer of their plugin.
 PLUGIN_LAYERS = {"linux": "read.identity_linux", "exos": "read.identity_exos"}
@@ -26,12 +53,6 @@ PLUGIN_LAYERS = {"linux": "read.identity_linux", "exos": "read.identity_exos"}
 def _family(profile):
     from . import plugin_host
     return plugin_host.family_layer(profile, PLUGIN_LAYERS[profile]) if profile in PLUGIN_LAYERS else None
-
-
-def _nxos_sku(chassis: str | None) -> str | None:
-    """Keep the SKU only: 'Nexus9000 C9336C-FX2' -> 'C9336C-FX2'; 'Nexus5548' stays."""
-    match = re.match(r"(?i)nexus[ \t]*[0-9]*[ \t]+(\S+)", chassis or "")
-    return match[1] if match else chassis
 
 
 def parse_identity(profile: str, output: str, warnings: list[str] | None = None) -> dict:
@@ -44,30 +65,8 @@ def parse_identity(profile: str, output: str, warnings: list[str] | None = None)
     family = _family(profile)
     if family is not None:
         family.read_identity(record, output, warnings)
-    elif profile in {"cisco_ios", "cisco_xe"}:
-        xe = is_ios_xe(output)
-        ios = re.search(r"(?mi)^Cisco IOS Software,", output)
-        if not (xe if profile == "cisco_xe" else ios and not xe):
-            raise IdentityError("identity_os_mismatch")
-        record.update(
-            os_version=_one(output, r"^Cisco IOS XE Software, Version[ \t]+(\S+)" ) if xe else None,
-            model=_optional(output, r"^cisco[ \t]+(\S+)[ \t]+\([^)\r\n]*\)[ \t]+(?:processor|with)\b", "model", warnings),
-            serial_number=_optional(output, r"^Processor [Bb]oard ID[ \t]+(\S+)", "serial_number", warnings),
-            hostname=_optional(output, r"^[ \t]*(\S+)[ \t]+uptime is .+$", "hostname", warnings),
-            uptime=_optional(output, r"^[ \t]*\S+[ \t]+uptime is (.+)$", "uptime", warnings),
-        )
-        if not record["os_version"]:
-            record["os_version"] = _one(output, r"^Cisco IOS Software(?:,| \[[^\]\r\n]+\],).*?\bVersion[ \t]+([^, \t\r\n]+)")
-    elif profile == "cisco_nxos":
-        if not re.search(r"(?mi)^Cisco (?:Nexus Operating System \(NX-OS\) Software|NX-OSv)", output):
-            raise IdentityError("identity_os_mismatch")
-        record.update(
-            os_version=_one(output, r"^[ \t]*(?:NXOS|system):[ \t]+version[ \t]+(\S+)"),
-            model=_nxos_sku(_optional(output, r"^[ \t]*cisco[ \t]++(\S(?:.*?\S)?)[ \t]++[Cc]hassis\b", "model", warnings)),
-            serial_number=_optional(output, r"^[ \t]*Processor Board ID[ \t]+(\S+)", "serial_number", warnings),
-            hostname=_optional(output, r"^[ \t]*Device name:[ \t]*(\S+)", "hostname", warnings),
-            uptime=_optional(output, r"^Kernel uptime is (.+)$", "uptime", warnings),
-        )
+    elif (identity := _hfam().normalization__parse_identity(profile, output, warnings)) is not None:
+        record = identity
     elif not (layer(Family.ARISTA, "read.hport").parse_identity(profile, record, output, warnings)
               or layer(Family.JUNIPER, "read.hport").parse_identity(profile, record, output, warnings)):
         raise IdentityError("identity_unsupported")
@@ -159,9 +158,6 @@ _PERMISSION = re.compile(
     r'|Line has invalid autocommand'
     r'|Error:\s*(?:Permission denied|You do not have))'
 )
-# IOS/IOS XE hide commands outside the read-only view behind a plain syntax error.
-_IOS_INVALID_INPUT = re.compile(r'(?mi)^[^\S\n]*%\s*Invalid input')
-_IOS_TACACS_DENIED = re.compile(r'(?mi)^[ \t]*Command authorization failed\.[ \t]*\r?$')
 _UNSUPPORTED = re.compile(
     r'(?mi)^[^\S\n]*(?:Method is not implemented on this platform\.'
     r'|%{1,2}\s*(?:Unrecognized command|Incomplete command|Ambiguous command|Invalid command|Invalid input)'
@@ -213,37 +209,18 @@ def confirmed_bgp_disabled(output: str, profile: str | None, command: str | None
             or layer(Family.JUNIPER, "read.hport").confirmed_bgp_disabled(output, profile, command))
 
 
-# NX-OS does not know the commands of a feature that is off and names the whole command in its refusal (Nexus 9300v
-# 9.3(12), exit status 16; a command above the role has another text and exit status 30). An unknown command is refused
-# the same way, so only table reads that NX-OS has once the feature is on are listed.
-_NXOS_FEATURE_READS = frozenset({
-    'show bgp ipv4 unicast summary', 'show bgp ipv6 unicast summary', 'show ip ospf neighbors',
-    'show ipv6 ospfv3 neighbors', 'show ip dhcp snooping binding',
-})
-_IOS_BGP_SUMMARY = 'show ip bgp summary'
-
-
 def states_not_configured(profile: str | None, command: str | None) -> bool:
     """Whether a whole reply to this command can state that its function is not configured. Such a statement holds only
     without an error on stderr, so the transport watches the stderr of these reads (`engine._exec_read`)."""
-    return (profile in {'cisco_ios', 'cisco_xe'} and command == _IOS_BGP_SUMMARY
-            or profile == 'cisco_nxos' and command in _NXOS_FEATURE_READS
+    return (_hfam().normalization__states_not_configured(profile, command)
             or layer(Family.ARISTA, "read.hport").states_not_configured(profile, command)
             or layer(Family.JUNIPER, "read.hport").states_not_configured(profile, command))
-
-
-def _cisco_not_configured(output: str, profile: str | None, command: str | None, rc: int | None) -> bool:
-    if profile in {'cisco_ios', 'cisco_xe'}:
-        return command == _IOS_BGP_SUMMARY and rc in (0, None) and output.strip() == '% BGP not active'
-    return (profile == 'cisco_nxos' and command in _NXOS_FEATURE_READS and rc == 16
-            and [line for line in output.splitlines() if line.strip()]
-            == [f"Syntax error while parsing '{command}'", 'Cmd exec error.'])
 
 
 def confirmed_not_configured(output: str, profile: str | None, command: str | None, rc: int | None) -> bool:
     """Match an entire reply, exit status included, by which the device states that the function read by `command` is
     not configured."""
-    return (_cisco_not_configured(output, profile, command, rc)
+    return (_hfam().normalization__confirmed_not_configured(output, profile, command, rc)
             or layer(Family.ARISTA, "read.hport").confirmed_not_configured(output, profile, command, rc)
             or rc in (0, None) and layer(Family.JUNIPER, "read.hport").confirmed_not_configured(output, profile, command))
 
@@ -255,27 +232,18 @@ def output_status(output: str, *, rc: int | None = 0, truncated: bool = False, p
     status = layer(Family.ARISTA, "read.hport").output_status(profile, output)
     if (status == 'permission_denied'
             or _PERMISSION.search(output)
-            or profile in {'cisco_ios', 'cisco_xe'} and (_IOS_INVALID_INPUT.search(output) or _IOS_TACACS_DENIED.search(output))):
+            or _hfam().invalid_input(profile, output)):
         return 'permission_denied'
     if _UNSUPPORTED.search(output) or status == 'unsupported':
         return 'unsupported'
     if (_NOT_CONFIGURED.search(output)
             or rc in (0, None) and confirmed_bgp_disabled(output, profile, command)
-            or profile in {'cisco_ios', 'cisco_xe'} and command in {'show snmp', 'show snmp engineID'} and rc in (0, None)
-            and output.strip() == '%SNMP agent not enabled'
+            or _hfam().snmp_disabled(profile, command, rc, output)
             or layer(Family.JUNIPER, "read.hport").output_status(profile, rc, output) == 'not_applicable'):
         return 'not_applicable'
-    if profile == 'cisco_nxos' and command and command.startswith(
-            ('show spanning-tree mst', 'show lldp neighbors interface ', 'show cdp neighbors interface ')):
-        answer = ' '.join(output.split())
-        if rc == 244 and command == 'show spanning-tree mst' and answer == 'ERROR: Switch is not in mst mode Cmd exec error.':
-            return 'not_applicable'
-        if (rc == 244 and command.startswith('show lldp neighbors interface ')
-                and answer == 'ERROR: No neighbour information Cmd exec error.'):
-            return 'empty'
-        if (rc in (0, None) and command.startswith('show cdp neighbors interface ')
-                and answer == 'Note: CDP Neighbor entry not found'):
-            return 'empty'
+    if (answer := _hfam().normalization__output_status(output, rc=rc, truncated=truncated, profile=profile,
+                                                      command=command)) is not None:
+        return answer
     if rc not in (0, None) and not exos_exit_250(profile, rc, output):
         return 'transport_error'
     return 'ok' if output.strip() else 'empty'
@@ -291,32 +259,19 @@ def response_envelope(profile: str, status: str, sources: list[dict], *, identit
 
 
 _EXPLICIT_RO_REFUSAL = r"(?:Authorization failed|Authorization denied|Permission denied|Access denied)"
-_CISCO_RO_REFUSAL = re.compile(r"(?mi)^[ \t]*%[ \t]*" + _EXPLICIT_RO_REFUSAL + r"[^\r\n]*\r?$")
-# IOS/IOS XE read-only views answer a hidden command with "% Invalid input".
-_IOS_RO_REFUSAL = re.compile(r"(?mi)^[ \t]*%[ \t]*(?:Invalid input|" + _EXPLICIT_RO_REFUSAL + r")[^\r\n]*\r?$")
-
-
-# IOS/IOS XE answer a command outside the account's view and a command the image does not have (a router image
-# without switching commands) with the same line. The status stays permission_denied; the hint names both causes.
-_IOS_REFUSED_OR_ABSENT = re.compile(r'(?mi)^[ \t]*(?:Line has invalid autocommand|%[ \t]*Invalid input)')
-IOS_REFUSAL_HINT = ('The command was refused by the account or does not exist on this image'
-                    ' (for example a router image without switching commands)')
 
 
 def refusal_hint(profile: str | None, output: str, command: str | None = None) -> str | None:
     """Explains a permission_denied that may also mean the command is absent on this image."""
-    if profile in {"cisco_ios", "cisco_xe"} and _IOS_REFUSED_OR_ABSENT.search(output):
-        return IOS_REFUSAL_HINT
-    return None
+    return _hfam().normalization__refusal_hint(profile, output, command)
 
 
 def permission_refused(profile: str, output: str, command: str | None = None) -> bool:
     """Extra RO-account refusals, scoped to the OS that emits them."""
-    if profile in {"cisco_ios", "cisco_xe"}:
-        return _IOS_RO_REFUSAL.search(output) is not None or _IOS_TACACS_DENIED.search(output) is not None
-    if profile == "cisco_nxos":
-        return _CISCO_RO_REFUSAL.search(output) is not None
-    return (layer(Family.ARISTA, "read.hport").permission_refused(profile, output, _CISCO_RO_REFUSAL=_CISCO_RO_REFUSAL)
+    if (refused := _hfam().normalization__permission_refused(profile, output, command)) is not None:
+        return refused
+    return (layer(Family.ARISTA, "read.hport").permission_refused(
+                profile, output, _CISCO_RO_REFUSAL=_hfam().normalization___CISCO_RO_REFUSAL)
             or layer(Family.JUNIPER, "read.hport").permission_refused(profile, output))
 
 
@@ -325,5 +280,5 @@ _TEMPLATE_ERROR = re.compile(r"(?mi)^[ \t]*%[ \t]*(?:Incomplete command|Ambiguou
 
 def template_refused(profile: str, output: str, command: str | None = None) -> bool:
     """Command not accepted as written (template error or unsupported); not a permission refusal."""
-    return (profile in {"cisco_ios", "cisco_xe", "cisco_nxos"} and _TEMPLATE_ERROR.search(output) is not None
+    return (_hfam().normalization__template_refused(profile, output, command)
             or layer(Family.ARISTA, "read.hport").template_refused(profile, output, _TEMPLATE_ERROR=_TEMPLATE_ERROR))

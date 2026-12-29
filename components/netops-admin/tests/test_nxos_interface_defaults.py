@@ -11,9 +11,15 @@ from fake_nxos import FIRMWARE, FakeNxos, fixture
 from test_ios import baseline, request as ios_request
 from test_nxos import BASELINE, KEY, make_runtime, request, steps
 
-from netops_admin import enrollment, exec_nxos, execute, ios, nxos, prediction
+from netops_admin import enrollment, execute, plugin_host, prediction
 from netops_admin.engine import build_plan
 from netops_admin.errors import Rejected
+from netops_core import registry
+from netops_core.api import Family
+
+ios = plugin_host.cisco_layer("plan.ios")
+nxos = plugin_host.cisco_layer("plan.nxos")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 L2_DEFAULT = "system default switchport shutdown"
 ROUTED = ("no switchport", "ip address 198.51.100.9/30")
@@ -82,7 +88,7 @@ class DefaultsNxos(FakeNxos):
 def port(monkeypatch):
     def make(name):
         fake = DefaultsNxos(name)
-        monkeypatch.setattr(exec_nxos, "PAUSE", fake.advance)
+        monkeypatch.setattr(exec_module, "PAUSE", fake.advance)
         return fake
 
     return make

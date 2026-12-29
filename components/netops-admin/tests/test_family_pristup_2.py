@@ -16,7 +16,7 @@ SOURCE = Path(access.__file__).parent
 PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 EXTREME, SHELL = PLUGINS / "xt/adapter/device_access_extreme.py", PLUGINS / "xt/adapter/shell_fabric_engine.py"
 RUCKUS, LINUX = PLUGINS / "ru/adapter/device_access_ruckus.py", PLUGINS / "lx/adapter/device_access_linux.py"
-CISCO = SOURCE / "family_cisco_device_access.py"
+CISCO = PLUGINS / "cs/adapter/family_cisco_device_access.py"
 EOS = PLUGINS / "ar/adapter/family_eos_device_access.py"
 JUNOS = PLUGINS / "ju/adapter/family_junos_device_access.py"
 # The names without a user outside the shared module keep nothing in it, the others are a binding or one call.
@@ -56,7 +56,13 @@ def test_a_name_with_a_user_outside_is_bound_from_the_family(target, name):
 def test_a_step_with_a_caller_outside_is_one_call_of_the_family(target, name):
     assert name in _names(target)
     kept = _names(SOURCE / "access.py", "DeviceAccess")[name].body
-    assert len(kept) == 1 and "_access." + name + "(self" in ast.unparse(kept[0])
+    if target == CISCO:
+        hook = "access__DeviceAccess_" + name
+        assert len(kept) == 1 and "_cs()." + hook + "(self" in ast.unparse(kept[0])
+        bridge = _names(PLUGINS / "cs/adapter/aacct.py")[hook].body
+        assert len(bridge) == 1 and "_device_access()." + name + "(self" in ast.unparse(bridge[0])
+    else:
+        assert len(kept) == 1 and "_access." + name + "(self" in ast.unparse(kept[0])
 
 
 @pytest.mark.parametrize("name", ["check_ruckus_user_password", "_ruckus_query"])

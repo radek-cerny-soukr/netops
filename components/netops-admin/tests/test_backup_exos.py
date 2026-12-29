@@ -5,10 +5,12 @@ import json
 import os
 from pathlib import Path
 from subprocess import CompletedProcess
+from unittest.mock import Mock
 
 import pytest
 
 from netops_admin import cli
+from netops_core import hostkey
 from netops_core.plugins.xt.adapter import sftp_exos
 
 SOURCE = (Path(__file__).parent / 'fixtures' / 'exos-switch-config-derived.cfg').read_bytes()
@@ -62,6 +64,20 @@ def wire(monkeypatch, tmp_path):
 def _invoke(capsys, args, rc=0):
     assert cli.main(args) == rc
     return json.loads(capsys.readouterr().out)
+
+
+@pytest.mark.parametrize('error,reason', [
+    (hostkey.HostKeyUnavailable('no response'), 'backup_transport_failed'),
+    (hostkey.HostKeyError('wrong key'), 'backup_identity_mismatch'),
+])
+def test_exos_scan_failure_stops_before_sftp(operator, wire, capsys, monkeypatch, error, reason):
+    destination, flags = operator
+    calls, _ = wire
+    monkeypatch.setattr(hostkey, 'scan', Mock(side_effect=error))
+    preview = _invoke(capsys, flags)
+    result = _invoke(capsys, flags + ['--confirm', preview['plan_sha256']], 3)
+    assert result['reason_codes'] == [reason]
+    assert calls == [] and not list(destination.iterdir())
 
 
 def test_preview_confirm_extract_and_keep_one(operator, wire, capsys):

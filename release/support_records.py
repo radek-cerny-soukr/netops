@@ -336,6 +336,8 @@ def audit_rules(catalog):
     elif catalog in ("exos", "fabric-engine"):
         # the audit layer of the Extreme plugin (1025-p-xt-u2, 1025-p-xt-u4)
         path = ROOT / "components/netops-core/src/netops_core/plugins/xt/audit/catalog" / (catalog + ".json")
+    elif catalog in ("cisco-ios", "cisco-nxos"):
+        path = ROOT / "components/netops-core/src/netops_core/plugins/cs/audit/catalog" / (catalog + ".json")
     elif catalog in ("arista-eos", "juniper-junos"):
         family = "ar" if catalog == "arista-eos" else "ju"
         path = ROOT / f"components/netops-core/src/netops_core/plugins/{family}/audit/catalog" / (catalog + ".json")

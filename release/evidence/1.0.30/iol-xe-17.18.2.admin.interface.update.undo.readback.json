@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": null,
+    "model": "IOL XE",
+    "os": "cisco_xe",
+    "version": "17.18.2"
+  },
+  "digest": "sha256:46b0fe2ef5a298e96e85fa31311035f882596472e00b8dd2913683e19926429e",
+  "digest_kind": "config",
+  "function": "interface",
+  "id": "iol-xe-17.18.2.admin.interface.update.undo.readback",
+  "index_digest": null,
+  "kind": "readback",
+  "limits": "Virtual router, read after undo",
+  "operation": "update",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Admin",
+  "run": "iol-xe-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

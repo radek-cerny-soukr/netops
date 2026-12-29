@@ -38,6 +38,7 @@ XT = "netops-core/src/netops_core/plugins/xt"
 RU = "netops-core/src/netops_core/plugins/ru"
 AR = "netops-core/src/netops_core/plugins/ar"
 JU = "netops-core/src/netops_core/plugins/ju"
+CS = "netops-core/src/netops_core/plugins/cs"
 TESTED = COMPONENTS / "netops-core/src/netops_core/tested.py"
 RECORDS = ROOT / "release/support-records.json"
 
@@ -55,8 +56,8 @@ INVENTORY = {
     XT_BUILDS: ("SE_VM", "SE_X440", "SE_UNIVERSAL", "FE_VM", "FE_VERIFIED", "CONNECTION"),
     XT + "/adapter/backup_exos.py": ('TESTED_BUILDS',),
     f"{JU}/adapter/backup_junos.py": ('TESTED',),
-    "netops-admin/src/netops_admin/backup_nxos.py": ('TESTED',),
-    "netops-admin/src/netops_admin/backup_xe.py": ('TESTED',),
+    f"{CS}/adapter/backup_nxos.py": ('TESTED',),
+    f"{CS}/adapter/backup_xe.py": ('TESTED',),
     f"{AR}/adapter/eos_clear.py": ('FIRMWARE',),
     f"{AR}/adapter/eos_maintenance.py": ('TESTED_VERSIONS',),
     f"{XT}/plan/exos.py": ('PORT_ACTION_FIRMWARE', 'CLEAR_FIRMWARE', 'L3_FIRMWARE'),
@@ -70,19 +71,19 @@ INVENTORY = {
     f"{FT}/adapter/fortios_restore.py": ('MEASURED',),
     f"{FT}/plan/fortios_scoped_actions.py": ('FIRMWARE',),
     f"{FT}/plan/fortios_write_scope.py": ('EXACT_VERSIONS',),
-    "netops-admin/src/netops_admin/ios.py": ('WIRELESS_FIRMWARE', 'CLEAR_FIRMWARE'),
+    f"{CS}/plan/ios.py": ('WIRELESS_FIRMWARE', 'CLEAR_FIRMWARE'),
     f"{JU}/adapter/junos_clear.py": ('FIRMWARE',),
     "netops-admin/src/netops_admin/live_admin_builds.py": ('BUILDS',),
     f"{FT}/identity/tested_builds.py": ('CONNECTION', '_FORTIADC_LIVE', '_IPSEC_LIVE', 'FUNCTIONS'),
-    "netops-admin/src/netops_admin/nxos_clear.py": ('FIRMWARE',),
+    f"{CS}/adapter/nxos_clear.py": ('FIRMWARE',),
     f"{AUDIT}/checks_fortiadc.py": ('TESTED', 'FULL_READ_VERIFIED'),
     f"{AUDIT}/disclosure_role.py": ('FORTI_FIRMWARE',),
     f"{AUDIT}/fortiswitch_audit.py": ('TESTED_SWITCH_FIRMWARE',),
     f"{RU}/audit/ruckus_zoneflex_collect.py": ('TESTED_BUILDS',),
     f"{AR}/read/config_arista_eos_adapter.py": ('TESTED',),
-    "netops-helper/src/netops_helper/config_cisco_ios_adapter.py": ('TESTED',),
-    "netops-helper/src/netops_helper/config_cisco_nxos_adapter.py": ('TESTED',),
-    "netops-helper/src/netops_helper/config_cisco_xe_adapter.py": ('TESTED',),
+    f"{CS}/read/config_cisco_ios_adapter.py": ('TESTED',),
+    f"{CS}/read/config_cisco_nxos_adapter.py": ('TESTED',),
+    f"{CS}/read/config_cisco_xe_adapter.py": ('TESTED',),
     f"{XT}/disclosure/config_exos_adapter.py": ('BACKUP_IDENTITIES',),
     f"{FT}/disclosure/config_fortiadc.py": ('SUPPORTED', 'TESTED'),
     f"{FT}/disclosure/config_fortios.py": ('_BUILDS',),
@@ -90,16 +91,18 @@ INVENTORY = {
     f"{RU}/read/ssh_ruckus.py": ('TESTED_RUCKUS',),
     f"{FT}/read/fortios_diagnostics.py": ('IDENTITIES', 'TUPLE_IDENTITIES', 'RANGE_TUPLE_IDENTITIES', 'PREFIX_RANGE_IDENTITIES', 'TIMESTAMP_IDENTITIES', 'G09_IDENTITIES', 'RECIPE_IDENTITIES', 'IPV6_TARGET_IDENTITIES', 'NAME_TARGET_IDENTITIES', 'SOURCE_IDENTITIES', 'G10_IDENTITIES'),
     f"{FT}/read/fortios_monitoring.py": ('_UNAVAILABLE_FORMS',),
-    "netops-helper/src/netops_helper/overview/cisco.py": ('IOS_TESTED', 'XE_TESTED', 'NXOS_TESTED'),
+    f"{CS}/read/overview/cisco.py": ('NXOS_TESTED',),
     f"{FT}/read/overview/fortinet.py": ('TESTED',),
     f"{JU}/read/query_catalog/junos.py": ('TESTED_JUNOS_PLATFORM',),
     f"{FT}/read/_vpn_health.py": ('IDENTITIES',),
-    "netops-helper/src/netops_helper/triage_health.py": ('XE_HEALTH_QUERIES', 'C9800_HA_QUERIES'),
+    f"{CS}/read/hdiag.py": (
+        "triage_health__XE_HEALTH_QUERIES", "triage_health__C9800_HA_QUERIES",
+        "triage_health__IOS_HEALTH_TESTED", "triage_health__XE_HEALTH_TESTED", "triage_routing__CISCO_RUNBOOK_TESTED",
+    ),
     f"{XT}/read/triage_health_exos.py": ('EXOS_HEALTH_TESTED',),
-    "netops-helper/src/netops_helper/triage_routing.py": ('CISCO_RUNBOOK_TESTED',),
     f"{FT}/read/triage_vpn.py": ('DETAIL_IDENTITIES',),
     f"{RU}/read/triage_wifi_ruckus.py": ('RUCKUS_IDENTITIES',),
-    "netops-core/src/netops_core/c9800.py": ('DOCUMENTED_RELEASES',),
+    f"{CS}/identity/c9800.py": ('DOCUMENTED_RELEASES',),
 }
 
 # Lists that name no version or build of their own, with the reason. An empty declaration is not among them.
@@ -116,10 +119,8 @@ NO_IDENTITIES = {
     (f"{FT}/read/fortios_diagnostics.py", "IPV6_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
     (f"{FT}/read/fortios_diagnostics.py", "NAME_TARGET_IDENTITIES"): "alias of G09_IDENTITIES",
     (f"{FT}/read/fortios_diagnostics.py", "SOURCE_IDENTITIES"): "alias of G09_IDENTITIES",
-    ("netops-helper/src/netops_helper/overview/cisco.py", "IOS_TESTED"): "alias of IOS_HEALTH_TESTED of triage_health",
-    ("netops-helper/src/netops_helper/overview/cisco.py", "XE_TESTED"): "alias of XE_HEALTH_TESTED of triage_health",
-    ("netops-helper/src/netops_helper/triage_health.py", "XE_HEALTH_QUERIES"): "names of queries, not of builds",
-    ("netops-helper/src/netops_helper/triage_health.py", "C9800_HA_QUERIES"): "names of queries, not of builds",
+    (f"{CS}/read/hdiag.py", "triage_health__XE_HEALTH_QUERIES"): "names of queries, not of builds",
+    (f"{CS}/read/hdiag.py", "triage_health__C9800_HA_QUERIES"): "names of queries, not of builds",
 }
 
 VM64 = ("FortiGate-VM64 8.0.2 build0251 is measured live in NetOps 1.0.5 (docs/verified-support.md, live measurements of 1.0.5); "
@@ -128,9 +129,9 @@ VM64 = ("FortiGate-VM64 8.0.2 build0251 is measured live in NetOps 1.0.5 (docs/v
 # (file, name) -> the identities that no measured build of this tree names, with the reason. Each one keeps the behaviour of 1.0.22.
 # An identity is a string (any model of the list) or a (model, identity) pair (only on that model).
 EXCEPTIONS = {
-    ("netops-core/src/netops_core/c9800.py", "DOCUMENTED_RELEASES"): (
+    (f"{CS}/identity/c9800.py", "DOCUMENTED_RELEASES"): (
         ("17.03.05b", "17.9.2"), "documented releases of the controller, shown with their origin and no live claim"),
-    ("netops-admin/src/netops_admin/ios.py", "WIRELESS_FIRMWARE"): (
+    (f"{CS}/plan/ios.py", "WIRELESS_FIRMWARE"): (
         ("17.3.5b",), "docs/admin-configuration.md: this operation is covered by automated tests only"),
     (f"{FT}/read/fortios_diagnostics.py", "IDENTITIES"): (
         (("FortiGate-VM64-KVM", "7.6.7 build3704"), ("FortiGate-VM64-KVM", "8.0.0 build0167"), ("FortiGate-VM64", "8.0.2 build0251")),
@@ -147,12 +148,12 @@ SCOPES = {
     (f"{JU}/adapter/junos_clear.py", "FIRMWARE"): ("exact", ('vjunos-switch',)),
     (f"{JU}/read/config_junos_adapter.py", "TESTED"): ("exact", ('vjunos-switch',)),
     (f"{JU}/read/query_catalog/junos.py", "TESTED_JUNOS_PLATFORM"): ("exact", ('vjunos-switch',)),
-    ("netops-admin/src/netops_admin/backup_nxos.py", "TESTED"): ("exact", ('nexus-9000v',)),
-    ("netops-admin/src/netops_admin/nxos_clear.py", "FIRMWARE"): ("exact", ('nexus-9000v',)),
-    ("netops-helper/src/netops_helper/config_cisco_nxos_adapter.py", "TESTED"): ("exact", ('nexus-9000v',)),
-    ("netops-helper/src/netops_helper/overview/cisco.py", "NXOS_TESTED"): ("exact", ('nexus-9000v',)),
-    ("netops-admin/src/netops_admin/backup_xe.py", "TESTED"): ("exact", ('iol-xe', 'iol-l2-xe')),
-    ("netops-helper/src/netops_helper/config_cisco_xe_adapter.py", "TESTED"): ("exact", ('iol-xe', 'iol-l2-xe')),
+    (f"{CS}/adapter/backup_nxos.py", "TESTED"): ("exact", ('nexus-9000v',)),
+    (f"{CS}/adapter/nxos_clear.py", "FIRMWARE"): ("exact", ('nexus-9000v',)),
+    (f"{CS}/read/config_cisco_nxos_adapter.py", "TESTED"): ("exact", ('nexus-9000v',)),
+    (f"{CS}/read/overview/cisco.py", "NXOS_TESTED"): ("exact", ('nexus-9000v',)),
+    (f"{CS}/adapter/backup_xe.py", "TESTED"): ("exact", ('iol-xe', 'iol-l2-xe')),
+    (f"{CS}/read/config_cisco_xe_adapter.py", "TESTED"): ("exact", ('iol-xe', 'iol-l2-xe')),
     (f"{FT}/plan/fortiadc.py", "CLEAR_FIRMWARE"): ("exact", ('fortiadc-kvm',)),
     (f"{FT}/identity/tested_builds.py", "CONNECTION"): (
         "exact", ('fortigate-60f', 'fortigate-80f', 'fortigate-vm', 'fortiadc-kvm')),
@@ -330,6 +331,7 @@ def catalogue(*, include_pending=False):
     for node in ast.parse(TESTED.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign):
             core += identities(node.value)
+    core += identities(declaration(COMPONENTS / CS / "identity/tested_builds.py", "CONNECTION"))
     for plugin in (AR, JU):
         core += identities(declaration(COMPONENTS / plugin / "identity/ksys.py", "CONNECTION"))
     return Catalogue({key: (platform["name"], [build for build in platform.get("builds", ())
@@ -459,13 +461,21 @@ class LocalMeasurementListsTest(unittest.TestCase):
         self.assertIn(build, self.tested.scopes["fortiadc-kvm"])
         self.assertNotIn(build, self.known.measured)
 
-    def test_the_inventory_names_77_assignments_in_49_files_and_two_joined_ones(self):
-        # 1.0.25: the Fortinet builds of Core tested.py, of live_admin_builds.py (LIVE_8_0_3,
-        # OPERATION_BUILDS, the FortiADC entries of BUILDS) and the unused IDENTITIES of the Helper triage_flow,
-        # triage_routing and triage_wifi moved to or were replaced by the plugin declaration
-        # (plugins/ft/identity/tested_builds.py: four assignments): 77 - 5 + 4 = 76, 48 - 1 + 1 = 48 files.
-        # 1.0.26: the FULL_READ_VERIFIED list of the FortiADC audit adds one assignment.
-        # 1.0.28: the Switch Engine list of the Helper health triage has its own file in the plugin.
+    def test_cisco_overview_binds_both_health_lists(self):
+        tree = ast.parse((COMPONENTS / CS / "read/overview/cisco.py").read_bytes())
+        bind, = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "bind"]
+        self.assertIn("from .. import hdiag", [ast.unparse(node) for node in bind.body])
+        for family in ("IOS", "XE"):
+            name = family + "_TESTED"
+            self.assertTrue(any(isinstance(node, ast.Global) and name in node.names for node in bind.body))
+            assignments = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                           and any(isinstance(t, ast.Name) and t.id == name for t in node.targets)]
+            assignment, = assignments
+            self.assertIn(assignment, bind.body)
+            self.assertEqual(ast.unparse(assignment.value), f"hdiag.triage_health__{family}_HEALTH_TESTED")
+
+    def test_the_inventory_names_77_assignments_in_48_files_and_two_joined_ones(self):
+        # Both Cisco triages share hdiag. Count the two health lists there and check their bindings separately.
         local = {path: names for path, names in INVENTORY.items() if path != XT_BUILDS}
         for path, names in XT_CONSUMERS.items():
             local[path] = local.get(path, ()) + names
@@ -474,7 +484,7 @@ class LocalMeasurementListsTest(unittest.TestCase):
                     value = declaration(COMPONENTS / path, name)
                     self.assertIsNotNone(value)
                     self.assertEqual(identities(value), [], "local copy of an Extreme measurement")
-        self.assertEqual((len(local), sum(map(len, local.values()))), (49, 77))
+        self.assertEqual((len(local), sum(map(len, local.values()))), (48, 77))
         self.assertEqual(len(JOINED), 2, "the two joined lists")
         for path, names in INVENTORY.items():
             for name in names:
@@ -594,7 +604,7 @@ class LocalMeasurementListsTest(unittest.TestCase):
         # The lists of this tree whose exact scope has two platforms with the same build: one item removed is found.
         # The IOL-L2 item is replaced by a second IOL one, so that the list stays a tuple of two strings.
         for (path, name), item, other, missing in (
-                (("netops-admin/src/netops_admin/backup_xe.py", "TESTED"),
+                ((f"{CS}/adapter/backup_xe.py", "TESTED"),
                  '"17.18.2 (X86_64BI_LINUX_L2-ADVENTERPRISEK9-M)"', '"17.18.2 (X86_64BI_LINUX-ADVENTERPRISEK9-M)"',
                  "17.18.2 of iol-l2-xe is missing"),
                 ((XT_BUILDS, "SE_UNIVERSAL"),

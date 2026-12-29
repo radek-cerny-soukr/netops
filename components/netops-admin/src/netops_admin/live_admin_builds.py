@@ -19,6 +19,7 @@ Engine banner (5320, 4220) by the System Type of show switch and the build.
 from __future__ import annotations
 
 from netops_core import tested
+from netops_admin import plugin_host
 
 _SE = "exos"
 
@@ -32,6 +33,11 @@ def _x4xx_build():
 
 X4XX = _x4xx_build()
 SW5320, SW4220 = tested.SWITCH_ENGINE_CORE_BUILDS
+
+
+def _cisco_builds():
+    return plugin_host.cisco_layer("adapter.acli").live_admin_builds__BUILDS
+
 
 # (platform, table): builds; the comment names the record of release/support-evidence.json
 BUILDS = {
@@ -90,8 +96,7 @@ BUILDS = {
     # exos.admin.stpd-vlan-port-x440-g2.1021 (X440G2-12p-10G4, 1.0.21: removal, addition, both undo
     # directions and an unconfirmed addition returned by UPM)
     (_SE, "stpd-vlan-port"): (X4XX,),
-    # cisco_ios.admin.port-bounce-acceptance (IOSvL2, 1.0.14)
-    ("ios", "port-bounce"): ("15.2(20200924:215240)",),
+    **_cisco_builds(),
     # junos.admin.radius-target-create-undo (vJunos-switch, 1.0.16)
     ("junos", "radius-target"): ("26.2R1.7",),
 }

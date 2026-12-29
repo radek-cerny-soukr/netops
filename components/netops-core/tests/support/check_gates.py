@@ -44,6 +44,8 @@ def _family_gates(name):
     return module
 
 
+CS_SOURCES = _family_gates("cs_odkazy")
+
 # Plugin -> its moves (MOVES, SPLITS, SYMBOLS).
 FAMILY_MOVES = {"ft": _family_gates("gates_fortinet"), "xt": _family_gates("gates_extreme"),
                 "lx": _family_gates("gates_linux"), "ru": _family_gates("gates_ruckus")}
@@ -218,7 +220,10 @@ def _imports(tree, module, package):
 
 def _source_errors(root: Path, core: bool):
     errors = []
-    for path in sorted((root / "src").rglob("*.py")):
+    if core:
+        # The regular Core walk below already includes every layer.
+        CS_SOURCES.plugin_sources(root, (), errors)
+    for path in CS_SOURCES.sources(root, sorted((root / "src").rglob("*.py")), errors):
         relative = path.relative_to(root)
         source = path.relative_to(root / "src")
         module = _module(source)
@@ -228,6 +233,7 @@ def _source_errors(root: Path, core: bool):
         except (OSError, UnicodeError, SyntaxError) as error:
             errors.append(f"{relative} is unreadable or not valid Python: {error}")
             continue
+        CS_SOURCES.check(tree, relative, errors, plugin=core and relative.is_relative_to(CS_SOURCES.ROOT))
         for node, name in _imports(tree, module, package):
             location = f"{relative}:{node.lineno}"
             if not name:
@@ -398,14 +404,9 @@ _AUDITOR = "components/netops-auditor/src/netops_auditor/"
 _ADMIN = "components/netops-admin/src/netops_admin/"
 _CORE = "components/netops-core/src/netops_core/"
 
-# The EOS modules already shared these lines with Cisco before moving into Core.
-# Keep the raw findings visible to the boundary tests. Only the combined gate accepts
-# these different-name pairs at their reviewed percentages, never an entire role file.
-REVIEWED_COPIES = (
-    (_HELPER + "config_cisco_ios_adapter.py", _CORE + "plugins/ar/read/config_arista_eos_adapter.py", 44),
-    (_HELPER + "config_cisco_xe_adapter.py", _CORE + "plugins/ar/read/config_arista_eos_adapter.py", 42),
-    (_ADMIN + "ios_cycle.py", _CORE + "plugins/ar/adapter/eos_cycle.py", 55),
-)
+# _compared / _ratio: IOS and XE share 44% and 42% with EOS, ios_cycle shares 58% with eos_cycle.
+# They are plugin-to-plugin pairs. Rule 5 compares role files with plugins and needs no exemption.
+REVIEWED_COPIES = ()
 
 # No provisional Extreme imports remain.
 XT_INTERIM = ()
@@ -1495,11 +1496,10 @@ XT_ADAPTER_PLACES = {
     _ADMIN + "execute_undo.py": (4, 0),
     _ADMIN + "execute_values.py": (0, 1),
     _ADMIN + "import_state.py": (0, 1),
-    _ADMIN + "ios_cycle.py": (1, 0),
-    _ADMIN + "legacy.py": (1, 1),
     _ADMIN + "live_admin_builds.py": (0, 1),
     _ADMIN + "mcp_server.py": (3, 0),
     _ADMIN + "oneshot.py": (1, 0),
+    _ADMIN + "operation_host.py": (1, 1),
     _ADMIN + "plugin_host.py": (2, 6),
     _ADMIN + "port_guard.py": (0, 2),
     _ADMIN + "prediction.py": (1, 0),
@@ -1650,9 +1650,7 @@ COMMON_STEPS = {
     _HELPER + "engine_triage.py": {},
     _ADMIN + "engine_verify.py": {},
     _ADMIN + "execute.py": {},
-    _ADMIN + "execute_clear.py": {
-        "_execute_save": (("nxos",), "the save has two families, both with their code in the role"),
-    },
+    _ADMIN + "execute_clear.py": {},
 }
 
 

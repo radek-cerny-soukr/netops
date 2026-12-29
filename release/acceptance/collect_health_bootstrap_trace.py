@@ -844,20 +844,33 @@ class NamespaceScope:
                 pin = {"directory": directory}
                 try:
                     pin["pidfd"] = os.pidfd_open(parent_pid, 0)
-                    key, _ = stat_at(directory, parent_pid)
                     pin["pinned_at"] = clock()
+                    # A newborn helper may disappear during the parent's stat read.
+                    # Only use the clock to order reads. The held directory, pidfd,
+                    # matching start ticks and full parent proof are still mandatory.
+                    newborn = unknown and child[1] == int(observed_at * os.sysconf("SC_CLK_TCK"))
+                    if not newborn:
+                        key, _ = stat_at(directory, parent_pid)
                     early = None
-                    if unknown and key[1] == child[1]:
-                        pin["procdir_identity"] = exe_identity(os.fstat(directory))
+                    if newborn or (unknown and key[1] == child[1]):
                         try:
                             early_key, early_parent = proc_stat(child[0])
+                        except (FileNotFoundError, ProcessLookupError) as error:
+                            if error.errno not in (errno.ENOENT, errno.ESRCH):
+                                raise
+                        else:
                             early_at = clock()
-                            if early_key == child and early_parent == parent_pid:
-                                early = {"key": list(key), "child_stat_at": observed_at,
-                                         "child_restat_at": early_at, "child_restat_key": list(early_key),
-                                         "child_restat_parent": early_parent}
-                        except (FileNotFoundError, ProcessLookupError):
-                            pass
+                            require(early_key == child and early_parent == parent_pid,
+                                    "runtime-parent-pin-race")
+                            early = {"child_stat_at": observed_at, "child_restat_at": early_at,
+                                     "child_restat_key": list(early_key), "child_restat_parent": early_parent}
+                    if newborn:
+                        key, _ = stat_at(directory, parent_pid)
+                    if early is not None and key[1] == child[1]:
+                        early["key"] = list(key)
+                        pin["procdir_identity"] = exe_identity(os.fstat(directory))
+                    else:
+                        early = None
                     pin["facts"] = self.parent_facts(pin, shim_pid, cid)
                     pin["proof"] = runtime_parent(parent_pid, child, shim_pid, cid, runtime)
                     events, polled_at = pidfd_events(pin["pidfd"]), clock()

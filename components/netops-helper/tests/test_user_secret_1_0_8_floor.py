@@ -16,6 +16,7 @@ import re
 
 import pytest
 
+from netops_core.plugins.cs.read import hcfg
 from netops_helper import sanitize
 from netops_helper.sanitize import redact, redact_response
 from support.secret_floor import helper_floor, independent_json_lines, secret_floor
@@ -87,8 +88,8 @@ def test_extensions_of_f0f5f46_are_kept(function):
 
 
 def test_released_rule_is_unchanged():
-    assert sanitize.CISCO_USER_SECRET.pattern == RULE_1_0_8.pattern
-    assert sanitize.CISCO_USER_SECRET.flags == RULE_1_0_8.flags
+    assert hcfg.sanitize__CISCO_USER_SECRET.pattern == RULE_1_0_8.pattern
+    assert hcfg.sanitize__CISCO_USER_SECRET.flags == RULE_1_0_8.flags
 
 
 def test_every_value_redacted_by_1_0_8_is_redacted_now():

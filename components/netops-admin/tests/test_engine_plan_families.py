@@ -21,12 +21,17 @@ def change(request):
 
 @pytest.fixture
 def without_ft(monkeypatch):
-    from netops_admin import legacy, plugin_host
-    from netops_core import registry
+    from netops_admin import operation_host, plugin_host
+    from netops_core import plugins, registry
+    from netops_core.api import Family
+    from netops_core.domain import Role
 
-    # Avoid triggering the lazy module attribute while saving its previous state.
-    monkeypatch.setitem(vars(registry), "PLUGINS", ())
-    view = legacy.registry()
+    fixed = tuple(p for p in plugins.declarations(Role.ADMIN) if p.id is not Family.FORTINET)
+    # Scope the model to this registry. The process registry may already be cached.
+    with monkeypatch.context() as model:
+        model.setitem(vars(registry), "PLUGINS", fixed)
+        view = operation_host.AdminRegistry(Role.ADMIN)
+    assert {p.id for p in view.plugins} == set(Family) - {Family.FORTINET}
     assert "fortios" not in view.systems and "fortiadc" not in view.systems
     monkeypatch.setattr(plugin_host, "registry", lambda: view)
 

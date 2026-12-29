@@ -8,38 +8,77 @@ Device qualification records the model, firmware, account and operation exercise
 
 Reports must be written to persistent bind mounts: a tmpfs disappears when the container exits, so it cannot be recovered with docker cp afterwards. The qualification parent is private; only the individual mounted report directories permit the tester UID to write.
 
-```sh
+Paste the whole block into Bash 4.3 or later on Linux. Use a separate working directory for each qualification.
+
+```bash
 (
+set -e
+set +m
 : "${NETOPS_IMAGE:?Set the verified complete image digest reference}"
 : "${CANDIDATE_COMMIT:?Set the verified source commit}"
 umask 077
 mkdir -p qualification
 chmod 0700 qualification
 docker build --build-arg NETOPS_TEST_IMAGE="$NETOPS_IMAGE" -f release/engine-regression.Dockerfile -t netops-engine-tests .
-failed=0
-for role in core helper auditor admin-1 admin-2 admin-3 admin-4 admin-5 admin-6; do
+roles=(core helper auditor admin-1 admin-2 admin-3 admin-4 admin-5 admin-6)
+cpus=$(nproc)
+mem_slots=$(awk '/^MemAvailable:/ {print int($2 / 2097152)}' /proc/meminfo)
+slots=$((cpus / 2))
+if (( mem_slots < slots )); then slots=$mem_slots; fi
+if (( slots < 1 )); then slots=1; fi
+
+prefix="netops-engine-$(< /proc/sys/kernel/random/uuid)"
+names=()
+for role in "${roles[@]}"; do
+    : > "qualification/$role.exit"
+done
+interrupt() {
+    trap '' INT TERM HUP
+    # A worker may still be starting its container when the signal arrives.
+    while (( ${#names[@]} )); do
+        docker rm -f "${names[@]}" >/dev/null 2>&1 || :
+        [ -n "$(jobs -pr)" ] || break
+        sleep 0.2
+    done
+    wait
+    exit 130
+}
+trap interrupt INT TERM HUP
+
+run_role() {
+    # Let the parent remove the container and wait for docker run to return.
+    trap '' INT TERM HUP
+    local role=$1 reports report status=0
     case "$role" in
         admin-*) reports=qualification/admin-shards; report="$role.json" ;;
         *) reports="qualification/$role"; report=engine-report.json ;;
     esac
     mkdir -p "$reports"
     chmod 0777 "$reports"
-    status=0
-    docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 2g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m,mode=1777 --tmpfs /pytmp:rw,nosuid,nodev,exec,size=2g,mode=1777 --mount "type=bind,source=$PWD/$reports,target=/reports" netops-engine-tests --role "$role" --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" --output "/reports/$report" > "qualification/$role.log" 2>&1 || status=$?
+    docker run --rm --name "$prefix-$role" --network none --read-only --cap-drop ALL --security-opt no-new-privileges --memory 2g --cpus 2 --tmpfs /tmp:rw,nosuid,nodev,exec,size=512m,mode=1777 --tmpfs /pytmp:rw,nosuid,nodev,exec,size=2g,mode=1777 --mount "type=bind,source=$PWD/$reports,target=/reports" netops-engine-tests --role "$role" --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" --output "/reports/$report" > "qualification/$role.log" 2>&1 || status=$?
     printf '%s\n' "$status" > "qualification/$role.exit"
-    if [ "$status" -ne 0 ]; then failed=1; fi
+}
+
+for role in "${roles[@]}"; do
+    while (( $(jobs -pr | wc -l) >= slots )); do wait -n || :; done
+    names+=("$prefix-$role")
+    run_role "$role" &
 done
-test "$failed" -eq 0 || exit 1
+wait
+trap - INT TERM HUP
+for role in "${roles[@]}"; do
+    test "$(< "qualification/$role.exit")" = 0 || exit 1
+done
 mkdir -p qualification/admin
 python3 -B release/merge_admin_reports.py qualification/admin-shards --candidate-commit "$CANDIDATE_COMMIT" --candidate-image "${NETOPS_IMAGE#*@}" --architecture amd64 --output-dir qualification/admin
 )
 ```
 
-The block runs in a subshell: a failed role, a missing variable or a failed merge ends it with a nonzero status without closing the interactive shell.
+The subshell runs up to nine roles in parallel. Each role writes its own log and exit status to `qualification/<role>.log` and `qualification/<role>.exit`. A failed role leaves the other roles running and prevents the Admin merge. A failed role, a missing variable or a failed merge returns a nonzero status without closing the interactive shell. Ctrl+C removes the test containers started by this run.
 
 The Admin role runs as six shards (`--role admin-1` to `--role admin-6`). `release/merge_admin_reports.py` accepts only a directory that holds exactly `admin-1.json` to `admin-6.json`, checks each shard and writes `acceptance-engine-amd64-admin.json` with `admin_shards` for the signed checksum list of a `major` release. A report of `--role admin` has no `admin_shards` and is refused for a candidate.
 
-The Admin suite needs more than 512 MiB in `/pytmp`: with a 512 MiB test tmpfs it ends with `ENOSPC` and the qualification fails, so the command above gives `/pytmp` 2 GiB. Pages written to a tmpfs count against the memory limit of the container (`--memory 2g`). The command runs the roles one after another; allow up to 2 GiB of memory for the running test container, including its tmpfs pages, plus memory for Docker and the build.
+The Admin suite needs more than 512 MiB in `/pytmp`. With a 512 MiB test tmpfs it ends with `ENOSPC` and the qualification fails, so the command above gives `/pytmp` 2 GiB. Pages written to a tmpfs count against the memory limit of the container (`--memory 2g`). After the build, the block allows one concurrent role per two CPUs reported by `nproc` and per 2 GiB of available memory (`MemAvailable` in `/proc/meminfo`). It uses the smaller count, rounded down, with a minimum of one. Allow up to 2 GiB per running role, including its tmpfs pages, plus memory for Docker and the build.
 
 Preserve logs, exit codes and reports on every outcome. For a release candidate, the regression runs once outside GitHub Actions on an amd64 host, with `NETOPS_IMAGE` set to the exact candidate index digest, so the tester starts FROM the amd64 image of that index; the reports record the candidate commit and that digest. A report from another candidate, rebuild or architecture is not replacement evidence.
 
@@ -56,7 +95,7 @@ Run both test layers during qualification. A regression caught only by a `tests/
 
 Current root source gates verify the shared product metadata and Core dependency boundary; installed-image tests verify executable/runtime behavior. Run the root source gates in the git source checkout (they read the tracked file list): `python3 -B release/check_source.py` prints `source_gate=PASS` and exits 0, or names each violation, prints `source_gate=FAIL` and exits nonzero. There is no test-disposition exclusion mechanism. Any skipped or deselected test rejects the engine report, even if pytest exits successfully. Failures, errors and empty collections also reject it. A missing prerequisite must be supplied and the test executed. Test support fixtures are not installed or deployed. Fake SSH fixtures need executable test tmpfs; production tmpfs stays noexec.
 
-The installed-image unit test layer runs in GitHub Actions once per architecture (amd64 in `ci.yml`, arm64 in `candidate.yml`) and the engine regression runs once on the amd64 candidate image outside GitHub Actions. Neither layer is repeated by hand on each operating system. The platform layer is the blind installation on Debian amd64 and the transfer from the pinned preceding release on amd64 (for 1.0.29 from 1.0.28); both are required for a `minor` and a `major` release. The blind installations on Fedora amd64 and Debian arm64 are optional: they are required only when the `scope` of the acceptance manifest selects them (`blind-install-fedora-amd64`, `blind-install-debian-arm64`), and a selected installation must pass. Before 1.0.24 the installations on Debian amd64 and Fedora amd64 were both required. An installation checks the signature and checksums, container health and readiness, the candidate version, the refusal without the token (401), the MCP tool list and the audit count of the refused call; the transfer exports from the pinned preceding release, imports into the candidate, starts it twice and checks the new Admin enrollment, the roles and the restore of an older backup (steps `source`, `export`, `import`, `start1`, `enroll`, `roles`, `restore`, `start2`, `artifacts`, `cleanup`). The measured hosts and Docker modes are listed in [verified support](verified-support.md#host-and-client-qualification-by-release). `release/acceptance/nonroot_operator.sh` and, on Fedora Server, `release/acceptance/selinux_negative.sh` are targeted checks, not separate signing rows. Public reports contain sanitized result summaries only; private raw evidence remains outside release assets.
+The installed-image unit test layer runs in GitHub Actions once per architecture (amd64 in `ci.yml`, arm64 in `candidate.yml`) and the engine regression runs once on the amd64 candidate image outside GitHub Actions. Neither layer is repeated by hand on each operating system. The platform layer is the blind installation on Debian amd64 and the transfer from the pinned preceding release on amd64 (for 1.0.30 from 1.0.29); both are required for a `minor` and a `major` release. The blind installations on Fedora amd64 and Debian arm64 are optional: they are required only when the `scope` of the acceptance manifest selects them (`blind-install-fedora-amd64`, `blind-install-debian-arm64`), and a selected installation must pass. Before 1.0.24 the installations on Debian amd64 and Fedora amd64 were both required. An installation checks the signature and checksums, container health and readiness, the candidate version, the refusal without the token (401), the MCP tool list and the audit count of the refused call; the transfer exports from the pinned preceding release, imports into the candidate, starts it twice and checks the new Admin enrollment, the roles and the restore of an older backup (steps `source`, `export`, `import`, `start1`, `enroll`, `roles`, `restore`, `start2`, `artifacts`, `cleanup`). The measured hosts and Docker modes are listed in [verified support](verified-support.md#host-and-client-qualification-by-release). `release/acceptance/nonroot_operator.sh` and, on Fedora Server, `release/acceptance/selinux_negative.sh` are targeted checks, not separate signing rows. Public reports contain sanitized result summaries only; private raw evidence remains outside release assets.
 
 
 The tester provides a synthetic root-owned 0600 file so the nonroot Helper permission-refusal test always has a real foreign-owner target. Test processes of the engine regression run as the user of the test image, UID 51999. The filesystem askpass and memory-observation failure cases exercise their explicit platform branches with module-local platform dependencies; they do not change the interpreter-wide platform or claim native macOS execution. POSIX sockets, processes and refusal/cleanup behavior are real.
@@ -186,13 +225,14 @@ The CI workflow `ci.yml` runs the repository tests in `tests` and the tests in `
 
 A release is the signed checksum list together with the assets it covers. From 1.0.22 the release signing workflow `.github/workflows/release.yml` signs the checksum list in GitHub Actions on the release tag (keyless Sigstore, identity of the workflow), after the acceptance and after it has checked the release files again; releases before 1.0.22 carry the maintainer's personal signature. A candidate branch, digest, build or CI run without that signature is not a release.
 
-- **Signature:** verify the signed `netops-1.0.29-SHA256SUMS` with its Sigstore bundle `netops-1.0.29-SHA256SUMS.sigstore.json`, certificate identity `https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.29`, OIDC issuer `https://token.actions.githubusercontent.com` ([quickstart step 5](quickstart-1.0.md#5-download-and-verify-the-release)). Releases before 1.0.22: certificate identity `325383355+radek-cerny-soukr@users.noreply.github.com`, OIDC issuer `https://github.com/login/oauth`.
+- **Signature:** verify the signed `netops-1.0.30-SHA256SUMS` with its Sigstore bundle `netops-1.0.30-SHA256SUMS.sigstore.json`, certificate identity `https://github.com/radek-cerny-soukr/netops/.github/workflows/release.yml@refs/tags/v1.0.30`, OIDC issuer `https://token.actions.githubusercontent.com` ([quickstart step 5](quickstart-1.0.md#5-download-and-verify-the-release)). Releases before 1.0.22: certificate identity `325383355+radek-cerny-soukr@users.noreply.github.com`, OIDC issuer `https://github.com/login/oauth`.
 - **Build provenance:** from 1.0.22 GitHub Actions attests the build provenance of every asset in the signed checksum list (signer workflow `release.yml`, source ref of the release tag) and of the image index (signer workflow `candidate.yml`, source commit of the release manifest); `gh attestation verify` checks both, as [quickstart step 5](quickstart-1.0.md#5-download-and-verify-the-release) shows.
 - **Covered assets:** `compose.yaml`, `env.example`, the release manifest (image index and per-architecture digests), the acceptance manifest, the per-architecture SBOMs, vulnerability scans and scan gate results, the vulnerability assessments and the acceptance reports (`acceptance-*.json`). The signed checksum list itself is the complete list of covered files.
 - **Build once:** every release candidate is built once in GitHub Actions and the same digests are tested, accepted and published without a rebuild. The wheel inside the image is built with `SOURCE_DATE_EPOCH` set to the time of the source commit (`git log -1 --format=%ct`), so two builds of the same commit produce a byte-identical wheel; the Dockerfile refuses to build the wheel without it.
 - **Building behind TLS inspection:** if a proxy or firewall decrypts TLS (for example FortiGate deep inspection), `docker build` stops at the first download: `apk` prints `TLS: server certificate not trusted` and `ERROR: Not continuing due to stale/unavailable repositories.`, and pip prints `ERROR: Could not find a version that satisfies the requirement <package>==<version> (from versions: none)`. Pass a CA bundle that contains the inspection CA as a BuildKit secret, for example the system bundle of a Debian or Ubuntu host that trusts that CA: `docker build --secret id=extra_ca,src=/etc/ssl/certs/ca-certificates.crt --build-arg SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .` The file is added to the image's own bundle only while the download steps run and is not stored in any image layer. Without the secret the build runs the same commands as before, and with or without it the wheel is byte-identical. The tester image of [Qualification](testing-1.0.md) accepts the same secret; see [Source checkout problems](testing-1.0.md#source-checkout-problems).
-- **Vulnerabilities.** Each architecture is scanned. A Critical finding marked `fixed` by Grype always blocks release. A fixable High finding also blocks release unless a written assessment documents an unreleased fix. For Alpine packages, the assessment must cover the affected architecture and the pinned Alpine branch's main index must confirm the fix is unavailable for that architecture. The gate fetches the index over HTTPS and records its timestamp and SHA-256. For other packages, the assessment must include evidence and a check date no more than 14 days old. Every other finding requires a written assessment (`netops-1.0.29-vulnerability-assessments.json`). The signed checksum list covers the scan results and vulnerability assessments for the released image. The digests of the latest release are rescanned daily against its assessments.
-- **Acceptance of 1.0.29:** This `minor` release requires 15 reports (12 GitHub Actions reports, code review, transfer and blind installation on Debian amd64). A `major` release requires 21, adding both MCP client reports and the four local engine reports. Use [Acceptance before signing](../release/README.md#acceptance-before-signing) and the acceptance manifest’s `scope` to identify any additional reports. Verify the manifest and all required reports against the signed `netops-1.0.29-SHA256SUMS` list. See the [release notes](../release/notes-1.0.29.md) for the changes under test.
+- **Vulnerabilities.** Each architecture is scanned. A Critical finding marked `fixed` by Grype always blocks release. A fixable High finding also blocks release unless a written assessment documents an unreleased fix. For Alpine packages, the assessment must cover the affected architecture and the pinned Alpine branch's main index must confirm the fix is unavailable for that architecture. The gate fetches the index over HTTPS and records its timestamp and SHA-256. For other packages, the assessment must include evidence and a check date no more than 14 days old. Every other finding requires a written assessment (`netops-1.0.30-vulnerability-assessments.json`). The signed checksum list covers the scan results and vulnerability assessments for the released image. The digests of the latest release are rescanned daily against its assessments.
+- **Acceptance of 1.0.30:** This `minor` release requires 15 reports (12 GitHub Actions reports, code review, transfer and blind installation on Debian amd64). A `major` release requires 21, adding both MCP client reports and the four local engine reports. Use [Acceptance before signing](../release/README.md#acceptance-before-signing) and the acceptance manifest’s `scope` to identify any additional reports. Verify the manifest and all required reports against the signed `netops-1.0.30-SHA256SUMS` list. See the [release notes](../release/notes-1.0.30.md) for the changes under test.
+- **Acceptance of 1.0.29:** Verify the acceptance reports against the signed `netops-1.0.29-SHA256SUMS` list. See the [release notes](../release/notes-1.0.29.md).
 - **Acceptance of 1.0.28:** Verify the acceptance reports against the signed `netops-1.0.28-SHA256SUMS` list. See the [release notes](../release/notes-1.0.28.md).
 - **Acceptance of 1.0.22:** The [release notes](../release/notes-1.0.22.md) describe the changes under test. The signed checksum list `netops-1.0.22-SHA256SUMS` covers the required acceptance reports (`acceptance-*.json`). Each MCP client report records its own UTC run date.
 - **Acceptance of 1.0.21:** The [release notes](https://github.com/radek-cerny-soukr/netops/blob/v1.0.22/release/notes-1.0.21.md) describe the changes under test. The signed checksum list `netops-1.0.21-SHA256SUMS` covers the required acceptance reports (`acceptance-*.json`). Each MCP client report records its own UTC run date.

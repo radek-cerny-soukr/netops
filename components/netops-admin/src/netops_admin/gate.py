@@ -30,7 +30,10 @@ from netops_core.admin_gate import (
     NOT_GATED, ONESHOT, OPERATIONS, PIPELINE, PLAN_KEYS, REFUSED, REQUEST_SOURCE, RESTORE, RESTORE_OTHER_BUILD,
     SAVE, SCHEMA, UNDO, WARN, Input, InvalidParameter, _observed, _remedy, check_parameter, parse,
 )
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+_cs = plugin_host.cisco_layer("plan.areq")
 
 # Every MCP tool of Admin, including the changeset slot tools. A preview is gated like its apply: it refuses
 # without an approvable plan_sha256. admin_submit dispatches to one of these tools, which applies its own entry.
@@ -55,9 +58,8 @@ CLI_COMMANDS = {
     "doctor": NOT_GATED, "status": NOT_GATED, "recover": NOT_GATED, "unblock": NOT_GATED, "undo": NOT_GATED,
     "notify-retry": NOT_GATED, "enroll": NOT_GATED, "restore-lab-measurement-state": NOT_GATED,
     "approve": NOT_GATED, "approval-mode": NOT_GATED,  # the human approval of an MCP apply (netops_admin.approval)
-    "backup": NOT_GATED, "backup-eos": NOT_GATED, "backup-nxos": NOT_GATED, "backup-xe": NOT_GATED,
-    "backup-xe-status": NOT_GATED, "backup-unseal": NOT_GATED, "backup-ios": NOT_GATED,
-    "backup-ios-status": NOT_GATED, "backup-exos": NOT_GATED, "backup-exos-unseal": NOT_GATED,
+    "backup": NOT_GATED, "backup-eos": NOT_GATED, **_cs.gate__CLI_COMMANDS,
+    "backup-unseal": NOT_GATED, **_cs.gate__IOS_COMMANDS, "backup-exos": NOT_GATED, "backup-exos-unseal": NOT_GATED,
     "backup-fabric-engine": NOT_GATED, "backup-fabric-engine-inspect": NOT_GATED,
     "backup-fabric-engine-unseal": NOT_GATED, "backup-junos": NOT_GATED, "backup-junos-unseal": NOT_GATED,
     "restore-junos": RESTORE, "exos-restore": RESTORE, "fabric-engine-restore": RESTORE, "fortios-restore": RESTORE,

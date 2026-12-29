@@ -31,20 +31,15 @@ UNKNOWN = "unknown"
 STATUSES = (TESTED, UNTESTED, UNKNOWN)
 UNKNOWN_MESSAGE = "the %s version of the device could not be read; tested versions: %s."
 
-# Exact firmware identities of the adapted families. Native plugins declare theirs (PluginV1.identities).
-_ADAPTED_FIRMWARE = {
-    "cisco_ios": ("15.9(3)M12", "15.2(20200924:215240)"),
-    "cisco_xe": ("17.18.2",),
-    "cisco_nxos": ("9.3(12)",),
-}
-# Systems of the families that became native after 1.0.25: they keep their released place behind the adapted ones.
-_NATIVE_LATER = ("arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed", "ruckus_zoneflex")
+# Plugin registration and standalone file traversal have different orders.
+_RELEASE_TAIL = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos", "juniper_junos_els",
+                 "ruckus_unleashed", "ruckus_zoneflex")
 
 
 def _release_order(declared: dict) -> dict:
-    """The native and the adapted connection evidence in release order, whatever order the plugins are read in."""
-    first = {os: builds for os, builds in declared.items() if os not in _NATIVE_LATER}
-    return {**first, **_ADAPTED_FIRMWARE, **{os: declared[os] for os in _NATIVE_LATER if os in declared}}
+    """Keep connection evidence in the order used by firmware warnings."""
+    first = {os: builds for os, builds in declared.items() if os not in _RELEASE_TAIL}
+    return {**first, **{os: declared[os] for os in _RELEASE_TAIL if os in declared}}
 
 
 def _connection_firmware(rows) -> dict:
@@ -82,8 +77,15 @@ else:
 
     _connections: dict = {}
     for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/tested_builds.py")):
-        _connections.update(_runpy.run_path(str(_path))["CONNECTION"])
+        _rows = _runpy.run_path(str(_path))["CONNECTION"]
+        if _path.parent.parent.name == "cs":
+            # Cisco stores a (model, build) pair even when no model is required.
+            _rows = {os: tuple(build if model is None else (model, build) for model, build in entries)
+                     for os, entries in _rows.items()}
+        _connections.update(_rows)
     for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/ksys.py")):
+        if _path.with_name("tested_builds.py").is_file():
+            continue
         _tree = _ast.parse(_path.read_bytes(), str(_path))
         [_connection] = [node.value for node in _tree.body if isinstance(node, _ast.Assign)
                          and any(isinstance(t, _ast.Name) and t.id == "CONNECTION" for t in node.targets)]
@@ -137,10 +139,10 @@ def identities(os: str, function: str | None = None, *, plugin: PluginV1 | None 
     """Return one exact scope in declaration order. Pass the caller's role-local plugin if available.
 
     Without a plugin, a named function reads the declarations of the native plugins of the fixed list (registry).
-    Adapted families and plugins without declarations use Core connection evidence.
+    Plugins without declarations use Core connection evidence.
     A named function never inherits connection evidence.
     """
-    if plugin is not None and not plugin.id.adapted and plugin.identities:
+    if plugin is not None and plugin.identities:
         return tuple(row for row in plugin.identities if row.os == os and row.function == function)
     if function is not None:
         return tuple(row for row in _declared() if row.os == os and row.function == function)

@@ -16,9 +16,9 @@ import pytest
 
 from netops_core.plugins.ar.read import config_arista_eos_adapter as ad
 from netops_core.plugins.ar.read.hcfg import EOS_MARKER, EosStreamRedactor
-from netops_helper import config_cisco_ios_adapter as ios_ad
-from netops_helper import config_cisco_xe_adapter as xe_ad
-from netops_helper import config_cisco_ios
+from netops_core.plugins.cs.read import config_cisco_ios_adapter as ios_ad
+from netops_core.plugins.cs.read import config_cisco_xe_adapter as xe_ad
+from netops_core.plugins.cs.read import config_cisco_ios
 from netops_helper.config_indented import bind_redactor
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'real'

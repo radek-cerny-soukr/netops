@@ -13,6 +13,11 @@ gates = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(gates)
 CORE_SRC = ROOT.parent / "netops-core/src"
 MOVED = gates.SWITCHES.PATHS
+CS = CORE_SRC / gates.CS
+CS_MOVED = {path.name: path.relative_to(CORE_SRC) for layer in ("adapter", "plan")
+            for path in (CS / layer).glob("*.py")
+            if path.name != "__init__.py" and path.relative_to(CS).as_posix() not in gates.CS_CONNECTORS}
+
 
 @pytest.fixture
 def tree(tmp_path) -> Iterator[Path]:
@@ -20,6 +25,7 @@ def tree(tmp_path) -> Iterator[Path]:
     copy.mkdir()
     try:
         shutil.copytree(ROOT / "src", copy / "src")
+        shutil.copytree(CS, tmp_path / "netops-core/src" / gates.CS, ignore=shutil.ignore_patterns("__pycache__"))
         for relative in MOVED.values():
             destination = tmp_path / "netops-core/src" / relative
             destination.parent.mkdir(exist_ok=True, parents=True)
@@ -70,8 +76,10 @@ def test_a_plain_import_of_another_role_in_a_rule_is_reported(tree, monkeypatch,
     assert f"the import rule of {name} admits another role: {role}" in gates.import_errors(tree)
 
 
-def _new_import_errors(tree, name, line):
-    if name in MOVED:
+def _new_import_errors(tree, name, line, *, role_path=False):
+    if name in CS_MOVED and not role_path:
+        module = tree.parent / "netops-core/src" / CS_MOVED[name]
+    elif name in MOVED:
         # Exercise the real plugin file and its exact path rule, keeping the released test IDs.
         module = tree.parent / "netops-core/src" / MOVED[name]
     else:
@@ -133,6 +141,8 @@ FORMER_PARTS = {f"family_{family}_{part}.py" for family in ("eos", "junos")
 OTHER_ADMIN_MODULES = sorted(
     ({path.name for path in (ROOT / "src" / "netops_admin").rglob("*.py")} | set(gates.FILE_RULES) | {"unlisted_module.py"}
      | (MOVED.keys() - FORMER_PARTS)
+     # Keep testing every moved layer and reject a new file under the retired role name.
+     | CS_MOVED.keys() | {"legacy.py"}
      | {"exos_access_profiles.py"}  # Still reject its former Admin path after the last caller moved.
      | {name.partition(".")[2] + ".py" for name in gates._registry_layers() if name.startswith(("adapter.", "plan."))})
     - PLATFORMS_ADMITTED
@@ -142,6 +152,8 @@ def test_the_platforms_admission_check_covers_existing_listed_and_unlisted_modul
     assert {"cli.py", "engine.py", "execute.py", "exec_exos.py", "unlisted_module.py"} <= set(OTHER_ADMIN_MODULES)
     assert set(gates.FILE_RULES) - PLATFORMS_ADMITTED <= set(OTHER_ADMIN_MODULES)
     assert not PLATFORMS_ADMITTED & set(OTHER_ADMIN_MODULES)
+    assert len(CS_MOVED) == len(set(CS_MOVED.values())) == 64
+    assert CS_MOVED.keys() == gates.CS_SOURCES.RETIRED["netops_admin"]
     assert len(MOVED) == len(set(MOVED.values())) == 99
     assert MOVED.keys() - FORMER_PARTS <= set(OTHER_ADMIN_MODULES)
 
@@ -152,16 +164,16 @@ def test_platforms_is_admitted_for_gate_and_profiles_only_by_name(tree):
         assert _new_import_errors(tree, name, "from netops_core import platforms\n") == []
         assert _new_import_errors(tree, name, "from netops_core import transport\n")
 
-def test_legacy_adapter_admits_only_core_and_rejects_other_roles_and_plugins(tree):
-    assert _new_import_errors(tree, "legacy.py", "from netops_core.registry import Registry\n") == []
+def test_operation_host_admits_only_core_and_rejects_other_roles_and_plugins(tree):
+    assert _new_import_errors(tree, "operation_host.py", "from netops_core.registry import Registry\n") == []
     for line in ("from netops_helper import config_fortios\n", "import netops_auditor\n",
                  "from netops_core.registry import Other\n", "from netops_plugins import x\n"):
-        assert _new_import_errors(tree, "legacy.py", line), line
+        assert _new_import_errors(tree, "operation_host.py", line), line
 
 @pytest.mark.parametrize(("name", "statement"), [
-    ("legacy.py", "from netops_core.api import AdminDisclosure, Apply, Plan, Preview, Undo"),
-    ("legacy.py", "from netops_core.host import operation_context"),
-    ("legacy.py", "from netops_core.platforms import MANIFEST"),
+    ("operation_host.py", "from netops_core.api import AdminDisclosure, Apply, Plan, Preview, Undo"),
+    ("operation_host.py", "from netops_core.host import operation_context"),
+    ("operation_host.py", "from netops_core.platforms import MANIFEST"),
     ("plugin_host.py", "from netops_core.host import CycleMargin, EosBackup, EosConfiguration, "
                        "EosExecution, JunosExecution, SwitchAccess"),
 ])
@@ -172,7 +184,7 @@ def test_native_binding_imports_require_the_exact_role_path(name, statement):
 
 def test_native_bindings_do_not_grant_transport_or_direct_layer_access():
     forbidden = {
-        "legacy.py": ("from netops_core.host import SwitchAccess", "from netops_core.platforms import device_identity"),
+        "operation_host.py": ("from netops_core.host import SwitchAccess", "from netops_core.platforms import device_identity"),
         "plugin_host.py": ("import datetime", "import fcntl", "import os", "from netops_core import hostkey",
                            "from netops_core import ssh", "from netops_core import transport_access",
                            "from netops_core.disclosure import secret_syntax_cisco", "from netops_core.vault import Credential",
@@ -245,7 +257,7 @@ def test_the_fabric_engine_shell_stays_in_access(tree):
     for name in ("access.py", "engine.py"):
         assert _new_import_errors(tree, name, read_startup)
     assert _new_import_errors(tree, "engine.py", shell)
-    assert _new_import_errors(tree, "legacy.py", "from netops_core import fabric_engine_ssh")
+    assert _new_import_errors(tree, "operation_host.py", "from netops_core import fabric_engine_ssh")
     assert _new_import_errors(tree, "execute.py", "from netops_core.plugins.xt.identity.fabric_engine_ssh import open_session")
     assert _new_import_errors(tree, "profiles.py", "from importlib import import_module")
 
@@ -324,22 +336,38 @@ def test_nxos_backup_only_admits_the_reviewed_imports(tree):
         "import fcntl",
         "import os",
         "from hmac import compare_digest",
-        "from netops.files import read_private, write_private",
-        "from netops_core import hostkey, nxos_config, ssh",
+        "from netops_core.files import read_private, write_private",
+        "from netops_core import hostkey, ssh, tested",
+        "from netops_core.api import Rejected",
+        "from netops_core.domain import Role",
+        "from netops_core.host import current_host",
+        "from ..identity import nxos_config",
         "from netops_core.vault import Credential, VaultError",
     )
     assert _new_import_errors(tree, "backup_nxos.py", "\n".join(statements)) == []
+    alias = tree / "src/netops_admin/backup_nxos.py"
+    assert not alias.exists()
+    errors = _new_import_errors(tree, "backup_nxos.py", "\n".join(statements), role_path=True)
+    assert "src/netops_admin/backup_nxos.py: retired Cisco path" in errors
+    assert any("imports VaultError" in error for error in errors)
+    alias.unlink()
 
     nested = tree / "src" / "netops_admin" / "subpackage"
     nested.mkdir()
-    errors = _new_import_errors(tree, "subpackage/backup_nxos.py", statements[4])
+    errors = _new_import_errors(tree, "subpackage/backup_nxos.py", "from netops_core import hostkey, nxos_config, ssh")
     assert len(errors) == 3
     assert all(" from netops_core" in error for error in errors)
 
+    nested_plugin = gates.CS + "adapter/subpackage/backup_nxos.py"
+    for statement in statements:
+        assert gates._file_import_errors(nested_plugin, statement, frozenset())
     for statement in (
+        "from ..identity import ssh",
+        "from .identity import nxos_config",
+        "from netops_core import nxos_config",
         "import socket",
         "from hmac import new",
-        "from netops.files import sync_directory",
+        "from netops_core.files import sync_directory",
         "from netops_core import session",
         "from netops_core.vault import Vault",
     ):
@@ -415,6 +443,29 @@ def test_current_engine_import_and_profile_boundaries():
     assert gates.profile_errors(ROOT) == []
 
 
+def test_cisco_layer_access_has_an_exact_caller_family_and_target():
+    model = "src/netops_admin/changeset/model.py"
+    host = "src/netops_admin/plugin_host.py"
+    for path, code in (
+        (model, 'def eligibility(): return registry.layer(Family.CISCO, "adapter.acli")'),
+        (model, 'def check_trunk_addition(): return registry.layer(Family.CISCO, "adapter.acli")'),
+        (host, 'def cisco_layer(name): return layer(api.Family.CISCO, name)'),
+    ):
+        assert not gates._file_import_errors(path, code, frozenset())
+        assert gates._file_import_errors(path, code.replace("CISCO", "ARISTA"), frozenset())
+        assert gates._file_import_errors(path, code.replace(", name)", ', "plan.ios")').replace("acli", "aback"),
+                                         frozenset())
+        assert gates._file_import_errors(path.replace("admin/", "admin/sub/"), code, frozenset())
+    assert gates._file_import_errors(model, 'def eligibility(): return registry.layer', frozenset())
+    assert gates._file_import_errors(host, 'def cisco_layer(name): return layer', frozenset())
+    caller = "src/netops_admin/cli.py"
+    call = 'plugin_host.cisco_layer("adapter.acli")'
+    assert not gates._file_import_errors(caller, call, frozenset())
+    for changed in (call.replace("acli", "aback"), "plugin_host.cisco_layer(key)", "load = plugin_host.cisco_layer"):
+        assert gates._file_import_errors(caller, changed, frozenset())
+    assert gates._file_import_errors("src/netops_admin/access.py", call, frozenset())
+
+
 @pytest.mark.parametrize("caller,statement", [
     ("engine.py", "from netops_core import plan_state"),
     ("fortinet_execution.py", "from inspect import signature"),
@@ -432,7 +483,7 @@ def test_planning_imports_are_limited_to_their_callers(tree, caller, statement):
     ("enrollment.py", 'package = plugin_host.xt_layer("plan")\n'),
     ("access.py", 'session = plugin_host.xt_layer("identity.fabric_engine_ssh")\n'),
     ("access.py", 'Plan = plugin_host.xt_layer("plan.fabric_engine_l2").Plan\n'),
-    ("legacy.py", 'fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")\n'),
+    ("operation_host.py", 'fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")\n'),
 ])
 def test_allowed_xt_layer_passes(tree, caller, line):
     assert _new_import_errors(tree, caller, line) == []
@@ -446,7 +497,7 @@ def test_allowed_xt_layer_passes(tree, caller, line):
      "takes adapter from netops_core.plugins.xt through xt_layer"),
     ("cli.py", 'package = plugin_host.xt_layer("plan")\n',
      "takes plan from netops_core.plugins.xt through xt_layer"),
-    ("legacy.py", 'ssh = plugin_host.xt_layer("identity.fabric_engine_ssh")\n',
+    ("operation_host.py", 'ssh = plugin_host.xt_layer("identity.fabric_engine_ssh")\n',
      "takes fabric_engine_ssh from netops_core.plugins.xt.identity through xt_layer"),
     ("cli.py", 'checks = plugin_host.xt_layer("audit.checks_exos")\n',
      "takes checks_exos from netops_core.plugins.xt.audit through xt_layer"),
@@ -476,7 +527,8 @@ def test_xt_layer_outside_the_allowances_is_reported(tree, caller, line, fragmen
 def test_the_gate_checks_every_xt_layer_call_of_the_tree(monkeypatch):
     """Without the XT allowances each xt_layer call of the current tree is one error: the gate sees all of them."""
     calls = {}
-    for path in sorted((ROOT / "src" / "netops_admin").rglob("*.py")):
+    paths = sorted((ROOT / "src" / "netops_admin").rglob("*.py"))
+    for path in paths:
         for node in gates.ast.walk(gates.ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, gates.ast.Call) and (getattr(node.func, "attr", None) == "xt_layer"
                                                     or getattr(node.func, "id", None) == "xt_layer"):
@@ -485,6 +537,7 @@ def test_the_gate_checks_every_xt_layer_call_of_the_tree(monkeypatch):
     for caller in {caller for caller, _, _ in gates.XT_WRITE_IMPORTS}:
         files = {caller, *(part for part, originals in gates.ORIGINS.items() if caller in originals)}
         assert {"src/netops_admin/" + file for file in files} & calls.keys(), caller
+    assert "src/netops_admin/operation_host.py" in calls
     real = gates._rules
 
     def without_xt(relative):

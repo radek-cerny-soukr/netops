@@ -3,14 +3,23 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from netops_admin import plugin_host
-from netops_admin import audit, cisco_accounts
+from netops_admin import audit, plugin_host
 from netops_admin.errors import DEVICE_STATE_CHANGED, OPERATION_UNFINISHED, Rejected, STATE_UNREADABLE
 
 fortios = plugin_host.exports("fortios")
 fortios_tab_admin = plugin_host.exports("fortios_tab_admin")
 _fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
 _eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
+
+
+def _cs():
+    return plugin_host.cisco_layer("adapter.aacct")
+
+
+def _switch_accounts():
+    from netops_admin import switch_accounts
+
+    return switch_accounts
 
 
 @dataclass(frozen=True)
@@ -20,20 +29,28 @@ class Fingerprints:
     legacy: str
 
 
+def _accounts_check(adapter, access, device, text):
+    # The Cisco adapters are the plugin modules themselves, so their refusal is an api error until it is converted.
+    with plugin_host.converting():
+        return adapter.accounts_check(access, device, text)
+
+
 def observe(runtime, adapter, access, device, text):
     if device.platform in _fortinet.tagged_accounts:
         return Fingerprints(*_fortinet.account_fingerprints(adapter, access, device, text,
                                                             runtime.store.secret_tag_key()))
-    if device.platform in ("ios", "iosxe", "nxos") or _eos_accounts.admin_accounts__observe(device):
+    if (_cs().admin_accounts__observe(runtime, adapter, access, device, text)
+            or _eos_accounts.admin_accounts__observe(device)):
         baseline = runtime.store.baseline_document(device.name)
-        expected = cisco_accounts.inventory(device, baseline)
-        present = cisco_accounts.names(cisco_accounts.load(device.platform, text, device.firmware))
+        switch_accounts = _switch_accounts()
+        expected = switch_accounts.inventory(device, baseline)
+        present = switch_accounts.names(switch_accounts.load(device.platform, text, device.firmware))
         if present != expected and baseline:
-            fingerprint = adapter.accounts_check(access, replace(device, accounts=tuple(present)), text)
-            if cisco_accounts.transition(runtime, device, baseline, fingerprint, present) is not None:
+            fingerprint = _accounts_check(adapter, access, replace(device, accounts=tuple(present)), text)
+            if switch_accounts.transition(runtime, device, baseline, fingerprint, present) is not None:
                 return fingerprint
-        return adapter.accounts_check(access, replace(device, accounts=tuple(expected)), text)
-    return adapter.accounts_check(access, device, text)
+        return _accounts_check(adapter, access, replace(device, accounts=tuple(expected)), text)
+    return _accounts_check(adapter, access, device, text)
 
 
 def account_hash(observed):
@@ -65,10 +82,11 @@ def verify(runtime, plan, snapshot, expect):
     if is_plan(plan):
         return engine.verify(plan, snapshot, expect=expect, trusthost_key=runtime.store.secret_tag_key())
     verdict = engine.verify(plan, snapshot, expect=expect)
-    if (expect == "before" and cisco_accounts.FIELD in plan and verdict["object_matches"]
-            and not cisco_accounts.verify_before(runtime, plan, snapshot)):
+    difference = _cs().admin_accounts__verify(runtime, plan, snapshot, expect)
+    if (difference is not None and verdict["object_matches"]
+            and not _switch_accounts().verify_before(runtime, plan, snapshot)):
         return dict(verdict, result="mismatch", object_matches=False,
-                    differences=[*verdict["differences"], "the original Cisco identity credential or scope differs"])
+                    differences=[*verdict["differences"], difference])
     return verdict
 
 
@@ -133,7 +151,8 @@ def may_confirm(record):
 def save_baseline(runtime, device_name, observed, *, pending=None):
     if not isinstance(observed, Fingerprints):
         known = runtime.store.baseline_document(device_name)
-        if known and known.get("cisco_inventory") and match(known, observed):
+        if (known and known.get(_cs().admin_accounts__save_baseline(runtime, device_name, observed, pending=pending))
+                and match(known, observed)):
             return
     runtime.store.save_baseline(device_name, account_hash(observed),
                                 observed.trust if isinstance(observed, Fingerprints) else None, pending=pending)
@@ -162,11 +181,13 @@ def check_baseline(runtime, device, observed, *, preview=False, reconcile=True):
                 if known["accounts"] == plan["accounts_fp"] and known["trust"] == plan["trust_after"]:
                     finalize(runtime, record)
         return
-    if reconcile and (device.platform in ("ios", "iosxe", "nxos") or _eos_accounts.admin_accounts__check_baseline(device)):
-        changed = cisco_accounts.transition(runtime, device, known, observed)
+    if reconcile and (_cs().admin_accounts__check_baseline(runtime, device, observed, preview=preview, reconcile=reconcile)
+                      or _eos_accounts.admin_accounts__check_baseline(device)):
+        switch_accounts = _switch_accounts()
+        changed = switch_accounts.transition(runtime, device, known, observed)
         if changed is not None:
             if not preview:
-                cisco_accounts.finalize(runtime, device, changed)
+                switch_accounts.finalize(runtime, device, changed)
             return
     if reconcile and isinstance(observed, Fingerprints) and known.get("fp_version") == 2:
         if pending is not None:

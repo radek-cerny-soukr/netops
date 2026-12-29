@@ -22,10 +22,13 @@ from enrollment_helpers import certify
 from fake_ios import FakeIos, short
 from test_ios import make_runtime, steps
 
-from netops_admin import engine, exec_ios, execute, ios
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
 
 F = Path(__file__).parent / "fixtures" / "ios_ios_etherchannel"
 FW = "15.2(20200924:215240)"

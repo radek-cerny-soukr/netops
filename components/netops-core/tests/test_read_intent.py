@@ -1,5 +1,7 @@
 """The generic intent check of a planned read: the decisions of a family arrive as parameters (no family module)."""
 
+import pytest
+
 from netops_core.read import intent
 
 
@@ -32,10 +34,11 @@ def check(plans, payloads, **hooks):
         asked.append(args)
         return payloads[(args["target"], args["table"], args.get("interface"))]
 
-    options = dict(lag_selector=lambda platform, name: None, lacp_only=lambda platform: False,
+    options = dict(lag_selector=lambda platform, name: None, port_selector=lambda platform, name: name,
+                   lacp_only=lambda platform: False, normalize_port=normalize,
                    complete_vlan=lambda payload, coverage, complete: complete)
     options.update(hooks)
-    result = intent.check_intent("plan", plans, read_switch, steps=Steps, normalize_port=normalize, membership=membership,
+    result = intent.check_intent("plan", plans, read_switch, steps=Steps, membership=membership,
                                  lag_flags=FLAGS, max_bytes=100, max_limit=5, **options)
     return result, asked
 
@@ -90,6 +93,46 @@ def test_a_vlan_read_with_incomplete_coverage_is_complete_only_where_the_family_
     assert seen == [(True, payload["coverage"], False)]
 
 
+def test_whole_vlan_table_uses_the_normalized_parent_but_filtered_reads_match_the_unit():
+    parents = {"first": "a", "second": "b", "third": "b", "fourth": "a"}
+    records = [{"port": name, "vlans": [10]} for name in ("first", "second", "third")]
+    payload = {"status": "ok", "coverage": COMPLETE, "has_more": False, "records": records}
+    ports = ["a", "b", "c", "second", "fourth"]
+    plan = {"vlan": [{"port": name, "vlan_id": 10, "membership": "tagged"} for name in ports]}
+    selected = []
+
+    def selector(platform, name):
+        selected.append((platform, name))
+        return name if name in ("second", "fourth") else None
+
+    def normalized(name):
+        return {"name": name, "physical": parents.get(name, name)}
+
+    filters = (None, "second", "fourth")
+    result, asked = check([("s", "family_x", plan)], {("s", "port_vlan", key): payload for key in filters},
+                          port_selector=selector, normalize_port=normalized)
+    assert selected == [("family_x", name) for name in ports]
+    assert [args.get("interface") for args in asked] == list(filters)
+    missing = ("incomplete", "observation_missing_or_ambiguous")
+    assert [(item["status"], item.get("reason")) for item in result["checks"]] == [
+        ("pass", None), missing, missing, ("pass", None), missing]
+
+
+@pytest.mark.parametrize("change", [
+    {"coverage": {"complete": False}}, {"coverage": {"complete": True, "warnings": ["partial"]}},
+    {"has_more": True}, {"unparsed": [{"text": "unknown"}]}, {"status": "permission_denied"},
+])
+def test_incomplete_whole_vlan_read_never_uses_partial_rows_or_fetches_another_page(change):
+    rows = [{"port": name, "vlan_id": 10, "membership": "tagged"} for name in ("a", "b")]
+    payload = {"status": "ok", "coverage": COMPLETE, "has_more": False,
+               "records": [{"port": "a", "vlans": [10]}], **change}
+    result, asked = check([("s", "family_x", {"vlan": rows})], {("s", "port_vlan", None): payload},
+                          port_selector=lambda platform, name: None)
+    assert asked == [{"target": "s", "table": "port_vlan", "max_bytes": 100, "limit": 5}]
+    assert result["checks"] == [{"target": "s", "kind": "vlan", "expected": row, "status": "incomplete",
+                                 "reason": "read_incomplete", "read_status": payload["status"]} for row in rows]
+
+
 def test_the_hooks_are_not_asked_for_the_other_kinds_of_checks():
     plans = [("a", "family_x", {"poe": [{"port": "P1", "min_w": 1, "max_w": 3}]})]
     payload = {"status": "ok", "coverage": COMPLETE, "has_more": False, "records": [{"port": "p1", "power_w": 2}]}
@@ -97,7 +140,8 @@ def test_the_hooks_are_not_asked_for_the_other_kinds_of_checks():
     def fail(*args):
         raise AssertionError("not asked")
 
-    result, _ = check(plans, {("a", "poe_port", "P1"): payload}, lag_selector=fail, lacp_only=fail, complete_vlan=fail)
+    result, _ = check(plans, {("a", "poe_port", "P1"): payload}, lag_selector=fail, port_selector=fail,
+                      lacp_only=fail, complete_vlan=fail)
     assert result["status"] == "pass"
 
 

@@ -35,15 +35,16 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_cisco_ios, config_cisco_projection, configuration, engine, server
+from netops_core.plugins.cs.read import config_cisco_ios, config_cisco_projection
+from netops_helper import audit as helper_audit, configuration, engine, server
 from netops_helper.config_buffers import ContentBuilder
-from netops_helper import config_cisco_nxos_adapter as adapter, config_cisco_ios_adapter
+from netops_core.plugins.cs.read import config_cisco_nxos_adapter as adapter, config_cisco_ios_adapter
 from netops_core.plugins.xt.disclosure import config_exos_adapter
 from netops_core.plugins.ar.read import config_arista_eos_adapter
-from netops_helper import config_cisco_xe_adapter
+from netops_core.plugins.cs.read import config_cisco_xe_adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
-from netops_helper.config_indented import NXOS_MARKER, NxosStreamRedactor
+from netops_core.plugins.cs.read.hcfg import config_indented__NXOS_MARKER as NXOS_MARKER, NxosStreamRedactor
 from test_proxy import DEVICE_PIN, _section
 
 REAL = Path(__file__).parent / 'fixtures' / 'real'

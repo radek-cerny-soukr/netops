@@ -239,7 +239,7 @@ def bgp_peers(value, eos_advertised_column):
 
 def route_eos(text, *, missing_hops=None):
     """Parse EOS route rows and report prefix lines with no continuation to a lookup caller."""
-    state = {'vrf': None, 'prefix': None, 'protocol': None, 'in_codes': False, 'pending': False}
+    state = {'vrf': None, 'prefix': None, 'protocol': None, 'in_codes': False, 'pending': False, 'attributes': {}}
     # Full source codes from the cEOS legend; L means VRF leaked, not local.
     codes = {'C': 'connected', 'S': 'static', 'K': 'kernel', 'B': 'bgp', 'B I': 'bgp', 'B E': 'bgp',
              'I': 'isis', 'I L1': 'isis', 'I L2': 'isis', 'R': 'rip',
@@ -249,12 +249,12 @@ def route_eos(text, *, missing_hops=None):
 
     def route(prefix, hop, interface, code):
         return record('route', prefix=prefix, next_hop=hop, interface=port(interface) if interface else None,
-                      protocol=codes.get(code, code.lower()), vrf=state['vrf'])
+                      protocol=codes.get(code, code.lower()), vrf=state['vrf'], **state['attributes'])
 
     def close_prefix():
         if state['pending'] and missing_hops is not None:
             missing_hops.append(state['prefix'])
-        state.update(prefix=None, protocol=None, pending=False)
+        state.update(prefix=None, protocol=None, pending=False, attributes={})
 
     def handle(raw, value):
         m = re.fullmatch(r'VRF:\s*(\S+)', value)
@@ -279,16 +279,19 @@ def route_eos(text, *, missing_hops=None):
             row = route(state['prefix'], None, m[1], state['protocol'])
             state['pending'] = False
             return row
-        m = re.fullmatch(r'([A-Z]{1,2}\d?(?: [A-Z]{1,2}\d?)?)\s+([0-9a-fA-F:.]+/\d+) is directly connected, (\S+)', value)
+        m = re.fullmatch(r'([A-Z]{1,2}\d?(?: [A-Z]{1,2}\d?)?)\s+([0-9a-fA-F:.]+/\d+)'
+                         r'(?: \[(\d+)/(\d+)\])?'
+                         r'(?: is directly connected, (\S+)|(?: via ([0-9a-fA-F:.]+)(?:, (\S+))?)?(?:,? .*)?)', value)
         if m:
             close_prefix()
-            return route(str(ipaddress.ip_network(m[2], strict=False)), None, m[3], m[1])
-        m = re.fullmatch(r'([A-Z]{1,2}\d?(?: [A-Z]{1,2}\d?)?)\s+([0-9a-fA-F:.]+/\d+)(?: \[\d+/\d+\])?(?: via ([0-9a-fA-F:.]+)(?:, (\S+))?)?(?:,? .*)?', value)
-        if m:
-            close_prefix()
-            prefix = str(ipaddress.ip_network(m[2], strict=False))
-            state.update(prefix=prefix, protocol=m[1], pending=not m[3])
-            return route(prefix, str(ipaddress.ip_address(m[3])), m[4], m[1]) if m[3] else []
+            code, network, preference, metric, direct, hop, interface = m.groups()
+            prefix = str(ipaddress.ip_network(network, strict=False))
+            if preference is not None:
+                state['attributes'] = {'preference': int(preference), 'metric': int(metric)}
+            if direct:
+                return route(prefix, None, direct, code)
+            state.update(prefix=prefix, protocol=code, pending=not hop)
+            return route(prefix, str(ipaddress.ip_address(hop)), interface, code) if hop else []
         m = re.fullmatch(r'via ([0-9a-fA-F:.]+)(?:, (\S+))?', value)
         if m and state['prefix']:
             row = route(state['prefix'], str(ipaddress.ip_address(m[1])), m[2], state['protocol'])

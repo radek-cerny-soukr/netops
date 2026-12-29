@@ -14,14 +14,14 @@ def test_switch_services():
 
 
 def check_services():
-    from netops_core import api, host, transport_access
+    from netops_core import api, host, registry, transport_access
     from netops.bootstrap import provide_admin_configuration
-    from netops_admin import access, errors, plugin_host
+    from netops_admin import access, errors, execute, plugin_host
 
     provide_admin_configuration()
-    assert not api.Family.ARISTA.adapted and not api.Family.JUNIPER.adapted
+    assert {api.Family.ARISTA, api.Family.JUNIPER} <= registry.native_families()
 
-    def fail():
+    def fail(*args, **kwargs):
         raise make_error()
 
     def inject(protocol, module, *, renamed=None, sources=None, wrap=None):
@@ -43,6 +43,9 @@ def check_services():
     def signature(error):
         return type(error), error.args, vars(error)
 
+    # The host resolves these callbacks at call time, after bind_group.
+    execute._count_rejection = fail
+    execute._wait_for_ios_enrollment_expiry = fail
     plugin_host.bind_group = inject
     for platform, supplier in (("eos", plugin_host._eos_host), ("junos", plugin_host.host)):
         bound = dict(services(supplier()))
@@ -67,7 +70,10 @@ def check_services():
                 with pytest.raises(type(direct.value)) as returned:
                     with plugin_host.converting():
                         try:
-                            invoke()
+                            if name == "execute.count_rejection":
+                                invoke(object())
+                            else:
+                                invoke()
                         except Exception as inside:
                             assert type(inside) is plugin_type, (platform, name, type(inside))
                             raise

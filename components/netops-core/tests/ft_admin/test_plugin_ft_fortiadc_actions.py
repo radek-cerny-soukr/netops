@@ -127,6 +127,8 @@ def test_certificate(tmp_path, monkeypatch, case):
         expected = refusal(api.Rejected, cert.import_certificate, runtime, *tail, **options)
         pin(expected)
         assert expected[1] and not wire.writes
+        # the import hands Admin the plugin's own adapter; its refusal must block like the refusal of a change
+        assert runtime.store.blocked("adc") == {"device": "adc", "change_id": None, "reason": "administrator table"}
         return
     result = cert.import_certificate(*args, plan["plan_sha256"], **options)
     assert result["result"] == "confirmed"

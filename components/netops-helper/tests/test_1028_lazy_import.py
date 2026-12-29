@@ -6,7 +6,7 @@ import sys
 
 # Measured on 1.0.27: these modules validate or build the catalogue of every family while they are imported.
 LOADED_IN_1_0_27 = frozenset("""
-    eos_chassis legacy port_errors proxy read_policy registry route_fallback server sources tables tables_families
+    eos_chassis port_errors proxy read_policy registry server sources tables tables_families
     topology topology.collect topology.graph topology.plan
 """.split())
 
@@ -29,17 +29,18 @@ prefix, root = 'netops_helper.', Path(netops_helper.__file__).parent
 # From the files: pkgutil.walk_packages would import the packages itself.
 files = [path.relative_to(root).with_suffix('') for path in root.rglob('*.py')]
 names = {'.'.join(path.parts).removesuffix('.__init__') for path in files} - {'__init__', '__main__'} - known
-loaded, seen = {}, set()
+loaded, seen, imported = {}, set(), set()
 for name in ['engine', *sorted(names - {'engine'})]:
-    importlib.import_module(prefix + name)
+    imported.add(importlib.import_module(prefix + name).__name__)
     now = {item for item in sys.modules if item.startswith('netops_core.plugins')}
     if now - seen:
         loaded[name] = sorted(now - seen)
     seen = now
-print(json.dumps({'count': len(names), 'loaded': loaded}))
+assert imported == {prefix + name for name in names}
+print(json.dumps({'count': len(imported), 'loaded': loaded}))
 """, json.dumps(sorted(LOADED_IN_1_0_27))))
     assert found["loaded"] == {}
-    assert found["count"] > 100
+    assert found["count"] == 87
 
 
 def test_the_names_of_the_plugins_stay_available_and_load_on_first_use():

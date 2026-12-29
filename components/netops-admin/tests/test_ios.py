@@ -11,13 +11,17 @@ import pytest
 from conftest import request_bytes
 from fake_ios import NODES, FakeIos, fixture
 
-from netops_admin import audit_gate, exec_ios, execute, ios
+from netops_admin import audit_gate, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.config import DEFAULT_LIMITS, Config, Device
 from netops_admin.engine import build_plan, verify
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.request import parse_request
+from netops_core.plugins.cs.adapter import exec_ios as exec_ios_module
 from approved_apply import approved_apply
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
 
 ACCOUNTS = ("netops-admin", "netops-ro")
 SECRET_TEXT = "k7c Ios Vb8Wn"
@@ -1040,7 +1044,7 @@ def test_recover_after_an_interrupted_apply_waits_for_the_timer_while_someone_is
     with pytest.raises(Killed):
         approved_apply(runtime, "lab-ios", request(device))
     assert device.timer is not None and "description netops-c45-test" in device.interface(device.port)
-    monkeypatch.setattr(exec_ios, "foreign_sessions", lambda _access, _device: 1)
+    monkeypatch.setattr(exec_ios_module, "foreign_sessions", lambda _access, _device: 1)
     settled = execute.recover(runtime, "lab-ios")
     assert len(settled) == 1 and settled[0]["result"] == "reverted", steps(settled[0])
     assert device.timer is None and device.lines == device.saved
@@ -1080,7 +1084,7 @@ def test_recover_reads_the_timer_until_it_ends_without_the_device_clock(tmp_path
             raise Rejected(["read failed"])
 
     device.on_query = flaky
-    monkeypatch.setattr(exec_ios, "foreign_sessions", lambda _access, _device: 1)
+    monkeypatch.setattr(exec_ios_module, "foreign_sessions", lambda _access, _device: 1)
     settled = execute.recover(runtime, "lab-ios")
     assert len(settled) == 1 and settled[0]["result"] == "reverted", steps(settled[0])
     assert len(failures) == 3 and "show clock" not in device.queries
@@ -1089,7 +1093,7 @@ def test_recover_reads_the_timer_until_it_ends_without_the_device_clock(tmp_path
 
 def test_recover_gives_up_at_its_monotonic_limit_when_the_timer_does_not_end(tmp_path, monkeypatch):
     device, runtime = interrupted(tmp_path, "iolxe")
-    monkeypatch.setattr(exec_ios, "foreign_sessions", lambda _access, _device: 1)
+    monkeypatch.setattr(exec_ios_module, "foreign_sessions", lambda _access, _device: 1)
     device.timer["fire"] += datetime.timedelta(hours=2)
     settled = execute.recover(runtime, "lab-ios")
     assert settled[0]["result"] == "unknown" and settled[0]["reason"] == "interrupted", steps(settled[0])
@@ -1149,7 +1153,8 @@ def test_enrollment_self_test_changes_the_description_and_is_reverted(tmp_path, 
 def test_classic_ios_exec_banner_loss_blocks_without_writing(tmp_path, scenario):
     from fake_ios_acl import fixture as acl_fixture
 
-    from netops_admin import enrollment, ios_acl, mcp_server
+    from netops_admin import enrollment, mcp_server
+    ios_acl = plugin_host.cisco_layer("plan.ios_acl")
 
     class BannerLoss(FakeIos):
         checkpoint = None

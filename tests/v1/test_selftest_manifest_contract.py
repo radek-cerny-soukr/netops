@@ -55,7 +55,6 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(value["version"], __version__)
         roles = value["roles"]
-        self.assertEqual(value["version"], "1.0.29")
         self.assertEqual(set(roles), {"helper", "auditor", "admin"})
         admin = ADMIN_TOOLS if changeset.implementation() is None else ADMIN_TOOLS | CHANGESET_TOOLS
         for role, expected in (("helper", HELPER_TOOLS), ("auditor", AUDITOR_TOOLS), ("admin", admin)):
@@ -87,7 +86,11 @@ class SelftestManifestContract(unittest.IsolatedAsyncioTestCase):
         self.assertIn("topology", error.getvalue())
 
     async def test_shipped_manifest_matches_documented_helper_tools(self):
-        await self.manifest()
+        value = await self.manifest()
+        series, patch = __version__.rsplit(".", 1)
+        for number in (int(patch) - 1, int(patch) + 1):
+            with self.subTest(patch=number), self.assertRaises(AssertionError):
+                self.check_manifest(dict(value, version=f"{series}.{number}"))
 
     async def test_image_selftest_needs_no_instance_state_or_credentials(self):
         from unittest.mock import patch

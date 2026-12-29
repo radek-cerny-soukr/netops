@@ -7,8 +7,10 @@ from __future__ import annotations
 from dataclasses import replace
 import datetime
 
+from netops_core import api
+
 import netops_admin
-from netops_admin import family_cisco_change, plugin_host
+from netops_admin import plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import CHANGED_OUTSIDE_PLAN
@@ -36,8 +38,10 @@ def _check_account_read(runtime, adapter, access, plan, device, due):
     state = ft.management_readback(on_fortios, as_api(access), plan, due, device)
     if state is not None:
         return state[0], None
-    if family_cisco_change.waits_for_link(device, plan):
-        return family_cisco_change.observe_link(runtime, access, plan, device, due), None
+    link = plugin_host.cisco_layer("adapter.aapply").execute_change___check_account_read(
+        runtime, access, plan, device, due)
+    if link is not None:
+        return link[0], None
     ft.wait_for_readback(on_fortios, runtime, as_api(access), plan, due, device)
     if not plugin_host.family_layer("eos", "adapter.aapply").execute_change__check_account_read(adapter, plan):
         family_junos_change = plugin_host.family_layer("junos", "adapter.family_junos_change")
@@ -103,7 +107,7 @@ def _batch_write(runtime, adapter, access, record, plan, device, spec, due, undo
         except Exception as exc:
             attempted = result["result"] == "started"
             result.update(result="failed", failure=type(exc).__name__)
-            if isinstance(exc, Rejected):
+            if isinstance(exc, (Rejected, api.Rejected)):
                 result["reason_codes"] = list(exc.reason_codes)
             netops_admin.execute._step(runtime, record, "batch_step_failed", str(index))
             return _batch_return(runtime, adapter, access, record, plan, device, spec, due,
@@ -166,6 +170,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     from netops_admin.fortinet_execution import exec_fortios
     xt = plugin_host.xt_layer("adapter.change_extreme")
     ft = plugin_host.family_layer("fortios", "adapter.change_fortinet")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
     on_fortios = adapter is exec_fortios
 
     def rejected(reason, refusal):
@@ -174,12 +179,12 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     if plan.get("oneshot"):
         return oneshot.run(runtime, adapter, access, record, plan, device, approval_issued_at=approval_issued_at)
     change_id, spec = record["change_id"], netops_admin.execute._spec(record)
-    cisco_identity_change = family_cisco_change.changes_identity(plan)
+    cisco_identity_change = cisco.execute_change___execute("changes_identity", plan)
     try:
         spec = xt.write_spec(spec, as_api(access), plan)
     except Rejected as exc:
         return rejected(exc.reasons[0], dict(reason_codes=exc.reason_codes))
-    refusal = family_cisco_change.bounce_refusal(adapter, record, access, device, plan)
+    refusal = cisco.execute_change___execute("bounce_refusal", adapter, record, access, device, plan)
     if refusal is not None:
         step, *answer = refusal
         if step is not None:
@@ -293,9 +298,11 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     if refused is not None:
         netops_admin.execute._step(runtime, record, "change_not_written", refused)
         return admin_accounts.stop_before_write(runtime, adapter, access, record, plan, device)
-    for family in (ft, family_cisco_change, family_eos_change, family_junos_change, xt):
+    cycles = plugin_host.cisco_steps(cisco.execute_change___execute("cycles"))
+    for family in (ft, cycles, family_eos_change, family_junos_change, xt):
         if family.runs_cycle(device, record, CYCLE_KINDS):
-            return family.run_cycle(runtime, adapter, access, record, plan, device, due, requested)
+            with plugin_host.converting():
+                return family.run_cycle(runtime, adapter, access, record, plan, device, due, requested)
     if ft.switch_port_changed(on_fortios, as_api(access), plan):
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "managed switch port state changed", due)
     if watched and not atomic_batch:
@@ -326,7 +333,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     completed = ntp_checkpoint("before-write")
     if completed is not None:
         return completed
-    failed = family_cisco_change.identity_recheck_failure(cisco_identity_change, runtime, adapter, access, device, record, plan)
+    failed = cisco.execute_change___execute("identity_recheck_failure", cisco_identity_change, runtime, adapter, access,
+                                            device, record, plan)
     if failed is not None:
         netops_admin.execute._step(runtime, record, "identity_recheck_failed", failed)
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "Cisco identity pre-write recheck failed", due)
@@ -353,12 +361,12 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
                 if settled is not None:
                     return settled
             elif not (staged or atomic_batch):
-                family_cisco_change.recheck_before_write(adapter, access, device, plan)
+                cisco.execute_change___execute("recheck_before_write", adapter, access, device, plan)
                 write_spec = family_junos_change.write_spec(
                     runtime.store.secret_tag_key, access, spec, plan,
-                    family_cisco_change.write_spec(cisco_identity_change, access, spec, plan))
+                    cisco.execute_change___execute("write_spec", cisco_identity_change, access, spec, plan))
                 accepted = access.apply(ft.write_commands(api_admin, plan["commands"]), write_spec)
-                family_cisco_change.require_accepted(cisco_identity_change, accepted, plan)
+                cisco.execute_change___execute("require_accepted", cisco_identity_change, accepted, plan)
         finally:
             if watched:
                 access.line_guard = None
@@ -387,7 +395,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             ft.new_login(trusthost, admin_accounts, access, device, plan, adapter,
                          monotonic=netops_admin.execute.time.monotonic,
                          fail_check=runtime.simulate_trust_check_login_failure),
-            family_cisco_change.new_login(cisco_identity_change, runtime, access, device, plan, spec, text, due),
+            cisco.execute_change___execute("new_login", cisco_identity_change, runtime, access, device, plan, spec, text,
+                                           due),
         ) if login is not None]
 
     # The check account reads first and the snapshot of the write account after it. A plan whose check reading needs
@@ -404,10 +413,12 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     try:
         snapshot = ft.audited_snapshot(exec_fortios, access, device.platform)
         after_text, audit_input = (access.snapshot(), None) if snapshot is None else snapshot
-        accounts = (family_cisco_change.accounts_after(runtime, adapter, access, device, record, plan, after_text)
-                    if cisco_identity_change else admin_accounts.observe(runtime, adapter, access, device, after_text))
+        accounts = cisco.execute_change___execute("accounts_after", cisco_identity_change, runtime, adapter, access,
+                                                  device, record, plan, after_text)
+        if accounts is NotImplemented:
+            accounts = admin_accounts.observe(runtime, adapter, access, device, after_text)
         if not (ft.proves_trusthost(trusthost, admin_accounts, runtime, device, record, accounts)
-                or family_cisco_change.journals_accounts(cisco_identity_change, record, accounts)
+                or cisco.execute_change___execute("journals_accounts", cisco_identity_change, record, accounts)
                 or admin_accounts.match(record, accounts)):
             raise Rejected(["the administrator accounts changed during the operation"],
                            reason_codes=[DEVICE_STATE_CHANGED])
@@ -490,7 +501,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
                 netops_admin.execute._step(runtime, record, "batch_step_verified", str(index))
     except Exception as exc:
         detail = type(exc).__name__
-        detail += ft.readback_codes(device.platform, plan, exc.reason_codes if isinstance(exc, Rejected) else ())
+        detail += ft.readback_codes(device.platform, plan, exc.reason_codes if isinstance(exc, (Rejected, api.Rejected)) else ())
         netops_admin.execute._step(runtime, record, "check_identity_failed", detail)
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "check identity unavailable", due, failure=exc)
     completed = ntp_checkpoint()
@@ -507,7 +518,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         netops_admin.execute._step(runtime, record, verified, sessions)
     if record.get("kind") == "enrollment":
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "enrollment self-test", due)
-    left = family_cisco_change.left_to_safeguard(plan)
+    left = cisco.execute_change___execute("left_to_safeguard", plan)
     if left is not None:
         step, detail, reason = left
         netops_admin.execute._step(runtime, record, step, detail)
@@ -528,8 +539,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             # The audit took time: a change of someone else since the snapshot is found while the safeguard is armed.
             last = access.snapshot().encode("utf-8")
             final = admin_accounts.verify(runtime, plan, last, "after")
-        family_cisco_change.require_identity(cisco_identity_change, runtime, adapter, access, device, record, plan,
-                                             last.decode(), "before")
+        cisco.execute_change___execute("require_identity", cisco_identity_change, runtime, adapter, access, device,
+                                       record, plan, last.decode(), "before")
         if ft.trusthost_too_late(trusthost, adapter, access, record, device):
             netops_admin.execute._step(runtime, record, "confirm_skipped", "too close to the trusthost safeguard")
             return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "no time left to confirm", due)
@@ -540,7 +551,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
             or final.get("fortios_object_uuid") != created_uuid):
         netops_admin.execute._step(runtime, record, "final_check_failed", "%d differences" % len(final["differences"]))
         record["final_check_differences"] = final["differences"]
-        fired = (_returned_reason(adapter) if not (trusthost or cisco_identity_change)
+        fired = (_returned_reason(adapter)
+                 if not (trusthost or cisco.execute_change___execute("return_unproven", cisco_identity_change))
                  and _returned(plan, last, access=access, record=record)
                  else "foreign change")
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, fired, due)
@@ -558,8 +570,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         after_removal = access.snapshot()
         text = after_removal.encode("utf-8")
         removed = admin_accounts.verify(runtime, plan, text, "after")
-        family_cisco_change.require_identity(cisco_identity_change, runtime, adapter, access, device, record, plan,
-                                             after_removal, "during")
+        cisco.execute_change___execute("require_identity", cisco_identity_change, runtime, adapter, access, device,
+                                       record, plan, after_removal, "during")
         ft.check_api_removal(api_admin, as_api(access), api_after_checksum)
         ft.check_trusthost_removal(trusthost, admin_accounts, runtime, adapter, access, device, record, after_removal)
     except Exception as exc:
@@ -577,7 +589,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         settled = ntp_settled(ft.NTP_DIFFERS)
         if settled is not None:
             return settled
-        if not (trusthost or cisco_identity_change) and _returned(plan, text, access=access, record=record):
+        if (not (trusthost or cisco.execute_change___execute("return_unproven", cisco_identity_change))
+                and _returned(plan, text, access=access, record=record)):
             return netops_admin.execute._finish(runtime, record, "reverted", _returned_reason(adapter))
         return netops_admin.execute._finish(runtime, record, "unknown", "foreign change after the safeguard was removed",
                        removed["differences"])

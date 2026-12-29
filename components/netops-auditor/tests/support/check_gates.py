@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import ast
 import importlib
+import importlib.util
 import hashlib
 import ipaddress
 import json
@@ -20,6 +21,13 @@ PACKAGE = "netops_auditor"
 CORE_PACKAGE = "netops_core"
 MCP_MODULE = "mcp_server.py"
 MCP_DEPENDENCIES = frozenset({"fastmcp", "pydantic"})
+
+_CS_SPEC = importlib.util.spec_from_file_location(
+    "cs_odkazy", Path(__file__).resolve().parents[3] / "netops-core/tests/support/cs_odkazy.py",
+)
+CS_SOURCES = importlib.util.module_from_spec(_CS_SPEC)
+_CS_SPEC.loader.exec_module(CS_SOURCES)
+
 
 GATE_ORDER = (
     "fixtures_per_rule",
@@ -92,7 +100,7 @@ LEGACY_IDENTITIES = {
 }
 FINAL_COUNTS = {"fortios": 43, "exos": 27, "cisco-ios": 22, "cisco-nxos": 19,
                 "arista-eos": 20, "juniper-junos": 19, "fortiadc": 9, "linux": 28, "ruckus": 19,
-                "fortiswitch": 27}
+                "fortiswitch": 27, "fabric-engine": 24}
 
 
 def fixture_names(identifier):
@@ -186,27 +194,15 @@ def _relative(root: Path, path: Path) -> str:
         return str(path)
 
 
-def _catalog_directory(root: Path) -> Path:
-    return root / "src" / PACKAGE / "catalog"
-
-
 def _catalog_paths(root: Path):
-    directory = _catalog_directory(root)
-    if not directory.is_dir():
-        return None
-    audit = root.parent / "netops-core/src/netops_core/plugins/ft/audit"
     plugins = root.parent / "netops-core/src/netops_core/plugins"
-    return sorted([*directory.glob("*.json"), audit / "fortios.json", *(audit / "catalog").glob("*.json"),
-                   *(path for family in ("xt", "lx", "ru", "ar", "ju")
+    return sorted([plugins / "ft/audit/fortios.json",
+                   *(path for family in ("ft", "xt", "lx", "ru", "ar", "ju", "cs")
                      for path in (plugins / family / "audit/catalog").glob("*.json"))])
 
 
 def _catalog_documents(root: Path):
     paths = _catalog_paths(root)
-    if paths is None:
-        return [], ["catalog directory is missing: src/%s/catalog" % PACKAGE]
-    if not paths:
-        return [], ["catalog directory holds no platform file: src/%s/catalog" % PACKAGE]
     documents, errors = [], []
     for path in paths:
         relative = _relative(root, path)
@@ -433,6 +429,16 @@ def _rule_errors(relative: str, index: int, item) -> list:
 
 
 def gate_catalog(root: Path) -> list:
+    directory = root / "src" / PACKAGE / "catalog"
+    errors = [
+        f"{_relative(root, path)}: catalogs belong in plugins"
+        for path in sorted(directory.rglob("*.json", case_sensitive=False))
+        if path.is_file()
+    ]
+    return errors + _plugin_catalog_errors(root)
+
+
+def _plugin_catalog_errors(root: Path) -> list:
     documents, errors = _catalog_documents(root)
     if not documents:
         return errors
@@ -459,7 +465,12 @@ def gate_catalog(root: Path) -> list:
             % (tuple(getattr(findings, "SEVERITIES", ())), SEVERITIES)
         )
     declared_checks = set()
+    platforms = set()
     for relative, platform, document in documents:
+        if platform in platforms:
+            errors.append(f"{relative}: duplicate catalog for {platform}")
+            continue
+        platforms.add(platform)
         seen = set()
         for item in document["rules"]:
             if isinstance(item, dict) and isinstance(item.get("id"), str):
@@ -502,14 +513,19 @@ def gate_core_stdlib(root: Path) -> list:
     modules = sorted(directory.rglob("*.py"))
     if not modules:
         return ["package directory holds no module: src/%s" % PACKAGE]
-    for path in modules:
-        relative = _relative(root, path)
-        extra = MCP_DEPENDENCIES if path.name == MCP_MODULE else ()
+    core = root.parent / "netops-core"
+    sources = list(CS_SOURCES.sources(root, modules, errors))
+    sources.extend(CS_SOURCES.plugin_sources(core, ("audit",), errors))
+    for path in sources:
+        plugin = path.is_relative_to(core)
+        relative = _relative(root.parent if plugin else root, path)
+        extra = MCP_DEPENDENCIES if not plugin and path.name == MCP_MODULE else ()
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, SyntaxError) as error:
             errors.append("%s is unreadable or not valid Python: %s" % (relative, error))
             continue
+        CS_SOURCES.check(tree, Path(relative), errors, plugin=plugin, role=not plugin)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [alias.name.split(".")[0] for alias in node.names]

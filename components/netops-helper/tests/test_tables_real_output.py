@@ -48,7 +48,11 @@ def test_every_exos_output_is_fully_recognized(directory, table):
     first = result['records'][0]
     if table == 'lldp_neighbor':
         assert first['neighbor_port_subtype'] in (None, 'ifName')
-    assert set(first) == set(t.FIELDS[table])
+    if table == 'route':
+        for row in result['records']:
+            assert set(row) == {'prefix', 'next_hop', 'interface', 'protocol', 'vrf', 'metric', 'best'}
+    else:
+        assert set(first) == set(t.FIELDS[table])
 
 
 def exos_records(directory, table):
@@ -923,8 +927,9 @@ def test_eos_complete_route_codes_on_live_capture_layout(code, expected, layout,
         result = t.parse('arista_eos', 'route', query, text)
         assert result['status'] == 'ok' and not result['unparsed'], result
         (row,) = [row for row in result['records'] if row['prefix'] == prefix]
+        attributes = {} if layout == 'direct' else {'preference': 110, 'metric': 11}
         assert row == {'prefix': prefix, 'next_hop': None if layout == 'direct' else hop,
-                       'interface': 'Vlan10', 'protocol': expected, 'vrf': 'default'}
+                       'interface': 'Vlan10', 'protocol': expected, 'vrf': 'default', **attributes}
 
 
 @pytest.mark.parametrize('profile', ['cisco_ios', 'cisco_xe'])
@@ -932,7 +937,8 @@ def test_ios_ipv6_detail_lookup_from_documentation(profile):
     result = t.parse(profile, 'route', 'ipv6_route_lookup', doc(profile, 'ipv6_route_lookup'))
     assert result['status'] == 'ok' and not result['unparsed'], result
     assert result['records'] == [{'prefix': '2001:db8::/64', 'next_hop': 'fe80::1',
-                                 'interface': 'GigabitEthernet0/1', 'protocol': 'ospf', 'vrf': None}]
+                                 'interface': 'GigabitEthernet0/1', 'protocol': 'ospf', 'vrf': None,
+                                 'preference': 110, 'metric': 10}]
 
 
 @pytest.mark.parametrize('profile', ['cisco_ios', 'cisco_xe'])

@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": null,
+    "model": "Nexus9000 C9300v",
+    "os": "cisco_nxos",
+    "version": "9.3(12)"
+  },
+  "digest": "sha256:cabffedcbb34c53255f35f550fd451bea0be1c86e8a8addd74a617b7789e9277",
+  "digest_kind": "config",
+  "function": "ssh_read",
+  "id": "nexus-9000v-9.3.12.helper.ssh-read.version",
+  "index_digest": null,
+  "kind": "read",
+  "limits": "Virtual switch, no independent comparison of parsed output",
+  "operation": "version",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Helper",
+  "run": "nexus-9000v-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "read-only",
+    "vdom": "none"
+  }
+}

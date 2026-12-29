@@ -4,8 +4,10 @@ from pathlib import Path
 import pytest
 
 from fake_ios import FakeIos
-from netops_admin import engine, exec_ios, execute, ios_acl, ios_save, ios_services
+from netops_admin import engine, execute
 from netops_admin.errors import Rejected
+from netops_core.plugins.cs.adapter import exec_ios, ios_save
+from netops_core.plugins.cs.plan import ios_acl, ios_services
 from test_ios import make_runtime, request, steps
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ios_xe_system_services"

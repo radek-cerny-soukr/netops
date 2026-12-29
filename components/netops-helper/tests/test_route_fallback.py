@@ -5,7 +5,8 @@ from pathlib import Path
 import pytest
 
 from conftest import _target
-from netops_helper import engine, route_fallback, tables
+from netops_core.plugins.cs.read import route_fallback
+from netops_helper import engine, tables
 
 REAL = Path(__file__).parent / 'fixtures/real'
 

@@ -180,7 +180,9 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
     cause = "administrator table"
     try:
         after_text = netops_admin.execute._snapshot(access, adapter, plan["table"])
-        if adapter.accounts_check(access, device, after_text) != record["accounts"]:
+        with plugin_host.converting():
+            accounts = adapter.accounts_check(access, device, after_text)
+        if accounts != record["accounts"]:
             raise Rejected(["the administrator accounts changed during the operation"],
                            reason_codes=[DEVICE_STATE_CHANGED])
         cause = "postcheck rejected"

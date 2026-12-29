@@ -53,7 +53,7 @@ def test_manifest_and_os_contributions(package, os, auditor, admin):
     assert registry.role_family(auditor, Role.AUDITOR) is package.FAMILY
     if admin is not None:
         assert registry.role_family(admin, Role.ADMIN) is package.FAMILY
-    assert registry.role_family("ios", Role.ADMIN) is None
+    assert registry.role_family("ios", Role.ADMIN) is Family.CISCO
     with pytest.raises(KeyError):
         registry.role_family("unknown", Role.AUDITOR)
     ksys = registry.layer(package.FAMILY, "identity.ksys")

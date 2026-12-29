@@ -53,21 +53,23 @@ def operation(request):
 
 
 def test_native_profiles_and_cisco_bindings():
-    from netops_admin import enrollment, legacy, plugin_host
+    from netops_admin import enrollment, plugin_host
 
-    view = legacy.registry()
+    view = plugin_host.registry()
     assert len(view.operations) == 1158
     for os, count in zip(SYSTEMS, (96, 127), strict=True):
         operations = [op for op in view.operations if op.os == os]
         assert len(operations) == count
         assert all(view.select(op).requires_host for op in operations)
     assert not any(op.os == "juniper_junos_els" for op in view.operations)
-    adapted = {op for op in view.operations if isinstance(view.select(op).handler, legacy._Binding)}
-    assert len(adapted) == 453
-    assert {MANIFEST[op.os].vendor for op in adapted} == {"cisco"}
+    assert view is plugin_host.native_registry()
+    assert {plugin.id for plugin in view.plugins} == set(api.Family)
+    cisco = [op for op in view.operations if MANIFEST[op.os].vendor == "cisco"]
+    assert len(cisco) == 453
+    assert all(view.select(op).handler.operation == op for op in cisco)
     paths = [(filename, path) for filename, platform, table, path in plugin_host.profile_files()
              if platform is None and table is None]
-    assert len(paths) == len(set(paths)) == 101
+    assert len(paths) == len(set(paths)) == 101 + 209
     manifest = enrollment.profile_manifest()
     for filename, path in paths:
         assert filename == path.name
@@ -100,10 +102,10 @@ def test_service_sources():
 def test_plan_returns_the_whole_result(operation):
     import test_eos
     import test_junos
-    from netops_admin import engine, legacy, plugin_host
+    from netops_admin import engine, plugin_host
 
     case = test_eos if operation.os == "arista_eos" else test_junos
-    call = legacy.Plan(case.BASELINE.encode(), case.request(), {"firmware": case.FIRMWARE})
+    call = api.Plan(case.BASELINE.encode(), case.request(), {"firmware": case.FIRMWARE})
     key = MANIFEST[operation.os].admin
     plan, selected = plugin_host.plugin_call(operation.name, operation.os, call)
     assert selected is not None
@@ -116,15 +118,15 @@ def test_plan_returns_the_whole_result(operation):
 def test_batch_returns_plan_with_no_operation():
     import test_eos as case
     from test_eos_eos_port_ownership import batch, CREATE_VLAN, MOVE_PORT
-    from netops_admin import engine, legacy, plugin_host
+    from netops_admin import engine, plugin_host
 
-    call = legacy.Plan(case.BASELINE.encode(), batch(CREATE_VLAN, MOVE_PORT), {"firmware": case.FIRMWARE})
+    call = api.Plan(case.BASELINE.encode(), batch(CREATE_VLAN, MOVE_PORT), {"firmware": case.FIRMWARE})
     expected = engine.build_plan("eos", call.snapshot, call.request, **call.options)
     assert plugin_host.plugin_call("batch:update", SYSTEMS[0], call) == (expected, None)
 
 
 def test_direct_pin_checks_inventory_and_undo_before_dispatch(operation, monkeypatch):
-    from netops_admin import legacy, plugin_host
+    from netops_admin import plugin_host
 
     target = "edge"
     record = dict(device=target, plan=dict(table="interface", op="update"))
@@ -148,7 +150,7 @@ def test_direct_pin_checks_inventory_and_undo_before_dispatch(operation, monkeyp
             with view.pin(operation, nullcontext(api.PluginResources(target, services=wrong))):
                 pytest.fail("accepted foreign context")
     for apply in (False, True):
-        call = legacy.Undo("change", "restore", apply=apply, runtime=runtime)
+        call = api.Undo("change", "restore", apply=apply, runtime=runtime)
         for obj, name in ((record, "device"), (record["plan"], "table"), (record["plan"], "op")):
             with monkeypatch.context() as patch:
                 patch.setitem(obj, name, "other")
@@ -172,7 +174,7 @@ def test_direct_pin_checks_inventory_and_undo_before_dispatch(operation, monkeyp
 
 
 def test_single_handler_and_cleanup_on_refusal(operation, monkeypatch):
-    from netops_admin import access, errors, legacy, plugin_host, public_output
+    from netops_admin import access, errors, operation_host, plugin_host, public_output
 
     op = replace(operation, name="disclosure")
     events = []
@@ -194,7 +196,7 @@ def test_single_handler_and_cleanup_on_refusal(operation, monkeypatch):
     try:
         with pytest.raises(errors.Rejected) as caught:
             with plugin_host.converting(), plugin_host.registry().pin(op, scope()) as invoke:
-                invoke(legacy.Disclosure("document"))
+                invoke(operation_host.Disclosure("document"))
         assert events == ["open", "document", "close"]
         assert caught.value.reason_codes[0] is api.VALUE_INVALID
         assert caught.value.reason_details == [{"index": 1}]
@@ -204,7 +206,7 @@ def test_single_handler_and_cleanup_on_refusal(operation, monkeypatch):
         with pytest.raises(host.HostUnavailable):
             host.current_host(Role.ADMIN)
         with pytest.raises(ValueError, match="handler override"):
-            legacy.AdminRegistry(Role.ADMIN, {(op, "default"): refuse})
+            operation_host.AdminRegistry(Role.ADMIN, {(op, "default"): refuse})
         assert type(plugin_host.to_role(plugin_host.to_api(access.SSHConnectionRefused()))) is access.SSHConnectionRefused
     finally:
         plugin_host.host.cache_clear()
@@ -213,7 +215,7 @@ def test_single_handler_and_cleanup_on_refusal(operation, monkeypatch):
 @pytest.mark.parametrize("case", ["eos-interface", "eos-static-route", "junos-interface"])
 def test_real_admin_round_trip_with_simulated_transport(tmp_path, monkeypatch, case):
     from test_plan_required_every_table import CASES
-    from netops_admin import errors, legacy, plugin_host, profiles
+    from netops_admin import errors, plugin_host, profiles
 
     device, runtime, target, request = CASES[case](tmp_path, monkeypatch)
     os = profiles.admin_os(runtime.config.devices[target].platform)
@@ -222,16 +224,16 @@ def test_real_admin_round_trip_with_simulated_transport(tmp_path, monkeypatch, c
     def call(item, **options):
         return plugin_host.plugin_call(operation.name, operation.os, item, target=target, **options)
 
-    preview = call(legacy.Preview(request, runtime=object()), runtime=runtime)
+    preview = call(api.Preview(request, runtime=object()), runtime=runtime)
     assert preview["result"] == "ready"
     before = len(device.applied_blocks)
     with pytest.raises(errors.Rejected) as rejected:
-        call(legacy.Apply(request, runtime=runtime))
+        call(api.Apply(request, runtime=runtime))
     assert rejected.value.reason_codes == ["plan_changed"]
     assert len(device.applied_blocks) == before
-    record = call(legacy.Apply(request, preview["plan_sha256"], runtime=runtime))
+    record = call(api.Apply(request, preview["plan_sha256"], runtime=runtime))
     assert record["result"] == "confirmed"
-    undo = legacy.Undo(record["change_id"], "restore", issue=True, runtime=runtime)
+    undo = api.Undo(record["change_id"], "restore", issue=True, runtime=runtime)
     inverse = call(undo)
     assert inverse["result"] == "ready"
     restored = call(replace(undo, apply=True, expected_plan_sha256=inverse["plan_sha256"]))

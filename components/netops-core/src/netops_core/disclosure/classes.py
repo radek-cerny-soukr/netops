@@ -571,10 +571,11 @@ _POSITIONAL_TYPE_RULES: tuple
 
 @cache
 def _rules():
-    from .credential_steps import _arista_masking, _juniper_masking
+    from .credential_steps import _arista_masking, _cisco_masking, _juniper_masking
 
     usm, community = _juniper_masking().snmp_rules(_rule)
     macsec, isis = _arista_masking().protocol_rules(_rule)
+    cs = _cisco_masking()
     # (class, rule name, compiled pattern over the prefix tail). Specific labels precede generic fallbacks.
     _CLASS_RULES = (
         ("private-key", "wireguard-private-key", _rule(r"^\s*PrivateKey\s*=")),
@@ -671,7 +672,7 @@ def _rules():
          _rule(r'(?:\\?"(?:routing_key|service_key)\\?"|(?<![\w-])(?:routing_key|service_key))\s*:\s*\\?"?')),
         ("token", "cli-option", _rule(r"--(?:token|api-key|api-token|access-token)(?:=|\s+)")),
         ("password-hash", "enc", _rule(r"\bENC\s+")),
-        ("password-hash", "cisco-typed", _rule(r"(?:password|key|key-string|md5)\s+[67]\s+")),
+        *cs.class_rules(_rule),
         ("password-hash", "password-label",
          _rule(r"(?<!\w)(?:enable\s+(?:algorithm-type\s+\S+\s+)?)?(?:password|passwd|secret|encrypted-password|"
                r"root-authentication\s+\S+|pass)(?:\s+(?:level\s+\d+|[0-9]|sha512|sha256|sha1|md5|scrypt|pbkdf2))*"
@@ -686,6 +687,7 @@ def _rules():
         ("password-hash", "account-hash", _rule(r"^[ \t]*[^:\s]+:\$[^:\s]*")),
         ("password-hash", "cli-option", _rule(r"--(?:password|passwd|secret)(?:=|\s+)")),
     )
+    _POSITIONAL_TYPE_RULE_NAMES = _positional_type_rule_names(cs)
     _POSITIONAL_TYPE_RULES = tuple(pattern for _, rule, pattern in _CLASS_RULES if rule in _POSITIONAL_TYPE_RULE_NAMES)
     if _POSITIONAL_TYPE_RULE_NAMES - {rule for _, rule, _ in _CLASS_RULES}:  # a renamed rule must not drop out silently
         raise RuntimeError("unknown positional type rule: %s" % sorted(
@@ -699,13 +701,18 @@ def __getattr__(name):
         return _rules()[0]
     if name == "_POSITIONAL_TYPE_RULES":
         return _rules()[1]
+    if name == "_POSITIONAL_TYPE_RULE_NAMES":
+        from .credential_steps import _cisco_masking
+
+        return _positional_type_rule_names(_cisco_masking())
     raise AttributeError(name)
 
 
 # These rules can match a prefix through a type or algorithm immediately before the value.
-_POSITIONAL_TYPE_RULE_NAMES = frozenset((
-    "authentication-key", "aaa-key", "key-string", "neighbor-password", "ntp-key", "fhrp-text", "cisco-typed",
-    "macsec-key-octet-string", "wpa-psk-set-key", "manual-sa-key"))
+def _positional_type_rule_names(cs):
+    return frozenset((
+        "authentication-key", "aaa-key", "key-string", "neighbor-password", "ntp-key", "fhrp-text",
+        *cs.POSITIONAL_TYPE_RULE_NAMES, "macsec-key-octet-string", "wpa-psk-set-key", "manual-sa-key"))
 
 # A word that no rule takes as a keyword: a rule that also accepts it in place of a token names any value there.
 _PROBE = "Qz9-probe-value"

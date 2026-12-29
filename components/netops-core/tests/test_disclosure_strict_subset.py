@@ -13,9 +13,10 @@ from netops_core.disclosure_strict import (
     keep, markers, project, record, subset_violations, values, withhold,
 )
 from netops_core.disclosure_strict.projection import Projection
+from netops_core.plugins.cs.disclosure import kmask
 
 LAYER = frame.LAYER
-IOS = markers.IOS_MARKER
+IOS = kmask.IOS_MARKER
 
 
 def _p(kind, start=0, end=None, reason="r"):
@@ -93,7 +94,7 @@ def test_same_refuses_a_changed_line_ending():
 
 
 @pytest.mark.parametrize(("platform", "line"), [
-    ("cisco_ios", IOS), ("cisco_ios", " " + IOS), ("cisco_nxos", markers.NXOS_MARKER),
+    ("cisco_ios", IOS), ("cisco_ios", " " + IOS), ("cisco_nxos", kmask.NXOS_MARKER),
     ("juniper_junos", "+ " + markers.JUNOS_MARKER), ("fortios", markers.OPAQUE_LINE),
     ("linux", markers.LOG_BODY), ("cisco_ios", "<REDACTED>"), ("cisco_ios", "  ********"),
 ])
@@ -102,7 +103,7 @@ def test_marker_passes_for_a_registry_marker_of_the_platform(platform, line):
 
 
 @pytest.mark.parametrize(("platform", "line"), [
-    ("cisco_ios", markers.NXOS_MARKER),          # a marker of another platform
+    ("cisco_ios", kmask.NXOS_MARKER),          # a marker of another platform
     ("cisco_ios", "<UNVERIFIED:invented>"),
     ("cisco_ios", "secret text"),                # the source itself is not a marker
     ("cisco_ios", IOS + " secret"),

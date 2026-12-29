@@ -8,7 +8,8 @@ import statistics
 import time
 from typing import Any
 
-from netops_core.registry import lag_members
+from netops_core.api import Family
+from netops_core.registry import lag_members, layer
 
 from .. import plugin_host
 from ..history import changes, kinds, store
@@ -23,8 +24,6 @@ ATTRIBUTES = frozenset({"arp4", "nd6", "dhcp", "dhcp_binding", "user_devices"})
 SOURCE_KINDS = PRESENCE | LINKS | ATTRIBUTES
 UNKNOWN = "unknown"
 SINGLE_SAMPLE_INTERVAL = 900
-# The NX-OS MAC table names the peer link of a vPC pair instead of its port-channel, the port of the LAG table.
-VPC_PEER_LINK = "vPC Peer-Link"
 HISTORICAL_SECONDS = 3600
 
 
@@ -63,7 +62,7 @@ def _port(value):
 
 
 def _aggregate(port):
-    if port == VPC_PEER_LINK:
+    if layer(Family.CISCO, "read.hport").clients_report___aggregate(port):
         return True
     try:
         return normalize_port(port)["aggregate"]

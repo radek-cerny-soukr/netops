@@ -14,8 +14,13 @@ from test_cisco_port_settings import outcome
 from test_ios import make_runtime as ios_runtime, request as ios_request
 from test_nxos import make_runtime as nxos_runtime, request as nxos_request
 
-from netops_admin import cisco_snmp_profile as snmp, exec_nxos, execute
+from netops_admin import execute, plugin_host
 from netops_admin.access import AccessError
+from netops_core import registry
+from netops_core.api import Family
+
+snmp = plugin_host.cisco_layer("plan.cisco_snmp_profile")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 SAVE = {"ios": "write memory", "iosxe": "write memory", "nxos": "copy running-config startup-config"}
 OPS = ("create", "delete")
@@ -65,7 +70,7 @@ class SavingNxos(IdentityNxos):
 def subject(request, tmp_path, monkeypatch):
     if request.param == "nxos":
         device = SavingNxos()
-        monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
+        monkeypatch.setattr(exec_module, "PAUSE", device.advance)
         return device, nxos_runtime(tmp_path, device), "lab-nxos", nxos_request
     device = SavingIos(request.param)
     return device, ios_runtime(tmp_path, device), "lab-ios", lambda **fields: ios_request(device, **fields)

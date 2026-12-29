@@ -1,8 +1,6 @@
-"""Switch Engine (exos) and Fabric Engine (fabric_engine) are out of the legacy adapter.
+"""Native Extreme operations and role startup.
 
-Core legacy, the Helper and the Admin adapter no longer carry Extreme grammars, pair tables or parsers, and the plugin
-list has no adapted layers. The Admin request check before a plugin handler (the host service of the native path)
-stays and refuses a call without a runtime.
+Admin checks each request before the plugin handler and refuses a call without a runtime.
 
 Each role also starts in a clean process and reaches exos and fabric_engine through its registry: the Helper queries,
 the Auditor collection and rules over captured snapshots, the Admin offline plan and the preview and apply over the
@@ -12,7 +10,7 @@ tree before this change (`FROZEN`), so a different result is a failure.
 
 import dataclasses
 import hashlib
-import inspect
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import re
@@ -22,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_core import legacy as core_legacy, plugins, registry
+from netops_core import api, plugins, registry
 from netops_core.api import CapabilityKind as Kind, Family, MissingOperation
 from netops_core.domain import Operation, Role
 from netops_core.profile_request import Request
@@ -51,11 +49,14 @@ FROZEN = {
 
 
 def test_the_legacy_grammars_name_no_extreme_system():
-    from netops_admin import legacy as admin_legacy
+    from netops_admin import operation_host
 
-    assert not set(SYSTEMS) & set(core_legacy.GRAMMARS)
-    assert not set(SYSTEMS) & set(admin_legacy.GRAMMARS)
-    assert set(admin_legacy.GRAMMARS) == set(core_legacy.GRAMMARS)
+    assert find_spec("netops_admin.legacy") is None
+    view = operation_host.registry()
+    for os in SYSTEMS:
+        cap = view.select(Operation(Role.ADMIN, os, "secret_syntax"))
+        assert cap.kind is Kind.DISCLOSURE
+        assert type(cap.handler).__module__ == "netops_core.plugins.xt.adapter.bindings"
 
 
 def test_the_plugin_list_has_no_adapted_layers():
@@ -66,19 +67,20 @@ def test_the_plugin_list_has_no_adapted_layers():
 
 
 def test_extreme_is_native_and_not_adapted():
-    assert Family.EXTREME.adapted is False
+    assert registry.role_family("exos", Role.HELPER) is Family.EXTREME
     assert Family.EXTREME in registry.native_families()
 
 
 def test_core_legacy_has_no_pair_special_case_and_the_helper_no_fabric_parser():
-    from netops_helper import legacy as helper_legacy
+    from netops_helper import plugin_host
 
-    assert not hasattr(core_legacy, "fabric_engine_adapted")
-    assert "pair_tables" not in inspect.signature(core_legacy.admin).parameters
-    assert not hasattr(helper_legacy, "ParseFabric")
-    # A Fabric Engine profile is native: the legacy map declares nothing for it, paired table or not.
-    profile = SimpleNamespace(platform="fabric_engine", table="smlt", ops=("update",), undo_ops=("restore",))
-    assert core_legacy.admin([profile], zoneflex_tables=()) == {}
+    assert find_spec("netops_core.legacy") is None
+    assert find_spec("netops_helper.legacy") is None
+    assert not hasattr(plugin_host, "ParseFabric")
+    view = registry.Registry(Role.ADMIN)
+    cap = view.select(Operation(Role.ADMIN, "fabric_engine", "pair:virtual-ist:create"))
+    assert cap.kind is Kind.STEP_ADAPTER
+    assert type(cap.handler).__module__ == "netops_core.plugins.xt.adapter.bindings"
 
 
 # The request check of the native path: a call without a runtime is refused (L-3) --------------------------------------
@@ -90,22 +92,22 @@ def request(device, table, op, key):
 
 @pytest.mark.parametrize("kind", ["Preview", "Apply", "Pair"])
 def test_a_request_without_a_runtime_is_refused_before_the_plugin(kind, monkeypatch):
-    from netops_admin import legacy as admin_legacy, plugin_host
+    from netops_admin import operation_host, plugin_host
 
     if kind == "Pair":
         operation = Operation(Role.ADMIN, "fabric_engine", "pair:virtual-ist:create")
         capability = Kind.STEP_ADAPTER
-        call = admin_legacy.Pair((request("left", "virtual-ist", "create", "global"),
+        call = operation_host.Pair((request("left", "virtual-ist", "create", "global"),
                                   request("right", "virtual-ist", "create", "global")))
         target = "left"
     else:
         operation = Operation(Role.ADMIN, "exos", "vlan:create")
         capability = Kind.PROFILE
-        call = getattr(admin_legacy, kind)(request("sw", "vlan", "create", "guest"))
+        call = getattr(api, kind)(request("sw", "vlan", "create", "guest"))
         target = "sw"
     assert call.runtime is None
     with pytest.raises(MissingOperation) as refused:
-        admin_legacy.checked_request(operation, capability, target, None, call)
+        operation_host.checked_request(operation, capability, target, None, call)
     assert refused.value.operation == operation
     # Exercise the actual dispatch path as well. A rejected request must not even need a host.
     monkeypatch.setattr(plugin_host, "operation_host", lambda *_: pytest.fail("unexpected host lookup"))
@@ -115,9 +117,9 @@ def test_a_request_without_a_runtime_is_refused_before_the_plugin(kind, monkeypa
     # The same call with a runtime that knows the devices passes the check: the missing runtime caused the refusal.
     devices = {name: SimpleNamespace(platform=operation.os) for name in ("sw", "left", "right")}
     runtime = SimpleNamespace(config=SimpleNamespace(devices=devices))
-    assert admin_legacy.checked_request(operation, capability, target, runtime, call).runtime is runtime
+    assert operation_host.checked_request(operation, capability, target, runtime, call).runtime is runtime
     with_runtime = dataclasses.replace(call, runtime=runtime)
-    assert admin_legacy.checked_request(operation, capability, target, None, with_runtime).runtime is runtime
+    assert operation_host.checked_request(operation, capability, target, None, with_runtime).runtime is runtime
 
 
 # Each role reaches exos and fabric_engine through its registry, with the result measured before this change ----------
@@ -183,10 +185,10 @@ def counts(view):
 
 
 def helper_summary(_root):
-    from netops_helper import legacy
+    from netops_helper import plugin_host
     from netops_helper.query_catalog import READ_QUERIES
 
-    view = legacy.build_registry()
+    view = plugin_host.registry()
     rows = {}
     for os in SYSTEMS:
         profile = view.systems[os].role_keys.helper
@@ -198,10 +200,10 @@ def helper_summary(_root):
                 entry = pinned(view, operation, None)
                 rows[os].append([operation.name, cap.kind.value, list(cap.slots),
                                  entry is READ_QUERIES[profile][operation.name],
-                                 plain(pinned(view, operation, legacy.Slots()))])
+                                 plain(pinned(view, operation, api.Slots()))])
             else:
                 text = "unclassified text"
-                projection = pinned(view, operation, legacy.Disclosure("unknown", text))
+                projection = pinned(view, operation, api.ReadDisclosure("unknown", text))
                 rows[os].append([operation.name, cap.kind.value, plain(projection), text in repr(projection)])
     return view, rows
 
@@ -212,10 +214,10 @@ SNAPSHOTS = {"exos": ("exos", AUDITOR_FIXTURES / "exos-switch-engine" / "5320-48
 
 
 def auditor_summary(_root):
-    from netops_auditor import collect, engine, legacy
+    from netops_auditor import collect, engine, plugin_host
     from netops_auditor.platforms import PLATFORMS
 
-    view = legacy.start()
+    view = plugin_host.registry()
     rows = {}
     for os, (key, path) in SNAPSHOTS.items():
         snapshot, _event = collect.collect_file("device", key, str(path), "default")
@@ -249,6 +251,9 @@ def preview_fields(answer):
 
 
 def admin_summary(root):
+    from exos_reference import pin_admin_version
+
+    pin_admin_version()
     sys.path.insert(0, str(COMPONENTS / "netops-admin" / "tests"))
     from netops.bootstrap import provide_admin_configuration
 
@@ -256,7 +261,7 @@ def admin_summary(root):
     import test_fabric_engine_pair as fe_pair
     import test_plan_required_every_table as every_table
     from conftest import FIXTURES, WARN_MODES, request_bytes
-    from netops_admin import approval, gate, legacy, plugin_host
+    from netops_admin import approval, gate, operation_host, plugin_host
     from netops_admin.errors import Rejected
     from netops_admin.request import parse_request
 
@@ -270,22 +275,22 @@ def admin_summary(root):
     with pytest.MonkeyPatch.context() as patch:
         patch.setitem(gate._FALLBACK, "input", gate.Input(document=dict(WARN_MODES)))
         patch.setattr(approval, "DEFAULT", approval.OFF)
-        view = legacy.registry()
+        view = operation_host.registry()
         assert plugin_host.registry().select(Operation(Role.ADMIN, "exos", "vlan:create")).handler \
             is view.select(Operation(Role.ADMIN, "exos", "vlan:create")).handler
 
         # Offline plans from the captured snapshots of the Admin tests.
         vlan = parse_request(request_bytes(table="vlan", key="guest", changes={"tag": 3000}))
         options = {"firmware": "33.7.1.6", "protected": {"vlan": ["Default"]}, "ports": None, "vdom": None}
-        exos_plan = call("vlan:create", "exos", legacy.Plan((FIXTURES / "exos_33_7_1.conf").read_bytes(), vlan,
+        exos_plan = call("vlan:create", "exos", api.Plan((FIXTURES / "exos_33_7_1.conf").read_bytes(), vlan,
                                                             options), "offline", None)
 
         # Preview, refused apply without the plan hash and apply over the fake Switch Engine transport.
         device, runtime, name, item = every_table.CASES["exos-vlan"](root / "exos", patch)
         operation = f"{item.table}:{item.op}"
-        preview = plugin_host.plugin_call(operation, "exos", legacy.Preview(item), target=name, runtime=runtime)
-        refused = call(operation, "exos", legacy.Apply(item), name, runtime)
-        record = plugin_host.plugin_call(operation, "exos", legacy.Apply(item, preview["plan_sha256"]), target=name,
+        preview = plugin_host.plugin_call(operation, "exos", api.Preview(item), target=name, runtime=runtime)
+        refused = call(operation, "exos", api.Apply(item), name, runtime)
+        record = plugin_host.plugin_call(operation, "exos", api.Apply(item, preview["plan_sha256"]), target=name,
                                          runtime=runtime)
         rows["exos"] = {"plan": exos_plan, "preview": preview_fields(preview), "refused": refused,
                         "applied": record["result"], "blocks": without_safeguard_name(device.applied_blocks)}
@@ -294,11 +299,11 @@ def admin_summary(root):
         lab, runtime, body, peers = fe_pair.mcp_pair_lab(root / "fabric_engine", patch)
         requests = plugin_host.xt_layer("plan.fabric_engine_pair").requests(**body)
         operation = "pair:virtual-ist:create"
-        preview = plugin_host.plugin_call(operation, "fabric_engine", legacy.Pair(requests), target=peers[0],
+        preview = plugin_host.plugin_call(operation, "fabric_engine", operation_host.Pair(requests), target=peers[0],
                                           runtime=runtime)
-        refused = call(operation, "fabric_engine", legacy.Pair(requests, apply=True,
+        refused = call(operation, "fabric_engine", operation_host.Pair(requests, apply=True,
                                                                expected_plan_sha256="0" * 64), peers[0], runtime)
-        record = plugin_host.plugin_call(operation, "fabric_engine", legacy.Pair(
+        record = plugin_host.plugin_call(operation, "fabric_engine", operation_host.Pair(
             requests, apply=True, expected_plan_sha256=preview["plan_sha256"]), target=peers[0], runtime=runtime)
         rows["fabric_engine"] = {"preview": preview_fields(preview), "refused": refused, "applied": record["result"],
                                  "writes": plain(lab.writes), "sides": plain(lab.sides)}
@@ -310,7 +315,7 @@ def summary(role, root):
     for os in SYSTEMS:
         (root / os).mkdir(parents=True, exist_ok=True)
     view, rows = {"helper": helper_summary, "auditor": auditor_summary, "admin": admin_summary}[role](root)
-    return {"role": role, "counts": counts(view), "adapted": Family.EXTREME.adapted,
+    return {"role": role, "counts": counts(view), "adapted": Family.EXTREME not in registry.native_families(),
             "other_roles": sorted({name.split(".")[0] for name in sys.modules
                                    if name.split(".")[0] in ("netops_helper", "netops_auditor", "netops_admin")}
                                   - {"netops_" + role}),

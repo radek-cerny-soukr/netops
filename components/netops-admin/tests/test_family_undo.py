@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import execute, execute_undo, execute_values, family_cisco_undo, plugin_host
+from netops_admin import execute, execute_values, plugin_host
 from netops_admin.errors import Rejected
 
 PACKAGE = Path(execute.__file__).parent
@@ -64,7 +64,8 @@ def test_the_kinds_are_those_of_the_journal():
 
 
 def kinds():
-    from netops_admin import cisco_restore, ios_save, nxos
+    from netops_core.plugins.cs.adapter import cisco_restore, ios_save
+    from netops_core.plugins.cs.plan import nxos
     eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
     eos_save = plugin_host.family_layer("eos", "adapter.eos_save")
     eos_snmp_user = plugin_host.family_layer("eos", "plan.eos_snmp_user")
@@ -103,7 +104,7 @@ def test_an_irreversible_record_is_refused_with_the_text_of_its_family(name):
 
 
 def test_a_returned_capture_is_refused_before_the_common_check():
-    from netops_admin import cisco_capture_profiles
+    from netops_core.plugins.cs.plan import cisco_capture_profiles
 
     record = {"status": "finished", "result": "reverted", "reason": cisco_capture_profiles.SPAN_COMPLETE,
               "plan": {"platform": "iosxe"}}
@@ -160,18 +161,19 @@ def test_a_repeated_fabric_engine_undo_keeps_its_two_answers(monkeypatch, counte
 
 @pytest.mark.parametrize("preview", (False, True))
 def test_the_undo_of_an_snmp_user_is_counted_before_its_refusal_is_created(monkeypatch, preview):
-    from netops_admin.cisco_snmp_profile import USER
+    from netops_core import api
+    from netops_core.plugins.cs.adapter import aback
+    from netops_core.plugins.cs.plan.cisco_snmp_profile import USER
     from netops_admin.slots import SECRET_CREATE
 
     order = []
 
-    class Refusal(Rejected):
+    class Refusal(api.Rejected):
         def __init__(self, *arguments, **fields):
             order.append("refused")
             super().__init__(*arguments, **fields)
 
-    for module in (execute_undo, family_cisco_undo):
-        monkeypatch.setattr(module, "Rejected", Refusal, raising=False)
+    monkeypatch.setattr(aback, "Rejected", Refusal)
     monkeypatch.setattr(execute, "_count_rejection", lambda _runtime: order.append("counted"))
     journal = Journal(SECRET_CREATE)
     journal.record["plan"] = {"table": USER}

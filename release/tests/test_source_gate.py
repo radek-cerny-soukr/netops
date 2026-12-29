@@ -954,7 +954,7 @@ class SharedProductBoundaries(unittest.TestCase):
         for path in (role, plugin):
             self.assertTrue(any(path.name in error for error in errors), errors)
 
-    def test_reviewed_copy_does_not_exempt_the_role_file_or_a_changed_ratio(self):
+    def test_role_copy_is_reported_at_the_threshold_and_when_the_ratio_changes(self):
         helper = self.root / "components/netops-helper/src/netops_helper/config_cisco_ios_adapter.py"
         plugin = self.root / "components/netops-core/src/netops_core/plugins/ar"
         (plugin / "read").mkdir(parents=True)
@@ -970,10 +970,12 @@ class SharedProductBoundaries(unittest.TestCase):
         other.write_text(lines(20))
         prefix = f"rule 5: {helper.relative_to(self.root).as_posix()} copies "
         threshold = prefix + f"{other.relative_to(self.root).as_posix()} (40 % of lines, another name)"
-        self.assertEqual(gate.import_boundary_errors(self.root), [threshold])
+        original = prefix + f"{reviewed.relative_to(self.root).as_posix()} (44 % of lines, another name)"
+        retired = "netops-helper/src/netops_helper/config_cisco_ios_adapter.py: retired Cisco path"
+        self.assertCountEqual(gate.import_boundary_errors(self.root), [retired, threshold, original])
         reviewed.write_text(lines(23))
         changed = prefix + f"{reviewed.relative_to(self.root).as_posix()} (46 % of lines, another name)"
-        self.assertCountEqual(gate.import_boundary_errors(self.root), [threshold, changed])
+        self.assertCountEqual(gate.import_boundary_errors(self.root), [retired, threshold, changed])
 
     def test_source_gate_runs_plugin_startup(self):
         plugin = self.root / "components/netops-core/src/netops_core/plugins/example.py"

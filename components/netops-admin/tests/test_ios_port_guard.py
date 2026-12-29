@@ -12,12 +12,15 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import gate, ios_cycle, ios_port_guard, port_guard
-from netops_admin.ios_port_guard import Unreadable
+from netops_admin import gate, plugin_host, port_guard
+from netops_core.plugins.cs.adapter.ios_port_guard import Unreadable
 from oneshot_endpoint_replay import capture, replay
 from test_ios_ios_port_maintenance import PORT as IOS_PORT, codes, cycle, device_with, runtime_for
 from test_ios_xe_port_maintenance import Switch, make_runtime as xe_runtime
 from test_port_guard import enforcing, recorded
+
+ios_cycle = plugin_host.cisco_layer("adapter.ios_cycle")
+ios_port_guard = plugin_host.cisco_layer("adapter.ios_port_guard")
 
 CAPTURES = Path(__file__).parent / "fixtures" / "port_guard" / "ios"
 NODES = {"ios": "iosvl2-15.2", "iosxe": "iol-l2-xe-17.18.2"}

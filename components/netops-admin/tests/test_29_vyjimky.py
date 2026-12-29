@@ -3,6 +3,8 @@
 import pytest
 
 from netops_admin import access, errors, execute
+from netops_core import registry
+from netops_core.domain import Role
 from test_junos_aaa_maintenance import NAME, apply, arguments, maintenance, served
 
 
@@ -114,7 +116,8 @@ def test_busy_junos_preview_counts_as_rejection(tmp_path):
 
 
 @pytest.mark.parametrize("platform", ["eos", "junos"])
-@pytest.mark.parametrize("source", ["accounts", "snapshot", "ssh", "ssh_refusal"])
+@pytest.mark.parametrize("source", ["accounts", "snapshot", "ssh", "ssh_refusal",
+                                    "plugin_accounts", "plugin_snapshot", "plugin_ssh_refusal"])
 def test_timed_cycle_postcheck(tmp_path, monkeypatch, platform, source):
     from netops_admin import oneshot
 
@@ -125,6 +128,15 @@ def test_timed_cycle_postcheck(tmp_path, monkeypatch, platform, source):
     delivered = notifications(runtime)
     adapter = execute._adapters()[platform]
     owner, member = (adapter, "accounts_check") if source == "accounts" else (device, "snapshot")
+    refusal, kind = errors.Rejected, source
+    if source.startswith("plugin_"):
+        # The class the plugin itself raises, for the accounts from the plugin's own function below the adapter.
+        kind = source.removeprefix("plugin_")
+        layer = registry.layer(registry.role_family(platform, Role.ADMIN), f"adapter.exec_{platform}")
+        refusal = layer.Rejected
+        assert refusal is not errors.Rejected
+        if kind == "accounts":
+            owner, member = layer, "accounts_check"
     original = getattr(owner, member)
     injected = []
 
@@ -134,10 +146,10 @@ def test_timed_cycle_postcheck(tmp_path, monkeypatch, platform, source):
             injected.append(source)
             if source == "ssh":
                 raise access.SSHConnectionRefused()
-            if source == "ssh_refusal":
-                raise errors.Rejected(["connection refused"], reason_codes=["ssh_connection_refused"],
-                                      reason_details=[{"code": "ssh_connection_refused"}])
-            raise errors.Rejected(["unreadable accounts"])
+            if kind == "ssh_refusal":
+                raise refusal(["connection refused"], reason_codes=["ssh_connection_refused"],
+                              reason_details=[{"code": "ssh_connection_refused"}])
+            raise refusal(["unreadable accounts"])
         return original(*args, **kwargs)
 
     monkeypatch.setattr(owner, member, fail_once)
@@ -153,7 +165,7 @@ def test_timed_cycle_postcheck(tmp_path, monkeypatch, platform, source):
     else:
         assert record["reason"] == "administrator table"
         assert record["device_blocked"] and runtime.store.blocked(name)
-        if source == "ssh_refusal":
+        if kind == "ssh_refusal":
             assert record["reason_codes"] == ["ssh_connection_refused"]
             assert record["reason_details"] == [{"code": "ssh_connection_refused"}]
 

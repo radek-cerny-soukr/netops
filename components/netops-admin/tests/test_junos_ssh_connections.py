@@ -19,10 +19,10 @@ from fake_junos import FakeJunos
 from fake_nxos import FakeNxos
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY
 from legacy_cycle import legacy_cycle  # noqa: F401 (fixture)
-from netops_admin import family_cisco_device_access
-from netops_admin import access, execute, ios_cycle, plugin_host
+from netops_admin import access, execute, plugin_host
 from netops_core import hostkey, session, ssh
 from netops_core.vault import Credential
+from netops_core.plugins.cs.adapter import family_cisco_device_access
 from test_cisco_routing_profiles import RoutingIos, request as routing_request
 from test_eos import make_runtime as eos_runtime, request as eos_request
 from test_execute import request as fortios_request
@@ -39,6 +39,8 @@ from test_nxos import make_runtime as nxos_runtime, request as nxos_request
 from test_junos_admin_profiles import Cluster, Switch
 from test_junos_junos_port_maintenance import cycle_request as junos_cycle_request
 from test_junos_junos_targeted_clear import CLEARED, NEVER, PORT as JUNOS_PORT, device_for, request as clear_request
+
+ios_cycle = plugin_host.cisco_layer("adapter.ios_cycle")
 
 family_eos_device_access = plugin_host.family_layer("eos", "adapter.family_eos_device_access")
 eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
@@ -570,6 +572,9 @@ def test_timed_cycle_reports_refusal_and_reads_rollback_with_fresh_ssh(tmp_path,
     result = cycle.apply(runtime, name, cycle.BOUNCE, request, expected_plan_sha256=preview["plan_sha256"])
     assert refusals and result["result"] == "reverted", result
     assert result["reason_codes"] == ["ssh_connection_refused"]
+    if platform == "ios":
+        detail, = (step["detail"] for step in result["steps"] if step["step"] == "postcheck_failed")
+        assert detail == "SSHConnectionRefused: The device refused the SSH connection during setup."
     assert fake.snapshot() == before
     if platform != "eos":
         rollback, = (marker for marker, lines in zip(transport.writes, transport.written_commands)

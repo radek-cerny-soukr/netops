@@ -5,12 +5,17 @@ from pathlib import Path
 import pytest
 
 from fake_nxos import fixture
-from netops_admin import engine, exec_nxos, execute, nxos
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core import registry
+from netops_core.api import Family
 from test_nxos import make_runtime, request
 from test_nxos_nxos_switchport_admin import LabNxos, VLAN
 from test_nxos_nxos_routing_admin import measured as measured_l3
+
+nxos = plugin_host.cisco_layer("plan.nxos")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 DEVICE = "lab-nxos"
 PORT = "Ethernet1/64"
@@ -65,7 +70,7 @@ class BatchNxos(LabNxos):
 @pytest.fixture
 def lab(tmp_path, monkeypatch):
     device = BatchNxos()
-    monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", device.advance)
     return device, make_runtime(tmp_path, device)
 
 
@@ -78,7 +83,9 @@ def test_lab_fixtures_identify_idle_port_and_missing_vlan(lab):
     assert nxos.nxos_version(captured(lab, "version")) == "9.3(12)"
     assert nxos.vlan_status(captured(lab, "vlan"), "3966") is None
     assert nxos.status_row(captured(lab, "status"), PORT)["status"] == "notconnec"
-    assert nxos.membership_status(captured(lab, "switchport"), PORT) == nxos.MEMBERSHIP_DEFAULTS
+    # The planner lookup binds the shared VLAN conversions; the plugin module alone relies on an earlier test for them.
+    planner = engine.adapter_for("nxos")
+    assert planner.membership_status(captured(lab, "switchport"), PORT) == nxos.MEMBERSHIP_DEFAULTS
 
 
 @pytest.mark.parametrize("second_port", (False, True))

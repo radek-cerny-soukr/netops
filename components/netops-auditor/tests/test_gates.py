@@ -1,4 +1,5 @@
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -9,6 +10,7 @@ from netops_auditor import query
 from netops_auditor.engine import registered_checks, rule_engine, load_catalog, run
 from netops_core.plugins.ft.identity.fortios import parse
 from netops_auditor.store import Store
+from test_catalog_gate import _details, _only_gate_failed, _run, _tree
 
 FIXTURES = Path(__file__).parent / "fixtures"
 RULE_FIXTURES = FIXTURES / "rules"
@@ -263,6 +265,28 @@ def test_gate_no_fixture_folder_without_a_rule():
         catalogued.extend(item["id"] for item in document["rules"])
     assert present == sorted(catalogued)
     assert set(RULE_IDS) <= set(catalogued)
+
+
+def test_gate_rejects_every_catalog_in_the_auditor_role(tmp_path):
+    root = _tree(tmp_path)
+    clean = _run(root)
+    assert clean.returncode == 0, clean.stdout + clean.stderr
+    assert _details(clean, "catalog") == []
+
+    catalog = root / "src/netops_auditor/catalog"
+    (catalog / "nested").mkdir(parents=True)
+    cisco = root.parent / "netops-core/src/netops_core/plugins/cs/audit/catalog"
+    for name in ("cisco-ios.json", "cisco-nxos.json"):
+        shutil.copyfile(cisco / name, catalog / name)
+    for name in ("new.json", "nested/new.json"):
+        (catalog / name).write_text('{"rules": []}', encoding="utf-8")
+
+    result = _run(root)
+    _only_gate_failed(result, "catalog")
+    assert _details(result, "catalog") == [
+        f"src/netops_auditor/catalog/{name}: catalogs belong in plugins"
+        for name in ("cisco-ios.json", "cisco-nxos.json", "nested/new.json", "new.json")
+    ]
 
 
 def test_gate_every_rule_names_an_implemented_check():

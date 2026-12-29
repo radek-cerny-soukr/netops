@@ -169,7 +169,7 @@ def _exos_credentials(output):
 
 
 def _xe_fhrp(output):
-    from netops_helper.triage_health import xe_redact_fhrp
+    from netops_core.plugins.cs.read.fhrp import xe_redact_fhrp
     return xe_redact_fhrp(output)
 
 

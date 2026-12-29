@@ -71,6 +71,8 @@ RELEASED_CHANGELOG = {
     "1.0.11": ("29524175460f295a9134dc2669cda9592062d85fd7e756072328760c3c4c50c0",),
     "1.0.12": ("ed3aa8d039f6d9e694c8f1193b25203f824ee294c7c4e68efd68fa8b768886cb",),
     "1.0.13": ("9c7f070c4eb2fa7f0d7a18dfd0c5ae27df5e08fdd304cd029c85834ec73c913d",),
+    # Only the transfer link now points to the Upgrade section of the release notes.
+    "1.0.25": ("4dc2f3ca0da7c72df068765408032d62f0d0bda552201c40bb7f953401b0e17b",),
 }
 
 NOT_REQUIRED = re.compile(

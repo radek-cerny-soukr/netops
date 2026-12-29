@@ -17,9 +17,9 @@ from netops_core.vault import PRIVATE_KEY_HEADER
 from netops_core.transport_snmp import validate_snmp_usm
 from netops_core.validation import unprintable_character
 
-from .inventory import (CONFIG_ONLY_ADMIN_PROFILES, INVENTORY_CATEGORIES, InventoryError,
-                        configuration_access_only, ios_management_read_only, unique_object)
-from .query_catalog.cisco import IOS_XE_ADMIN_READS
+from . import deferred, inventory
+from .inventory import INVENTORY_CATEGORIES, InventoryError, configuration_access_only, unique_object
+from .plugin_host import cs_proxy as _cs
 from .query_catalog.model import DEVICE_TYPES
 from netops_core.read.policy import normalize_platform
 from .query_catalog import READ_QUERIES
@@ -53,7 +53,17 @@ class EgressScopeError(PolicyScopeError):
 
 LEGACY_SSH_PROFILES = ("rsa-sha1", "rsa-sha1-dh14")
 CREDENTIAL_KINDS = ("password", "ssh-key")
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "fabric_engine"}) | CONFIG_ONLY_ADMIN_PROFILES
+
+
+@deferred.once
+def _admin_bounded_platforms():
+    return frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex",
+                      *_cs().auth__ADMIN_BOUNDED_PLATFORMS, "fabric_engine"}) | inventory.CONFIG_ONLY_ADMIN_PROFILES
+
+
+__getattr__ = deferred.attributes(
+    __name__, ADMIN_BOUNDED_PLATFORMS=_admin_bounded_platforms,
+    CONFIG_ONLY_ADMIN_PROFILES=lambda: inventory.CONFIG_ONLY_ADMIN_PROFILES)
 _ENVELOPE_KEYS = {
     "alias",
     "host",
@@ -559,22 +569,14 @@ class TargetAuth:
             raise AuthenticationContextError("authentication context has invalid port")
         if (result.account_role, result.role_boundary) != ("read-only", None) and not (
             result.account_role == "admin-bounded" and result.role_boundary == "catalogue"
-            and result.ssh_platform in ADMIN_BOUNDED_PLATFORMS
+            and result.ssh_platform in _admin_bounded_platforms()
         ):
             raise AuthenticationContextError(
                 "target is not explicitly enrolled as a read-only account or as an"
                 " admin-bounded account on a supported platform"
             )
-        if result.ssh_platform == "cisco_xe" and result.account_role == "admin-bounded" and (
-            set(result.enabled_queries) - IOS_XE_ADMIN_READS or
-            (not result.enabled_queries and "read" not in result.read_inventory.get("config_access", ()))
-        ):
-            raise AuthenticationContextError("an IOS XE admin-bounded account is limited to supported diagnostic queries")
-        if result.ssh_platform == "cisco_ios" and result.account_role == "admin-bounded" and not (
-            ios_management_read_only(result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm)
-        ):
-            raise AuthenticationContextError("an IOS admin-bounded account is limited to supported diagnostic queries")
-        if result.ssh_platform in CONFIG_ONLY_ADMIN_PROFILES and result.account_role == "admin-bounded" and not (
+        _cs().auth__TargetAuth__decode(result, AuthenticationContextError=AuthenticationContextError)
+        if result.ssh_platform in inventory.CONFIG_ONLY_ADMIN_PROFILES and result.account_role == "admin-bounded" and not (
             configuration_access_only(result.enabled_queries, result.sftp_roots, result.read_inventory, result.snmp_usm)
         ):
             raise AuthenticationContextError("a configuration admin-bounded account is limited to config_access")

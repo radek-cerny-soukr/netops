@@ -58,14 +58,14 @@ name: port3  status: up
 name: err!  ip: 192.0.2.2/24  status: down
 name: port4  status: unknown'''
 identity = dict(hostname='edge', model=None, serial_number=None, os_version='1', uptime=None)
+CONNECTED = {'prefix': '::1/128', 'next_hop': None, 'interface': 'root', 'protocol': 'connected', 'vrf': 'default'}
+CONNECTED_LOOKUP = dict(CONNECTED, preference=0, metric=0, best=True)
 
 
 def test_lookup():
     assert ft.blank('FortiGate-60F # ') is True
     assert ft.blank('data') is False
-    assert ft.routes('route', lookup, tables=host) == ([
-        {'prefix': '::1/128', 'next_hop': None, 'interface': 'root', 'protocol': 'connected', 'vrf': 'default'}
-    ], [])
+    assert ft.routes('route', lookup, tables=host) == ([CONNECTED_LOOKUP], [])
     assert ft.routes('route', '% Network not in table', tables=host) == ([], [])
     assert ft.routes('route', 'Routing entry for ::1/128', tables=host) == (
         [], [{'line': 1, 'text': 'Routing entry for ::1/128'}])
@@ -90,7 +90,6 @@ Routing entry for {prefix}
   Known via "connected", distance 0, metric 0, best
 {update}  * directly connected, {interface}
 """
-CONNECTED = [{'prefix': '::1/128', 'next_hop': None, 'interface': 'root', 'protocol': 'connected', 'vrf': 'default'}]
 
 
 def refused(text):
@@ -100,14 +99,14 @@ def refused(text):
 def test_lookup_variants():
     """Derived from the Helper route_ipv6.routes on the same texts."""
     plain = LOOKUP.format(prefix='::1/128', update='', interface='root')
-    assert ft.routes('route', plain, tables=host) == (CONNECTED, [])
-    assert ft.routes('route', plain.replace('Routing table for VRF=0\n', ''), tables=host) == (CONNECTED, [])
+    assert ft.routes('route', plain, tables=host) == ([CONNECTED_LOOKUP], [])
+    assert ft.routes('route', plain.replace('Routing table for VRF=0\n', ''), tables=host) == ([CONNECTED_LOOKUP], [])
     # A second hop is not a single connected route: the whole answer is unparsed.
     two = plain.replace('root\n', 'root\n  * directly connected, port1\n')
     assert ft.routes('route', two, tables=host) == ([], refused(two))
     # The prefix is returned in its canonical (lower case) form; an IPv4 prefix is no IPv6 route.
     upper = LOOKUP.format(prefix='2001:DB8::/32', update='', interface='root')
-    assert ft.routes('route', upper, tables=host) == ([dict(CONNECTED[0], prefix='2001:db8::/32')], [])
+    assert ft.routes('route', upper, tables=host) == ([dict(CONNECTED_LOOKUP, prefix='2001:db8::/32')], [])
     ipv4 = LOOKUP.format(prefix='198.51.100.0/24', update='', interface='root')
     assert ft.routes('route', ipv4, tables=host) == ([], refused(ipv4))
 
@@ -117,19 +116,20 @@ def test_interface_name_limits_of_the_lookup_and_the_table_differ():
     for length, accepted in ((15, True), (16, False)):
         text = LOOKUP.format(prefix='::1/128', update='', interface='a' * length)
         assert ft.routes('route', text, tables=host) == (
-            ([dict(CONNECTED[0], interface='a' * length)], []) if accepted else ([], refused(text)))
+            ([dict(CONNECTED_LOOKUP, interface='a' * length)], []) if accepted else ([], refused(text)))
     head = 'IPv6 Routing Table\nCodes: C - connected, S - static,\nRouting table for VRF=0\n'
     for length, accepted in ((15, True), (16, True), (17, False)):
         text = head + 'C       ::1/128 via ::, ' + 'a' * length + ', 01w2d02h'
         assert ft.fortios_table('route', text, tables=host) == (
-            ([dict(CONNECTED[0], interface='a' * length)], []) if accepted
+            ([dict(CONNECTED, interface='a' * length)], []) if accepted
             else ([], [{'line': 4, 'text': text.splitlines()[3]}]))
 
 
 def test_routing_table():
     assert ft.fortios_table('route', table, tables=host) == ([
-        {'prefix': '::1/128', 'next_hop': None, 'interface': 'root', 'protocol': 'connected', 'vrf': 'default'},
-        {'prefix': '2001:db8::/32', 'next_hop': 'fe80::1', 'interface': 'port1', 'protocol': 'static', 'vrf': '2'},
+        CONNECTED,
+        {'prefix': '2001:db8::/32', 'next_hop': 'fe80::1', 'interface': 'port1', 'protocol': 'static', 'vrf': '2',
+         'preference': 10, 'metric': 0},
         {'prefix': '2001:db8::/32', 'next_hop': 'fe80::2', 'interface': 'port2', 'protocol': 'static', 'vrf': '2'},
     ], [{'line': 8, 'text': '  via invalid'}, {'line': 9, 'text': '  via fe80::4, port4, 00:03'}])
 

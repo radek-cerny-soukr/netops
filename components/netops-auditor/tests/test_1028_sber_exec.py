@@ -9,7 +9,8 @@ from netops_auditor import collect, platforms
 from netops_core import ssh_collection
 from test_multiplatform_collect import Transport, exec_collect, payload, session
 
-PACKAGES = {"family_eos": "netops_core.plugins.ar.audit", "family_junos": "netops_core.plugins.ju.audit"}
+PACKAGES = {"family_cisco": "netops_core.plugins.cs.audit",
+            "family_eos": "netops_core.plugins.ar.audit", "family_junos": "netops_core.plugins.ju.audit"}
 MOVED = {
     "l1_cli": ("RUNNING", "SNMP_USERS"),
     "collect_exec": ("EXEC_PLATFORMS", "_frame", "_run_auxiliary", "_session_full", "_documented_end",

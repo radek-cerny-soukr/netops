@@ -119,7 +119,7 @@ CODE_PATTERNS = (
 # The native plugin packages whose plan and adapter layers raise the Admin refusals (1.0.25: the Extreme
 # plan moved from netops_admin.exos to netops_core.plugins.xt.plan, the FortiOS layers to netops_core.plugins.ft;
 # 1.0.27: the Linux and Ruckus layers to lx and ru, 1.0.29: Arista and Juniper to ar and ju).
-PLUGIN_PACKAGES = ("ft", "xt", "lx", "ru", "ar", "ju")
+PLUGIN_PACKAGES = ("ft", "xt", "lx", "ru", "ar", "ju", "cs")
 
 
 def _source_roots() -> list:
@@ -333,17 +333,23 @@ def test_a_changeset_lock_replaces_only_a_refusal_without_an_own_code(tmp_path, 
 @pytest.mark.parametrize("module, name", [("cisco_forwarding_guard", "management"),
                                           ("cisco_port_settings", "_live_prechecks")])
 def test_a_cisco_preflight_replaces_only_a_refusal_without_an_own_code(monkeypatch, module, name):
-    from netops_admin import cisco_forwarding_guard, cisco_port_settings
+    from netops_admin import plugin_host
+    from netops_core.host import role_callback
+    from netops_core.plugins.cs.adapter import cisco_forwarding_guard
+    from netops_core.plugins.cs.plan import cisco_port_settings
+
+    guard = plugin_host.cisco_layer("adapter.cisco_forwarding_guard")
+    settings = plugin_host.cisco_layer("plan.cisco_port_settings")
 
     plan = {"platform": "nxos", "table": "static-arp", "key": "192.0.2.10"}
     owner, call = {
         "cisco_forwarding_guard": (cisco_forwarding_guard,
-                                   lambda: cisco_forwarding_guard.prechecks(None, None, None, plan)),
-        "cisco_port_settings": (cisco_port_settings, lambda: cisco_port_settings.live_prechecks(None, None, plan, "")),
+                                   lambda: guard.prechecks(None, None, None, plan)),
+        "cisco_port_settings": (cisco_port_settings, lambda: settings.live_prechecks(None, None, plan, "")),
     }[module]
     for refused, expected in ([(refused, ["port_usage_unreadable"]) for refused in _replaceable()]
                               + [(refused, refused.reason_codes) for refused in _kept()]):
-        monkeypatch.setattr(owner, name, _raising(refused))
+        monkeypatch.setattr(owner, name, role_callback(_raising(refused)))
         assert _codes(call) == expected
 
 

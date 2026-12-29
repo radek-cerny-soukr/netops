@@ -243,8 +243,14 @@ def exos_routes(text, *, tables):
         protocol = EXOS_ORIGIN.get(m[1], m[1])
         # EXOS prints the local VLAN address in Gateway for direct routes.
         return tables.record('route', prefix=prefix, next_hop=None if protocol == 'connected' else hop,
-                      interface=m[6], protocol=protocol, vrf='VR-Default')
-    return tables.lines(text, row, EXOS_HEADINGS['route'])
+                             interface=m[6], protocol=protocol, vrf='VR-Default',
+                             metric=int(m[4]), best=value.startswith(('*', '#')))
+    rows, unknown = tables.lines(text, row, EXOS_HEADINGS['route'])
+    # The separate compressed-route count cannot certify a complete table.
+    totals = re.findall(r'^[ \t]*Total number of routes[ \t]*=[ \t]*([0-9]+)[ \t\r]*$', text, re.M | re.I)
+    if not unknown and (len(totals) != 1 or (totals[0].lstrip('0') or '0') != str(len(rows))):
+        unknown.append({'line': len(text.splitlines()), 'text': 'route count missing, duplicated or mismatched'})
+    return rows, unknown
 
 
 _EXOS_LEGEND = (r'\(\w{1,3}\) .*', r'[A-Za-z]-[A-Za-z!$#?*].*')

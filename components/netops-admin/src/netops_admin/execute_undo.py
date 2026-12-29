@@ -4,8 +4,10 @@ Reach the functions of the other parts and every name the tests replace as netop
 
 from __future__ import annotations
 
+from netops_core.host import role_callback
+
 import netops_admin
-from netops_admin import family_cisco_undo, family_ruckus, plugin_host
+from netops_admin import family_ruckus, plugin_host
 from netops_admin import engine
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
 from netops_admin.errors import ATTRIBUTE_UNSUPPORTED, BudgetExhausted, Rejected, STATE_UNREADABLE
@@ -39,7 +41,10 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     family_eos_undo.refuse_unreversible(record)
     if record is not None and record.get("kind") in CYCLE_KINDS:
         raise Rejected([NO_UNDO if record["kind"] == "poe-cycle" else NO_UNDO_BOUNCE], reason_codes=["undo_not_applicable"])
-    eos.execute_undo__undo_request(record, save_kinds=plugin_host._service(family_cisco_undo.save_kinds))
+    steps = plugin_host.cisco_layer("adapter.aback").execute_undo__undo_request(
+        record, reason, endpoint_impact=endpoint_impact)
+    steps = plugin_host.cisco_steps(steps)
+    eos.execute_undo__undo_request(record, save_kinds=plugin_host._service(steps.save_kinds))
     if record is not None and record.get("kind") == SECRET_REMOVE:
         raise Rejected(["the removal of an object with a secret is irreversible: the object and its secret do not"
                         " return"], reason_codes=["undo_not_applicable"])
@@ -48,10 +53,10 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
     junos_values = plugin_host.family_layer("junos", "adapter.aback")
     family_junos_undo.refuse_failover(record, failover_kind=junos_values.execute_values__JUNOS_FAILOVER_KIND)
     if record is not None and record.get("kind") in IRREVERSIBLE_KINDS:
-        family_cisco_undo.refuse_checkpoint(record)
+        steps.refuse_checkpoint()
         operation = "save" if undo_extreme.irreversible_save(record) else "clear"
         raise Rejected(["%s is irreversible" % operation], reason_codes=["undo_not_applicable"])
-    family_cisco_undo.refuse_returned_capture(record)
+    steps.refuse_returned_capture()
     if record is None or record.get("status") != "finished" or record.get("result") != "confirmed":
         raise Rejected(["only a confirmed operation can be undone"], reason_codes=["undo_not_applicable"])
     plan = engine._read_plan(record.get("plan"))
@@ -67,11 +72,7 @@ def undo_request(record, reason: str, *, endpoint_impact=None):
         request, identity = undo_fortinet.batch_undo_request(plugin_host.host(), record, plan, reason,
                                                              plugin_host._service(_profile_undo))
         return request, identity or ANY_STATE
-    from netops_admin.cisco_accounts import FIELD as account_field
-    if eos.execute_undo__undo_request(plan, account_password=plugin_host._service(family_cisco_undo.account_password),
-                                      account_field=account_field):
-        raise Rejected(["restoring a prior local account password requires a new approved vault slot"],
-                       reason_codes=["undo_not_applicable"])
+    steps.check_password(plan, role_callback(eos.execute_undo__undo_request))
     request, expected = _profile_undo(record, plan, reason, endpoint_impact=endpoint_impact)
     request = family_eos_undo.approved_request(plan, request, expected)
     expected = undo_fortinet.tracked_identity(record, plan, expected)
@@ -106,7 +107,10 @@ def _profile_undo(record, plan, reason, *, endpoint_impact=None):
     changes, impact = undo_ruckus.inverse_changes(plan, op, key, before, after, changes, impact)
     profile = find_profile(plan["platform"], plan["table"], plan["firmware"])
     changes = undo_fortinet.adc_snmp_undo_changes(plan, changes)
-    changes = family_cisco_undo.inverse_changes(profile, changes)
+    inverse = plugin_host.cisco_layer("adapter.aback").execute_undo___profile_undo(
+        record, plan, reason, endpoint_impact=endpoint_impact)
+    with plugin_host.converting():
+        changes = inverse(profile, changes)
     changes = family_junos_undo.inverse_changes(plan, profile, op, changes)
     changes = undo_fortinet.create_undo_changes(profile, op, changes)
     request = profile_undo_request(profile, op, key, changes, before=before, device=record["device"], impact=impact,
@@ -166,10 +170,11 @@ def _undo(runtime, change_id, reason, expected_plan_sha256, *, changeset_owner, 
                 raise Rejected([UNDO_DONE], reason_codes=["undo_already_done"]) from None
             raise
     if original.get("kind") == SECRET_CREATE:
-        if family_cisco_undo.created_snmp_user(original):
-            netops_admin.execute._count_rejection(runtime)
-            raise Rejected(["the SNMP user has no independent credential identity for automatic undo"],
-                           reason_codes=["undo_not_applicable"])
+        check = plugin_host.cisco_layer("adapter.aback").execute_undo___undo(
+            runtime, change_id, reason, expected_plan_sha256, changeset_owner=changeset_owner,
+            allow_lab=allow_lab, endpoint_impact=endpoint_impact)
+        with plugin_host.converting():
+            check(original)
         # the undo of a create with a secret is secret-remove, with the hash in the CLI too
         try:
             return secret_object.undo(runtime, original, reason, expected_plan_sha256,
@@ -268,10 +273,10 @@ def _preview_undo(runtime, change_id, reason, issue, *, allow_lab=False, endpoin
             netops_admin.execute._count_preview_rejection(runtime, endpoint_impact, exc.reason_codes)
             raise
     if original.get("kind") == SECRET_CREATE:
-        if family_cisco_undo.created_snmp_user(original):
-            netops_admin.execute._count_rejection(runtime)
-            raise Rejected(["the SNMP user has no independent credential identity for automatic undo"],
-                           reason_codes=["undo_not_applicable"])
+        check = plugin_host.cisco_layer("adapter.aback").execute_undo___preview_undo(
+            runtime, change_id, reason, issue, allow_lab=allow_lab, endpoint_impact=endpoint_impact)
+        with plugin_host.converting():
+            check(original)
         try:
             result = secret_object.preview_undo(runtime, original, reason, issue=issue, allow_lab=allow_lab)
         except BudgetExhausted:

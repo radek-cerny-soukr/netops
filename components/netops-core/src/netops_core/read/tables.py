@@ -64,6 +64,9 @@ import re
 MAC = r'(?:[0-9a-fA-F]{4}\.){2}[0-9a-fA-F]{4}|(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}'
 
 
+ROUTE_ATTRIBUTES = ('preference', 'metric', 'best', 'selected')
+
+
 def fields(port_vlan_fields):
     """The normalized record shape of each table; `port_vlan_fields` is the port_vlan field tuple of the role."""
     return {
@@ -73,7 +76,7 @@ def fields(port_vlan_fields):
         'neighbor_l3': ('ip', 'mac', 'interface', 'vlan_id', 'vrf', 'type'),
         'dhcp_binding': ('ip', 'mac', 'interface', 'vlan_id', 'lease_seconds', 'type'),
         'lldp_neighbor': ('local_port', 'neighbor', 'neighbor_port', 'management_ip', 'capabilities', 'neighbor_port_subtype'),
-        'route': ('prefix', 'next_hop', 'interface', 'protocol', 'vrf'),
+        'route': ('prefix', 'next_hop', 'interface', 'protocol', 'vrf', *ROUTE_ATTRIBUTES),
         'ospf_neighbor': ('neighbor_id', 'address', 'interface', 'state', 'role', 'vrf'),
         'bgp_peer': ('neighbor', 'remote_as', 'state', 'prefixes', 'vrf'),
         'lag': ('name', 'protocol', 'status', 'members'),
@@ -90,7 +93,20 @@ def fields(port_vlan_fields):
 
 
 def record(s, table, **values):
-    return {key: values.get(key) for key in s.FIELDS[table] if key != 'neighbor_port_subtype' or key in values}
+    row = {}
+    for key in s.FIELDS[table]:
+        route_attribute = table == 'route' and key in ROUTE_ATTRIBUTES
+        if (key == 'neighbor_port_subtype' or route_attribute) and key not in values:
+            continue
+        value = values.get(key)
+        if route_attribute:
+            if key in ('preference', 'metric'):
+                if type(value) is not int or value < 0:
+                    continue
+            elif type(value) is not bool:
+                continue
+        row[key] = value
+    return row
 
 
 def port(s, value):

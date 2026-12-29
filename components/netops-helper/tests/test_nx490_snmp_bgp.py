@@ -11,7 +11,8 @@ import re
 import pytest
 
 from conftest import EXEC_CLIENT, _target, _write_client, wire as ssh_wire
-from netops_helper import engine, sanitize, tables
+from netops_core.plugins.cs.read import sanitize_cisco_mgmt
+from netops_helper import engine, tables
 from netops_helper.sanitize import redact_response
 
 FIX = Path(__file__).parent / 'fixtures/real/cisco_nxos/nx490_9.3.12'
@@ -23,11 +24,11 @@ WARNING = 'snmp_community_table_unrecognized'
 
 def redact_nxos_snmp_communities(text):
     # Looked up per test so that the old code fails test by test (RED), not at collection.
-    return sanitize.redact_nxos_snmp_communities(text)
+    return sanitize_cisco_mgmt.redact_nxos_snmp_communities(text)
 
 
 def note():
-    return sanitize.NXOS_SNMP_COMMUNITY_NOTE
+    return sanitize_cisco_mgmt.NXOS_SNMP_COMMUNITY_NOTE
 
 
 def fixture(name):

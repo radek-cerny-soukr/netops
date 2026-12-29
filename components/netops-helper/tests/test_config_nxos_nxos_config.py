@@ -6,7 +6,7 @@ import pytest
 from netops.files import write_private
 from netops_core import ssh
 from netops_helper import configuration
-from netops_helper.config_cisco_nxos_adapter import DIFF_COMMAND, STARTUP_COMMAND
+from netops_core.plugins.cs.read.config_cisco_nxos_adapter import DIFF_COMMAND, STARTUP_COMMAND
 from test_config_cisco_nxos_public import (
     B_SECRET, REAL, VERSION, _assert_clean, _b, _call, _inventory, _page, _refused, env,
 )

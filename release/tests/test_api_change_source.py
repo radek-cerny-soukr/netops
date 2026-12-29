@@ -2,10 +2,15 @@
 from pathlib import Path
 import re
 import subprocess
+import tomllib
 import unittest
 
 ROOT = Path(__file__).resolve().parents[2]
-CANONICAL = "release/acceptance/api-changes-1.0.28-1.0.29.json"
+CURRENT = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+SERIES, PATCH = CURRENT.rsplit(".", 1)
+PREVIOUS = f"{SERIES}.{int(PATCH) - 1}"
+PAIR = f"{PREVIOUS}-{CURRENT}"
+CANONICAL = f"release/acceptance/api-changes-{PAIR}.json"
 EXEMPT = {
     "release/tests/test_api_change_source.py": "Negative examples of forbidden readers and lists",
     "release/tests/test_api_changes.py": "Synthetic valid and invalid records for the reader",
@@ -23,17 +28,27 @@ LIST = re.compile(r"(expected|allowed|approved|known|intentional)[\w.-]*(diff|ch
 DATA = {".json", ".jsonl", ".yaml", ".yml", ".toml", ".csv", ".txt"}
 
 
+def version_pattern(version):
+    return r"[._-]?".join(map(re.escape, version.split(".")))
+
+
+TARGET_VERSION = version_pattern(CURRENT)
+TARGET = re.compile(rf"(?<![0-9a-f]){TARGET_VERSION}(?![0-9a-f])")
+SOURCE = re.compile(rf"(?<![0-9a-f]){version_pattern(PREVIOUS)}(?![0-9a-f])")
+DYNAMIC = re.compile(r"api-changes-([%{*$]|" + re.escape(PAIR) + r")")
+
+
 def violation(path, text):
     # Known limitation (kept on purpose, the heuristic is not changed): the version patterns match any text, so
-    # a comment that names a release (for example "(1.0.29)") or a number such as 1028 in a
+    # a comment that names a release or a number matching a version without separators in a
     # file that also reads text or names api-changes counts as a pair and can make a harmless file a violation.
     # Rephrase such a comment instead of adding an exemption; a real second reader or list must still fail.
     if path in EXEMPT:
         return False
     context = path + "\n" + text
-    target = re.search(r"(?<![0-9a-f])1[._-]?0[._-]?29(?![0-9a-f])", context)
-    pair = target and re.search(r"(?<![0-9a-f])1[._-]?0[._-]?28(?![0-9a-f])", context)
-    dynamic = re.search(r"api-changes-([%{*$]|1\.0\.28-1\.0\.29)", text)
+    target = TARGET.search(context)
+    pair = target and SOURCE.search(context)
+    dynamic = DYNAMIC.search(text)
     if (dynamic or (pair and "api-changes-" in text)) and READ.search(text):
         return True
     if re.search(r"declaration_path\(", text) and re.search(
@@ -42,7 +57,7 @@ def violation(path, text):
         return True
     if target and LIST.search(path):
         return True
-    if target and re.search(r"(expected|allowed|approved|known)[\w.-]*(diff|change|delta)[\w.-]*1[._-]?0[._-]?29", text, re.I):
+    if target and re.search(rf"(expected|allowed|approved|known)[\w.-]*(diff|change|delta)[\w.-]*{TARGET_VERSION}", text, re.I):
         return True
     if not pair:
         return False
@@ -69,21 +84,23 @@ class SingleSource(unittest.TestCase):
         self.assertEqual(problems, [])
 
     def test_other_readers_and_lists(self):
+        old, new = PREVIOUS.replace(".", ""), CURRENT.replace(".", "")
         for name, body in [
             ("src/read.py", f"open('{CANONICAL}')"),
             ("release/check.py", "path = f'api-changes-{old}-{new}.json'\njson.loads(path.read_text())"),
             ("release/acceptance/read.py", "open(api_changes.declaration_path(old, new))"),
             ("release/acceptance/check.sh", f"jq .changes {CANONICAL}"),
-            ("release/expected-diffs-1.0.28-1.0.29.yaml", "[]"),
-            ("components/example.py", "EXPECTED_CHANGES_1028_1029 = []"),
-            ("release/replay.py", "ALLOWED_DIFFS_1029 = []"),
-            ("release/other-1.0.28-1.0.29.json", '[{"operation":"query","aspect":"state","before":1,"after":2}]'),
-            ("release/copy.json", '{"from":"1.0.28","to":"1.0.29","changes":[]}'),
+            (f"release/expected-diffs-{PAIR}.yaml", "[]"),
+            ("components/example.py", f"EXPECTED_CHANGES_{old}_{new} = []"),
+            ("release/replay.py", f"ALLOWED_DIFFS_{new} = []"),
+            (f"release/other-{PAIR}.json", '[{"operation":"query","aspect":"state","before":1,"after":2}]'),
+            ("release/copy.json", f'{{"from":"{PREVIOUS}","to":"{CURRENT}","changes":[]}}'),
         ]:
             with self.subTest(name=name):
                 self.assertTrue(violation(name, body))
         self.assertFalse(violation("src/parser.py", "expected_diff = []"))
-        self.assertFalse(violation("release/old.py", "open('api-changes-1.0.23-1.0.24.json')"))
+        older = f"{SERIES}.{int(PATCH) - 2}"
+        self.assertFalse(violation("release/old.py", f"open('api-changes-{older}-{PREVIOUS}.json')"))
 
 
 if __name__ == "__main__":

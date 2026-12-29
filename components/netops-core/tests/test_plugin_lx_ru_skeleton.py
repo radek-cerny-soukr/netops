@@ -58,10 +58,9 @@ def test_the_package_has_the_six_layers(family):
 
 
 def test_linux_and_ruckus_are_native():
-    order = [Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER]
+    order = [Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER, Family.CISCO]
     assert registry.native_families() == set(order)
     assert [package.FAMILY for package in plugins.PACKAGES] == order
-    assert not Family.LINUX.adapted and not Family.RUCKUS.adapted
 
 
 KEYS = {"linux": RoleKeys("linux", "linux", "linux"),
@@ -107,7 +106,8 @@ def test_ruckus_declares_its_tested_builds():
         ("ruckus_zoneflex", "7055", "104.0.0.0.1347", None)]
     assert ru.strict_grammars() == () and ru.snapshot_parsers() == {}
     assert {os: tested.VERIFIED_FIRMWARE[os] for os in CONNECTION} == CONNECTION
-    assert not CONNECTION.keys() & tested._ADAPTED_FIRMWARE.keys()
+    assert not CONNECTION.keys() & {row.os for package in plugins.PACKAGES if package is not ru
+                                    for row in package.identities()}
 
 
 @pytest.mark.parametrize("role", list(Role))

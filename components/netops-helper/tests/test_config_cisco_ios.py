@@ -35,7 +35,11 @@ R = "<REDACTED>"
 
 
 def ios():
-    from netops_helper import config_cisco_ios
+    from netops_core.plugins.cs.read import config_cisco_ios
+    from netops_helper import engine
+
+    redactor = engine._ios_family_redactor("cisco_ios")
+    assert redactor is config_cisco_ios.StreamRedactor
     return config_cisco_ios
 
 
@@ -260,18 +264,20 @@ def test_module_is_standalone_and_shares_existing_building_blocks():
     assert module.ConfigurationBudgetError is configuration.ConfigurationBudgetError
     assert module.MARKER == R and module.REDACTION_VERSION == 2
     # Wired only through the adapters and the public config_read path.
+    layer = Path(module.__file__).parent
     wired = {
-        path.name
-        for path in SOURCE.glob("*.py")
-        if path.name != "config_cisco_ios.py" and "config_cisco_ios" in path.read_text()
+        root.name + "/" + path.relative_to(root).as_posix()
+        for root in (SOURCE, layer) for path in root.rglob("*.py")
+        if path != Path(module.__file__) and "config_cisco_ios" in path.read_text()
     }
     assert wired == {
-        "config_cisco_ios_adapter.py",
-        "config_cisco_xe_adapter.py",
-        "configuration.py",
-        "family_cisco_config_rules.py",
-        "family_cisco_engine.py",
-        "family_cisco_proxy.py",
+        "netops_helper/plugin_host.py",
+        "read/config_cisco_ios_adapter.py",
+        "read/config_cisco_xe_adapter.py",
+        "read/family_cisco_config_rules.py",
+        "read/family_cisco_engine.py",
+        "read/family_cisco_proxy.py",
+        "read/proxy.py",
     }
     with pytest.raises(ValueError):
         module.StreamRedactor((), "system")

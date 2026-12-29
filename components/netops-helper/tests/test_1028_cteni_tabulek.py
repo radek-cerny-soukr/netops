@@ -15,7 +15,7 @@ SOURCE = Path(engine.__file__).parent
 PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 COMMON = ("engine_tables.py", "engine_overview.py")
 FILES = {
-    "cisco": SOURCE / "family_cisco_tables.py",
+    "cisco": PLUGINS / "cs/read/family_cisco_tables.py",
     "eos": PLUGINS / "ar/read/family_eos_tables.py",
     "fortinet": SOURCE / "family_fortinet_tables.py",
     "junos": PLUGINS / "ju/read/family_junos_tables.py",

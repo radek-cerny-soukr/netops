@@ -1202,6 +1202,8 @@ nonempty list:
 | `vlan` | `port`, `vlan_id` 1–4094, `membership` `tagged`, `untagged` or `absent`; optional `managed_switch` (FortiSwitch serial) | membership in table `port_vlan` |
 | `poe` | `port`, `min_w` ≤ `max_w` (watts, 0–100000) | measured `power_w` in table `poe_port`, closed interval |
 
+On Junos ELS, a VLAN check can name the port without its logical unit (for example, `ge-0/0/0`), but if the port has multiple units, the plan must specify one (for example, `ge-0/0/0.0`).
+
 Fragment of a device's `helper` object:
 
 ```json
@@ -1243,7 +1245,13 @@ netops check-intent daily --inventory inventory.json \
 | `--notify` | send one Discord message when the run is `fail`, using `NETOPS_DISCORD_WEBHOOK` |
 
 The command initializes an MCP session and calls `switch_read` once per
-distinct target, table, interface and managed switch. It ignores proxy
+distinct target, table, interface and managed switch. On Junos ELS, VLAN checks
+for physical ports or aggregates without a logical unit share one unfiltered
+`port_vlan` read per target. Only a complete table with exactly one row for that
+physical name resolves the unit. No match, multiple matches or incomplete data
+leave the check `incomplete`. Specify the unit to check it directly.
+
+The command ignores proxy
 environment variables for the MCP connection. It prints one JSON object
 `{"plan", "status", "checks", "notification"}`. Each check has `target`,
 `kind`, `expected` and `status`; `actual` is present when determined and is
@@ -1310,7 +1318,7 @@ Named queries against enrolled targets, using a catalogue of **1,313 query templ
 | `icmp_probe` | Explicitly permitted bounded diagnostics |
 | `tls_probe` | Verified peer certificate and enrolled SNI/port |
 | `network_overview` | Operational snapshot of enrolled targets with per-device read coverage. See [network overview](../components/netops-helper/docs/network-overview.md). |
-| `switch_read` | Normalized interface, IP interface, interface error counters, port VLAN tagging/mode, VLAN, MAC, ARP/ND, LLDP, route, OSPF neighbour, BGP peer, LAG and STP records for Switch Engine, IOS/IOS XE, NX-OS, EOS and Junos (the tables of each OS in [coverage matrix](verified-support.md#helper-coverage-by-os-normalized-tables-and-endpoint-location)), Fabric Engine interface, VLAN, MAC, ARP/ND, LLDP, routing, IS-IS and aggregation records (see [Fabric Engine tables](../components/netops-helper/docs/tools.md#normalized-tables-switch_read), which do not include STP selectors), CDP neighbour records of IOS, IOS XE and NX-OS, interface, IP interface, IPv4 route, ARP/ND and bridge FDB records of a Linux host, ARP/ND, IPv4 routes, IP interfaces, physical interfaces, VLAN interfaces, LLDP and bridge MAC of a FortiGate and managed FortiSwitch MAC/LLDP, link/speed, errors/drops and configured VLANs via an enrolled `managed_switch` serial; source hashes, coverage and explicit unparsed lines ([coverage](../components/netops-helper/docs/tools.md#normalized-tables-switch_read)) |
+| `switch_read` | Normalized interface, IP interface, interface error counters, port VLAN tagging/mode, VLAN, MAC, ARP/ND, LLDP, route, OSPF neighbour, BGP peer, LAG and STP records for Switch Engine, IOS/IOS XE, NX-OS, EOS and Junos (the tables of each OS in [coverage matrix](verified-support.md#helper-coverage-by-os-normalized-tables-and-endpoint-location)), Fabric Engine interface, VLAN, MAC, ARP/ND, LLDP, routing, IS-IS and aggregation records (see [Fabric Engine tables](../components/netops-helper/docs/tools.md#normalized-tables-switch_read), which do not include STP selectors), CDP neighbour records of IOS, IOS XE and NX-OS, interface, IP interface, IPv4 route, ARP/ND and bridge FDB records of a Linux host, ARP/ND, IPv4 and IPv6 routes with [optional path attributes](../components/netops-helper/docs/normalization.md#route-attributes), IP interfaces, physical interfaces, VLAN interfaces, LLDP and bridge MAC of a FortiGate and managed FortiSwitch MAC/LLDP, link/speed, errors/drops and configured VLANs via an enrolled `managed_switch` serial; source hashes, coverage and explicit unparsed lines ([coverage](../components/netops-helper/docs/tools.md#normalized-tables-switch_read)) |
 | `locate_endpoint` | Correlates 1–64 enrolled targets by IP, MAC or exact hostname. The 59.5-second deadline includes up to 40 reads for at most eight targets, or up to 8 reads per alias for a larger search. Reports the port, VLAN, vantage and any missing evidence. See [endpoint location](../components/netops-helper/docs/tools.md#endpoint-location-locate_endpoint). |
 | `ssh_read` | Enabled named query, pinned SSH host key, bounded/paginated output; FortiOS and FortiADC targets are first checked to be the selected product (`product_identity`) |
 | `sftp_stat` | Metadata within enrolled roots; no file content |

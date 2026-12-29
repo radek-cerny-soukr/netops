@@ -1,0 +1,421 @@
+{
+ "from": "1.0.29",
+ "to": "1.0.30",
+ "changes": [],
+ "inputs": {
+  "before": "4ec893b70f14e5abc337ca2fa6cef6f9a6cb47da3a8c1868b7ce912371ed4814",
+  "after": "4ec893b70f14e5abc337ca2fa6cef6f9a6cb47da3a8c1868b7ce912371ed4814"
+ },
+ "behavior": [
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "ipv6-route-table-sr0",
+   "before": {
+    "status": "unparsed"
+   },
+   "after": {
+    "status": "ok",
+    "interface": "SR0",
+    "next_hop": null
+   },
+   "reason": "In the IPv6 routing table, read both via SR0, directly connected and via SR0, receive as paths on SR0 without a next hop."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe",
+    "arista_eos"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "route-optional-fields",
+   "before": [],
+   "after": [
+    "preference",
+    "metric"
+   ],
+   "reason": "Keep the reported distance and metric on each path, including continuation lines. An IOS asterisk alone does not establish a best path. Omit fields without evidence."
+  },
+  {
+   "families": [
+    "cisco_nxos"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "route-optional-fields",
+   "before": [],
+   "after": [
+    "preference",
+    "metric",
+    "best"
+   ],
+   "reason": "Keep each path’s distance and metric. Only interpret the best unicast marker when the output supplies its legend. Omit fields without evidence."
+  },
+  {
+   "families": [
+    "exos"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "route-optional-fields",
+   "before": [],
+   "after": [
+    "metric",
+    "best"
+   ],
+   "reason": "Read the metric and unicast flag from the route row and retain them for a next hop on the following line. Omit fields without evidence."
+  },
+  {
+   "families": [
+    "fabric_engine"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "route-optional-fields",
+   "before": [],
+   "after": [
+    "preference",
+    "metric",
+    "best"
+   ],
+   "reason": "Expose the route cost as metric, the reported preference and the route type indication of the best path. Keep the existing cost and next hop context. Omit fields without evidence."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "route-optional-fields",
+   "before": [],
+   "after": [
+    "preference",
+    "metric",
+    "best"
+   ],
+   "reason": "Use the route distance as preference and keep its metric. The best route flag belongs to the entry, independently of the forwarding flag on a next hop. Omit fields without evidence."
+  },
+  {
+   "families": [
+    "juniper_junos",
+    "juniper_junos_els"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "route-optional-fields",
+   "before": [],
+   "after": [
+    "preference",
+    "metric",
+    "best",
+    "selected"
+   ],
+   "reason": "Keep the preference, metric and active flag of the route entry. Record the selected next hop separately so that paths of the same active route can differ. Omit fields without evidence."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "ipv6-route-lookup-receive",
+   "before": {
+    "status": "unparsed",
+    "interface": null,
+    "next_hop": null,
+    "unparsed_lines": 1
+   },
+   "after": {
+    "status": "ok",
+    "interface": "Ethernet0/1.10",
+    "next_hop": null,
+    "unparsed_lines": 0
+   },
+   "reason": "Read the interface from an IPv6 receive path such as receive via Ethernet0/1.10. Directly connected paths via Null 0 and SR0 also report an interface (Null0 and SR0 respectively) without a next hop. Preserve the protocol from Known via."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "switch_read",
+   "aspect": "parser",
+   "point": "ipv6-route-lookup-default-vrf",
+   "before": {
+    "status": "unparsed",
+    "records": 0
+   },
+   "after": {
+    "status": "ok",
+    "records": 1,
+    "vrf": "default",
+    "next_hop": null
+   },
+   "reason": "Recognize Routing table for VRF=default(0) as the same VRF as VRF=0 for a single best connected IPv6 route. Keep the interface, distance and metric and reject unknown lines."
+  },
+  {
+   "families": [
+    "exos"
+   ],
+   "operation": "ssh_read",
+   "aspect": "parser",
+   "point": "route-table-normalization",
+   "before": {
+    "status": "unparsed",
+    "complete": false
+   },
+   "after": {
+    "status": "ok",
+    "complete": true,
+    "records": 2
+   },
+   "reason": "Return normalized IPv4 and IPv6 routes for complete show iproute replies, with or without a selected VR. The route total must match the record count, including link-local IPv6 routes. IPv4 requires exactly one total. Only an explicit zero confirms an empty table. Keep the existing response for paged, failed or incomplete reads."
+  },
+  {
+   "families": [
+    "exos"
+   ],
+   "operation": "switch_read",
+   "aspect": "completeness",
+   "point": "ipv4-route-table-total",
+   "before": {
+    "status": "ok",
+    "complete": true,
+    "records": 2
+   },
+   "after": {
+    "status": "unparsed",
+    "complete": false,
+    "records": 2
+   },
+   "reason": "Keep recognized IPv4 routes but mark coverage incomplete when show iproute reports no total, multiple totals or a total different from the number of records. This also applies to a selected VR. A header alone no longer confirms an empty table. With exit code 0, a blank reply (including a lone newline) now returns unparsed with incomplete coverage instead of empty for route_table and route_table_vr. The Switch Engine plugin also applies this rule to ipv6_route_table and ipv6_route_table_vr, preserving the existing IPv6 lookup behavior in switch_read."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe",
+    "cisco_nxos",
+    "arista_eos",
+    "fabric_engine",
+    "fortios",
+    "exos",
+    "juniper_junos",
+    "juniper_junos_els"
+   ],
+   "operation": "history_capture",
+   "aspect": "state",
+   "point": "route-path-fields",
+   "before": [
+    "next_hop",
+    "interface"
+   ],
+   "after": [
+    "next_hop",
+    "interface",
+    "preference",
+    "metric",
+    "best",
+    "selected"
+   ],
+   "reason": "Store route attributes with each next hop in new route4 and route6 snapshots. Existing snapshots retain their original format."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe",
+    "cisco_nxos",
+    "arista_eos",
+    "fabric_engine",
+    "fortios",
+    "exos",
+    "juniper_junos",
+    "juniper_junos_els"
+   ],
+   "operation": "history_changes",
+   "aspect": "state",
+   "point": "route-metric-only",
+   "before": {
+    "metric_change_detected": false
+   },
+   "after": {
+    "metric_change_detected": true
+   },
+   "reason": "Compare path attributes when both endpoints have extended paths. An older endpoint limits comparison to next hop and interface. Reordering equal paths does not count as a change."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_nxos"
+   ],
+   "operation": "topology",
+   "aspect": "command",
+   "point": "live-commands-per-target",
+   "before": 10,
+   "after": 21,
+   "reason": "Reserve enough commands for the full live plan, including identity checks. Each target still needs sufficient quota and permission for each step."
+  },
+  {
+   "families": [
+    "cisco_xe"
+   ],
+   "operation": "topology",
+   "aspect": "command",
+   "point": "live-commands-per-target",
+   "before": 10,
+   "after": 25,
+   "reason": "Reserve enough commands for the full live plan, including identity checks. Each target still needs sufficient quota and permission for each step."
+  },
+  {
+   "families": [
+    "arista_eos",
+    "fortios"
+   ],
+   "operation": "topology",
+   "aspect": "command",
+   "point": "live-commands-per-target",
+   "before": 10,
+   "after": 17,
+   "reason": "Reserve enough commands for the full live plan, including identity checks. Each target still needs sufficient quota and permission for each step."
+  },
+  {
+   "families": [
+    "fabric_engine"
+   ],
+   "operation": "topology",
+   "aspect": "command",
+   "point": "live-commands-per-target",
+   "before": 10,
+   "after": 28,
+   "reason": "Reserve enough commands for the full live plan, including identity checks. Each target still needs sufficient quota and permission for each step."
+  },
+  {
+   "families": [
+    "juniper_junos_els"
+   ],
+   "operation": "check_intent",
+   "aspect": "completeness",
+   "point": "vlan-port-without-unit",
+   "before": {
+    "interface_filter": true
+   },
+   "after": {
+    "interface_filter": false
+   },
+   "reason": "Read the complete VLAN table once for ports named without a logical unit. Use the physical name only when exactly one row matches. Ambiguous or incomplete evidence stays incomplete."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_run",
+   "aspect": "command",
+   "point": "rsyslog",
+   "before": "grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d",
+   "after": "grep -rsHZ -e '' /etc/rsyslog.conf /etc/rsyslog.d",
+   "reason": "Keep blank lines and continued comments until parsing and separate each path from its content with a NUL byte. Mask comment text before storing the input."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_run",
+   "aspect": "parser",
+   "point": "rsyslog-continued-comment",
+   "before": "remote",
+   "after": "local",
+   "reason": "A forwarding directive inside a continued comment supplies no evidence of an active remote destination for linux.logging.no-remote."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "clear.execute_fortios_clear",
+   "aspect": "rejection",
+   "point": "invalid-session-target",
+   "before": {
+    "handler_called": true
+   },
+   "after": {
+    "handler_called": false
+   },
+   "reason": "Reject a missing target or a target for another table before dispatch even when the session clear plan itself is valid."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "cisco_xe",
+    "cisco_nxos"
+   ],
+   "operation": "plugin_call",
+   "aspect": "rejection",
+   "point": "valid-change-request",
+   "before": {
+    "Preview": true,
+    "Apply": true,
+    "Undo": true
+   },
+   "after": {
+    "Preview": false,
+    "Apply": false,
+    "Undo": false
+   },
+   "reason": "The internal Admin entry point now dispatches valid typed requests with their own runtime through the same checks as pin. Malformed requests and requests without their own runtime still fail before service calls or writes. CLI and MCP use the existing execution path."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "certificate-import",
+   "aspect": "state",
+   "point": "administrator-mismatch",
+   "before": {
+    "device_blocked": false
+   },
+   "after": {
+    "device_blocked": true
+   },
+   "reason": "A confirmed import that finds other administrators than the configured ones is still refused before the upload with accounts_inventory_mismatch. It now also blocks the device until admin unblock, as other changes do. The preview does not compare administrators."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_run",
+   "aspect": "completeness",
+   "point": "rsyslog-rejected-syntax",
+   "before": "evaluated",
+   "after": "not-evaluated",
+   "reason": "A foreach without parentheses or a continued line that ends inside an open object or expression stops the evaluation of linux.logging.no-remote unless earlier evidence already establishes forwarding. This also applies to stored snapshots."
+  },
+  {
+   "families": [
+    "linux"
+   ],
+   "operation": "auditor_run",
+   "aspect": "masking",
+   "point": "rsyslog-url-userinfo",
+   "before": "shown",
+   "after": "NETOPS_REDACTED",
+   "reason": "Mask the user information of URLs in the rsyslog source before it is hashed or stored."
+  },
+  {
+   "families": [
+    "cisco_ios",
+    "exos",
+    "juniper_junos",
+    "juniper_junos_els"
+   ],
+   "operation": "backup",
+   "aspect": "rejection",
+   "point": "ssh-host-key-unavailable",
+   "before": "backup_identity_mismatch",
+   "after": "backup_transport_failed",
+   "reason": "Report a transport failure when the SSH scan cannot obtain a host key for a classic IOS, Switch Engine or Junos backup. This also applies to Junos restore. A key that differs from the pin still causes backup_identity_mismatch. Both failures stop before authentication."
+  }
+ ]
+}

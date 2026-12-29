@@ -12,7 +12,7 @@ HERE = Path(__file__).resolve().parent
 COMPONENTS = HERE.parents[2]
 
 
-@pytest.mark.parametrize("modules", ["engine, execute", "legacy"])
+@pytest.mark.parametrize("modules", ["engine, execute", "operation_host"])
 def test_import_without_write_layers(modules):
     code = f"""import sys
 from netops_admin import {modules}

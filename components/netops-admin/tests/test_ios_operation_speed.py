@@ -6,10 +6,13 @@ import pytest
 
 from conftest import watch_export_status  # noqa: F401 (fixture)
 from fake_ios import FIXTURES, FakeIos
-from netops_admin import enrollment, exec_ios, execute
+from netops_admin import enrollment, execute, plugin_host
 from netops_admin.config import SAFEGUARD_MAX_SECONDS
+from netops_core.plugins.cs.adapter import exec_ios as exec_ios_module
 from test_ios import make_runtime, request, steps
 from test_junos_ssh_connections import wire
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
 
 WRITER, CHECKER = "netops-admin", "netops-ro"
 
@@ -67,7 +70,7 @@ def test_a_change_without_the_revert_timer_reads_the_timer_right_before_its_plan
 
 def _enroll(tmp_path, monkeypatch, node, seconds=180, prepare=lambda device: None):
     device = FakeIos(node)
-    monkeypatch.setattr(exec_ios, "monotonic", lambda: device.uptime, raising=False)  # the clock of the runtime below
+    monkeypatch.setattr(exec_ios_module, "monotonic", lambda: device.uptime, raising=False)  # the clock of the runtime below
     runtime = make_runtime(tmp_path, device, seconds=seconds)
     runtime.notifier = lambda record: "sent"
     runtime.store.clear_enrollment("lab-ios")
@@ -282,7 +285,7 @@ def test_recover_counts_one_minute_for_an_interrupted_enrollment():
 def test_the_time_left_of_the_second_timer_is_counted_from_its_own_request(monkeypatch):
     record = {"kind": "enrollment", "safeguard": {}}
     device = FakeIos("iosv")
-    monkeypatch.setattr(exec_ios, "monotonic", lambda: device.uptime)
+    monkeypatch.setattr(exec_ios_module, "monotonic", lambda: device.uptime)
     _every_answer_takes(10)(device)
     target = type("D", (), {"safeguard_seconds": 180})()
     assert exec_ios.install_safeguard(device, record, {}, target, exec_ios.prompt_spec(device.hostname)) == []

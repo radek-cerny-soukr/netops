@@ -8,7 +8,8 @@ import pytest
 
 from netops_core import disclosure_strict
 from netops_core.disclosure_strict import markers
-from netops_helper import config_visibility, configuration
+from netops_core.plugins.cs.read import hcfg
+from netops_helper import configuration
 from strict_diff_support import HEADER, assert_diff_subset, side
 from test_config_nxos_nxos_config import DIFF, _call, _page, env, lab  # noqa: F401
 from test_config_strict import STANDARD, STRICT, _in
@@ -74,4 +75,4 @@ def test_strict_startup_running_comparison_projects_the_framed_body(env, lab, no
         "snapshot_id": strict["other_snapshot"]}))
     assert "strict_refused" not in page and page["content_sha256"] == configuration.content_digest(
         configuration._STRICT_VIEWS[strict["other_snapshot"]].text)
-    assert config_visibility.NXOS_FRAME.strip() not in page[OUTPUT]
+    assert hcfg.config_visibility__NXOS_FRAME.strip() not in page[OUTPUT]

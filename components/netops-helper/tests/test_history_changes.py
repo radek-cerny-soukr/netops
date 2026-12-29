@@ -10,6 +10,7 @@ import pytest
 import gzip
 import json
 import math
+import shutil
 from threading import Event
 from types import SimpleNamespace
 
@@ -1385,7 +1386,7 @@ def test_linux_route_state_checks_all_intermediate_rows(route_history, monkeypat
             assert result["incomplete"][0]["reason"] == "intermediate_limit"
 
 
-def test_exos_route_state_stays_a_pair(history):
+def test_exos_route_state_keeps_the_interface_on_each_path(history):
     history.configure(exos("exos-a", 10))
     capture(history, ["route4"])
     history.clock.advance(QUARTER)
@@ -1394,7 +1395,10 @@ def test_exos_route_state_stays_a_pair(history):
     capture(history, ["route4"])
     result = structured(report(history, kinds=["route4"], since="10m"))
     change, = result["changes"]
-    assert change["before"] == [[None, "D10"]] and change["after"] == [[None, "D11"]]
+    before, = change["before"]
+    after, = change["after"]
+    assert before[:2] == [None, "D10"] and after[:2] == [None, "D11"]
+    assert len(before) == 6 and before[2:] == after[2:]
     assert "not_compared" not in result["coverage"][0]
 
 
@@ -1409,7 +1413,7 @@ def test_linux_route_state_strict_opaque_source(route_history, monkeypatch):
     assert change["key"] == change["before"] == change["after"] == OPAQUE_LINE
 
 
-def test_fortios_route6_keeps_next_hop_pairs(history):
+def test_fortios_route6_keeps_next_hop_and_interface_on_each_path(history):
     fixture = FIXTURES / "real/fortinet/firewall_routing_20261118/captures.json"
     text = json.loads(fixture.read_text())["80f"]["ipv6_routing_table"]
     history.configure(fortigate("gateway", 10, serials=(), enabled=("system_status", "ipv6_routing_table")))
@@ -1420,5 +1424,201 @@ def test_fortios_route6_keeps_next_hop_pairs(history):
         history.clock.advance(60)
     result = structured(history.call("history_changes", {**selector, "since": "2m"}))
     change, = result["changes"]
-    assert change["before"] == [["fe80::10", "wan1"]] and change["after"] == [["fe80::11", "wan1"]]
+    before, = change["before"]
+    after, = change["after"]
+    assert before[:2] == ["fe80::10", "wan1"] and after[:2] == ["fe80::11", "wan1"]
+    assert len(before) == 6 and before[2:] == after[2:]
     assert "not_compared" not in result["coverage"][0]
+
+
+PATH_FIELDS = ["preference", "metric", "best", "selected"]
+
+
+def ospf_path(platform):
+    """Normalized examples from the two lookup captures, independent of the table parsers."""
+    row = dict(prefix="203.0.113.1/32", next_hop="192.0.2.1", protocol="ospf", vrf="default", best=True)
+    if platform == "cisco_nxos":
+        text = (FIXTURES / "real/cisco_nxos/nexus9300v_9.3.12/route_lookup_ospf.txt").read_text()
+        assert "*via 192.0.2.1, Vlan10, [110/41]" in text
+        return dict(row, interface="Vlan10", preference=110, metric=41)
+    text = (FIXTURES / "real/juniper_junos_els/vjunosswitch_26.2R1.7/route_lookup_ospf.txt").read_text()
+    assert "*OSPF   Preference: 10" in text and "Metric: 2" in text
+    assert "Next hop: 192.0.2.1  via irb.10, selected" in text
+    return dict(row, interface="irb.10", preference=10, metric=2, selected=True)
+
+
+def path_history(history, monkeypatch, platform="cisco_nxos", name="route4"):
+    """Supply normalized records at the engine boundary. Only older or damaged writers edit projected rows."""
+    from netops_helper import engine
+    from test_network_overview_cisco import device
+
+    query = "route_table" if name == "route4" else "ipv6_route_table"
+    history.configure(device("router", 10, platform, enabled=("version", query)))
+    selector = {"targets": ["router"], "kinds": [name]}
+    start = at(history, 0)
+    build_record = store.build_record
+
+    def save(records, edit=None):
+        state = "ok" if records else "empty"
+
+        def edited(*args, **kwargs):
+            # Model files from another writer after the current capture's completeness checks.
+            record = build_record(*args, **kwargs)
+            for row in record["rows"]:
+                edit(row)
+            return record
+
+        with monkeypatch.context() as writer:
+            writer.setattr(engine, "read_planned_step", lambda *args: {"status": state, "records": records})
+            if edit:
+                writer.setattr(store, "build_record", edited)
+            result = structured(history.call("history_capture", selector))
+        unit, = result["devices"][0]["units"]
+        assert unit["status"] == state and unit["row_count"] == len(records), unit
+        history.clock.advance(60)
+
+    def read(**args):
+        return structured(history.call("history_changes", {**selector, "since": start, **args}))
+
+    return save, read
+
+
+def legacy_path(row):
+    for field in PATH_FIELDS:
+        row.pop(field, None)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("preference", 0), ("metric", 0), ("best", False), ("selected", False),
+])
+def test_route_change_to_one_path_field(history, monkeypatch, field, value):
+    junos = field == "selected"
+    platform = "juniper_junos_els" if junos else "cisco_nxos"
+    save, read = path_history(history, monkeypatch, platform)
+    path = ospf_path(platform)
+    save([path])
+    save([{**path, field: value}])
+    change, = read()["changes"]
+    assert change["change"] == "changed" and change["key"] == {"scope": "default", "prefix": path["prefix"]}
+    expected = ["192.0.2.1", "irb.10", 10, 2, True, True] if junos else ["192.0.2.1", "Vlan10", 110, 41, True, None]
+    assert change["before"] == [expected]
+    expected[2 + PATH_FIELDS.index(field)] = value
+    assert change["after"] == [expected]
+
+
+def test_route_ecmp_selection_follows_the_hop(history, monkeypatch):
+    save, read = path_history(history, monkeypatch, "juniper_junos_els")
+    one = ospf_path("juniper_junos_els")
+    two = dict(one, next_hop="192.0.2.2", selected=False)
+    save([one, two])
+    save([two, one])
+    assert read()["coverage"][0]["state"] == "unchanged"
+    save([dict(two, selected=True), dict(one, selected=False)])
+    change, = read()["changes"]
+    assert change["before"] == [["192.0.2.1", "irb.10", 10, 2, True, True],
+                                ["192.0.2.2", "irb.10", 10, 2, True, False]]
+    assert change["after"] == [["192.0.2.1", "irb.10", 10, 2, True, False],
+                               ["192.0.2.2", "irb.10", 10, 2, True, True]]
+
+
+def test_ipv6_route_empty_table_and_metric(history, monkeypatch):
+    save, read = path_history(history, monkeypatch, name="route6")
+    path = dict(ospf_path("cisco_nxos"), prefix="2001:db8:1::/64", next_hop="2001:db8::1")
+    save([])
+    save([path])
+    result = read()
+    added, = result["changes"]
+    assert added["change"] == "added" and added["after"] == [["2001:db8::1", "Vlan10", 110, 41, True, None]]
+    since = at_time(result["since_at"], 60)
+    save([dict(path, metric=0)])
+    changed, = read(since=since)["changes"]
+    assert changed["change"] == "changed" and changed["after"] == [["2001:db8::1", "Vlan10", 110, 0, True, None]]
+    save([])
+    removed, = read(since=since)["changes"]
+    assert removed["change"] == "removed" and removed["before"] == added["after"]
+
+
+@pytest.mark.parametrize(("before", "after"), [(legacy_path, None), (None, legacy_path), (legacy_path, legacy_path)])
+def test_transferred_route_pairs_compare_only_shared_fields(history, monkeypatch, before, after):
+    save, read = path_history(history, monkeypatch)
+    path = ospf_path("cisco_nxos")
+    save([path], before)
+    copied = shutil.copytree(history.store, history.store.with_name("transferred"))
+    monkeypatch.setenv("NETOPS_HISTORY_DIR", str(copied))
+    originals = {p: p.read_bytes() for p in copied.rglob("*.json.gz")}
+    save([dict(path, metric=0, best=False)], after)
+    result = read()
+    assert result["coverage"][0]["not_compared"] == PATH_FIELDS and result["changes"] == []
+    moved = dict(path, next_hop="192.0.2.2")
+    save([moved], legacy_path)
+    save([moved], after)
+    change, = read()["changes"]
+    assert change["before"] == [["192.0.2.1", "Vlan10"]] and change["after"] == [["192.0.2.2", "Vlan10"]]
+    assert change["first_observed"]["at_or_before"] == at_time(result["since_at"], 120)
+    assert originals and all(p.read_bytes() == data for p, data in originals.items())
+
+
+@pytest.mark.parametrize("old", [False, True])
+def test_intermediate_route_pair_cannot_date_metric(history, monkeypatch, old):
+    save, read = path_history(history, monkeypatch)
+    path = ospf_path("cisco_nxos")
+    save([path])
+    save([dict(path, metric=0)], legacy_path if old else None)
+    save([dict(path, metric=0)])
+    result = read()
+    change, = result["changes"]
+    assert change["before"][0][3] == 41 and change["after"][0][3] == 0
+    assert change["first_observed"] == {"precision": "window" if old else "snapshot",
+                                        "after": result["since_at"],
+                                        "at_or_before": at_time(result["since_at"], 120 if old else 60)}
+
+
+@pytest.mark.parametrize("missing", PATH_FIELDS)
+def test_current_route_requires_even_unknown_fields(history, monkeypatch, missing):
+    save, read = path_history(history, monkeypatch)
+    path = ospf_path("cisco_nxos")
+    legacy_path(path)
+    save([path])
+    save([dict(path, metric=0, best=False)])
+    result = read()
+    change, = result["changes"]
+    assert change["before"] == [["192.0.2.1", "Vlan10", None, None, None, None]]
+    assert change["after"] == [["192.0.2.1", "Vlan10", None, 0, False, None]]
+    save([path], lambda row: row.pop(missing))
+    result = read()
+    assert not result["changes"] and result["unknown"][0]["reason"] == "scope_changed"
+
+
+@pytest.mark.parametrize("bad", [
+    {"metric": True}, {"metric": -1}, {"preference": False}, {"preference": "10"}, {"metric": 2.5},
+    {"best": 1}, {"selected": 0}, {"interface": []}, {"prefix": None},
+])
+def test_invalid_route_cannot_appear_or_disappear(history, monkeypatch, bad):
+    save, read = path_history(history, monkeypatch)
+    save([])
+    save([ospf_path("cisco_nxos")], lambda row: row.update(bad))
+    result = read()
+    assert not result["changes"] and result["unknown"][0]["reason"] == "scope_changed"
+    save([])
+    result = read(since=at_time(result["since_at"], 60))
+    assert not result["changes"] and result["unknown"][0]["reason"] == "scope_changed"
+
+
+@pytest.mark.parametrize("limit", [0, 96])
+@pytest.mark.parametrize("damage", ["mixed", "missing"])
+def test_all_intermediate_route_rows_are_checked(history, monkeypatch, limit, damage):
+    def edit(row):
+        if row["next_hop"] == "192.0.2.2":
+            if damage == "mixed":
+                legacy_path(row)
+            else:
+                del row["selected"]
+
+    monkeypatch.setattr(changes, "MAX_INTERMEDIATE", limit)
+    save, read = path_history(history, monkeypatch)
+    path = ospf_path("cisco_nxos")
+    save([path], legacy_path)
+    save([path, dict(path, next_hop="192.0.2.2")], edit)
+    save([])
+    result = read()
+    assert not result["changes"] and result["unknown"][0]["reason"] == "scope_changed"

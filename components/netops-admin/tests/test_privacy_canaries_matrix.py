@@ -69,7 +69,7 @@ def _eos(text: str) -> str:
 
 
 def _nxos(text: str) -> str:
-    from netops_admin import exec_nxos
+    exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
     return "\n".join(exec_nxos._public_save_row("+ " + line, ()) for line in text.splitlines())
 
 
@@ -103,7 +103,8 @@ def _junos_login(text: str) -> str:
 
 
 def _ios(text: str, firmware: str) -> str:
-    from netops_admin import ios, ios_save
+    ios = plugin_host.cisco_layer("plan.ios")
+    ios_save = plugin_host.cisco_layer("adapter.ios_save")
 
     version = f"!\nversion {ios.release_of(firmware)}\n!\nhostname fixture\n"
     header = "Building configuration...\n\nCurrent configuration : 512 bytes\n" + version

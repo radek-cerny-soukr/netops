@@ -5,9 +5,7 @@ from __future__ import annotations
 import hashlib
 
 import netops_admin
-from netops_admin import (
-    cisco_routing, family_cisco_verify, family_ruckus, plugin_host,
-)
+from netops_admin import family_ruckus, plugin_host
 from netops_admin.engine_values import EXOS_AAA_REST
 from netops_admin.errors import (
     ACTION_UNSUPPORTED, Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected, VALUE_INVALID, require_current_plan,
@@ -28,7 +26,9 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
     require_current_plan(plan)
     family_eos_verify = plugin_host.family_layer("eos", "adapter.family_eos_verify")
     family_eos_verify.require_verifiable(plan)
-    family_cisco_verify.require_verifiable(plan)
+    with plugin_host.converting():
+        plugin_host.cisco_layer("plan.aread").engine_verify__verify(
+            plan, snapshot_raw, expect, offline=offline, trusthost_key=trusthost_key)
     if not fortinet.compares_secrets(plan):
         return _verify(plan, snapshot_raw, expect, trusthost_key=trusthost_key)
     public = netops_admin.engine._fortios_plan_input(snapshot_raw, plan.get("vdom"))
@@ -47,14 +47,17 @@ def verify(plan, snapshot_raw: bytes, expect: str = "after", *, offline: bool = 
 
 @plugin_host.converting()
 def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=None) -> dict:
-    from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, RUNTIME_TABLES
+    from netops_admin.profiles import LIST_TYPES, RUNTIME_TABLES
     ruckus = plugin_host.ru_layer("plan.verify_ruckus")
     extreme = plugin_host.xt_layer("plan.verify_extreme")
     fortinet = plugin_host.family_layer("fortios", "plan.verify_fortinet")
 
     plan = netops_admin.engine._read_plan(plan)
     admin_slots = fortinet.admin_slots(plan, trusthost_key)
-    if plan["op"] in ("clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS) or plan["table"] in RUNTIME_TABLES.get(plan["platform"], ()):
+    checks = plugin_host.planning_steps(plugin_host.cisco_layer("plan.aread").engine_verify___verify(
+        plan, snapshot_raw, expect, trusthost_key=trusthost_key))
+    if (plan["op"] in ("clear", "save", "failover", "reboot", "execute", *checks.exec_actions)
+            or plan["table"] in RUNTIME_TABLES.get(plan["platform"], ())):
         raise Rejected([f"{plan['op']} verification requires a live operational readback"],
                        reason_codes=[ACTION_UNSUPPORTED])
     if expect not in ("before", "after"):
@@ -72,22 +75,17 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
                     object_matches=verdict["result"] == "match")
     adapter = netops_admin.engine.adapter_for(plan["platform"])
     text = netops_admin.engine.decode_snapshot(snapshot_raw)
-    text = family_cisco_verify.batch_text(plan, text)
+    text = checks.batch_text(text)
     snapshot = (netops_admin.engine.fortios.load(text, plan["firmware"], vdom=plan["vdom"]) if "vdom" in plan
                 else adapter.load(text, plan["firmware"]))
-    family_cisco_verify.set_platform(plan, snapshot)
+    checks.set_platform(snapshot)
     if "ports" in plan:
         snapshot.inventory = frozenset(plan["ports"])
     profile = netops_admin.engine.find_profile(plan["platform"], plan["table"], snapshot.firmware)
     fortinet.check_secret_plan(plan, profile)
     platform, table, key = plan["platform"], profile.table, plan["key"]
     extreme.prepare_snapshot(plan, profile, snapshot)
-    if cisco_routing.registered(platform, table):
-        entries = cisco_routing.entries(platform, snapshot, table, key, adapter.Entry)
-    elif family_cisco_verify.owns_entries(platform, table):
-        entries = family_cisco_verify.entries(platform, snapshot, table, key, adapter.Entry)
-    else:
-        entries = snapshot.entries(table)
+    entries = checks.entries(platform, snapshot, table, key, adapter)
     if entries is None:
         raise SnapshotRejected(["snapshot holds no %s section" % profile.table], SNAPSHOT_INCOMPLETE)
     differences = []
@@ -117,13 +115,13 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     legacy_exos_port = extreme.legacy_port(plan, profile, actual)
     actual = fortinet.port_view(plan, actual)
     wanted = plan["predicted"][expect]
-    actual, wanted = family_cisco_verify.effective_states(plan, actual, wanted)
+    actual, wanted = checks.effective_states(actual, wanted)
     wanted, changed, warnings = fortinet.policy_identity(plan, entry, actual, wanted, expect)
     differences.extend(changed)
     actual, wanted, changed = ruckus.wlan_states(plan, snapshot, profile, entry, actual, wanted, expect,
                                                  without_security=family_ruckus._ruckus_wlan_without_security)
     differences.extend(changed)
-    actual, changed = family_cisco_verify.acl_sequence(plan, profile, actual, wanted, expect)
+    actual, changed = checks.acl_sequence(profile, actual, wanted, expect)
     differences.extend(changed)
     if (actual is None) != (wanted is None):
         differences.append("object %s, expected %s"
@@ -142,13 +140,13 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     differences.extend(family_junos_verify.differences(plan, profile, snapshot, expect))
     family_eos_verify = plugin_host.family_layer("eos", "adapter.family_eos_verify")
     differences.extend(family_eos_verify.differences(plan, snapshot, expect))
-    differences.extend(family_cisco_verify.nat_vfr_differences(plan, snapshot, key, expect))
+    differences.extend(checks.nat_vfr_differences(snapshot, key, expect))
     object_matches = not differences
     rest_options = {"port_description": False} if legacy_exos_port else {}
     rest_options.update(extreme._lag_scope(profile, plan["predicted"]["before"], plan["predicted"]["after"], wanted))
     rest_options.update(fortinet.rest_options(plan, profile, trusthost_key))
     try:
-        rest_digest = family_cisco_verify.nat_rest_digest(plan, snapshot, profile, key)
+        rest_digest = checks.nat_rest_digest(snapshot, profile, key)
         if rest_digest is None:
             rest_digest = extreme.edge_rest_digest(plan, snapshot, profile, expect, rest_options)
         if rest_digest is None:
@@ -157,7 +155,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
         if not rest_options.get("scope"):
             raise
         rest_digest = None
-    expected_rest = family_cisco_verify.expected_rest(plan, profile, expect)
+    expected_rest = checks.expected_rest(profile, expect)
     rest_matches = (rest_digest == expected_rest
                     or fortinet.matches_with_empty_group(plan, snapshot, profile, expected_rest, rest_options))
     if not rest_matches:

@@ -6,10 +6,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cisco_bgp_profiles, execute, execute_clear, plugin_host
+from netops_admin import execute, execute_clear, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_core import api
+from netops_core.plugins.cs.plan import cisco_bgp_profiles
 
 junos_maintenance = plugin_host.family_layer("junos", "adapter.junos_maintenance")
 
@@ -33,7 +34,7 @@ def family(name):
         return plugin_host.xt_layer("adapter.clear_extreme")
     if name == "clear_fortinet":
         return plugin_host.family_layer("fortios", "adapter.clear_fortinet")
-    return __import__("netops_admin." + name, fromlist=["*"])
+    return plugin_host.cisco_layer("adapter." + name)
 
 
 def functions():

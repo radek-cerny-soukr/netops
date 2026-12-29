@@ -442,7 +442,7 @@ SHARED_NUMBERS = [
     ("route_table", "GlobalRouter     {20     }3928", cell(7), "cost", 4),
     ("route_table", "GlobalRouter     20     {3928     }OSPF", cell(9), "interface", 4),
     ("route_table", "OSPF {0   }IB", cell(4), None, 4),
-    ("route_table", "IB     {20 }", cell(3), None, 4),
+    ("route_table", "IB     {20 }", cell(3), "preference", 4),
     ("ospf_neighbors", "192.0.2.2       {1       }Full", cell(8), None, 0),
     ("ospf_neighbors", "Dyn   {37   }NotHelping", cell(5), None, 0),
     ("isis_neighbors", "00:03:18{ 127}         24", right(4), "priority", 0),
@@ -474,6 +474,11 @@ def test_a_number_of_the_port_and_routing_tables_is_read_with_any_count_of_digit
             assert records == [{**expected[0], "mlt_id": number}]
         elif field is None:
             assert records == expected
+        elif field in {"cost", "preference"}:
+            changed = expected.copy()
+            values = {"cost": number, "metric": number} if field == "cost" else {"preference": number}
+            changed[record] = {**expected[record], **values}
+            assert records == changed
         else:
             value = {"interface": str(number), "pvid": number or None}.get(field, number)
             assert records[record] == {**expected[record], field: value}

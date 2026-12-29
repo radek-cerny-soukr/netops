@@ -35,8 +35,8 @@ LEFT = {
 def family(name):
     if name in PLUGINS:
         return registry.layer(Family[name.upper()], f"read.transport_{PLUGINS[name]}")
-    package = "netops_core.plugins.ju.read" if name == "junos" else "netops_helper"
-    return importlib.import_module(f"{package}.family_{name}_transport")
+    packages = {"cisco": "netops_core.plugins.cs.read", "junos": "netops_core.plugins.ju.read"}
+    return importlib.import_module(f"{packages.get(name, 'netops_helper')}.family_{name}_transport")
 
 
 def functions(name):

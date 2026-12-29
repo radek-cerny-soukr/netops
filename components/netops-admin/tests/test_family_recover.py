@@ -1,7 +1,6 @@
 """Recover asks the module of the family; the role keeps the journal, the locks and the order of the steps."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -34,11 +33,12 @@ OWNED = {
 def family(name):
     if name in ("eos", "junos"):
         return plugin_host.family_layer(name, f"adapter.family_{name}_recover")
-    layers = {"ft": lambda: plugin_host.family_layer("fortios", "adapter.recover_fortinet"),
+    layers = {"cisco": lambda: plugin_host.cisco_layer("adapter.family_cisco_recover"),
+              "ft": lambda: plugin_host.family_layer("fortios", "adapter.recover_fortinet"),
               "xt": lambda: plugin_host.xt_layer("adapter.recover_extreme"),
               "lx": lambda: plugin_host.lx_layer("adapter.recover_linux"),
               "ru": lambda: plugin_host.ru_layer("adapter.recover_ruckus")}
-    return layers[name]() if name in layers else importlib.import_module("netops_admin.family_%s_recover" % name)
+    return layers[name]()
 
 
 @pytest.mark.parametrize("name", OWNED)

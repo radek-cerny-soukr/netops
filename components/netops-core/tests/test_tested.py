@@ -173,7 +173,7 @@ def test_the_fortinet_plugin_declares_its_tested_identities():
     from netops_core.api import TestedIdentity
     from netops_core.plugins import ft
 
-    from netops_core.plugins import ar, ju, lx, xt
+    from netops_core.plugins import ar, cs, ju, lx, xt
     from netops_core.plugins.xt.identity.tested_builds import CONNECTION
 
     registered = registry.tested_identities()
@@ -186,7 +186,10 @@ def test_the_fortinet_plugin_declares_its_tested_identities():
                     for build in _CONNECTIONS[os])
     assert ar.identities() == arista
     assert ju.identities() == juniper
-    assert registered == rows + extreme + linux + ruckus + arista + juniper
+    cisco = tuple(TestedIdentity(os, build) for os in ("cisco_ios", "cisco_xe", "cisco_nxos")
+                  for build in _CONNECTIONS[os])
+    assert len(cisco) == 4 and cs.identities() == cisco
+    assert registered == rows + extreme + linux + ruckus + arista + juniper + cisco
     assert linux == lx.identities()
     assert rows == ft.identities()
     assert CONNECTION == {os: _CONNECTIONS[os] for os in ("exos", "fabric_engine")}

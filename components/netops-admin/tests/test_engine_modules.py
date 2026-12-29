@@ -27,7 +27,10 @@ def _tree(name):
 def _definitions(name):
     names = []
     for node in _tree(name).body:
-        if isinstance(node, (ast.FunctionDef, ast.ClassDef)):
+        if name == "engine_values" and isinstance(node, ast.FunctionDef) and node.name == "__getattr__":
+            # Count the lazy export, since the hook itself belongs only to this module.
+            names.append("BATCH_UNSUPPORTED")
+        elif isinstance(node, (ast.FunctionDef, ast.ClassDef)):
             names.append(node.name)
         elif isinstance(node, ast.Assign):
             names.extend(target.id for target in node.targets)
@@ -46,17 +49,26 @@ def test_the_entry_module_defines_only_the_adapters():
 
 def test_every_definition_has_one_place():
     names = [name for module in ("engine", *("engine_" + part for part in PARTS)) for name in _definitions(module)]
-    assert len(names) == 75  # 74 original definitions and the lazy Junos export hook
+    assert len(names) == 75  # 74 original definitions and the entry module's export hook
     assert len(set(names)) == len(names)
 
 
 @pytest.mark.parametrize("part", PARTS)
-def test_the_entry_module_exports_the_objects_of_the_part(part):
+def test_the_entry_module_exports_the_objects_of_the_part(part, monkeypatch):
     module = importlib.import_module("netops_admin.engine_" + part)
     names = _definitions("engine_" + part)
     assert names
     for name in names:
-        assert vars(engine)[name] is vars(module)[name], name
+        if part == "values" and name == "BATCH_UNSUPPORTED":
+            assert name not in vars(module) and name not in vars(engine)
+            assert engine.BATCH_UNSUPPORTED == module.BATCH_UNSUPPORTED == (
+                "profile batches are available on NX-OS, EOS, Junos, FortiOS, IOS and IOS XE")
+            # Each access formats a new string. Use a marker to check forwarding by identity.
+            marker = object()
+            monkeypatch.setitem(vars(module), name, marker)
+            assert engine.BATCH_UNSUPPORTED is marker
+        else:
+            assert vars(engine)[name] is vars(module)[name], name
 
 
 @pytest.mark.parametrize("part", PARTS)

@@ -152,38 +152,52 @@ def run_fixture(args):
 XT_STEPS = ("xt-source", "xt-export", "xt-import", "xt-start", "xt-admin")
 XT_UNKNOWN_STEPS = ("xt-source", "xt-export-unknown", "xt-import-unknown")
 # The Admin devices of the fixture, of which xt-source enrolls two, and the VLAN that xt-admin creates.
-XT_PENDING = ["edge", "exos-pending", "switch-engine"]
+XT_PENDING = [["edge", "fortios"], ["exos-pending", "fabric_engine"], ["switch-engine", "exos"]]
 XT_ENROLLED = 2
 XT_VLAN = "3999"
 XT_SUMMARY_LINE = "Imported NetOps export: "
 
 
-def xt_image(image, revision):
+def xt_image(image, revision, version):
     info, = json.loads(docker("image", "inspect", "--", image))
     labels = info["Config"]["Labels"] or {}
     if (info["Architecture"] != "amd64" or info["Os"] != "linux"
-            or labels.get("org.opencontainers.image.revision") != revision):
+            or labels.get("org.opencontainers.image.revision") != revision
+            or labels.get("org.opencontainers.image.version") != version):
         raise ValueError("image identity mismatch")
     return info["Id"]
 
 
-def xt_values(raw):
+def xt_values(raw, version):
     """Measured values of one step: names, numbers, flags, platform IDs and the masked import summary."""
     values, _ = redact(json.loads(raw))
     if not isinstance(values, dict) or not all(re.fullmatch("[a-z_]+", name) for name in values):
         raise ValueError("unexpected xt measurement")
+    if values.get("version") != version:
+        raise ValueError("fixture version mismatch")
     return values
 
 
-def declared_profiles(source):
-    """The profiles of the fingerprint record in the declaration from the source release to the next one; an empty
-    list when it has no record, so the measured difference must be empty too (xt_verdict)."""
-    sys.path.insert(0, str(HERE.parent))
+def xt_public(values):
+    """Keep the original name lists in the transcript and report after measuring pairs."""
+    public = {key: value for key, value in values.items() if key != "summary"}
+    for field in ("added_profiles", "removed_profiles", "pending_enrollments"):
+        rows = public.get(field)
+        if isinstance(rows, list):
+            if not all(isinstance(row, list) and len(row) == 2 and all(isinstance(v, str) for v in row)
+                       for row in rows):
+                raise ValueError("unexpected xt measurement")
+            public[field] = [name if field == "pending_enrollments" else name.removesuffix(".json")
+                             for name, _ in rows]
+    return public
+
+
+def declared_profiles(source, target):
+    """Expected fingerprints for the pair of trees used in this rehearsal."""
     import api_changes
     import enrollment_diff
 
-    major, minor, patch = source.split(".")
-    return sorted(enrollment_diff.declared(ROOT / api_changes.declaration_path(source, f"{major}.{minor}.{int(patch) + 1}")))
+    return enrollment_diff.declared(ROOT / api_changes.declaration_path(source, target), pair=(source, target))
 
 
 def tree_profiles(tree):
@@ -195,7 +209,7 @@ def tree_profiles(tree):
 def tree_version(tree):
     match = re.search(r'(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+)"', (tree / "pyproject.toml").read_text(encoding="utf-8"))
     if not match:
-        raise ValueError("no release version in the preceding tree")
+        raise ValueError("no release version in the tree")
     return match[1]
 
 
@@ -215,20 +229,25 @@ def xt_verdict(results, unknown, declared, profiles):
         return found
     imported, admin = results["xt-import"], results["xt-admin"]
     # Without a matching import summary the list is empty, which must not pass for an empty declaration.
-    if not any(line.startswith(XT_SUMMARY_LINE) for line in imported.get("summary", [])):
+    headings = sum(line.startswith(XT_SUMMARY_LINE) for line in imported.get("summary", []))
+    if not headings:
         found.append("import summary not found")
-    if imported["changed_profiles"] != declared or imported.get("summary_matches", True) is not True:
+    elif headings > 1:
+        found.append("duplicate import summary")
+    changed = [name for name, pair in declared.items() if None not in pair]
+    if imported["changed_profiles"] != changed or imported.get("summary_matches", True) is not True:
         found.append("changed fingerprints differ from the declaration")
-    # The declaration cannot record these, as in enrollment_diff.check_declared.
     added, removed = imported.get("added_profiles"), imported.get("removed_profiles")
     if not isinstance(added, list) or not isinstance(removed, list):
         found.append("added and removed profiles not measured")
-    elif added or removed:
-        found.append("profiles added or removed, which the declaration cannot record")
+    elif (added != [[name, new] for name, (old, new) in declared.items() if old is None]
+          or removed != [[name, old] for name, (old, new) in declared.items() if new is None]):
+        found.append("added or removed fingerprints differ from the declaration")
     if not all(profiles) or (imported.get("source_profiles"), imported.get("target_profiles")) != tuple(profiles):
         found.append("number of measured profiles differs from the trees")
     if imported["import_rc"] != 0 or sorted(imported["pending_enrollments"]) != XT_PENDING:
-        found.append(f"pending enrollments after one import are not exactly {', '.join(XT_PENDING)}")
+        names = ", ".join(name for name, _ in XT_PENDING)
+        found.append(f"pending enrollments after one import are not exactly {names}")
     helper, auditor = imported["helper_platforms"], imported["auditor_platforms"]
     if (helper.get("switch-engine") != "exos" or auditor.get("fabric-engine") != "fabric_engine"
             or imported["auditor_catalog"] != "fabric_engine"):
@@ -251,8 +270,10 @@ def run_xt(args):
     tree = Path(args.xt_tree).resolve()
     revision = subprocess.run(["git", "-C", str(tree), "rev-parse", "HEAD"], capture_output=True, text=True,
                               check=True, timeout=15).stdout.strip()
-    source, candidate = xt_image(args.xt_source, revision), xt_image(args.image, args.commit)
-    declared = declared_profiles(tree_version(tree))
+    old_version, new_version = tree_version(tree), tree_version(ROOT)
+    source = xt_image(args.xt_source, revision, old_version)
+    candidate = xt_image(args.image, args.commit, new_version)
+    declared = declared_profiles(old_version, new_version)
     profiles = tree_profiles(tree), tree_profiles(ROOT)
     steps = XT_UNKNOWN_STEPS if args.xt_unknown else XT_STEPS
     run = secrets.token_hex(16)
@@ -284,9 +305,9 @@ def run_xt(args):
             match = re.fullmatch(f"{step} {run} (.+)", result)
             if not match:
                 raise ValueError("fixture identity mismatch")
-            results[step] = xt_values(match[1])
+            results[step] = xt_values(match[1], old_version if old else new_version)
             print(f"PASS {step} rc=0 elapsed_ms={round((time.monotonic() - started) * 1000)} "
-                  + json.dumps({k: v for k, v in results[step].items() if k != "summary"}, sort_keys=True), flush=True)
+                  + json.dumps(xt_public(results[step]), sort_keys=True), flush=True)
     finally:
         if active:
             with suppress(subprocess.SubprocessError, OSError):
@@ -301,8 +322,8 @@ def run_xt(args):
     # The closed report keeps measured values only; file names lose their suffix (the public text rules of the
     # report gate read a dotted word as a host name). The masked summary is in the transcript above.
     if "xt-import" in results:
-        results["xt-import"]["changed_profiles"] = [name.removesuffix(".json")
-                                                    for name in results["xt-import"]["changed_profiles"]]
+        imported = results["xt-import"] = xt_public(results["xt-import"])
+        imported["changed_profiles"] = [name.removesuffix(".json") for name in imported["changed_profiles"]]
     return dict(schema="netops-xt-transfer-rehearsal/1", rehearsal=True, unknown_platform_id=args.xt_unknown,
                 from_commit=revision, from_image=source, candidate_commit=args.commit, candidate_image=candidate,
                 run_id=run, declared_fingerprints=len(declared), steps=results,

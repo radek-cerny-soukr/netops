@@ -165,8 +165,10 @@ def test_ipv6_vendor_populated_and_vr_selection():
                           command='show iproute ipv6 vr VR-Mgmt')
     assert result['ok'] and result['coverage']['complete'], result
     assert result['records'] == [
-        {'prefix': '2001:db8::/64', 'next_hop': None, 'interface': 'ixia', 'protocol': 'connected', 'vrf': 'VR-Mgmt'},
-        {'prefix': '2001:db8:2:78::/64', 'next_hop': 'fe80::10', 'interface': 'ixia', 'protocol': 'ospfv3', 'vrf': 'VR-Mgmt'},
+        {'prefix': '2001:db8::/64', 'next_hop': None, 'interface': 'ixia', 'protocol': 'connected',
+         'vrf': 'VR-Mgmt', 'metric': 1, 'best': True},
+        {'prefix': '2001:db8:2:78::/64', 'next_hop': 'fe80::10', 'interface': 'ixia', 'protocol': 'ospfv3',
+         'vrf': 'VR-Mgmt', 'metric': 50, 'best': True},
     ]
 
 

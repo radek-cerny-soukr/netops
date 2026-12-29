@@ -13,9 +13,10 @@ import pathlib
 
 import pytest
 
-from netops_helper import config_cisco_xe_adapter as ad
-from netops_helper import config_cisco_ios_adapter as ios_ad
-from netops_helper.config_cisco_ios import MARKER, StreamRedactor
+from netops_core.plugins.cs.read import config_cisco_xe_adapter as ad
+from netops_core.plugins.cs.read import config_cisco_ios_adapter as ios_ad
+from netops_core.plugins.cs.read.config_cisco_ios import MARKER, StreamRedactor
+from netops_helper import engine
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'real'
 IOLXE = (FIXTURES / 'cisco_xe' / 'iolxe_17.18.2' / 'version.txt').read_text()
@@ -194,7 +195,9 @@ def test_assess_does_not_mutate_and_keeps_honesty():
 
 def test_real_consumer_summary_feeds_assess():
     # SYNTHETIC IOS XE style running-config through the unchanged IOS consumer.
-    redactor = StreamRedactor((), 'all')
+    consumer = engine._ios_family_redactor(ad.PLATFORM)
+    assert consumer is StreamRedactor
+    redactor = consumer((), 'all')
     try:
         redactor.feed(b'version 17.18\nhostname r1\n!\nbanner motd ^C hi ^C\nend\n')
         redactor.finish()

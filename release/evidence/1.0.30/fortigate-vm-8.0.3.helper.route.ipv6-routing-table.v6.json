@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": "0253",
+    "model": "FortiGate-VM64-KVM",
+    "os": "fortios",
+    "version": "8.0.3"
+  },
+  "digest": "sha256:a828d3c262122067095a3b079b64d79dbf0a63b9747eb48f353203a7acad8417",
+  "digest_kind": "config",
+  "function": "route",
+  "id": "fortigate-vm-8.0.3.helper.route.ipv6-routing-table.v6",
+  "index_digest": null,
+  "kind": "read",
+  "limits": "Virtual device. VDOM disabled. No FortiLink coverage.",
+  "operation": "ipv6_routing_table",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Helper",
+  "run": "routing-topology-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": "standalone",
+    "permissions": "read-only",
+    "vdom": "root"
+  }
+}

@@ -11,10 +11,14 @@ from test_ios_ios_dhcp import DhcpIos, POOL, RANGE, dhcp_state, pool
 from test_ios_ios_system_services import NTP, SYSLOG, ServiceIos
 from test_mcp_server import call
 
-from netops_admin import engine, exec_ios, execute, ios, ios_acl, mcp_server
+from netops_admin import engine, execute, mcp_server, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
+ios_acl = plugin_host.cisco_layer("plan.ios_acl")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ios_ios_port_ownership"
 DEVICE = "lab-ios"

@@ -1,7 +1,7 @@
 """The Helper's host for native plugins, and the Helper's access to plugin capabilities through the Core registry.
 
 A role never imports a plugin. The Helper reaches a plugin capability only through its process registry
-(`legacy.build_registry`, the Core `Registry` with the adapted families): it selects the one variant of
+(`registry`): it selects the one variant of
 (Role.HELPER, OS, operation), pins it with `PluginResources` whose services are the operation context of this host
 (`operation_context`), and calls the handler once. The host is `HelperHost` of `netops_core.host`; each group is
 bound directly to the Helper module behind it. Host and registry are assembled lazily, once per process; nothing
@@ -23,7 +23,9 @@ calls on a returned object runs those calls in `converting()`, which converts th
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from contextlib import ExitStack, nullcontext
+from dataclasses import dataclass
 from functools import cache, wraps
 from inspect import isfunction
 from types import ModuleType, SimpleNamespace
@@ -33,11 +35,13 @@ from netops_core import api
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.host import HelperHost, bind_group, converting_errors, operation_context
+from netops_core.read.query import Slots as Slots
 
 from . import deferred
 
 if TYPE_CHECKING:
     from netops_core.registry import Registry
+    from .inventory import HelperSection
 
 DEFAULT_TARGET = "helper"
 MAX_SHOWN_PLATFORM = 64
@@ -47,9 +51,9 @@ ENGINE_MEMBERS = ("read_from_device", "cli_refused", "transport_cause", "transpo
 @cache
 def host() -> HelperHost:
     """The Helper host: every group of HelperHost bound to its Helper module."""
-    from . import (configuration, engine, inventory, normalization, port_errors, port_vlan, read_policy,
-                   read_visibility, sanitize, tables, triage_health, triage_routing, triage_wifi, wifi_common,
-                   wifi_parse)
+    from . import (config_indented, config_visibility, configuration, engine, inventory, normalization,
+                   port_errors, port_vlan, read_policy, read_visibility, sanitize, tables, triage_health,
+                   triage_routing, triage_wifi, wifi_common, wifi_parse)
     from .overview import model as overview
 
     modules = dict(configuration=configuration, inventory=inventory, normalization=normalization, overview=overview,
@@ -57,10 +61,25 @@ def host() -> HelperHost:
                    read_visibility=read_visibility, sanitize=sanitize, tables=tables, triage_health=triage_health,
                    triage_routing=triage_routing, triage_wifi=triage_wifi, wifi_common=wifi_common, wifi_parse=wifi_parse)
     sources = dict.fromkeys(ENGINE_MEMBERS, engine)
-    return SimpleNamespace(**{
+    # These static profile fields are also exported as FortiOS operations.
+    # Binding them through configuration.__getattr__ would pin three unrelated
+    # operations on the first read, even in a registry without FortiOS.
+    profile = family_layer("fortios", "read.config_rules_fortinet").config_profile
+    sources.update(dict.fromkeys(("HTTP_SCHEME_HEADERS", "PRIVATE_PEM", "SNMP_COMMUNITY_PATHS"), profile))
+    bound = SimpleNamespace(**{
         name: bind_group(protocol, modules[name], sources=sources if name == "configuration" else None,
                          wrap=_api_errors if name == "triage_health" else None)
         for name, protocol in get_type_hints(HelperHost).items()})
+    cs_layer("read.config_cisco_ios").bind(bound, _budget=configuration._budget)
+    cs_layer("read.hwifi").bind_normalization(bound.normalization)
+    # Direct family calls can precede the engine's first capture or log read.
+    config_indented.bind_adapter()
+    config_visibility.bind_visibility()
+    sanitize._cisco()
+    sanitize._cisco_mgmt()
+    cs_diagnostics()
+    engine._ROLE_TABLE_FAMILY.cs_steps()
+    return bound
 
 
 def _api_errors(function):
@@ -80,10 +99,46 @@ def _api_errors(function):
 
 @cache
 def registry() -> Registry:
-    """The Helper process registry: the native plugins and the adapted families."""
-    from .legacy import build_registry
+    """Validate shared services before serving native queries."""
+    from netops_core.registry import Registry
 
-    return build_registry()
+    from .query_catalog import READ_QUERIES
+
+    # Check every catalogue before caching declarations or loading read_policy,
+    # which validates all profiles together on import.
+    first_queries = {}
+    for profile in cs_page().query_catalog__READ_QUERIES:
+        queries = READ_QUERIES.get(profile)
+        if not queries:
+            raise ValueError(f"missing or invalid {Role.HELPER} catalogue for {profile}")
+        first_queries[profile] = next(iter(queries))
+    view = Registry(Role.HELPER)
+    for profile, name in first_queries.items():
+        _disclosure_implementation(profile)
+        _query_implementation(profile, name)
+    return view
+
+
+def cs_layer(name: str) -> ModuleType:
+    """Resolve Cisco services through the registry."""
+    from netops_core.registry import layer
+
+    return layer(api.Family.CISCO, name)
+
+
+@deferred.once
+def cs_proxy():
+    return cs_layer("read.proxy")
+
+
+@deferred.once
+def cs_page():
+    return cs_layer("read.hpage")
+
+
+@deferred.once
+def cs_config():
+    return cs_layer("read.hcfg")
 
 
 def xt_layer(name: str) -> ModuleType:
@@ -158,6 +213,89 @@ def converting():
     return converting_errors(_role_error)
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class Render:
+    parameters: dict[str, str] | None
+    inventory: Mapping[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class OverviewCost:
+    parameters: dict[str, str]
+    inventory: Mapping[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RateCost:
+    arguments: Mapping[str, object]
+    rest_token: str | None
+    section: HelperSection | None = None
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class ParseTable:
+    table: str
+    text: str
+    rc: int | None = 0
+    status: str | None = None
+    filters: dict | None = None
+    command: str | None = None
+    refused: bool = False
+    identity: dict | None = None
+
+
+Disclosure = api.ReadDisclosure
+QUERY_SERVICES = (Render, OverviewCost, RateCost, ParseTable)
+
+
+def _disclosure_implementation(profile):
+    from . import read_visibility
+
+    if not callable(read_visibility.project):
+        raise ValueError(f"missing disclosure implementation for {profile}")
+    return read_visibility.project
+
+
+def _query_implementation(profile, name):
+    from . import read_policy, tables
+    from .query_catalog import slot_contract
+
+    render, cost = read_policy.render_read_query, read_policy.overview_read_cost
+    if not all(map(callable, (tables.PARSERS.get(profile), tables.parse, render, cost, slot_contract))):
+        raise ValueError(f"missing query implementation for {profile}/{name}")
+    return render, cost, tables.parse
+
+
+def _serve(profile, name, request, render, overview_cost, parse):
+    match request:
+        case Render():
+            return render(profile, name, request.parameters, request.inventory)
+        case OverviewCost():
+            return overview_cost(profile, name, request.parameters, request.inventory)
+        case RateCost():
+            args = request.arguments
+            if args.get("platform") != profile or args.get("query") != name:
+                raise ValueError("rate cost arguments do not match the bound query")
+            # The proxy itself obtains its family from this registry.
+            from .proxy import Proxy
+            return Proxy._rate_cost("ssh_read", request.rest_token, request.section, args)
+        case ParseTable() if parse is not None:
+            return parse(profile, request.table, name, request.text, rc=request.rc, status=request.status,
+                         filters=request.filters, command=request.command, refused=request.refused,
+                         identity=request.identity)
+    raise TypeError("invalid Helper query request")
+
+
+def serve_query(profile: str, name: str, definition: object, request: object) -> object:
+    """Apply Helper policy to the exact catalogue entry selected by the native handler."""
+    from . import read_policy, tables
+    from .query_catalog import READ_QUERIES
+
+    if definition is None or definition is not READ_QUERIES[profile].get(name):
+        raise TypeError("invalid Helper query request")
+    return _serve(profile, name, request, read_policy.render_read_query, read_policy.overview_read_cost, tables.parse)
+
+
 def plugin_call(name: str, platform: str, request: object = None, *, target: str = DEFAULT_TARGET,
                 device: object = None, session: object = None, model: str | None = None,
                 version: str | None = None, build: str | None = None, services: object = None) -> object:
@@ -167,8 +305,6 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
     services replaces the context only for the operations that take the read-specific services of one call
     instead of the host (triage_flow, triage_vpn, triage_wifi, wifi_rest, history, diagnostics and planning
     reads of the proxy); the caller builds them for that call."""
-    from . import legacy
-
     view = registry()
     os = view.aliases.get(platform, platform) if isinstance(platform, str) else None
     if os not in view.systems:
@@ -183,11 +319,11 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
             raise _refused(platform) from None
         # The plugin supplies the catalogue entry. Rendering, pricing and table
         # parsing remain Helper services and never trigger a second selection.
-        if isinstance(request, legacy.QUERY_SERVICES):
+        if isinstance(request, QUERY_SERVICES):
             if not all(cap.kind is api.CapabilityKind.QUERY for cap in view.operations[operation]):
                 raise TypeError("invalid Helper query request")
             profile = view.systems[os].role_keys.helper
-            return legacy.serve_query(profile, name, invoke(None), request)
+            return serve_query(profile, name, invoke(None), request)
         return invoke(request)
 
 
@@ -260,9 +396,8 @@ def _converted(function):
 def read_catalogue():
     """Static declarations needed to validate and register the Helper catalogue at import time.
 
-    The adapted families depend on the completed tables and policy. Resolve this one
-    host-free capability with the fixed declarations before legacy.build_registry can
-    run. Only the catalogue survives, never a second registry or operation context.
+    Resolve this host-free capability before tables and policy are ready.
+    Only the catalogue survives, never a second registry or operation context.
     """
     from netops_core.registry import Registry
     operation = Operation(Role.HELPER, "fortios", "read.catalogue")
@@ -400,8 +535,92 @@ def _members(source, names):
     return {name: lambda key=name: getattr(source(), key) for name in names.split()}
 
 
+class _CiscoEngine:
+    """Resolve services on the current engine, including replacements made after binding."""
+
+    def __getattr__(self, name):
+        from . import configuration, engine
+
+        if name in ("ar_page", "ju_page", "capture_families"):
+            return globals()[name]
+        if name == "bind_redactor":
+            from .config_indented import bind_redactor
+            return bind_redactor
+        if name in ("INCOMPARABLE", "profile_redaction_version"):
+            return getattr(configuration, name)
+        return getattr(engine, name)
+
+    def capture(self, platform):
+        from . import config_indented, config_visibility
+
+        cs_config().bind_capture(platform, bind_adapter=config_indented.bind_adapter,
+                                 bind_visibility=config_visibility.bind_visibility)
+        return self
+
+
+cs_engine = _CiscoEngine()
+_CS_SERVICES = """
+    ConfigurationRefusal DeviceCredential PolicyScopeError _CONFIG_REDACTION_CHANGED _READ_SCOPE
+    _SSH_CAPTURE_MAX_BYTES _SSH_LOGIN_TIMEOUT_SECONDS _SSH_READ_TIMEOUT_SECONDS _TRANSPORT_EXCEPTIONS
+    _audit_device_call _charge_command _config_firmware_fields _filtered_view _firmware_fields
+    _forget_host_key_line _identity_refused _optional_command _paced_connection _pagination_refused
+    _raise_transport _resolve_target_ipv4 _ssh_read _transport_failure host_key_line triage_wifi_read
+""".split()
+
+
+def cs_services():
+    from . import engine
+
+    return {name: getattr(engine, name) for name in _CS_SERVICES}
+
+
+def cs_bindings():
+    return dict(cs_services(), _engine=cs_engine)
+
+
+@deferred.once
+def cs_diagnostics():
+    from . import engine, triage_health
+
+    rules = triage_health._hdiag()
+    rules.bind_engine(engine)
+    return rules
+
+
+def cs_table_steps(**dispatchers):
+    rules = cs_layer("read.hfam")
+    rules.bind_engine(cs_layer("read.family_cisco_tables"), **dispatchers)
+    return rules.engine_tables___role_steps()
+
+
+# The engine must enumerate its public names even before the page layer is imported.
+_CS_EXPORTS = """
+    _NxosTraceTimeout _IOS_EXEC_PROMPT _IOS_LOGIN_PROMPT_QUIET_SECONDS _IOS_XE_INVALID_PROBE
+    _ios_probe_prompt _ios_family_adapter _ios_family_redactor _adapter_platform _ios_capture_consumer
+    _NXOS_PROBES _nxos_probe_complete _NXOS_LINK_READS _nxos_firmware _IOS_SECURITY_QUERIES
+    _ios_security_firmware _ios_xe_port_firmware _nxos_ports_read _ios_ports_read _IOS_PROBES
+    _IOS_XE_TRACE_HOP _IOS_XE_PING_SENT _IOS_XE_PING_TOTAL _ios_probe_result _ios_xe_ping _ios_xe_trace
+    _ios_xe_probe_result _ios_routing_read _c9800_triage_read _cisco_runbook triage_nxos_path
+    _ios_config_read _ios_identity _ios_capture _startup_live_diff vpc_compare IOS_SECURITY_QUERIES
+    IOS_QOS_NAT_VPN_QUERIES IOS_MANAGEMENT_QUERIES XE_SECURITY_QUERIES IOS_XE_PORT_QUERIES
+    IOS_XE_PROBE_QUERIES XE_LOG_HISTORY NXOS_OPERATIONAL_QUERIES NXOS_FORWARDING_QUERIES
+    NXOS_MANAGEMENT_QUERIES NXOS_QOS_HARDWARE_QUERIES NXOS_OVERLAY_QUERIES NXOS_LOG_HISTORY _IOSV_SSH_LICENSE
+    _CISCO_AUTOCOMMAND_REFUSAL redact_access_session_redirect vpc_summarize
+""".split()
+
+
+def _cs_export(name):
+    if name == "_ios_family_redactor":
+        # A caller can request a stream before the first capture builds the full host.
+        from . import configuration
+
+        configuration._bind_config_services()
+    return cs_page().engine____getattr__(name, services=cs_bindings, host=host)
+
+
 # The public engine hands out the original functions. Only the internal calls above bind services.
 _ENGINE_EXPORTS = {
+    **{name: deferred.once(lambda key=name: _cs_export(key)) for name in _CS_EXPORTS},
     "EOS_LOG_WINDOW_QUERIES": lambda: ar_page().LOG_WINDOW_QUERIES,
     "eos_management_status": lambda: ar_page().family_eos_page.eos_management_status,
     "eos_relay_counters": _eos_relay_counters,
@@ -430,4 +649,4 @@ resolve_engine_name = deferred.attributes("netops_helper.engine", **_ENGINE_EXPO
 
 def declare_engine(module):
     deferred.declare(module, (*_ENGINE_EXPORTS, "_SSH_TRANSPORTS", "_CLI_REFUSALS", "_OTHER_DIFF_PLATFORMS",
-                              "_MARKER_DIFF_PLATFORMS", "_HOSTNAME_SUPPLEMENTS"))
+                              "_MARKER_DIFF_PLATFORMS", "_HOSTNAME_SUPPLEMENTS", "_TRIAGE_VANTAGE", "_LINE_END_PLATFORMS"))

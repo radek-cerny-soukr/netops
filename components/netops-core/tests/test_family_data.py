@@ -1,10 +1,7 @@
-"""Family.adapted is registry data: the plugin packages of the fixed list declare native families."""
+"""The packages of the fixed list declare all registered families."""
 
-import ast
-import inspect
 import subprocess
 import sys
-import textwrap
 import types
 from pathlib import Path
 
@@ -27,27 +24,21 @@ def _cisco(handler):
     return OperatingSystem("cisco_ios", RoleKeys(helper="cisco_ios"), (cap,))
 
 
-# Arista and Juniper follow Linux and Ruckus in the fixed list, but precede them in Family.
-@pytest.mark.parametrize("family, adapted", [
-    (Family.FORTINET, False),
-    (Family.EXTREME, False),
-    (Family.CISCO, True),
-    # Keep the released pytest IDs when the expected registration changes.
-    pytest.param(Family.ARISTA, False, id="ar-True"),
-    pytest.param(Family.JUNIPER, False, id="ju-True"),
-    (Family.RUCKUS, False),
-    (Family.LINUX, False),
-])
-def test_adapted_matches_the_released_values(family, adapted):
+EXPECTED = (Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER, Family.CISCO)
+
+
+# Keep the released case IDs when the expected registration changes.
+@pytest.mark.parametrize("family", Family, ids=["ft-False", "xt-False", "cs-True", "ar-True",
+                                               "ju-True", "ru-False", "lx-False"])
+def test_adapted_matches_the_released_values(family):
     assert len(Family) == 7
-    assert family.adapted is adapted
+    assert family in registry.native_families()
+    assert [p.id for p in plugins.PLUGINS].count(family) == 1
 
 
 def test_native_families_come_from_the_fixed_plugin_list():
-    assert registry.native_families() == {package.FAMILY for package in plugins.PACKAGES} == {
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER}
-    assert tuple(package.FAMILY for package in plugins.PACKAGES) == (
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER)
+    assert registry.native_families() == {package.FAMILY for package in plugins.PACKAGES} == set(EXPECTED)
+    assert tuple(package.FAMILY for package in plugins.PACKAGES) == EXPECTED
     assert {plugin.id for plugin in plugins.PLUGINS} == registry.native_families()
 
 
@@ -55,37 +46,33 @@ def test_a_native_test_declaration_changes_adapted_without_code_changes(monkeypa
     package = types.ModuleType("native_cisco_test_plugin")
     package.FAMILY = Family.CISCO
     package.declaration = lambda: PluginV1(Family.CISCO, "1.0", "cisco", (_cisco(parse),))
-    monkeypatch.setattr(plugins, "PACKAGES", plugins.PACKAGES + (package,))
+    others = tuple(p for p in plugins.PACKAGES if p.FAMILY is not Family.CISCO)
+    monkeypatch.setattr(plugins, "PACKAGES", (*others, package))
 
-    assert Family.CISCO.adapted is False
-    assert {family for family in Family if not family.adapted} == {
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER, Family.CISCO}
+    assert registry.native_families() == set(EXPECTED)
+    assert registry.role_family("cisco_ios", Role.HELPER) is Family.CISCO
     assert package.declaration().id is Family.CISCO
-    # The native contract now applies to the declared family: no role binding may fill a gap.
     with pytest.raises(ValueError, match="native capabilities require a handler"):
         PluginV1(Family.CISCO, "1.0", "cisco", (_cisco(None),))
 
-    monkeypatch.undo()
-    assert Family.CISCO.adapted is True
-    assert {family for family in Family if not family.adapted} == {
-        Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER}
-    assert PluginV1(Family.CISCO, "1.0", "cisco", (_cisco(None),)).id is Family.CISCO
+    monkeypatch.setattr(plugins, "PACKAGES", others)
+    assert registry.native_families() == set(EXPECTED) - {Family.CISCO}
+    assert registry.role_family("cisco_ios", Role.HELPER) is None
+    with pytest.raises(ValueError, match="native capabilities require a handler"):
+        PluginV1(Family.CISCO, "1.0", "cisco", (_cisco(None),))
 
 
 def test_adapted_names_no_family():
-    source = textwrap.dedent(inspect.getsource(Family.adapted.fget))
-    names = {node.attr for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Attribute)}
-    names |= {node.id for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Name)}
-    literals = {node.value for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Constant)}
-    assert not names & {family.name for family in Family}
-    assert not literals & {family.value for family in Family}
+    assert not hasattr(Family, "adapted")
+    assert set(Family) == registry.native_families()
 
 
 @pytest.mark.parametrize("first", ["netops_core.api", "netops_core.plugins", "netops_core.registry",
-                                   "netops_core.plugins.ft", "netops_core.legacy"])
+                                   "netops_core.plugins.ft", "netops_core.plugins.cs"])
 def test_any_import_order_resolves_without_a_cycle(first):
     code = (f"import sys; sys.path[:0] = {PATHS!r}; import importlib; importlib.import_module({first!r}); "
-            "from netops_core.api import Family; print(''.join(f.value for f in Family if not f.adapted))")
+            "from netops_core.registry import native_families; from netops_core.api import Family; "
+            "registered = native_families(); print(''.join(f.value for f in Family if f in registered))")
     result = subprocess.run([sys.executable, "-I", "-B", "-c", code], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    assert result.stdout.strip() == "ftxtarjurulx"
+    assert result.stdout.strip() == "ftxtcsarjurulx"

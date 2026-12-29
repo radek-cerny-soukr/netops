@@ -1,7 +1,9 @@
 """Role and plugin calls share a host only for the lifetime of the call."""
 
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
+from threading import Barrier
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -58,6 +60,32 @@ def test_role_side_nesting_and_reset():
         assert not host.on_role_side()
         raise api.Rejected(["outer"])
     assert not host.on_role_side()
+
+
+def test_deferred_calls_keep_their_own_boundary_across_threads():
+    barrier = Barrier(2, timeout=10)
+
+    def bind(name):
+        with host.converting_errors(lambda error: Refusal(name), role=Role.ADMIN, host=lambda: name, to_api=to_api):
+            return host.deferred_context()
+
+    def read(name, enter):
+        with host.converting_errors(to_role, role=Role.HELPER, host=lambda: "caller"):
+            for _ in range(2):
+                with pytest.raises(Refusal) as caught, enter():
+                    barrier.wait()
+                    assert host.current_host(Role.ADMIN) == name
+                    raise api.Rejected(["unavailable"])
+                assert caught.value.args == (name,)
+                assert host.current_host(Role.HELPER) == "caller"
+        with pytest.raises(host.HostUnavailable):
+            host.current_host(Role.ADMIN)
+
+    readers = [(name, bind(name)) for name in ("first", "second")]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        jobs = [pool.submit(read, *reader) for reader in readers]
+        for job in jobs:
+            job.result()
 
 
 def test_access_member_uses_the_side_at_call_time():

@@ -6,17 +6,24 @@ process registry, must equal the Auditor's own 1.0.23 implementation on the same
 """
 from __future__ import annotations
 
+from contextlib import nullcontext
+from copy import copy
 import dataclasses
+from dataclasses import replace
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
 
 import pytest
 
-from netops_core import api
+from netops_core import api, rules
+from netops_core.api import MissingOperation, PluginResources
+from netops_core.platforms import MANIFEST
+from netops_core.registry import Registry
 from netops_core.domain import Operation, Role
 from netops_core.host import AuditorHost, ConvertingObject, missing_members, operation_context
-from netops_auditor import collect, engine, platforms, plugin_host
+from netops_auditor import collect, disclosure, engine, findings, management, platforms, plugin_host
 
 FIXTURES = Path(__file__).parent / "fixtures"
 CLEAN = (FIXTURES / "fortios_clean.conf").read_text()
@@ -140,41 +147,44 @@ def test_calls_through_a_returned_object_keep_results_and_attributes():
 
 
 def _variants(monkeypatch, platform, change, *, aliases=()):
-    """Exercise selection and pinning on isolated declarations, leaving both cached registries intact."""
+    """Exercise selection and pinning on isolated declarations, leaving the cached registry intact."""
     from netops_core import registry
-    from netops_auditor import legacy
 
     # Only the plugin declaring the platform changes; the other native families stay as declared.
-    plugin, = (plugin for plugin in registry.PLUGINS if any(system.name == platform for system in plugin.systems))
+    declarations = plugin_host.native_registry().plugins
+    plugin, = (plugin for plugin in declarations if any(system.name == platform for system in plugin.systems))
     systems = tuple(dataclasses.replace(system, capabilities=change(system.capabilities),
                                         aliases=system.aliases + aliases)
                     if system.name == platform else system for system in plugin.systems)
     plugins = tuple(dataclasses.replace(plugin, systems=systems) if item is plugin else item
-                    for item in registry.PLUGINS)
+                    for item in declarations)
     monkeypatch.setitem(vars(registry), "PLUGINS", plugins)
-    native, full = registry.Registry(Role.AUDITOR), legacy.start()
+    native = registry.Registry(Role.AUDITOR)
     monkeypatch.setattr(plugin_host, "native_registry", lambda: native)
-    monkeypatch.setattr(plugin_host, "registry", lambda: full)
+    monkeypatch.setattr(plugin_host, "registry", lambda: native)
 
 
 def test_registry_choice_is_independent_of_request(monkeypatch):
-    from netops_auditor import legacy
-
-    # An adapted check can accept None. It is absent from the native declarations (Extreme and Linux are native).
+    # Give only the non-static view a handler that accepts None, even with Cisco registered.
     rule = next(rule for rule in engine.load_catalog("cisco-ios") if not engine.rule_engine().checks[rule.check].contextual)
-    bindings = legacy._bind
+    op = Operation(Role.AUDITOR, "cisco_ios", rule.id)
+    full = copy(plugin_host.registry())
+    native = copy(plugin_host.native_registry())
+    calls = []
 
-    def bind(adapter, function, *args):
-        if function is engine.rule_engine().checks[rule.check].function:
-            return lambda resources, request: request
-        return bindings(adapter, function, *args)
+    def accept(resources, request):
+        calls.append(request)
+        return request
 
-    monkeypatch.setattr(legacy, "_bind", bind)
-    full = legacy.start()
+    cap = replace(full.select(op), handler=accept)
+    object.__setattr__(full, "operations", {**full.operations, op: (cap,)})
+    object.__setattr__(native, "operations", {key: value for key, value in native.operations.items() if key != op})
+    monkeypatch.setattr(plugin_host, "native_registry", lambda: native)
     monkeypatch.setattr(plugin_host, "registry", lambda: full)
     assert plugin_host.plugin_call(rule.id, "cisco_ios") is None
     with pytest.raises(collect.CollectError, match="unsupported platform"):
         plugin_host.plugin_call(rule.id, "cisco_ios", object(), static=True)
+    assert calls == [None]
 
 
 def test_host_services_follow_the_selected_declaration(monkeypatch):
@@ -338,3 +348,198 @@ def test_installed_plugin_without_an_ssh_collector_is_refused_before_collection(
     assert platforms.has_collector("fortios")
     with pytest.raises(cli.Failure, match="needs its audit module"):
         cli._catalog_platform(SimpleNamespace(platform="fortiadc", name="example"))
+
+
+TENANT = "tenant"
+DEVICE = "device"
+CANARY = "private-finding-value"
+# Keep exercising the same released rules as families leave the adapter.
+SYSTEMS = {spec.os: spec.auditor for spec in MANIFEST.values()
+           if spec.auditor is not None and spec.vendor != "fortinet"}
+RULE_FIXTURES = FIXTURES / "rules"
+RESOURCES = PluginResources(DEVICE)
+
+
+@pytest.fixture(scope="module")
+def registry():
+    return plugin_host.registry()
+
+
+def invoke(registry, os, name, request):
+    operation = Operation(Role.AUDITOR, os, name)
+    with registry.pin(operation, nullcontext(RESOURCES)) as call:
+        return call(request)
+
+
+def test_exact_bindings_and_separate_roles(registry):
+    assert isinstance(registry, Registry)
+    expected = {Operation(Role.AUDITOR, os, name) for os, key in SYSTEMS.items()
+                for name in ("disclosure", *(r.id for r in engine.load_catalog(key)))}
+    actual = {op for op in registry.operations if op.os in SYSTEMS}
+    cisco = {system.role_keys.auditor for plugin in registry.plugins if plugin.id is api.Family.CISCO
+             for system in plugin.systems}
+    assert cisco == {"cisco-ios", "cisco-nxos"}
+    assert len(expected) == 238 + 11
+    assert actual == expected
+    assert all(callable(registry.select(op).handler) for op in expected)
+    assert registry.systems["juniper_junos_els"].role_keys.admin is None
+    with pytest.raises(MissingOperation):
+        registry.select(Operation(Role.ADMIN, "juniper_junos_els", "vlan:create"))
+
+
+def _isolated_bindings(monkeypatch):
+    from netops_core.registry import layer
+
+    bindings = layer(api.Family.CISCO, "audit.bindings")
+    isolated = copy(bindings._engine())
+    monkeypatch.setattr(bindings, "_engine", lambda: isolated)
+    monkeypatch.setattr(bindings, "_rules", cache(bindings._rules.__wrapped__))
+    return bindings
+
+
+def _cisco_registry(monkeypatch, extra=None):
+    from netops_core import registry
+    from netops_core.plugins import cs
+
+    monkeypatch.setitem(vars(registry), "PLUGINS", (cs.declaration(Role.AUDITOR),))
+    return Registry(Role.AUDITOR, extra)
+
+
+def test_unavailable_catalog_lookup_stays_strict_for_every_shared_os(monkeypatch):
+    isolated = _isolated_bindings(monkeypatch)._engine()
+    original = isolated.load_catalog
+
+    def load(key):
+        if key == "cisco-ios":
+            raise OSError("catalog offline")
+        return original(key)
+
+    monkeypatch.setattr(isolated, "load_catalog", load)
+    view = _cisco_registry(monkeypatch)
+    for os in ("cisco_ios", "cisco_xe"):
+        assert {op.name for op in view.operations if op.os == os} == {"disclosure", "load_catalog"}
+        with pytest.raises(OSError, match="catalog offline"):
+            invoke(view, os, "load_catalog", None)
+    assert view.select(Operation(Role.AUDITOR, "cisco_nxos", original("cisco-nxos")[0].id))
+
+
+def test_discovery_does_not_hide_programming_errors(monkeypatch):
+    def broken(key):
+        raise ValueError("unexpected failure")
+
+    monkeypatch.setattr(_isolated_bindings(monkeypatch)._engine(), "load_catalog", broken)
+    with pytest.raises(ValueError, match="unexpected failure"):
+        _cisco_registry(monkeypatch)
+
+
+def test_incomplete_or_extra_binding_fails_start(monkeypatch):
+    rule = engine.load_catalog("cisco-ios")[0]
+    bindings = _isolated_bindings(monkeypatch)
+    original = bindings.auditor
+
+    def incomplete(os):
+        for cap in original(os):
+            yield replace(cap, handler=None) if cap.operation == missing else cap
+
+    for missing in (rule.id, "disclosure"):
+        with monkeypatch.context() as patch:
+            patch.setattr(bindings, "auditor", incomplete)
+            with pytest.raises(ValueError):
+                _cisco_registry(patch)
+
+    def missing_declaration(os):
+        return (cap for cap in original(os) if cap.operation != rule.id)
+
+    monkeypatch.setattr(bindings, "auditor", missing_declaration)
+    op = Operation(Role.AUDITOR, "cisco_ios", rule.id)
+    cap = plugin_host.registry().select(op)
+    with pytest.raises(ValueError, match="unexpected"):
+        _cisco_registry(monkeypatch, {(op, cap.variant.name): cap.handler})
+
+
+@pytest.mark.parametrize("os", SYSTEMS)
+def test_rule_engine_matches_original_findings_and_states(registry, os):
+    key = SYSTEMS[os]
+    catalog = engine.load_catalog(key)
+    original = engine.rule_engine().checks
+
+    def bound(rule):
+        def run(tree, argument=None):
+            return invoke(registry, os, rule.id, api.RuleRequest(tree, argument))
+
+        return replace(original[rule.check], function=run)
+
+    shared = rules.RuleEngine({key: rules.Catalog(engine.catalog_path(key), key in engine.LEGACY_CATALOGS)},
+                              map(bound, catalog), findings)
+    for rule in shared.load_catalog(key):
+        for path in sorted((RULE_FIXTURES / rule.id).glob("*.conf")):
+            policy_file = path.with_suffix(".policy.json")
+            policy, intent = management.load_audit_policy(policy_file, key) if policy_file.exists() else (None, {})
+            tree = platforms.PLATFORMS[key].parser.parse(path.read_text())
+            args = tree, TENANT, DEVICE, (rule,), policy
+            expected = engine.evaluate(*args, context=platforms.AuditContext(intent, management_policy=policy))
+            actual = shared.evaluate(*args, context=rules.AuditContext(intent, management_policy=policy))
+            assert actual == expected, path
+
+
+def test_rule_called_once_even_on_error(monkeypatch):
+    rule = engine.load_catalog("cisco-ios")[0]
+    check = engine.rule_engine().checks[rule.check]
+    assert check.audit_context or check.contextual
+    calls = []
+
+    def counted(*args):
+        calls.append(args)
+        return check.function(*args)
+
+    isolated = _isolated_bindings(monkeypatch)._engine()
+    monkeypatch.setattr(isolated, "checks", {**isolated.checks, rule.check: replace(check, function=counted)})
+    view = _cisco_registry(monkeypatch)
+    request = api.RuleRequest(None, rules.AuditContext())
+    with pytest.raises(AttributeError):
+        invoke(view, "cisco_ios", rule.id, request)
+    assert calls == [(None, request.argument)]
+
+
+@pytest.mark.parametrize("os", SYSTEMS)
+def test_disclosure_preserves_projection_and_refuses_missing_binding(registry, os):
+    finding = {"rule_id": engine.load_catalog(SYSTEMS[os])[0].id}
+    request = api.AuditDisclosure(finding, "unknown-field", CANARY)
+    projected = invoke(registry, os, "disclosure", request)
+    assert projected == disclosure.project_value(SYSTEMS[os], finding, request.field, CANARY)
+    assert CANARY not in projected.text and CANARY not in repr(request)
+    view = copy(registry)
+    op = Operation(Role.AUDITOR, os, "disclosure")
+    object.__setattr__(view, "operations", {**view.operations, op: (replace(view.select(op), handler=None),)})
+    with pytest.raises(MissingOperation) as error:
+        invoke(view, os, "disclosure", request)
+    assert CANARY not in str(error.value)
+
+
+def test_native_linux_disclosure_covers_every_evidence_field(registry):
+    fields = {*disclosure.EVIDENCE_CLASSES["linux"], disclosure.l1_linux.RAW_FILE_EVIDENCE, "unknown-field"}
+    fields.update(field for rule in engine.load_catalog("linux") for field in rule.evidence_fields)
+    for rule in engine.load_catalog("linux"):
+        finding = {"rule_id": rule.id}
+        for field in fields:
+            for value in ("", CANARY, "first line\nsecond line\n"):
+                projected = invoke(registry, "linux", "disclosure", api.AuditDisclosure(finding, field, value))
+                assert projected == disclosure.project_value("linux", finding, field, value), (rule.id, field)
+
+
+@pytest.mark.parametrize("os", ["ruckus_unleashed", "ruckus_zoneflex"])
+def test_native_ruckus_disclosure_covers_every_evidence_field(registry, os):
+    catalog = engine.load_catalog("ruckus")
+    fields = {*disclosure.EVIDENCE_CLASSES["ruckus"], "unknown-field"}
+    fields.update(field for rule in catalog for field in rule.evidence_fields)
+    assert fields == {"code", "unknown-field"}
+    shown = set()
+    for rule in catalog:
+        for section in ("management", "identity", "wlan", "snmp", "unknown", None):
+            finding = {"rule_id": rule.id, "section": section}
+            for field in fields:
+                for value in ("", CANARY, "telnet-enabled", "[section withheld] WLAN", "Name= x", "one\ntwo\n"):
+                    projected = invoke(registry, os, "disclosure", api.AuditDisclosure(finding, field, value))
+                    assert projected == disclosure.project_value("ruckus", finding, field, value), (rule.id, section)
+                    shown.add(projected.provenance[0].reason if projected.provenance else None)
+    assert len(shown) > 1

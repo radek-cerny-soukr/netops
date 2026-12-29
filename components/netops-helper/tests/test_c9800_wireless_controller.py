@@ -8,7 +8,7 @@ import pytest
 
 from netops import worker
 from netops_helper import endpoint_worker, engine, proxy, server
-from netops_helper.query_catalog.cisco import C9800_QUERIES
+from netops_core.plugins.cs.read.query_catalog.cisco import C9800_QUERIES
 from test_xe_health_ios_xe_health import HEALTH, command, docs, lab
 from test_proxy_contracts import _device, _egress, _inventory, _write
 

@@ -12,7 +12,7 @@ import re
 from netops_core import api
 
 import netops_admin
-from netops_admin import family_cisco_dispatch, plugin_host
+from netops_admin import plugin_host
 from netops_admin.slots import RESULT_REMOVED, SECRET_KINDS
 from netops_admin.blocking import blocks
 from netops_admin.errors import (
@@ -219,7 +219,8 @@ def _finish(runtime, record, result, reason=None, differences=None, reason_code=
     )
     if result == "confirmed" and admin_accounts.is_plan(record.get("plan", {})):
         admin_accounts.finalize(runtime, record)
-    family_cisco_dispatch.finalize_accounts(runtime, record, result)
+    with plugin_host.converting(plugin_host.host):
+        plugin_host.cisco_layer("adapter.aapply").execute_journal___finish(runtime, record, result)
     if runtime.notifier is not None:
         netops_admin.execute._deliver_notification(runtime, record)
     return record

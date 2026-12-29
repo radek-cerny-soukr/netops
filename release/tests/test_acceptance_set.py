@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -17,6 +18,9 @@ from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, IN
                                 actions_cases, install_field_cases, install_rc_cases, runtime_tree)
 
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
+CURRENT = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["project"]["version"]
+SERIES, PATCH = CURRENT.rsplit(".", 1)
+FUTURE = f"{SERIES}.{int(PATCH) + 1}"
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
 MANIFEST = "netops-1.0.13-acceptance-manifest.json"
 RELEASE_MANIFEST = "netops-1.0.13-manifest.json"
@@ -140,8 +144,22 @@ with mock.patch.object(report_gate, "CLIENT_CHECK_SETS_FILE", sys.argv[2]):
 
 
 class ScopedSet(unittest.TestCase):
-    def test_collected_scopes(self):
+    def collected_scopes(self):
         for case, fields, reports, expected in scope_cases(COMMIT, INDEX, PLATFORMS):
+            version = NEXT_VERSION if case == NEXT_VERSION else SCOPED_VERSION
+            yield case, version, fields, reports, expected
+
+        # Use the verified predecessor manifest and transfer order for the actual candidate.
+        with mock.patch.object(sys, "path", [os.path.dirname(GATE), *sys.path]):
+            import report_gate
+        pair = report_gate.transfer_pair()
+        self.assertEqual(pair.target, CURRENT)
+        self.assertEqual(pair.source[0], f"{SERIES}.{int(PATCH) - 1}")
+        fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], CURRENT, source=pair.source)
+        yield CURRENT, CURRENT, fields, reports, 0
+
+    def test_collected_scopes(self):
+        for case, version, fields, reports, expected in self.collected_scopes():
             with self.subTest(case=case):
                 assets = AcceptanceDir().complete().use_local_engine_rows()
                 self.addCleanup(assets.close)
@@ -150,7 +168,6 @@ class ScopedSet(unittest.TestCase):
                 for row, report in reports.items():
                     assets.set_report(row, report)
                 assets.write(MANIFEST, dict(assets.load(MANIFEST), **fields))
-                version = NEXT_VERSION if case == NEXT_VERSION else SCOPED_VERSION
                 set_candidate_version(assets, version, update_installs=False)
                 with tempfile.TemporaryDirectory() as root:
                     release = transfer_tree(root, version)
@@ -203,6 +220,10 @@ class RuntimeReports(unittest.TestCase):
         self.gate = report_gate
         root = self.enterContext(tempfile.TemporaryDirectory())
         release, self.source = runtime_tree(root)
+        # This historical boundary has its own transfer order, independent of the current release.
+        previous, target = json.loads((release / "tests/fixtures/transfer-order.json").read_text())
+        self.assertEqual(previous["version"], self.source[0])
+        self.target = target["version"]
         self.enterContext(mock.patch.object(report_gate, "HERE", str(release)))
         self.assets = self.minor_set()
         self.accepted = report_gate.load_acceptance_set(self.assets.path)
@@ -211,7 +232,7 @@ class RuntimeReports(unittest.TestCase):
         self.assertEqual(self.findings(), [])
 
     def minor_set(self, changes=None):
-        fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], "1.0.29", source=self.source)
+        fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], self.target, source=self.source)
         reports.update(changes or {})
         assets = AcceptanceDir()
         self.addCleanup(assets.close)
@@ -223,7 +244,7 @@ class RuntimeReports(unittest.TestCase):
                 assets.set_report(row, report)
         assets.write(MANIFEST, dict(assets.load(MANIFEST), **fields))
         assets.write(RELEASE_MANIFEST, dict(assets.load(RELEASE_MANIFEST), release_type="minor"))
-        set_candidate_version(assets, "1.0.29", update_installs=False)
+        set_candidate_version(assets, self.target, update_installs=False)
         return assets
 
     def findings(self):
@@ -838,12 +859,13 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
                     self.assertEqual(reports[row]["check_set"], dict(
                         name=name, count=len(checks), sha256=approved["sha256"]))
                 self.assertIn(NEXT_VERSION, approved["versions"])
+                self.assertIn(CURRENT, approved["versions"])
 
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
         self.set.use_local_engine_rows()
         for row in ("codex-cli-e2e", "claude-code-e2e"):
             self.client(row, lambda report: report.update(date="2026-12-14"))
-        set_candidate_version(self.set, "1.0.30")
+        set_candidate_version(self.set, FUTURE)
         out = self.assertFails("FAIL acceptance-codex-cli-e2e.json: client report: check_set is not approved for the candidate version")
         self.assertIn("FAIL acceptance-claude-code-e2e.json: client report: check_set is not approved for the candidate version", out)
 

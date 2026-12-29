@@ -1,4 +1,4 @@
-"""Strict grammar of Cisco IOS and IOS XE (netops_core.disclosure_strict.grammars.cisco_ios).
+"""Strict grammar of Cisco IOS and IOS XE (netops_core.plugins.cs.disclosure.disclosure_strict.grammars.cisco_ios).
 
 The port check compares the strict view of the 1.0.19 standard redaction of real captures with the frozen
 output of the released 1.0.17 allowlist over the same captures (fixtures/disclosure-strict/cisco_ios and
@@ -12,10 +12,11 @@ import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project, strict_layer
 from netops_core.disclosure_strict import projection as projection_module
-from netops_core.disclosure_strict.grammars import cisco_ios
+from netops_core.plugins.cs.disclosure.disclosure_strict.grammars import cisco_ios
+from netops_core.plugins.cs.disclosure import kmask
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict"
-IOS = markers.IOS_MARKER
+IOS = kmask.IOS_MARKER
 CAPTURES = sorted(
     (directory.name, path.name.removesuffix(".standard.txt"))
     for directory in (FIXTURES / "cisco_ios", FIXTURES / "cisco_xe")

@@ -15,7 +15,8 @@ from netops_core import api
 from . import engine as _engine
 from . import deferred, plugin_host
 from . import derived_visibility, progress
-from . import family_cisco_triage, family_fortinet_triage
+from . import family_fortinet_triage
+from .plugin_host import cs_diagnostics as _hdiag
 from .auth import TargetAuth
 from . import normalization
 
@@ -24,9 +25,12 @@ _audit_device_call = _engine._audit_device_call
 # Where the diagnostics of a family are registered. The file of the family lists in DIAGNOSTICS the platforms that each
 # diagnostic serves and holds the steps that only this family has: a file of the role by its PLATFORMS, a module of a
 # plugin by its platform here. A diagnostic without a step of its name runs the common course below.
-_role_steps = deferred.once(lambda: {platform: family for family in (
-    family_cisco_triage, plugin_host.ar_page()._TRIAGE_STEPS, family_fortinet_triage, family_fortinet_triage.FORTIADC,
-    plugin_host.ju_page()._TRIAGE_STEPS) for platform in family.PLATFORMS})
+_role_steps = deferred.once(lambda: {
+    **_hdiag().engine_triage___role_steps(),
+    **{platform: family for family in (
+        plugin_host.ar_page()._TRIAGE_STEPS, family_fortinet_triage, family_fortinet_triage.FORTIADC,
+        plugin_host.ju_page()._TRIAGE_STEPS) for platform in family.PLATFORMS},
+})
 _PLUGIN_STEPS = {"exos": "read.triage_run_exos", "fabric_engine": "read.triage_run_fabric_engine",
                  "ruckus_unleashed": "read.triage_run_ruckus"}
 # Lambdas, because every function defined in a part is a name that engine.py hands out.
@@ -150,15 +154,10 @@ def _triage_services(auth):
 
 # Where a triage observes from: the CLI of the target itself. It sends no probe packet, so its facts are what
 # the device reports; a client-side test (traffic through a virtual server, a tunnel or a route) is separate.
-_TRIAGE_VANTAGE = {
+_vantage = deferred.once(lambda: {
     "triage_health": ("device_cli_read", "the status, resources, sessions, HA and routing summaries the FortiGate reports",
                       "traffic of a client and the path beyond the firewall"),
-    "triage_health_ios": ("device_cli_read", "IOS uptime, CPU, memory, environment and NTP",
-                          "client traffic and the path beyond the device"),
-    "triage_health_xe": ("device_cli_read", "IOS XE uptime, CPU, memory, platform resources, environment and NTP",
-                         "client traffic and the path beyond the device"),
-    "triage_health_nxos": ("device_cli_read", "NX-OS uptime, CPU, memory, module, environment and NTP state",
-                           "client traffic and the path beyond the device"),
+    **_hdiag().engine_triage___TRIAGE_VANTAGE,
     "triage_health_exos": ("device_cli_read", "Switch Engine switch state, CPU, memory, hardware, stacking, MLAG and NTP",
                            "client traffic and the path beyond the switch"),
     "triage_health_fabric_engine": ("device_cli_read", "Fabric Engine CPU, memory, table usage, power supplies, fans, "
@@ -190,14 +189,15 @@ _TRIAGE_VANTAGE = {
     "triage_slb": ("device_cli_read", "the configuration and runtime state the FortiADC reports for the virtual server, "
                    "its pool, members, health checks and profiles",
                    "whether new client connections pass through the virtual server; test that from a client"),
-}
+})
+__getattr__ = deferred.attributes(__name__, _TRIAGE_VANTAGE=_vantage)
 
 
 def _triage_vantage(auth: TargetAuth, tool: str) -> dict[str, Any]:
     family = _family(auth.ssh_platform)
     if hasattr(family, "vantage_name"):
         tool = family.vantage_name(auth.ssh_platform, tool)
-    kind, sees, does_not_see = _TRIAGE_VANTAGE[tool]
+    kind, sees, does_not_see = _engine._TRIAGE_VANTAGE[tool]
     if hasattr(family, "vantage_scope"):
         sees, does_not_see = family.vantage_scope(tool, sees, does_not_see)
     return {"kind": kind, "device": auth.alias, "packets_sent": False, "sees": sees, "does_not_see": does_not_see}

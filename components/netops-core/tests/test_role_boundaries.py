@@ -1,5 +1,6 @@
 """Direction of dependencies between Core, plugins and roles (rules 1-5), copies, named exceptions and removal."""
 
+import ast
 import importlib.util
 from pathlib import Path
 import subprocess
@@ -251,13 +252,8 @@ def test_exception_list_is_frozen():
     assert len(gates.EXCEPTIONS) == len(gates.XT_INTERIM)
 
 
-# These file pairs already shared lines before one side moved into the plugin.
-# Pin both paths and the measured overlap, never an exception for an entire file.
-REVIEWED_COPIES = (
-    (HELPER + "config_cisco_ios_adapter.py", CORE_SRC + "plugins/ar/read/config_arista_eos_adapter.py", 44),
-    (HELPER + "config_cisco_xe_adapter.py", CORE_SRC + "plugins/ar/read/config_arista_eos_adapter.py", 42),
-    (ADMIN + "ios_cycle.py", CORE_SRC + "plugins/ar/adapter/eos_cycle.py", 55),
-)
+# The Cisco adapters and cycle now live in the plugin. No role copies remain.
+REVIEWED_COPIES = ()
 COPY_FINDINGS = sorted(f"rule 5: {file} copies {other} ({percent} % of lines, another name)"
                        for file, other, percent in REVIEWED_COPIES)
 
@@ -343,3 +339,429 @@ def test_removal_passes_without_listed_modules(tree):
     assert gates.removal_errors(tree) == []
     write(tree.parents[1] / HELPER / "fortigate_tables.py", "")
     assert gates.removal_errors(tree) == [f"rule 7: {HELPER}fortigate_tables.py is still present (Helper facade)"]
+
+
+def _role_gate(role, script="check_gates.py"):
+    path = REPO / f"components/netops-{role}/tests/support" / script
+    spec = importlib.util.spec_from_file_location(f"{role}_alias_gate", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+admin_gate = _role_gate("admin")
+ROLE_CHECKS = {
+    "admin": admin_gate.import_errors,
+    "auditor": _role_gate("auditor").gate_core_stdlib,
+    "helper": _role_gate("helper", "check_public_release.py")._phase1_surface_errors,
+}
+CS = "src/netops_core/plugins/cs"
+MOVES = [
+    ("admin", "cisco_l2_guard.py", "plan.cisco_l2_guard"),
+    ("helper", "overview/cisco.py", "read.overview.cisco"),
+    ("auditor", "checks_cisco_ios.py", "audit.checks_cisco_ios"),
+    ("core", "disclosure_strict/grammars/cisco_ios.py", "disclosure.disclosure_strict.grammars.cisco_ios"),
+]
+
+
+class CiscoMove:
+    def __init__(self, core, role, file, name):
+        self.core = core
+        self.role = role
+        self.root = core.parent / f"netops-{role}"
+        self.old = self.root / f"src/netops_{role}" / file
+        self.name = name
+        self.target = (core / CS).joinpath(*name.split(".")).with_suffix(".py")
+        self.link = (
+            "import sys\n\n"
+            "from netops_core import registry\n"
+            "from netops_core.api import Family\n\n"
+            f'sys.modules[__name__] = registry.layer(Family.CISCO, "{name}")\n'
+        ).encode()
+
+    def findings(self):
+        if self.role == "core":
+            yield gates.gate_core_stdlib(self.core)
+        else:
+            yield ROLE_CHECKS[self.role](self.root)
+            yield gates.gate_roles(self.core)
+
+    def passes(self):
+        for errors in self.findings():
+            assert errors == []
+
+    def rejects_old_path(self):
+        for errors in self.findings():
+            assert any(f"{self.old.relative_to(self.root)}: retired Cisco path" in e for e in errors), errors
+
+    def target_errors(self):
+        if self.role == "core":
+            return gates.gate_core_stdlib(self.core)
+        return ROLE_CHECKS[self.role](self.root)
+
+
+def _target(tree, role, file, name):
+    case = CiscoMove(tree, role, file, name)
+    if case.role == "helper":
+        write(case.root / "src/netops_helper/server.py")
+    if case.role == "admin":
+        for path in admin_gate.SWITCHES.PATHS.values():
+            write(tree / "src" / path)
+    write(case.target, 'raise AssertionError("executed target")\n')
+    return case
+
+
+@pytest.fixture(params=MOVES, ids=[role for role, _, _ in MOVES])
+def move(tree, request):
+    return _target(tree, *request.param)
+
+
+@pytest.mark.parametrize(("platform", "extra", "reason"), [
+    ("ios", 'OTHER = "show full-configuration"', "configuration export pattern"),
+    ("xe", "client.save_config()", "a write implementation"),
+    ("nxos", 'OTHER = "show running-config"', "configuration export pattern"),
+])
+def test_cisco_helper_target_keeps_command_limits(tree, platform, extra, reason):
+    module = f"config_cisco_{platform}_adapter"
+    case = _target(tree, "helper", module + ".py", "read." + module)
+    diff = ("show running-config diff" if platform == "nxos"
+            else "show archive config differences nvram:startup-config system:running-config")
+    reviewed = ('COMMAND = "show running-config"\nSTARTUP_COMMAND = "show startup-config"\n'
+                f'DIFF_COMMAND = "{diff}"\n')
+    write(case.target, reviewed)
+    case.passes()
+    write(case.target, reviewed + extra + "\n")
+    errors = ROLE_CHECKS["helper"](case.root)
+    relative = case.target.relative_to(tree.parent)
+    assert len(errors) == 1 and f"{reason}: {relative}:" in errors[0], errors
+
+
+def test_cisco_helper_only_masks_the_nxos_capture_header(tree):
+    root = tree.parent / "netops-helper"
+    write(root / "src/netops_helper/server.py")
+    path = tree / CS / "disclosure/disclosure_strict/grammars/cisco_nxos.py"
+    header = '_NXOS_PATTERNS = {"header": (r"!Command: show running-config[ ]*", 0)}\n'
+    write(path, header)
+    assert ROLE_CHECKS["helper"](root) == []
+    for source in (header + 'cmd = "show running-config"\n', header * 2,
+                   header.replace("header", "command"), header.replace("!Command: ", "")):
+        write(path, source)
+        errors = ROLE_CHECKS["helper"](root)
+        assert errors == ["phase-1 source contains configuration export pattern: "
+                          f"{path.relative_to(tree.parent)}: show running-config"]
+
+
+@pytest.mark.parametrize(("extra", "reason"), [
+    ("import subprocess", "imports subprocess"),
+    ("eval(value)", "uses eval"),
+    ("client.system(value)", "calls system"),
+    ("from decimal import Context", "imports Context from decimal"),
+])
+def test_cisco_admin_target_keeps_import_and_call_rules(tree, extra, reason):
+    case = _target(tree, *MOVES[0])
+    reviewed = "from decimal import Decimal\nimport re\n"
+    write(case.target, reviewed)
+    case.passes()
+    write(case.target, reviewed + extra + "\n")
+    relative = case.target.relative_to(tree / "src")
+    assert admin_gate.import_errors(case.root) == [f"{relative}:3 {reason}"]
+
+
+def test_cisco_auditor_target_keeps_import_rules(tree):
+    case = _target(tree, *MOVES[2])
+    case.passes()
+    write(case.target, "import requests\n")
+    relative = case.target.relative_to(tree.parent)
+    assert ROLE_CHECKS["auditor"](case.root) == [
+        f"{relative}:1 imports a module outside the standard library: requests"
+    ]
+
+
+@pytest.mark.parametrize(("role", "layer", "source", "reason"), [
+    ("helper", "read", 'cmd = "show running-config"', "configuration export pattern"),
+    ("helper", "disclosure", "client.save_config()", "a write implementation"),
+    ("admin", "plan", "import subprocess", "imports subprocess"),
+    ("admin", "adapter", "eval(value)", "uses eval"),
+    ("auditor", "audit", "import requests", "outside the standard library"),
+])
+def test_cisco_new_layers_are_checked_without_links(tree, role, layer, source, reason):
+    root = tree.parent / f"netops-{role}"
+    if role == "helper":
+        write(root / "src/netops_helper/server.py")
+    if role == "admin":
+        for path in admin_gate.SWITCHES.PATHS.values():
+            write(tree / "src" / path)
+    path = tree / CS / layer / "nested/new.py"
+    write(path, source + "\n")
+    errors = ROLE_CHECKS[role](root)
+    assert any(reason in error and f"cs/{layer}/nested/new.py" in error for error in errors), errors
+
+
+# Independently reviewed imports. Exercise each grant against the real checker
+# and compare the entire per-path inventory, including names with no current caller.
+CONNECTORS = {
+    "adapter/aacct.py": {"functools": {"partial"}},
+    "adapter/aapply.py": {},
+    "adapter/aback.py": {"functools": {"partial"}, "netops_core.api": {"Rejected"}, "netops_core.domain": {"Role"}},
+    "adapter/acli.py": {"netops_core.changeset": {"check_trunk_addition", "refuse"}},
+    "adapter/aprep.py": {"types": {"ModuleType"}, "netops_core.domain": {"Role"}},
+    "adapter/bindings.py": {
+        "collections.abc": {"Iterable"}, "netops_core": {"api"}, "netops_core.domain": {"Operation", "Role"},
+        "netops_core.platforms": {"MANIFEST"}, "netops_core.profile_request": {"BATCH", "ProfileBatch", "Request"},
+    },
+    "plan/aplan.py": {"functools": {"partial"}, "types": {"SimpleNamespace"}},
+    "plan/aread.py": {
+        "functools": {"partial"}, "types": {"SimpleNamespace"}, "netops_core.domain": {"Role"},
+        "netops_core.api": {"Rejected", "STATE_UNREADABLE"},
+    },
+    "plan/areq.py": {
+        "netops_core.domain": {"Role"}, "netops_core.api": {"Rejected", "VALUE_INVALID"},
+        "netops_core.admin_gate": {"NOT_GATED"},
+    },
+    "plan/bindings.py": {"collections.abc": {"Iterable"}},
+}
+CONNECTOR_HOST = {"netops_core.host": {"Role", "current_host"}}
+
+
+@pytest.fixture
+def cisco_admin(tree):
+    """Admin findings for one new Cisco module that has no former role path."""
+    for path in admin_gate.SWITCHES.PATHS.values():
+        write(tree / "src" / path)
+
+    def findings(file, source):
+        write(tree / CS / file, source)
+        return admin_gate.import_errors(tree.parent / "netops-admin")
+
+    return findings
+
+
+@pytest.mark.parametrize("file", [*CONNECTORS, "adapter/other.py", "plan/other.py", "plan/nested/aread.py"])
+def test_cisco_new_admin_modules_cannot_take_core_transport(cisco_admin, file):
+    source = ("from netops_core import ssh\nimport netops_core.ssh\nimport netops_core\n"
+              "from netops_core.transport import run\nfrom netops_core.transport_rest import request\n")
+    where = f"netops_core/plugins/cs/{file}"
+    assert cisco_admin(file, source) == [
+        f"{where}:1 imports ssh from netops_core",
+        f"{where}:2 imports netops_core.ssh",
+        f"{where}:3 imports netops_core",
+        f"{where}:4 imports run from netops_core.transport",
+        f"{where}:5 imports request from netops_core.transport_rest",
+    ]
+
+
+@pytest.mark.parametrize(("file", "module", "names"), [
+    (file, module, names) for file, grants in CONNECTORS.items() for module, names in (CONNECTOR_HOST | grants).items()
+])
+def test_cisco_connector_names_belong_to_one_path(cisco_admin, file, module, names):
+    source = f"from {module} import {', '.join(sorted(names))}\n"
+    assert cisco_admin(file, source) == []
+    # The same file name deeper in the layer is another module and has no grant.
+    layer, name = file.split("/")
+    nested = f"{layer}/nested/{name}"
+    assert cisco_admin(nested, source) == [
+        f"netops_core/plugins/cs/{nested}:1 imports {member} from {module}" for member in sorted(names)
+    ]
+
+
+def test_cisco_connector_grants_match_the_reviewed_imports():
+    prefix = "netops_core/plugins/cs/"
+    actual = {path.removeprefix(prefix): rule for path, rule in admin_gate.PATH_RULES.items()
+              if path.startswith(prefix)}
+    assert admin_gate.CS_CONNECTORS == CONNECTORS
+    assert CONNECTORS.keys() <= actual.keys()
+    moved = set(actual) - CONNECTORS.keys()
+    assert len(moved) == 64
+    assert {Path(file).name for file in moved} == gates.CS_SOURCES.RETIRED["netops_admin"]
+    assert set(actual) == {
+        path.relative_to(CORE / CS).as_posix() for layer in ("plan", "adapter")
+        for path in (CORE / CS / layer).glob("*.py") if path.name != "__init__.py"}
+    for file, (modules, allowed) in actual.items():
+        tree = ast.parse((CORE / CS / file).read_bytes())
+        plain, members = set(), {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Import):
+                plain.update(item.name for item in node.names)
+            elif isinstance(node, ast.ImportFrom):
+                module = "." * node.level + (node.module or "")
+                members.setdefault(module, set()).update(item.name for item in node.names)
+        if file in CONNECTORS:
+            for module, names in (CONNECTOR_HOST | CONNECTORS[file]).items():
+                assert members.get(module, set()) <= names
+                members[module] = names
+        assert modules == plain, file
+        assert allowed == members, file
+
+
+@pytest.mark.parametrize("source", ["from netops_core import ssh\n", "import netops_core.ssh\n"])
+@pytest.mark.parametrize(("file", "name"), [
+    ("cisco_l2_guard.py", "plan.cisco_l2_guard"), ("exec_ios.py", "adapter.exec_ios"),
+])
+def test_cisco_admin_target_rejects_unreviewed_core_imports(tree, file, name, source):
+    case = _target(tree, "admin", file, name)
+    write(case.target, source)
+    assert any("imports" in error for error in case.target_errors())
+
+
+def test_cisco_retired_path_rejects_both_link_and_implementation(move):
+    move.passes()
+    write(move.old)
+    move.old.write_bytes(move.link)
+    move.rejects_old_path()
+    move.old.write_bytes((CORE / move.target.relative_to(move.core)).read_bytes())
+    move.rejects_old_path()
+    move.target.unlink()
+    move.rejects_old_path()
+
+
+@pytest.mark.parametrize("change", [
+    "statement", "import", "comment", "docstring", "space", "crlf", "no-lf", "extra-lf", "family",
+    "plugin", "from-layer", "alias", "getattr", "concatenation", "assignment", "unknown", "other",
+])
+def test_cisco_retired_path_rejects_modified_aliases(move, change):
+    link, name = move.link, move.name.encode()
+    other = b"plan.cisco_bfd_profiles"
+    if change == "other":
+        write(move.core / CS / "plan/cisco_bfd_profiles.py")
+    changed = {
+        "statement": link + b"extra = 1\n",
+        "import": b"import re\n" + link,
+        "comment": link + b"# comment\n",
+        "docstring": b'"""Alias."""\n' + link,
+        "space": link.replace(b"import sys", b"import  sys"),
+        "crlf": link.replace(b"\n", b"\r\n"),
+        "no-lf": link[:-1],
+        "extra-lf": link + b"\n",
+        "family": link.replace(b"CISCO", b"ARISTA"),
+        "plugin": b"import netops_core.plugins.cs." + name + b"\n",
+        "from-layer": link.replace(b"from netops_core import registry", b"from netops_core.registry import layer")
+                          .replace(b"registry.layer", b"layer"),
+        "alias": link.replace(b"import registry", b"import registry as reg").replace(b"registry.layer", b"reg.layer"),
+        "getattr": link + b"def __getattr__(name): return None\n",
+        "concatenation": link.replace(name, name.replace(b".", b'." + "', 1)),
+        "assignment": link.replace(b"sys.modules[__name__]", b"replacement"),
+        "unknown": link.replace(name, b"plan.unknown"),
+        "other": link.replace(name, other),
+    }[change]
+    assert changed != link
+    write(move.old)
+    move.old.write_bytes(changed)
+    move.rejects_old_path()
+
+
+@pytest.mark.parametrize("source", [
+    "import netops_admin", "from netops_helper import engine", "import netops_auditor.engine",
+    "from netops_core.plugins import ar", "import netops_core.plugins.xt.plan",
+    "from netops_core.ssh import subprocess", "sys.modules[__name__] = replacement",
+    'value = registry.layer(Family.CISCO, "read.tables")',
+])
+def test_cisco_target_rejects_boundary_violations(move, source):
+    move.passes()
+    write(move.target, source)
+    errors = move.target_errors()
+    assert any(move.target.name in error for error in errors), errors
+
+
+def test_retired_inventory_covers_every_component():
+    retired = gates.CS_SOURCES.RETIRED
+    assert {key: len(rows) for key, rows in retired.items()} == {
+        "netops_admin": 64, "netops_helper": 29, "netops_auditor": 3, "netops_core": 9}
+    for package, files in retired.items():
+        root = CORE.parent / package.replace("_", "-") / "src" / package
+        for file in files:
+            assert not (root / file).exists() and not (root / file).is_symlink()
+
+
+def test_cisco_inventory_is_reread_from_the_checked_copy(move):
+    for path in (CORE / CS).rglob("*.py"):
+        write(move.core / path.relative_to(CORE))
+    lookup = move.core / CS / "__init__.py"
+    original = (CORE / CS / "__init__.py").read_text(encoding="utf-8")
+    write(lookup, original)
+    assert move.target_errors() == []
+    branch = f'    elif name == "{move.name}":\n        import netops_core.plugins.cs.{move.name} as found\n'
+    assert branch in original
+    for changed in ("", branch.replace(move.name + " as found", "other as found")):
+        write(lookup, original.replace(branch, changed))
+        assert any("invalid Cisco module lookup" in error for error in move.target_errors())
+    write(lookup, original)
+    move.target.unlink()
+    assert any(f"missing target {move.name}" in error for error in move.target_errors())
+
+
+def test_cisco_sources_do_not_follow_symlinks(move):
+    write(move.old)
+    for path in (move.old, move.target, move.target.parent):
+        outside = move.core.parents[1] / "outside"
+        path.rename(outside)
+        path.symlink_to(outside, target_is_directory=outside.is_dir())
+        assert any("symlink" in error for error in move.target_errors())
+        path.unlink()
+        outside.rename(path)
+        if path == move.old:
+            path.unlink()
+
+
+def test_cisco_alias_grants_nothing_to_ordinary_sources(tree):
+    root = tree.parents[1]
+    write(root / ADMIN / "ordinary.py", "from netops_core import registry\nfrom netops_core.api import Family\n")
+    errors = admin_gate.import_errors(tree.parent / "netops-admin")
+    assert "src/netops_admin/ordinary.py:1 imports registry from netops_core" in errors
+    assert "src/netops_admin/ordinary.py:2 imports Family from netops_core.api" in errors
+    write(root / HELPER / "server.py", 'command = "show running-config"\n')
+    assert any("server.py: show running-config" in error for error in ROLE_CHECKS["helper"](tree.parent / "netops-helper"))
+    write(root / AUDITOR / "ordinary.py", "import requests\n")
+    assert "src/netops_auditor/ordinary.py:1 imports a module outside the standard library: requests" in (
+        ROLE_CHECKS["auditor"](tree.parent / "netops-auditor"))
+    write(root / CORE_SRC / "ordinary.py", "from netops_core.plugins.cs import identity\n")
+    assert any("ordinary.py:1 forbidden plugin import" in error for error in gates.gate_core_stdlib(tree))
+
+
+def test_core_does_not_accept_a_role_alias_in_the_wrong_component(tree):
+    move = CiscoMove(tree, *MOVES[0])
+    write(move.target)
+    wrong = tree / move.old.relative_to(move.root)
+    write(wrong)
+    wrong.write_bytes(move.link)
+    assert "src/netops_admin/cisco_l2_guard.py: retired Cisco path" in gates.gate_core_stdlib(tree)
+    write(wrong, "import re")
+    assert "src/netops_admin/cisco_l2_guard.py: retired Cisco path" in gates.gate_core_stdlib(tree)
+
+
+def test_unrelated_core_aliases_and_registry_calls_are_not_cisco_links(tree):
+    for file in ("pseudonym.py", "secret_classes.py"):
+        write(tree / "src/netops_core" / file, (CORE / "src/netops_core" / file).read_text(encoding="utf-8"))
+    write(tree / "src/netops_core/use.py", 'def load():\n    return registry.layer(Family.CISCO, "plan.ios")\n')
+    write(tree / "src/netops_core/port_protection.py",
+          'def __getattr__(name):\n    if name == "IOS_PORT_NAMES":\n'
+          '        return registry.layer(Family.CISCO, "identity.ksys").IOS_PORT_NAMES\n')
+    assert gates.gate_core_stdlib(tree) == []
+
+
+@pytest.mark.parametrize("source", [
+    'load = lambda: registry.layer(Family.CISCO, "read.tables")',
+    'if enabled:\n    def load(): return registry.layer(Family.CISCO, "read.tables")',
+    'class Reader:\n    def load(self): return registry.layer(Family.CISCO, "read.tables")',
+])
+def test_cisco_deferred_layer_calls_are_not_links(tree, source):
+    root = tree.parent / "netops-helper"
+    write(root / "src/netops_helper/server.py", source + "\n")
+    assert ROLE_CHECKS["helper"](root) == []
+    assert gates.gate_roles(tree) == []
+
+
+@pytest.mark.parametrize("source", [
+    'value = registry.layer(Family.CISCO, "read.tables")',
+    'value = registry.layer(name="read.tables", family=Family.CISCO)',
+    'from netops_core.registry import layer as get\nvalue = get(Family.CISCO, "read.tables")',
+    'from sys import modules as table\ntable[__name__] = replacement',
+    '@registry.layer(Family.CISCO, "read.tables")\ndef wrapped(): pass',
+    'load = lambda value=registry.layer(Family.CISCO, "read.tables"): value',
+    'def load(value=registry.layer(Family.CISCO, "read.tables")): return value',
+    'sys.modules[__name__] = lambda: registry.layer(Family.CISCO, "read.tables")',
+    'if enabled:\n    def replace(): sys.modules[__name__] = module',
+])
+def test_cisco_import_time_calls_and_module_replacements_are_rejected(tree, source):
+    write(tree / "src/netops_core/use.py", source + "\n")
+    errors = gates.gate_core_stdlib(tree)
+    assert any("module replacement" in e or "Cisco layer called at import time" in e for e in errors), errors

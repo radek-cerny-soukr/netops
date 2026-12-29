@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper import log_cisco, proxy, read_policy
+from netops_core.plugins.cs.read import log_cisco
+from netops_helper import proxy, read_policy
 
-PACKAGES = {"family_eos_slots": "netops_core.plugins.ar.read", "family_junos_slots": "netops_core.plugins.ju.read"}
+PACKAGES = {"family_cisco_slots": "netops_core.plugins.cs.read",
+            "family_eos_slots": "netops_core.plugins.ar.read", "family_junos_slots": "netops_core.plugins.ju.read"}
 MOVED = {
     "family_cisco_slots": (
         "_CISCO_IOS_RESERVED", "_CISCO_NXOS_RESERVED", "_canonical_cisco_ethernet", "_canonical_cisco_ios_interface",

@@ -27,7 +27,13 @@ S = registries.services()
 
 def test_constants_and_field_registry_equal_the_reference():
     base = k.fields(registries.port_vlan.FIELDS)
-    assert len(base) == 18 and all(list(REQUEST['fields'][table]) == list(fields) for table, fields in base.items())
+    core_tables = ('interface', 'vlan', 'mac_entry', 'neighbor_l3', 'dhcp_binding', 'lldp_neighbor',
+                   'route', 'ospf_neighbor', 'bgp_peer', 'lag', 'stp_port', 'stp_bridge', 'transceiver',
+                   'aggregate', 'port_vlan', 'ip_interface', 'ip_interface_v6', 'nd_neighbor')
+    expected = {name: REQUEST['fields'][name] for name in core_tables}
+    assert len(expected) == 18 and len(expected['route']) == 5
+    expected['route'] = [*expected['route'], 'preference', 'metric', 'best', 'selected']
+    assert {table: list(fields) for table, fields in base.items()} == expected
     assert k.MAC == REQUEST['mac']
     assert sorted(ftk.MANAGED_TABLES) == REQUEST['managed_tables']
     for name in ("IOS_FORWARDING_PROFILES", "EXOS_ROUTING_QUERIES", "MANAGED_TABLES", "exos_routing_query"):
@@ -199,6 +205,69 @@ def before_1029(item, profile, query, text):
     return type(item)((item[0], {**value, 'ok': False, 'coverage': {**value['coverage'], 'complete': False}}))
 
 
+# Check the added route attributes before comparing every original field with the recording.
+IOS_COSTS = {
+    '203.0.113.131/32': dict(preference=110, metric=11),
+    '192.0.2.0/24': dict(preference=0, metric=0),
+    '0.0.0.0/0': dict(preference=1, metric=0),  # Foreign route header in the cross-profile cases.
+}
+NXOS_COSTS = {
+    '0.0.0.0/0': dict(preference=1, metric=0, best=True),
+    '192.0.2.3/32': dict(preference=250, metric=0, best=True),
+}
+JUNOS_PATHS = {
+    '0.0.0.0/0': dict(preference=5, best=True, selected=True),
+    '192.0.2.0/24': dict(preference=0, best=True, selected=True),
+}
+ROUTE_ATTRIBUTES = {
+    ('cisco_ios', 'route_lookup'): IOS_COSTS,
+    ('cisco_xe', 'route_lookup'): IOS_COSTS,
+    ('cisco_nxos', 'route_lookup'): NXOS_COSTS,
+    ('juniper_junos', 'route_lookup'): JUNOS_PATHS,
+    ('juniper_junos_els', 'route_lookup'): JUNOS_PATHS,
+    ('fortinet', 'route_lookup'): {'0.0.0.0/0': dict(preference=1, metric=0, best=True)},
+    ('exos', 'route_table'): {
+        '0.0.0.0/0': dict(metric=1, best=True),
+        '192.0.2.0/24': dict(metric=1, best=True),
+        '198.51.100.0/24': dict(metric=1, best=True),
+    },
+}
+
+
+def check_route_fields(results, attributes):
+    for item in results:
+        if item[0] == 'value':
+            for row in item[1]['records']:
+                expected = attributes[row['prefix']]
+                for key, value in expected.items():
+                    actual = row.pop(key)
+                    assert type(actual) is type(value) and actual == value
+
+
+def check_blank_exos_routes(results, query, text):
+    for (rc, extra), (kind, value) in zip(variants(), results, strict=True):
+        if rc not in (0, None):
+            continue  # Transport errors are compared unchanged.
+        assert kind == 'value'
+        assert value['status'] == value['sources'][0]['status'] == 'unparsed'
+        assert value['ok'] is False and value['coverage']['complete'] is False
+        assert value['records'] == []
+        if query != 'route_table':
+            continue  # IPv6 already recorded unparsed, including the blank lookup warning.
+        # An explicit ok sends the reply through the IPv4 parser, which now requires a route count.
+        if extra.get('status') == 'ok':
+            assert value['unparsed'] == [{'line': len(text.splitlines()),
+                                          'text': 'route count missing, duplicated or mismatched'}]
+            assert value['warnings'] == ['unrecognized_output_lines']
+            assert value['coverage']['unparsed_lines'] == 1
+            value['unparsed'] = []
+            value['warnings'] = []
+            value['coverage']['unparsed_lines'] = 0
+        # Restore only the checked differences for comparison with the recorded IPv4 digest.
+        value['status'] = value['sources'][0]['status'] = 'empty'
+        value['ok'] = value['coverage']['complete'] = True
+
+
 def test_parse_equals_the_reference_on_captured_and_rough_output():
     check_parse(partial(k.parse, S))
 
@@ -209,9 +278,15 @@ def check_parse(parse):
     checked = different = 0
     for number, (profile, table, query, text_digest, reference) in enumerate(PARSE['cases']):
         text = texts[text_digest]
-        results = as_recorded([outcome(parse, current_profile(profile), table, query, text, rc=rc, **extra)
-                               for rc, extra in variants()], current_profile(profile), profile)
+        current = current_profile(profile)
+        results = as_recorded([outcome(parse, current, table, query, text, rc=rc, **extra)
+                               for rc, extra in variants()], current, profile)
         results = [before_1029(item, profile, query, text) for item in results]
+        if current == 'exos' and table == 'route' and text in ('', '\n') and query in (
+                'route_table', 'ipv6_route_table', 'ipv6_route_table_vr'):
+            check_blank_exos_routes(results, query, text)
+        if table == 'route' and (current, query) in ROUTE_ATTRIBUTES:
+            check_route_fields(results, ROUTE_ATTRIBUTES[current, query])
         assert digest(results)[:16] == reference, (number, profile, table, query)
         if str(number) in PARSE['samples']:
             assert results == PARSE['samples'][str(number)], (profile, table, query)

@@ -2,11 +2,10 @@
 
 from contextlib import nullcontext
 from dataclasses import replace
-from types import SimpleNamespace
 
 import pytest
 
-from netops_core import legacy, platforms, registry
+from netops_core import platforms, registry
 from netops_core.api import AmbiguousOperation, Capability, CapabilityKind, MissingOperation, PluginResources
 from netops_core.domain import Operation, Role, Variant
 
@@ -32,13 +31,10 @@ def branch(name):
 def rules(monkeypatch):
     # Keep packaged OS names and aliases. The selectors exercise the registry,
     # including builds on the abstract operation, independent of OS version syntax.
-    catalogs = legacy.auditor({spec.auditor: [SimpleNamespace(id="example")]
-                               for spec in platforms.MANIFEST.values() if spec.auditor})
-    packages = registry.PLUGINS + legacy.declarations(Role.AUDITOR, catalogs)
     variants = (branch(Variant("model", model="M")), branch(Variant("build", build="01")),
                 branch(Variant("pair", model="N", build="02")))
     plugins = []
-    for package in packages:
+    for package in registry.PLUGINS:
         systems = tuple(replace(system, capabilities=variants,
                                 role_keys=replace(system.role_keys, helper=None, admin=None))
                         for system in package.systems if system.aliases)

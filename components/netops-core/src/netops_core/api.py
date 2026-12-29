@@ -23,18 +23,6 @@ class Family(StrEnum):
     RUCKUS = "ru"
     LINUX = "lx"
 
-    @property
-    def adapted(self) -> bool:
-        """For these families each role supplies its own bindings at startup.
-
-        A family is native when a plugin of the fixed list declares it, so the
-        registry data decides, not this enum. Imported lazily: the registry
-        imports this module.
-        """
-        from .registry import native_families
-
-        return self not in native_families()
-
 
 class CapabilityKind(StrEnum):
     IDENTITY = "identity"
@@ -255,7 +243,7 @@ class PluginV1:
         for system in self.systems:
             if not isinstance(system, OperatingSystem):
                 raise TypeError("expected an OperatingSystem")
-            if not self.id.adapted and any(cap.handler is None for cap in system.capabilities):
+            if any(cap.handler is None for cap in system.capabilities):
                 raise ValueError("native capabilities require a handler")
         if not isinstance(self.identities, tuple):
             raise TypeError("identities must be a tuple")

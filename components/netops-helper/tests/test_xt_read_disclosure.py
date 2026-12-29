@@ -9,13 +9,13 @@ import pytest
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.platforms import MANIFEST
-from netops_helper import legacy, read_visibility
+from netops_helper import plugin_host, read_visibility
 from netops_helper.query_catalog import READ_QUERIES
 
 
 @pytest.fixture(scope="module")
 def registry():
-    return legacy.build_registry()
+    return plugin_host.registry()
 
 
 def query_cases():
@@ -43,6 +43,6 @@ def test_xt_read_disclosure(registry, os, query, sample):
     expected = read_visibility.project(profile, query, text)
     operation = Operation(Role.HELPER, os, "disclosure")
     with registry.pin(operation, nullcontext(PluginResources("device"))) as project:
-        actual = project(legacy.Disclosure(query, text))
+        actual = project(plugin_host.Disclosure(query, text))
     if actual != expected:
         pytest.fail("Extreme projection differs from the Helper", pytrace=False)

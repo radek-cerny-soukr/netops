@@ -4,7 +4,6 @@ order of the checks and names no Fortinet, Extreme or Ruckus platform in a condi
 from __future__ import annotations
 
 import ast
-import importlib
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -47,7 +46,7 @@ def rules(family):
         return registry.layer(PLUGINS[family], f"plan.profile_rules_{family}")
     if family in ("eos", "junos"):
         return plugin_host.family_layer(family, f"adapter.family_{family}_profile_rules")
-    return importlib.import_module(f"netops_admin.family_{family}_profile_rules")
+    return plugin_host.cisco_layer("adapter.family_cisco_profile_rules")
 
 
 def device(platform, **fields):

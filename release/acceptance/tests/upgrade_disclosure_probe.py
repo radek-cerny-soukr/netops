@@ -4,11 +4,13 @@ import sys
 
 from netops_core.disclosure_strict import project
 from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
-from netops_helper import config_cisco_ios, configuration
+from netops_core.plugins.cs.read.config_cisco_ios import StreamRedactor as IosStreamRedactor
+from netops_helper import configuration
 from netops_helper.config_indented import bind_redactor
 
+configuration._bind_config_services()  # Bind the live IOS budget without loading the network engine.
 CAPTURES = {
-    "cisco_ios": ("platform_baseline_r2_20261117/iosv-config_read.out", config_cisco_ios.StreamRedactor),
+    "cisco_ios": ("platform_baseline_r2_20261117/iosv-config_read.out", IosStreamRedactor),
     "arista_eos": ("arista_eos/eos_config_ceos_4.36.1F/running.out", bind_redactor(EosStreamRedactor)),
 }
 
@@ -21,6 +23,8 @@ def capture(adapter, raw):
         content, _, _ = stream.finish()
     finally:
         stream.close()
+    # Response redaction can otherwise hide a regression in the stream redactor.
+    assert "synthetic-canary" not in text(content)
     return configuration.response_content(content, ())
 
 

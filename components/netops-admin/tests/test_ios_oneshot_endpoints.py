@@ -4,10 +4,12 @@ import re
 
 import pytest
 
-from netops_admin import ios_cycle
+from netops_admin import plugin_host
 from oneshot_endpoint_replay import capture, identity, ready, refused, replace_endpoint_on_recheck, replay, replay_check, safety_answers
 from test_ios_ios_port_maintenance import BOUNCE, POE, PORT, cycle, device_with, runtime_for
 from test_ios_xe_port_maintenance import Switch, make_runtime as xe_runtime
+
+ios_cycle = plugin_host.cisco_layer("adapter.ios_cycle")
 
 
 @pytest.mark.parametrize("platform", ["ios", "iosxe"])

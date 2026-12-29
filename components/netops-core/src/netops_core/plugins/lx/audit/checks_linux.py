@@ -11,10 +11,11 @@ import ipaddress
 import json
 import re
 from dataclasses import dataclass, field
+from urllib.parse import unquote
 
 from netops_core.rules import EVALUATED, NOT_EVALUATED, Check, section_missing
 
-from .l1_linux import CONTENT, FAMILY_DEBIAN, sshd_settings
+from .l1_linux import CONTENT, FAMILY_DEBIAN, REDACTED, RSYSLOG_FILE, sshd_settings
 
 STATE_REASONS = {"denied": "access-denied", "command-missing": "command-unavailable",
                  "file-missing": "file-missing", "other": "unproven"}
@@ -989,7 +990,6 @@ def unexpected_server(tree, context):
 # --- logging --------------------------------------------------------------------------------------
 
 RSYSLOG_MAIN = "/etc/rsyslog.conf"
-RSYSLOG_FILE = re.compile(r"(/etc/rsyslog\.conf|/etc/rsyslog\.d/[^:]+):(.*)")
 # The preprocessor strips indentation on continuation lines before the lexer
 # sees them. Match a selector only at the start of the resulting logical line.
 RSYSLOG_PRIORITY = r"[\w*,]+\.!?=?[\w*]+"
@@ -1015,16 +1015,33 @@ RSYSLOG_EXPRESSIONS = {"if": "then", "foreach": "do", "set": ";", "reset": ";",
                        "unset": ";", "call_indirect": ";"}
 
 
+_RSYSLOG_TRUNCATED = object()
+
+
 def _rsyslog_source(lines):
-    pieces = []
+    """Keep offsets of joined line ends and full-line comment markers for the lexer."""
+    pieces, joined, markers = [], set(), set()
+    offset = 0
     continued = False
     for line in lines:
         line = line.rstrip()
         if continued:
             line = line.lstrip()
-        continued = line.endswith("\\")
-        pieces.append(line[:-1] if continued else line + "\n")
-    return "".join(pieces)
+        if line.startswith("#"):
+            markers.add(offset)
+        more = line.endswith("\\")
+        if continued and not more:
+            joined.add(offset + len(line))
+        piece = line[:-1] if more else line + "\n"
+        pieces.append(piece)
+        offset += len(piece)
+        continued = more
+    return "".join(pieces), joined, markers
+
+
+def _rsyslog_masked_string(match, markers):
+    # A physical line starting with # was masked even if it closed a string and contained more commands.
+    return "#" in match[0] and any(match.start() + i in markers for i, char in enumerate(match[0]) if char == "#")
 
 
 def _rsyslog_commands(lines):
@@ -1033,7 +1050,7 @@ def _rsyslog_commands(lines):
     depth = 0
     end = ""
     pending = False
-    source = _rsyslog_source(lines)
+    source, joined, markers = _rsyslog_source(lines)
     pos = 0
     while pos < len(source):
         if not words and not end:
@@ -1045,6 +1062,9 @@ def _rsyslog_commands(lines):
                 continue
             selector = RSYSLOG_FILTER.match(source, pos)
             if selector:
+                if _rsyslog_masked_string(selector, markers):
+                    yield _RSYSLOG_TRUNCATED
+                    return
                 yield ["<filter>", selector[1] or "property"]
                 pos = selector.end()
                 pending = True
@@ -1052,20 +1072,36 @@ def _rsyslog_commands(lines):
         item = RSYSLOG_TOKEN.match(source, pos)
         pos = item.end()
         token = item[0]
-        if token in ('"', "'", "`", "\\", "/*"):
+        if token[0] in ('"', "'", "`"):
+            # A missing closing quote may itself have been on a masked line.
+            if _rsyslog_masked_string(item, markers) or (len(token) == 1 and any(i >= pos for i in markers)):
+                yield _RSYSLOG_TRUNCATED
+                return
+        # REDACTED as a word is text that followed the end of a block comment on a commented line.
+        if token in ('"', "'", "`", "\\", "/*", REDACTED):
             yield None
             return
         if token != "\n" and (token.isspace() or token.startswith(("#", "/*"))):
             continue
         key = token.lower()
         if token == "\n":
+            # rsyslogd rejects a logical line that used continuation and leaves an object or expression open.
+            # Newlines inside strings and block comments are part of those tokens and never reach this branch.
+            waiting = len(words) == 1 and words[0].lower() in RSYSLOG_OBJECTS
+            if item.start() in joined and (depth or end or waiting):
+                yield _RSYSLOG_TRUNCATED
+                return
             if depth or end or not words:
                 continue
-            if len(words) == 1 and (words[0].lower() in RSYSLOG_OBJECTS or words[0].lower() == "call"):
+            if waiting or (len(words) == 1 and words[0].lower() == "call"):
                 continue
             yield words
             words = []
             continue
+        if end == "do" and len(words) == 1 and token != "(":
+            # Unlike an if condition, the foreach binding requires parentheses.
+            yield _RSYSLOG_TRUNCATED
+            return
         if token in ("{", "}"):
             if depth or end or (pending and token == "}"):
                 yield None
@@ -1119,6 +1155,10 @@ def _rsyslog_statements(lines):
     block = []
     depth = 0
     for words in _rsyslog_commands(lines):
+        if words is _RSYSLOG_TRUNCATED:
+            # An incomplete block cannot prove forwarding. Propagate the interruption to the including file.
+            yield words
+            return
         if words == ["{"]:
             depth += 1
         if depth:
@@ -1282,6 +1322,10 @@ class _RsyslogFiles:
                     return
                 active.add(item)
                 pending.append((item, _rsyslog_statements(self.files[item])))
+            elif item is _RSYSLOG_TRUNCATED:
+                # A concealed stop or a parse failure can prevent later statements in the parent from running.
+                yield None, None
+                return
             else:
                 command = item[0].lower() if item else ""
                 params = _rsyslog_parameters(item) if command in RSYSLOG_OBJECTS else None
@@ -1455,7 +1499,9 @@ def _rsyslog(tree):
     for line in tree.source("rsyslog").lines:
         match = RSYSLOG_FILE.fullmatch(line)
         if match:
-            files.setdefault(match[1], []).append(match[2])
+            # Restore the actual path before matching and sorting includes.
+            path = unquote(match[1][1:]) if match[1].startswith("//") else match[1]
+            files.setdefault(path, []).append(match[2])
         else:
             unnamed.append(line)
     if unnamed:

@@ -266,3 +266,136 @@ def test_an_aggregate_missing_from_a_table_of_lacp_alone_is_incomplete(monkeypat
         assert "actual" not in missing
     else:
         assert (missing["status"], missing["reason"], missing["actual"]) == ("fail", "lag_absent", None)
+
+
+ELS = "juniper_junos_els"
+ELS_QUERY = "ethernet_switching_interfaces"
+ELS_COMMANDS = ["show version | no-more", "show ethernet-switching interface | no-more"]
+ELS_CAPTURE, = (FIXTURES / "real" / ELS).glob(f"vjunosswitch_*/{ELS_QUERY}.txt")
+ELS_ENDPOINT = FIXTURES / "real/lab_endpoints_20261110/vjunos" / f"{ELS_QUERY}.txt"
+
+
+def junos_vlan(monkeypatch, ports, *, output=None, profile=ELS, enabled=True):
+    """Run the actual switch table reader, recording both the local filter and the wire commands."""
+    commands, requests = [], []
+    replies = {ELS_COMMANDS[0]: (FIXTURES / f"identity/{profile}.txt").read_text(),
+               ELS_COMMANDS[1]: ELS_CAPTURE.read_text() if output is None else output}
+
+    def transport(auth, platform, command, **options):
+        commands.append(command)
+        return 0, replies[command]
+
+    monkeypatch.setattr(engine, "read_from_device", transport)
+    monkeypatch.setattr(engine, "record", lambda *args, **kwargs: None)
+    queries = ("version", ELS_QUERY) if profile == ELS and enabled else ("version",)
+    auth = replace(_target(profile, "version"), enabled_queries=queries, device_types=("switch",),
+                   read_inventory={"interfaces": ("ge-0/0/0",)})
+
+    def read(args):
+        requests.append(args)
+        return engine.switch_read(auth, **{k: v for k, v in args.items() if k != "target"})
+
+    plan = {"vlan": [{"port": port, "vlan_id": 10, "membership": membership} for port, membership in ports]}
+    result = engine.check_intent(PLAN, [(auth.alias, profile, plan)], read)
+    return result["checks"], requests, commands
+
+
+def test_junos_physical_ports_share_one_vlan_read_including_down_port(monkeypatch):
+    checks, requests, commands = junos_vlan(monkeypatch, [("ge-0/0/0", "tagged"), ("ge-0/0/1", "untagged")])
+    assert [(c["status"], c.get("actual")) for c in checks] == [("pass", "tagged"), ("pass", "untagged")]
+    assert len(requests) == 1 and "interface" not in requests[0]
+    assert commands == ELS_COMMANDS
+
+
+def test_junos_physical_port_reports_a_vlan_mismatch(monkeypatch):
+    (check,), requests, commands = junos_vlan(monkeypatch, [("ge-0/0/0", "absent")], output=ELS_ENDPOINT.read_text())
+    assert (check["status"], check.get("actual")) == ("fail", "tagged")
+    assert len(requests) == 1 and "interface" not in requests[0]
+    assert commands == ELS_COMMANDS
+
+
+@pytest.mark.parametrize("port", ["ge-0/0/0", "ge-0/0/0.0"])
+def test_junos_vlan_same_commands_with_or_without_unit(monkeypatch, port):
+    _, requests, commands = junos_vlan(monkeypatch, [(port, "tagged")])
+    assert len(requests) == 1
+    assert commands == ELS_COMMANDS
+
+
+def test_junos_vlan_does_not_decide_from_the_first_page(monkeypatch):
+    from netops_helper import switch_pages
+
+    monkeypatch.setattr(switch_pages, "MAX_LIMIT", 1)
+    (check,), requests, commands = junos_vlan(monkeypatch, [("ge-0/0/0", "tagged")])
+    assert (check["status"], check.get("reason")) == ("incomplete", "read_incomplete")
+    assert len(requests) == 1 and commands == ELS_COMMANDS
+
+
+def test_junos_vlan_aggregate_without_unit(monkeypatch):
+    # DERIVED: rename the captured trunk to a logical unit of an aggregate, preserving column widths.
+    output = ELS_ENDPOINT.read_text().replace("ge-0/0/0.0", "ae0.7".ljust(len("ge-0/0/0.0")))
+    (check,), requests, commands = junos_vlan(monkeypatch, [("ae0", "tagged")], output=output)
+    assert (check["status"], check.get("actual")) == ("pass", "tagged")
+    assert len(requests) == 1 and "interface" not in requests[0]
+    assert commands == ELS_COMMANDS
+
+
+def test_junos_vlan_ambiguous_or_missing_port_and_explicit_units(monkeypatch):
+    # DERIVED: move the captured access port to another unit of the same physical port.
+    output = ELS_CAPTURE.read_text().replace("ge-0/0/1.0", "ge-0/0/0.1")
+    ports = [("ge-0/0/0", "tagged"), ("ge-0/0/9", "absent"), ("ge-0/0/0.0", "tagged"),
+             ("ge-0/0/0.1", "untagged"), ("ge-0/0/0.2", "absent")]
+    checks, requests, commands = junos_vlan(monkeypatch, ports, output=output)
+    for check in (checks[0], checks[1], checks[4]):
+        assert (check["status"], check["reason"]) == ("incomplete", "observation_missing_or_ambiguous")
+        assert "actual" not in check
+    assert [(c["status"], c["actual"]) for c in checks[2:4]] == [("pass", "tagged"), ("pass", "untagged")]
+    assert [r.get("interface") for r in requests] == [None, "ge-0/0/0.0", "ge-0/0/0.1", "ge-0/0/0.2"]
+    assert commands == ELS_COMMANDS * 4
+
+
+@pytest.mark.parametrize("profile, status", [(ELS, "permission_denied"), ("juniper_junos", "unsupported")])
+def test_junos_vlan_unavailable_before_device_read(monkeypatch, profile, status):
+    (check,), requests, commands = junos_vlan(monkeypatch, [("ge-0/0/0", "tagged")], profile=profile, enabled=False)
+    assert (check["status"], check["reason"], check["read_status"]) == ("incomplete", "read_incomplete", status)
+    assert len(requests) == 1 and commands == []
+    if profile != ELS:
+        assert requests[0]["interface"] == "ge-0/0/0"
+
+
+def test_junos_vlan_filter_does_not_change_proxy_permissions():
+    from netops_helper.proxy import PolicyScopeError, Proxy
+
+    section = inventory.HelperSection(account_role="read-only", ssh_platform=ELS, device_types=("switch",),
+                                      enabled_queries=("version", ELS_QUERY, "interface_details"),
+                                      read_inventory={"interfaces": ("ge-0/0/0",)}, sftp_roots=(),
+                                      fortios_output_standard_verified=False, rate_limit={}, egress={}, snmp_credential=None)
+    # The VLAN query has no interface slot. The existing filter is local even outside the enrolled list.
+    for interface in (None, "ge-0/0/0", "ge-0/0/1", "ge-0/0/1.0"):
+        args = {"target": "switch", "table": "port_vlan"}
+        if interface is not None:
+            args["interface"] = interface
+        Proxy._validate_tool_arguments("switch_read", args)
+        Proxy._authorize_tool("switch_read", args, None, section)
+        with pytest.raises(PolicyScopeError):
+            Proxy._authorize_tool("switch_read", args, None, replace(section, enabled_queries=("version",)))
+    # A query with an interface slot still requires an enrolled port.
+    args = {"target": "switch", "table": "interface_errors", "interface": "ge-0/0/0"}
+    Proxy._authorize_tool("switch_read", args, None, section)
+    with pytest.raises(PolicyScopeError):
+        Proxy._authorize_tool("switch_read", dict(args, interface="ge-0/0/1"), None, section)
+
+
+@pytest.mark.parametrize("profile, port", [
+    ("cisco_ios", "Gi0/1"), ("cisco_xe", "Gi0/1"), ("cisco_nxos", "Eth1/1"),
+    ("arista_eos", "Et1"), ("exos", "3"), ("fabric_engine", "1/1"), ("fortinet", "port3"),
+    ("juniper_junos", "ge-0/0/0"), (ELS, "ge-0/0/0.0"), (ELS, "unknown"), (ELS, "invalid_port"),
+])
+def test_vlan_reads_that_keep_the_original_interface_filter(profile, port):
+    from netops_helper import switch_pages
+
+    asked = []
+    serial = {"managed_switch": SERIAL} if profile == "fortinet" else {}
+    plan = {"vlan": [{"port": port, "vlan_id": 10, "membership": "tagged", **serial}]}
+    engine.check_intent(PLAN, [("switch", profile, plan)], lambda args: asked.append(args) or {})
+    assert asked == [{"target": "switch", "table": "port_vlan", "max_bytes": switch_pages.MAX_BYTES,
+                      "limit": switch_pages.MAX_LIMIT, "interface": port, **serial}]

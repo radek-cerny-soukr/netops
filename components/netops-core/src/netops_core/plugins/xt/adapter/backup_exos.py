@@ -111,6 +111,8 @@ def run(host, port, login, pin, filename, directory, keep, confirmation, *, iden
             pinned = hostkey.pinned_line(host, port, pin, host_key)
         else:
             pinned = hostkey.scan(host, port, pin, DEFAULT_TIMEOUT_SECONDS, legacy=legacy)
+    except hostkey.HostKeyUnavailable:
+        raise backup.reject("backup_transport_failed", "Could not obtain the Switch Engine SSH host key") from None
     except hostkey.HostKeyError:
         raise backup.reject("backup_identity_mismatch", "Could not verify the Switch Engine SSH host key") from None
     try:

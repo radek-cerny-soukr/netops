@@ -10,6 +10,9 @@ from __future__ import annotations
 
 import ipaddress
 
+from netops_core import registry
+from netops_core.api import Family
+
 from . import locate
 
 # Station fields that identify this client and its association; nothing else
@@ -102,7 +105,8 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     if not 1 <= len(auths) <= locate.MAX_TARGETS or len({a.alias for a in auths}) != len(auths):
         raise ValueError(f'locate_endpoint requires 1 to {locate.MAX_TARGETS} distinct enrolled targets')
     ruckus_sources = [a for a in auths if ruckus is not None and locate.ruckus_reader(a)]
-    c9800_sources = [a for a in auths if c9800 is not None and locate.c9800_reader(a)]
+    controller_steps = registry.layer(Family.CISCO, "read.hwifi")
+    c9800_sources = controller_steps.locate_wifi__run(auths, c9800)
     fortios_sources = controllers(auths)
     if not (fortios_sources or ruckus_sources or c9800_sources):
         return wired(endpoint, progress)
@@ -148,7 +152,8 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
         cli_controller = is_ruckus or is_c9800
         table = 'wifi_client' if cli_controller else 'wifi_station'
         try:
-            answer = (c9800 if is_c9800 else ruckus if is_ruckus else stations)(auth, mac, ip)
+            reader = controller_steps.client_reader_for(is_c9800, c9800, lambda: ruckus if is_ruckus else stations)
+            answer = reader(auth, mac, ip)
         except locate.LimitReached as exc:
             miss(auth.alias, 'budget', str(exc))
             failed.append(auth.alias)
@@ -230,7 +235,7 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     if any(a.alias == controller for a in c9800_sources + ruckus_sources):
         return _locate_cli_ap(found, summary, wired, checkpoint, progress, miss, missing,
                               locally_switched=(found.get('locally_switched') or any(a.alias == controller for a in ruckus_sources)),
-                              port_health=c9800_port if any(a.alias == controller for a in c9800_sources) else None)
+                              port_health=controller_steps.port_reader_for(controller, c9800_sources, c9800_port))
     try:
         wireless, ap_ip, gaps = locate.fortinet('association', found=found, summary=summary)
     except ValueError:
@@ -321,10 +326,6 @@ def _locate_cli_ap(found, summary, wired, checkpoint, progress, miss, missing, *
              detail='the VLAN membership of the AP switch port was not read completely; whether it carries '
                     'the client VLAN is unknown',
              **diagnostics)
-    if port_health is not None:
-        health = port_health(edge)
-        wireless['ap_port']['diagnostics'] = health
-        for table, observation in health.items():
-            if not observation['complete']:
-                miss(edge['vantage'], table, observation['status'], port=edge['port'])
+    registry.layer(Family.CISCO, "read.hwifi").locate_wifi___locate_cli_ap(
+        edge, wireless, miss, port_health=port_health)
     return checkpoint('incomplete' if missing else 'located', wireless, location)

@@ -272,7 +272,7 @@ class DevicePlanTest(unittest.TestCase):
                   if f"def {name}(" in part]
         self.assertIn(f'"{stem}"', block)
         paired = re.search(r'\("(c9800_\w+)", "%s"' % stem, block)
-        catalogue = (REPO / "components/netops-helper/src/netops_helper/query_catalog/cisco.py").read_text()
+        catalogue = (REPO / "components/netops-core/src/netops_core/plugins/cs/read/query_catalog/cisco.py").read_text()
         commands = dict(re.findall(r'"(c9800_\w+)": Query\("([^"]+)"', catalogue))
         literal = block.replace("{dotted}", capture.split("\n", 1)[0].split()[-1])
         self.assertTrue(item["command"] == commands.get(paired[1] if paired else "c9800_" + stem)
@@ -331,7 +331,7 @@ class DevicePlanTest(unittest.TestCase):
         """`clients_alt.out` is not replayed; its variant of the client table (`WLAN 7`) stays covered here."""
         roots = [str(REPO / "src"), str(REPO / "components/netops-core/src")]
         with mock.patch.dict(sys.modules), mock.patch.object(sys, "path", roots + sys.path):
-            c9800 = importlib.import_module("netops_core.c9800")
+            c9800 = importlib.import_module("netops_core.plugins.cs.identity.c9800")
             total, rows, complete = c9800.client_summary((REPO / CLIENTS_ALT).read_text())
         self.assertEqual((total, complete), (1, True))
         self.assertEqual(rows, [{"mac": "00:00:5e:00:53:04", "ap_name": "host02", "wlan_id": 7, "state": "Run",
@@ -1153,7 +1153,7 @@ class DeviceWorkerTest(unittest.TestCase):
         self.assertEqual({k: v for k, v in summary.items() if v}, {"match": 24})
 
     def test_every_c9800_wifi_query_has_a_capture(self):
-        catalogue = (REPO / "components/netops-helper/src/netops_helper/query_catalog/cisco.py").read_text()
+        catalogue = (REPO / "components/netops-core/src/netops_core/plugins/cs/read/query_catalog/cisco.py").read_text()
         queries = set(re.findall(r'"(c9800_\w+)": Query\(', catalogue))
         self.assertEqual(len(queries), 17)
         self.assertEqual({self.baseline["results"][key]["point"] for key in self.c9800}, queries | {"version"})

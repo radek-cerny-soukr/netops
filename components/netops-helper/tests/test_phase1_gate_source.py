@@ -25,6 +25,7 @@ def test_phase1_surface_gate_passes_on_real_helper_source() -> None:
 
 
 SESSION_COMMAND = "show configuration session summary"
+CS_READ = "netops-core/src/netops_core/plugins/cs/read/"
 SESSION_SOURCES = ("family_cisco_policy.py", "query_catalog/cisco.py")
 
 
@@ -65,7 +66,8 @@ def test_fabric_snapshot_gate_requires_exact_redacted_queries(tmp_path, old, new
 
 def test_cisco_projection_gate_only_accepts_the_fixed_commands(tmp_path):
     gate = _load_gate()
-    relative = "config_cisco_projection.py"
+    tmp_path = tmp_path / "netops-helper"
+    relative = CS_READ + "config_cisco_projection.py"
     target, original = _session_source(tmp_path, relative)
     assert gate._phase1_surface_errors(tmp_path) == []
     for changed in (
@@ -90,12 +92,13 @@ def test_startup_diff_gate_requires_exact_literals_and_locations(tmp_path, relat
     tmp_path = tmp_path / "netops-helper"
     if relative == "config_arista_eos_adapter.py":
         relative = "netops-core/src/netops_core/plugins/ar/read/" + relative
+    else:
+        relative = CS_READ + relative
     target, original = _session_source(tmp_path, relative)
     assert gate._phase1_surface_errors(tmp_path) == []
     declaration = f"{name} = {command!r}"
     assert declaration in original
-    location = relative if relative.startswith("netops-core/") else f"src/netops_helper/{relative}"
-    finding = f"{location}: {pattern}"
+    finding = f"{relative}: {pattern}"
     for changed in (original.replace(declaration, f"{name} = {command + ' | json'!r}"),
                     original.replace(declaration, f"OTHER = {command!r}"),
                     original + f"\nEXTRA = {command!r}\n"):
@@ -117,19 +120,21 @@ def test_startup_diff_gate_requires_exact_literals_and_locations(tmp_path, relat
 ])
 def test_session_summary_gate_rejects_variants(tmp_path, relative, command):
     gate = _load_gate()
-    target, original = _session_source(tmp_path, relative)
+    tmp_path = tmp_path / "netops-helper"
+    target, original = _session_source(tmp_path, CS_READ + relative)
     assert gate._phase1_surface_errors(tmp_path) == []
     assert original.count(SESSION_COMMAND) == 1
     target.write_text(original.replace(SESSION_COMMAND, command))
     errors = gate._phase1_surface_errors(tmp_path)
-    assert any(f"src/netops_helper/{relative}: show configuration" in error for error in errors)
+    assert any(f"{CS_READ}{relative}: show configuration" in error for error in errors)
 
 
 @pytest.mark.parametrize("relative", SESSION_SOURCES)
 @pytest.mark.parametrize("platform", ["cisco_ios", "cisco_xe"])
 def test_session_summary_gate_exception_is_only_for_nxos(tmp_path, relative, platform):
     gate = _load_gate()
-    target, original = _session_source(tmp_path, relative)
+    tmp_path = tmp_path / "netops-helper"
+    target, original = _session_source(tmp_path, CS_READ + relative)
     if relative == "family_cisco_policy.py":
         original = original.replace(
             f'platform == "cisco_nxos" and inspected == "{SESSION_COMMAND}"',
@@ -148,7 +153,8 @@ def test_session_summary_gate_exception_is_only_for_nxos(tmp_path, relative, pla
 @pytest.mark.parametrize("relative", SESSION_SOURCES)
 def test_session_summary_gate_has_no_extra_or_renamed_source_allowance(tmp_path, relative):
     gate = _load_gate()
-    target, original = _session_source(tmp_path, relative)
+    tmp_path = tmp_path / "netops-helper"
+    target, original = _session_source(tmp_path, CS_READ + relative)
     target.write_text(original + f'\nEXTRA = "{SESSION_COMMAND}"\n')
     assert gate._phase1_surface_errors(tmp_path)
     target.unlink()

@@ -5,6 +5,7 @@ from copy import deepcopy
 from dataclasses import replace
 import importlib.util
 import json
+import os
 from pathlib import Path
 import shutil
 import stat
@@ -19,17 +20,18 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tests/support/render_query_catalog_docs.py"
+CISCO = ("cisco_ios", "cisco_xe", "cisco_nxos")
 
 
-def _load_renderer():
-    specification = importlib.util.spec_from_file_location("render_query_catalog_docs", SCRIPT)
+def _load(name, path):
+    specification = importlib.util.spec_from_file_location(name, path)
     assert specification is not None and specification.loader is not None
     module = importlib.util.module_from_spec(specification)
     specification.loader.exec_module(module)
     return module
 
 
-RENDERER = _load_renderer()
+RENDERER = _load("render_query_catalog_docs", SCRIPT)
 
 
 @pytest.fixture(scope="module")
@@ -101,21 +103,49 @@ def _mutate_row(document: str, profile: str, query_name: str, mutation) -> str:
 
 def test_native_catalogue_uses_the_registered_query_objects() -> None:
     catalog = RENDERER.load_catalog()
-    from netops_core.api import Family
     from netops_core.platforms import MANIFEST
-    from netops_helper import legacy, plugin_host
-    from netops_helper.query_catalog import slot_contract
+    from netops_helper import plugin_host
 
     for spec in MANIFEST.values():
         profile = spec.helper
         if profile is None:
             continue
         for name, query in catalog[profile].items():
-            if Family[spec.vendor.upper()].adapted:
-                slots = plugin_host.plugin_call(name, spec.os, legacy.Slots())
-                assert slots == slot_contract(query), (profile, name)
-            else:
-                assert query is plugin_host.capability(name, spec.os), (profile, name)
+            assert query is plugin_host.capability(name, spec.os), (profile, name)
+
+
+def _check_native_cisco() -> None:
+    """With the family registered, the catalogue has to match the recording in every compared property."""
+
+    test_native_catalogue_uses_the_registered_query_objects()
+    from netops_helper import query_catalog
+
+    def refused():
+        with pytest.raises(RENDERER.RegistryError) as caught:
+            RENDERER.load_catalog()
+        return str(caught.value)
+
+    catalog = query_catalog.READ_QUERIES
+    for profile in CISCO:
+        recorded = {key: value for key, value in RENDERER.RECORDED_CATALOGUES.items() if key != profile}
+        with patch.object(RENDERER, "RECORDED_CATALOGUES", recorded):
+            assert refused() == f"no independent declaration: {profile}"
+        queries = catalog[profile]
+        with patch.object(query_catalog, "READ_QUERIES", {**catalog, profile: dict(reversed(list(queries.items())))}):
+            assert refused() == f"registered queries differ: {profile}"
+        name, query = next((name, query) for name, query in queries.items() if query.slots)
+        slot = next(iter(query.slots))
+        for change in ({"slots": {**query.slots, slot: replace(query.slots[slot],
+                                                              lookup_only=not query.slots[slot].lookup_only)}},
+                       {"optional_slots": query.optional_slots ^ {slot}}, {"filter_slots": query.filter_slots ^ {slot}}):
+            changed = {**queries, name: replace(query, **change)}
+            with patch.object(query_catalog, "READ_QUERIES", {**catalog, profile: changed}):
+                assert refused() == f"registered slots differ: {profile}/{name}"
+
+
+def test_recorded_cisco_catalogues_hold_once_the_family_is_native() -> None:
+    env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+    subprocess.run([sys.executable, "-B", __file__, "native"], env=env, check=True, timeout=60)
 
 
 def test_renderer_rejects_reordered_native_queries() -> None:
@@ -130,7 +160,7 @@ def test_renderer_rejects_reordered_native_queries() -> None:
         assert str(caught.value) == "registered queries differ: fortinet"
 
 
-def test_renderer_rejects_an_adapted_slot_mismatch() -> None:
+def test_renderer_rejects_a_cisco_slot_mismatch() -> None:
     catalog = RENDERER.load_catalog()
     from netops_helper import query_catalog
 
@@ -446,5 +476,10 @@ def test_atomic_writer_preserves_a_target_when_stat_fails() -> None:
         assert list(output.parent.iterdir()) == [output]
 
 
+def _native() -> int:
+    _check_native_cisco()
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))
+    raise SystemExit(_native() if sys.argv[1:] == ["native"] else pytest.main([__file__]))

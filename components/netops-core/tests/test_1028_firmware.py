@@ -8,7 +8,9 @@ import sys
 import pytest
 
 from netops_core import firmware_warnings as warnings, registry
+from netops_core.api import Family
 from netops_core.plugins.ar.identity import ksys as eos
+from netops_core.plugins.cs.identity import ksys as cisco
 from netops_core.plugins.ft.identity import firmware_fortinet
 from netops_core.plugins.ju.identity import ksys as junos
 from netops_core.plugins.ru.identity import firmware_ruckus
@@ -50,17 +52,19 @@ def test_the_plugin_declares_the_commands_and_core_does_not(os):
     module, commands = COMMANDS[os]
     row = registry.firmware_records(os)
     assert row is module.FIRMWARE_RECORDS[os] and set(row.commands) == commands
-    for table in (warnings._IDENTITY_COMMANDS, warnings._MODEL_RECORDS, eos.FIRMWARE_RECORDS, junos.FIRMWARE_RECORDS):
+    for table in (cisco.FIRMWARE_RECORDS, cisco._MODEL_RECORDS, eos.FIRMWARE_RECORDS, junos.FIRMWARE_RECORDS):
         assert os not in table
 
 
 def test_the_other_systems_keep_the_rows_of_core():
     moved = {**eos.FIRMWARE_RECORDS, **junos.FIRMWARE_RECORDS}
-    assert set(warnings._IDENTITY_COMMANDS) | set(moved) == {
+    assert set(cisco.FIRMWARE_RECORDS) | set(moved) == {
         "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos", "juniper_junos_els"}
-    assert not set(warnings._IDENTITY_COMMANDS) & set(moved)
-    for os in (*warnings._IDENTITY_COMMANDS, *moved):
-        assert registry.firmware_records(os) is moved.get(os)
+    assert not set(cisco.FIRMWARE_RECORDS) & set(moved)
+    for os, row in cisco.FIRMWARE_RECORDS.items():
+        assert registry.layer(Family.CISCO, "identity.ksys").FIRMWARE_RECORDS[os] is row
+    for os, row in moved.items():
+        assert registry.firmware_records(os) is row
 
 
 def test_core_hands_out_no_moved_name():

@@ -37,14 +37,18 @@ SECRET = "NetopsSynthetic-7Qv2-Kx9"  # a synthetic secret value, never a real on
 # -- boundary ---------------------------------------------------------------------------------------------------
 
 
-def _imports(path: Path):
+def _imports(path: Path, *, members=False):
     tree = ast.parse(path.read_text(encoding="utf-8"))
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 yield node.lineno, 0, alias.name
         elif isinstance(node, ast.ImportFrom):
-            yield node.lineno, node.level, node.module or ""
+            if members:
+                for alias in node.names:
+                    yield node.lineno, node.level, f"{node.module}.{alias.name}"
+            else:
+                yield node.lineno, node.level, node.module or ""
         elif isinstance(node, ast.Call) and getattr(node.func, "id", getattr(node.func, "attr", "")) in (
                 "__import__", "import_module"):
             yield node.lineno, -1, "<dynamic>"
@@ -57,8 +61,22 @@ def test_every_disclosure_module_has_an_import_policy():
     assert sorted(path.stem for path in PACKAGE.glob("strict_*.py")) == sorted(STRICT_MODULES)
     assert not [path for path in PACKAGE.iterdir() if path.is_dir() and path.name != "__pycache__"]
 
+    # The Cisco wrapper may only import the common syntax alongside the standard library.
+    path = PACKAGE.parent / GRAMMAR_MODULES["secret_syntax_cisco"] / "secret_syntax_cisco.py"
+    shared = "netops_core.disclosure.secret_syntax_indented"
+    assert [(level, name) for _, level, name in _imports(path, members=True)
+            if level or name.split(".")[0] not in sys.stdlib_module_names] == [
+        (0, shared), (0, shared + ".REDACTED"), (0, shared + ".Masker")]
+    from netops_core.disclosure import secret_syntax_indented
+    from netops_core.plugins.cs.disclosure import secret_syntax_cisco
 
-@pytest.mark.parametrize("module", tuple(GRAMMAR_MODULES))
+    assert secret_syntax_cisco._shared is secret_syntax_indented
+
+
+@pytest.mark.parametrize("module", [
+    pytest.param(name, id="secret_syntax_cisco" if name == "secret_syntax_indented" else name)
+    for name in GRAMMAR_MODULES if name != "secret_syntax_cisco"
+])
 def test_the_dialect_rules_import_only_the_standard_library(module):
     problems = [f"{module}.py:{line} imports {name or '.'}"
                 for line, level, name in _imports(PACKAGE.parent / GRAMMAR_MODULES[module] / (module + ".py"))
@@ -218,7 +236,7 @@ def test_the_registry_of_the_product_answers_like_1_0_23(platform):
 
 def test_the_registry_reads_its_tables_by_reference(monkeypatch):
     base = strict_projection.layer_id({}, product_markers.REGISTRY)
-    monkeypatch.setitem(product_markers.MARKERS_1_0_17, "exos", ("<UNVERIFIED:other>",))
+    monkeypatch.setitem(product_markers.REGISTRY.family_markers, "exos", ("<UNVERIFIED:other>",))
     assert strict_projection.layer_id({}, product_markers.REGISTRY) != base
     assert "<UNVERIFIED:other>" in product_markers.REGISTRY.markers("exos")
 

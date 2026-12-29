@@ -168,6 +168,8 @@ class _Device:
         self.credential = _credential(login)
         try:
             self.known = scan(host, port, pin, ssh.DEFAULT_TIMEOUT_SECONDS)
+        except hostkey.HostKeyUnavailable:
+            raise _reject("backup_transport_failed", "Could not obtain the Junos SSH host key") from None
         except hostkey.HostKeyError:
             raise _reject("backup_identity_mismatch", "Could not verify the Junos SSH host key") from None
 

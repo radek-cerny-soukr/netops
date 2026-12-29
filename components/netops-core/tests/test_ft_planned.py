@@ -110,7 +110,7 @@ class _Steps:
         self.seen.append(label)
 
 
-def _run(plans, data):
+def _run(plans, data, port_selector=lambda platform, name: name):
     reads, progress = [], []
 
     def read_switch(args):
@@ -124,7 +124,7 @@ def _run(plans, data):
 
     result = planned.check_intent("p", plans, read_switch, steps=steps, normalize_port=_normalize_port,
                                   membership=_membership, lag_flags=LAG_FLAGS, max_bytes=48_000, max_limit=500,
-                                  lacp_only=lambda platform: False)
+                                  port_selector=port_selector, lacp_only=lambda platform: False)
     return result, reads, progress[0]
 
 
@@ -142,6 +142,21 @@ def test_check_intent_without_checks_is_incomplete():
     assert (reads, progress.total) == ([], 0)
 
 
+def test_check_intent_forwards_the_vlan_selector_only_for_vlan_reads():
+    selected = []
+
+    def selector(platform, name):
+        selected.append((platform, name))
+        return None if platform == "family_x" else name
+
+    plans = [("sw1", "family_x", PLANS[0][2]), PLANS[1]]
+    result, reads, progress = _run(plans, payloads(), selector)
+    assert selected == [("family_x", "Gi0/1"), ("family_x", "Gi0/2"), ("fortinet", "port1")]
+    assert reads == [READS[0], ("sw1", "port_vlan", None, None), *READS[3:]]
+    assert result["checks"][-2] == INTENT["checks"][-2]
+    assert progress.total == len(progress.seen) == 9
+
+
 def test_check_intent_requests_are_bounded_and_deduplicated():
     seen = []
 
@@ -153,7 +168,7 @@ def test_check_intent_requests_are_bounded_and_deduplicated():
     plans = [("sw1", "cisco_ios", {"lag": [{"name": "Po1", "active_members": ["Gi0/1"]}] * 2})]
     result = planned.check_intent("q", plans, read_switch, steps=_Steps, normalize_port=_normalize_port,
                                   membership=_membership, lag_flags=LAG_FLAGS, max_bytes=1000, max_limit=7,
-                                  lacp_only=lambda platform: False)
+                                  port_selector=lambda platform, name: name, lacp_only=lambda platform: False)
     assert seen == [{"target": "sw1", "table": "lag", "max_bytes": 1000, "limit": 7}]
     assert result["status"] == "pass"
     assert [check["status"] for check in result["checks"]] == ["pass", "pass"]

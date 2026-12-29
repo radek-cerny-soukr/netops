@@ -21,7 +21,8 @@ from legacy_cycle import legacy_cycle
 
 from fake_eos import FakeEos
 from fake_exos import FakeExos
-from netops_admin import exec_ios, execute, plugin_host
+from netops_admin import execute, plugin_host
+from netops_core.plugins.cs.adapter import exec_ios
 
 eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
@@ -181,7 +182,10 @@ def test_iosxe_recover_with_the_safeguard_gone_never_confirms(legacy_cycle, tmp_
     plan = xe_maintenance.preview(runtime, wanted)
     restore_removal = _unverified_removal(monkeypatch, exec_ios, removed=True)
     restore_run = _interrupt_after_unverified(monkeypatch)
-    with pytest.raises(Interrupted):
+    with monkeypatch.context() as bindings, pytest.raises(Interrupted):
+        services = plugin_host.host().execute
+        bindings.setattr(services, "settle_after_expiry", plugin_host._service(execute._settle_after_expiry))
+        bindings.setattr(services, "finish", plugin_host._service(execute._finish))
         xe_maintenance.apply(runtime, wanted, plan)
     restore_removal()
     restore_run()

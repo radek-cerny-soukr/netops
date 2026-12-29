@@ -12,7 +12,8 @@ def render_commands(p):
 
     The steps of one vendor are in its plugin or in its family_* file. Each is called for every platform and decides by
     itself; the order of the calls is the order of the refusals."""
-    from netops_admin import family_cisco_build_commands as cisco
+    render = plugin_host.cisco_layer("plan.aplan").engine_build_commands__render_commands(p)
+    render_initial, render_acl, render_final = map(plugin_host.converting(), render)
     eos = plugin_host.family_layer("eos", "adapter.family_eos_build_commands")
     junos = plugin_host.family_layer("junos", "adapter.family_junos_build_commands")
     extreme = plugin_host.family_layer("exos", "plan.build_commands_extreme")
@@ -31,10 +32,7 @@ def render_commands(p):
     extreme.render_membership(p)
     extreme.render_vlan(p)
     junos.render_state(p)
-    cisco.render_routing(p)
-    cisco.render_ios_service(p)
-    cisco.render_ios_state(p)
-    cisco.render_ios_member(p)
+    render_initial()
     extreme.render_aggregation(p)
     extreme.render_routing(p)
     extreme.render_l3(p)
@@ -43,14 +41,10 @@ def render_commands(p):
     eos.render_routing(p)
     eos.render_bgp(p)
     eos.render_dhcp(p)
-    cisco.render_ios_acl(p)
+    render_acl()
     eos.render_acl(p)
     eos.render_l3(p)
     eos.render_service(p)
     eos.render_e21(p)
     eos.render_l2(p)
-    cisco.render_nxos_state(p)
-    cisco.render_identity(p)
-    cisco.render_port_settings(p)
-    cisco.render_nxos_link(p)
-    cisco.render_nxos_service(p)
+    render_final()

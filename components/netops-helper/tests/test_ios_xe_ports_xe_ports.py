@@ -9,7 +9,7 @@ import pytest
 from netops.files import write_private
 from netops_core.ssh import Result
 from netops_helper import engine
-from netops_helper.query_catalog.cisco import IOS_XE_PORT_QUERIES
+from netops_core.plugins.cs.read.query_catalog.cisco import IOS_XE_PORT_QUERIES
 from test_config_cisco_xe_public import ADDRESS, _call, _device, _xe_section, env  # noqa: F401
 
 

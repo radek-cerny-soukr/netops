@@ -14,8 +14,11 @@ from pathlib import Path
 
 from fake_ios import FakeIos
 
-from netops_admin import ios, ios_acl
+from netops_admin import plugin_host
 from netops_admin.access import AccessError
+
+ios = plugin_host.cisco_layer("plan.ios")
+ios_acl = plugin_host.cisco_layer("plan.ios_acl")
 
 F = Path(__file__).parent / "fixtures" / "ios_ios_access_control"
 NODES = {"iosv": ("ios", "15.9(3)M12", "GigabitEthernet0/2"), "iolxe": ("iosxe", "17.18.2", "Ethernet0/2")}

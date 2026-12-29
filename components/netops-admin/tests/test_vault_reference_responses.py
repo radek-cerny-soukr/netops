@@ -32,8 +32,10 @@ from test_eos_management_identity import ManagementDevice, PASSWORD as EOS_PASSW
 from test_exos_aaa import SCENARIOS, VAULT, AaaExos, approved, change, make_runtime as exos_runtime
 
 from netops import worker
-from netops_admin import cisco_accounts, mcp_server, plugin_host
+from netops_admin import mcp_server, plugin_host
 from netops_admin.profiles import load_profiles
+
+cisco_accounts = plugin_host.cisco_layer("plan.cisco_accounts")
 
 eos_identity = plugin_host.family_layer("eos", "plan.eos_identity")
 

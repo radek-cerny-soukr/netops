@@ -4,10 +4,11 @@ from functools import wraps
 
 import pytest
 
-from netops_admin import execute, ios_cycle, mcp_server, oneshot, plugin_host
+from netops_admin import execute, mcp_server, oneshot, plugin_host
 from netops_admin.errors import Rejected
 from netops_core import api, registry
 from netops_core.plugins.ar.adapter import eos_cycle
+from netops_core.plugins.cs.adapter import ios_cycle
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
 

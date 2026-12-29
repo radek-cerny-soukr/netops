@@ -139,20 +139,29 @@ def comparable(one: dict[str, Any], two: dict[str, Any]) -> bool:
     return True
 
 
-def _route_format(rows: list[dict[str, Any]]) -> str:
+def _route_format(kind: kinds.Kind, rows: list[dict[str, Any]]) -> str:
     """Only uniformly absent fields identify old rows. An empty table loses no path information."""
-    legacy = current = False
-    for row in rows:
-        if not any(field in row for field in kinds.ROUTE_FIELDS):
-            legacy = True
-            continue
-        metric = row.get("metric")
-        if ("metric" not in row or metric is not None and (type(metric) is not int or metric < 0)
-                or not isinstance(row.get("linkdown"), bool) or not isinstance(row.get("dead"), bool)):
-            return "invalid"
-        current = True
-    if legacy and current:
+    pair = kinds.KINDS[kind.name].multi
+    current = set(kind.key + kind.multi)
+    shape = rows[0].keys() if rows else current
+    legacy = shape == set(kind.key + pair)
+    if not legacy and shape != current:
         return "invalid"
+    for row in rows:
+        if (row.keys() != shape or any(not isinstance(row[name], str) for name in kind.key)
+                or any(row[name] is not None and not isinstance(row[name], str) for name in pair)):
+            return "invalid"
+        if legacy:
+            continue
+        for field in ("metric", "preference"):
+            value = row.get(field)
+            if value is not None and (type(value) is not int or value < 0):
+                return "invalid"
+        if kind is kinds.LINUX_ROUTE4:
+            if not isinstance(row["linkdown"], bool) or not isinstance(row["dead"], bool):
+                return "invalid"
+        elif any(row[name] is not None and not isinstance(row[name], bool) for name in ("best", "selected")):
+            return "invalid"
     return "legacy" if legacy else "current"
 
 
@@ -205,8 +214,9 @@ class _Reader:
             try:
                 record = self._audited(entry)
                 # Classify all admitted rows before the metadata cache drops any of them.
-                if self.platform == "linux" and entry.unit.kind == "route4" and entry.complete:
-                    self.route_formats[entry.snapshot_id] = _route_format(record["rows"])
+                kind = kinds.for_platform(entry.unit.kind, self.platform)
+                if entry.complete and kind.table == "route" and kind is not kinds.KINDS[kind.name]:
+                    self.route_formats[entry.snapshot_id] = _route_format(kind, record["rows"])
             except store.StoreError as error:
                 self.cache[entry.snapshot_id] = error
             else:
@@ -441,14 +451,15 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
         if base_rows is None or end_rows is None or not comparable(first, last):
             return scope_changed
         kind = kinds.for_platform(kind.name, reader.platform)
-        legacy_routes = False
-        if kind is kinds.LINUX_ROUTE4:
-            formats = {reader.route_formats[entry.snapshot_id] for entry in (base, end)}
-            if "invalid" in formats:
-                return scope_changed
-            if "legacy" in formats:
-                legacy_routes = True
-                kind = kinds.KINDS["route4"]
+        omitted = ()
+        formats = {reader.route_formats.get(entry.snapshot_id) for entry in (base, end)}
+        if "invalid" in formats:
+            return scope_changed
+        if "legacy" in formats:
+            # Use the same pair projection for both ends and every intermediate sample.
+            pair_kind = kinds.KINDS[kind.name]
+            omitted = kind.multi[len(pair_kind.multi):]
+            kind = pair_kind
         window = [entry for entry in entries if base.captured_at <= entry.captured_at <= end.captured_at]
         # Every failed attempt in the window is read and re-admitted before it is listed or counted; a refused one
         # is only counted as withheld (and makes the result incomplete).
@@ -477,8 +488,8 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
             coverage["omitted_gaps"] = len(listed) - MAX_GAPS
         if withheld:
             coverage["withheld_gaps"] = withheld
-        if legacy_routes:
-            coverage["not_compared"] = list(kinds.ROUTE_FIELDS)
+        if omitted:
+            coverage["not_compared"] = list(omitted)
         if kind.name == "lag" and lacp_only(reader.platform):
             # Neither an empty table nor a removed row says that the aggregate itself is gone.
             coverage["not_compared"] = ["static_aggregates"]
@@ -498,7 +509,7 @@ def _unit(label: dict[str, Any], kind: kinds.Kind, entries: list[store.Entry], s
             if (rows is None or route_format == "invalid" or not comparable(first, record)
                     or not comparable(record, last)):
                 return scope_changed
-            if kind is kinds.LINUX_ROUTE4 and route_format == "legacy":
+            if route_format == "legacy" and not omitted:
                 # Both ends have full paths, but this sample cannot date a change to them.
                 chain = None
             if chain is not None:

@@ -1,7 +1,6 @@
 """The dispatch of the Admin execution asks the family for its adapter, prompt, snapshot, kinds and limits."""
 
 import ast
-import importlib
 from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,7 +34,7 @@ def linux():
 def role(name):
     if name in ("eos", "junos"):
         return plugin_host.family_layer(name, f"adapter.family_{name}_dispatch")
-    return importlib.import_module("netops_admin.family_%s_dispatch" % name)
+    return plugin_host.cisco_layer(f"adapter.family_{name}_dispatch")
 
 
 # The moved definitions -------------------------------------------------------------------------------------------------
@@ -73,7 +72,7 @@ def test_the_part_no_longer_names_what_the_family_decides(part, names):
 # Adapters and kinds ----------------------------------------------------------------------------------------------------
 
 def test_the_registered_adapters_keep_their_order_and_identity():
-    from netops_admin import exec_ios, exec_nxos
+    from netops_core.plugins.cs.adapter import exec_ios, exec_nxos
     exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
     exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 
@@ -88,7 +87,7 @@ def test_the_registered_adapters_keep_their_order_and_identity():
 
 
 def test_the_adapter_of_an_operation():
-    from netops_admin import exec_ios, exec_ios_vlan
+    from netops_core.plugins.cs.adapter import exec_ios, exec_ios_vlan
 
     policy = plugin_host.xt_layer("plan.exos_acl").POLICY
     assert extreme().is_policy_file("exos", policy)
@@ -259,10 +258,10 @@ def test_a_running_junos_reboot_ends_under_both_locks(monkeypatch):
 
 
 def test_the_accounts_of_a_confirmed_cisco_change(monkeypatch):
-    from netops_admin import cisco_accounts
+    from netops_core.plugins.cs.plan import cisco_accounts
 
     calls = []
-    monkeypatch.setattr(cisco_accounts, "finalize", lambda *arguments: calls.append(arguments))
+    monkeypatch.setattr(plugin_host.host().admin_accounts, "finalize", lambda *arguments: calls.append(arguments))
     runtime = SimpleNamespace(config=SimpleNamespace(devices={"lab": "device"}))
     record = {"device": "lab", "plan": {cisco_accounts.FIELD: {}}, "cisco_after": "after"}
     finalize = role("cisco").finalize_accounts

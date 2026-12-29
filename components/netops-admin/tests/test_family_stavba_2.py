@@ -2,7 +2,6 @@
 families; the shared step asks them at the place of each former branch."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,7 +22,7 @@ def family(name):
         return plugin_host.ru_layer("plan.build_state_ruckus")
     if name == "xt":
         return plugin_host.xt_layer("plan.build_state_extreme")
-    return importlib.import_module(f"netops_admin.family_{name}_build_state")
+    return plugin_host.cisco_layer(f"adapter.family_{name}_build_state")
 
 
 def state(platform, table, **fields):
@@ -130,7 +129,7 @@ def test_a_delete_with_ports_names_exactly_the_current_ports():
 
 
 def test_an_ios_interface_is_deleted_only_when_its_state_can_be_created_again(monkeypatch):
-    from netops_admin import engine, ios
+    from netops_core.plugins.cs.plan import ios
 
     check = family("cisco").check_recreation
     p = state("ios", ios.L3_TABLE, before={"description": "x"},
@@ -138,9 +137,9 @@ def test_an_ios_interface_is_deleted_only_when_its_state_can_be_created_again(mo
     assert refused(check, p).reasons == ["operation create is not enabled in the profile"]
     p.profile.undo_ops = ("create",)
     p.profile.attributes = {"description": SimpleNamespace(default=None, required_on_create=False)}
-    monkeypatch.setattr(engine, "canonical_changes", lambda profile, values: dict(values))
+    monkeypatch.setattr(plugin_host.host().engine, "canonical_changes", lambda profile, values: dict(values))
     check(p)
-    monkeypatch.setattr(engine, "canonical_changes", lambda profile, values: {"description": "y"})
+    monkeypatch.setattr(plugin_host.host().engine, "canonical_changes", lambda profile, values: {"description": "y"})
     assert refused(check, p).reasons == ["object 'k' cannot be recreated with the same values by the inverse"]
 
 

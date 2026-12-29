@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-28",
+  "device": {
+    "build": null,
+    "model": "IOSv",
+    "os": "cisco_ios",
+    "version": "15.9(3)M12"
+  },
+  "digest": "sha256:e6ad426b559426ca4e0a456ef2b25e7d9b46ae8923e20e0171f9084963e7120d",
+  "digest_kind": "config",
+  "function": "cisco-ios.aaa.local-password-storage",
+  "id": "iosv-15.9-3-m12.auditor.aaa.local-login-storage",
+  "index_digest": null,
+  "kind": "read",
+  "limits": "Virtual router, evaluated without an independent comparison",
+  "operation": "ios_local_password_storage",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Auditor",
+  "run": "ios-standalone-20261228",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

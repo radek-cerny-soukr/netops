@@ -8,8 +8,9 @@ import datetime
 from contextlib import ExitStack
 from functools import cache
 
+
 import netops_admin
-from netops_admin import engine, family_cisco_dispatch, family_ruckus
+from netops_admin import engine, family_ruckus
 from netops_admin import plugin_host
 from netops_admin.slots import SECRET_REMOVE
 from netops_admin.errors import ACTION_UNSUPPORTED, Rejected, shown
@@ -25,12 +26,13 @@ def _adapters():
     ruckus = plugin_host.ru_layer("adapter.dispatch_ruckus")
     family_eos_dispatch = plugin_host.family_layer("arista_eos", "adapter.family_eos_dispatch")
     family_junos_dispatch = plugin_host.family_layer("juniper_junos", "adapter.family_junos_dispatch")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
 
     def execution(dispatch, name):
         return {platform: plugin_host.family_layer(platform, name) for platform in dispatch.adapters()}
 
     return plugin_host.Adapters(
-        {**execution(family_eos_dispatch, "adapter.exec_eos"), **family_cisco_dispatch.adapters(),
+        {**execution(family_eos_dispatch, "adapter.exec_eos"), **cisco.execute_adapters___adapters(),
          **execution(family_junos_dispatch, "adapter.exec_junos"),
          ruckus.PLATFORM: family_ruckus.execution(), **fortinet.platform_adapters(_ft_adapters())},
         exos=lambda: plugin_host.xt_layer("adapter.exec_exos"),
@@ -51,7 +53,7 @@ def _adapter(platform: str, schema=False, table=None):
 
     if extreme.is_policy_file(platform, table):
         return plugin_host.xt_layer("adapter.exec_exos_acl")
-    vlan_adapter = family_cisco_dispatch.vlan_adapter(platform, table)
+    vlan_adapter = plugin_host.cisco_layer("adapter.aapply").execute_adapters___adapter(platform, table)
     if vlan_adapter is not None:
         return vlan_adapter
     if platform not in ADAPTERS:
@@ -82,6 +84,7 @@ def _exos_prompt_spec(**fields):
     return extreme._exos_prompt_spec(PromptSpec=PromptSpec, planning=engine._adapters()[platform], **fields)
 
 
+@plugin_host.converting()
 def _spec(record, *, compensation=False):
     fortinet = plugin_host.family_layer("fortios", "adapter.dispatch_fortinet")
     ruckus = plugin_host.ru_layer("adapter.dispatch_ruckus")
@@ -143,10 +146,11 @@ def _other_clear_kinds():
     extreme = plugin_host.family_layer("exos", "adapter.dispatch_extreme")
     family_junos_dispatch = plugin_host.family_layer("juniper_junos", "adapter.family_junos_dispatch")
     family_eos_dispatch = plugin_host.family_layer("arista_eos", "adapter.family_eos_dispatch")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
 
     return {**dict.fromkeys(extreme.CLEAR_PLATFORMS, CLEAR_KIND), **family_junos_dispatch.clear_kinds(),
-            **family_cisco_dispatch.nxos_clear_kinds(), **family_eos_dispatch.clear_kinds(),
-            **family_cisco_dispatch.ios_clear_kinds()}
+            **cisco.execute_adapters___other_clear_kinds("nxos"), **family_eos_dispatch.clear_kinds(),
+            **cisco.execute_adapters___other_clear_kinds("ios")}
 
 
 @cache
@@ -161,8 +165,9 @@ def _clear_kinds():
 def _save_kinds():
     extreme = plugin_host.family_layer("exos", "adapter.dispatch_extreme")
     family_eos_dispatch = plugin_host.family_layer("arista_eos", "adapter.family_eos_dispatch")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
 
-    return {**family_eos_dispatch.save_kinds(), **extreme.save_kinds(), **family_cisco_dispatch.save_kinds()}
+    return {**family_eos_dispatch.save_kinds(), **extreme.save_kinds(), **cisco.execute_adapters___save_kinds()}
 
 
 @cache
@@ -171,8 +176,9 @@ def _irreversible_kinds():
     OTHER_CLEAR_KINDS = _other_clear_kinds()
     SAVE_KINDS = _save_kinds()
     family_junos_dispatch = plugin_host.family_layer("juniper_junos", "adapter.family_junos_dispatch")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
 
     # secret-remove is here only for undo_not_applicable; its execution and recover are secret_object's
     return (*OTHER_CLEAR_KINDS.values(), *meta.IRREVERSIBLE_KINDS, *SAVE_KINDS.values(),
-            SECRET_REMOVE, JUNOS_FAILOVER_KIND, *family_cisco_dispatch.irreversible_kinds(),
+            SECRET_REMOVE, JUNOS_FAILOVER_KIND, *cisco.execute_adapters___irreversible_kinds(),
             *family_junos_dispatch.irreversible_kinds())

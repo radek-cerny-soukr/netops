@@ -1,4 +1,4 @@
-"""The strict grammar of Cisco NX-OS (netops_core.disclosure_strict.grammars.cisco_nxos).
+"""The strict grammar of Cisco NX-OS (netops_core.plugins.cs.disclosure.disclosure_strict.grammars.cisco_nxos).
 
 The port check runs the projection over the standard text of real captures and compares it line by line with
 the released 1.0.17 allowlist over the same captures (frozen outputs, see fixtures/disclosure-strict/cisco_nxos/
@@ -15,15 +15,16 @@ import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project, strict_layer
 from netops_core.disclosure_strict import projection as projection_module
-from netops_core.disclosure_strict.grammars import cisco_nxos
+from netops_core.plugins.cs.disclosure.disclosure_strict.grammars import cisco_nxos
 from netops_core.disclosure_strict.projection import split_lines
+from netops_core.plugins.cs.disclosure import kmask
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "cisco_nxos"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text(encoding="utf-8"))
 CAPTURES = sorted(MANIFEST)
 PORTED = [name for name in CAPTURES if "sha256" in MANIFEST[name]["v1.0.17"]]
 PLATFORM = "cisco_nxos"
-MARKER = markers.NXOS_MARKER
+MARKER = kmask.NXOS_MARKER
 MARKER_LINES = (MARKER, " " + MARKER)
 HEADER = "!Command: show running-config\n"
 

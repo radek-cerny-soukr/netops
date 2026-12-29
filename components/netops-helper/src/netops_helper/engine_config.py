@@ -10,6 +10,8 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
+from netops_core.api import Family
+from netops_core.registry import layer
 from netops_core.transport_probe import _CONFIG_SCOPE_MISMATCH
 from netops_core.config_snapshot import RedactionVersionChanged
 from netops_core.read.config_read import (
@@ -18,8 +20,8 @@ from netops_core.read.config_read import (
 )
 
 from . import engine as _engine
-from . import deferred, plugin_host
-from . import family_cisco_config as _cisco, family_fortinet_config as _fortinet
+from . import configuration, deferred, plugin_host
+from . import family_fortinet_config as _fortinet
 from .auth import TargetAuth
 
 _audit_device_call = _engine._audit_device_call
@@ -31,6 +33,10 @@ _RULE_SERVICES = SimpleNamespace(
     exos_live_diff=lambda *args: _engine._exos_live_diff(*args))
 
 
+_rules = plugin_host.cs_config
+_services = plugin_host.cs_engine
+
+
 @_audit_device_call
 def config_read(auth: TargetAuth, platform: str, section: str, include_all: bool = False,
                 snapshot_id: str = '', offset: int = 0, limit: int = 48000,
@@ -38,8 +44,6 @@ def config_read(auth: TargetAuth, platform: str, section: str, include_all: bool
                 contains: str | None = None, context: int = 0,
                 content_sha256: str | None = None, filter_sha256: str | None = None,
                 approve_baseline: bool = False, strict_view=None) -> dict[str, Any]:
-    from . import configuration
-
     try:
         return read_configuration(_config_read, configuration, auth, platform, section, include_all, snapshot_id,
                                   offset, limit, redaction, include_defaults, contains=contains, context=context,
@@ -52,7 +56,6 @@ def config_read(auth: TargetAuth, platform: str, section: str, include_all: bool
 def _config_read(auth, platform, section, include_all=False, snapshot_id='', offset=0, limit=48000,
                  redaction='full', include_defaults=False, *, contains=None, context=0,
                  content_sha256=None, filter_sha256=None, approve_baseline=False, persist=False, strict_view=None):
-    from . import configuration
     configuration.require(auth, platform, 'read')
     if type(approve_baseline) is not bool:
         raise ValueError('invalid baseline approval')
@@ -92,8 +95,9 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
     family = plugin_host.capture_families().get(platform)
     if (family._config_read(platform, configuration.family_rule) if family else
             configuration.family_rule(platform, 'CLI_CONFIG_READ', False)):
-        return _engine._ios_config_read(auth, section, include_all, snapshot_id, offset, limit, redaction,
-                                include_defaults, view, platform, persist=persist)
+        return _rules().engine_config___config_read(
+            auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
+            platform, persist=persist, _engine=_services.capture(platform), host=plugin_host.host())
     return plugin_host.plugin_call("config_read", "fortiadc" if platform == "fortiadc" else "fortinet", dict(
         auth=auth, platform=platform, section=section, include_all=include_all, snapshot_id=snapshot_id,
         offset=offset, limit=limit, redaction=redaction, include_defaults=include_defaults, view=view,
@@ -113,7 +117,6 @@ class _ConfigurationBindings:
             return _engine._transport_cause
         if name == "transport_failure":
             return _engine._transport_failure
-        from . import configuration
         return getattr(configuration, name)
 
 
@@ -158,7 +161,6 @@ def _identity_refused():
     The text stays 'during identity read'; the chained fixed capture refusal lets the worker answer with the
     device-refused category (-32602 and guidance), as for a refused capture, instead of an internal error.
     """
-    from . import configuration
     raise ValueError('configuration device-refused during identity read; output withheld') from (
         configuration.ConfigurationRefusedError())
 
@@ -168,10 +170,10 @@ def _identity_refused():
 __getattr__ = deferred.attributes(
     __name__,
     _OTHER_DIFF_PLATFORMS=deferred.once(lambda: (
-        'exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', *plugin_host.ar_page()._OTHER_DIFF_PLATFORMS,
+        'exos', *_rules().engine_config____getattr__, *plugin_host.ar_page()._OTHER_DIFF_PLATFORMS,
         'ruckus_unleashed', *plugin_host.ju_page()._OTHER_DIFF_PLATFORMS)),
     _MARKER_DIFF_PLATFORMS=deferred.once(lambda: frozenset((
-        'exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos', *plugin_host.ar_page()._MARKER_DIFF_PLATFORMS,
+        'exos', *_rules().engine_config____getattr__, *plugin_host.ar_page()._MARKER_DIFF_PLATFORMS,
         'ruckus_unleashed', *plugin_host.ju_page()._MARKER_DIFF_PLATFORMS))),
 )
 
@@ -190,7 +192,6 @@ def _diff_platform(platform):
 @_audit_device_call
 def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
                 other_snapshot: str, offset: int = 0, limit: int = 48000, secret_offset: int = 0) -> dict[str, Any]:
-    from . import configuration
     configuration.require(auth, platform, 'compare')
     configuration.page_arguments(offset, limit)
     if type(secret_offset) is not int or not 0 <= secret_offset <= 1073741824:
@@ -198,13 +199,15 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
     startup = configuration.family_rule(platform, 'STARTUP_COMPARISON', {})
     live = (plugin_host.ar_page().config_diff(platform, base_snapshot, other_snapshot, startup)
             if platform in plugin_host.ar_page().PLATFORMS else
-            platform in startup and (base_snapshot, other_snapshot) == ('startup', 'running'))
+            _rules().engine_config__config_diff(platform, base_snapshot, other_snapshot, startup))
     if live:
-        adapter = _engine._ios_family_adapter(platform)
+        family_engine = layer(Family.CISCO, "read.family_cisco_engine")
+        adapter = family_engine._ios_family_adapter(platform, _engine=_services.capture(platform))
         if offset or secret_offset:
             raise ValueError('active startup comparison starts at offset zero; use its snapshot IDs for later pages')
         try:
-            base_snapshot, other_snapshot, native_status, firmware_fields = _engine._startup_live_diff(auth, adapter)
+            base_snapshot, other_snapshot, native_status, firmware_fields = family_engine._startup_live_diff(
+                auth, adapter, _engine=_services, host=plugin_host.host())
         except ConfigurationTransportFailed as failure:
             return {'ok': False, 'target': auth.alias, 'platform': platform, **_engine._transport_failure(failure.code, auth)}
         except ValueError as failure:
@@ -234,7 +237,8 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
 
     def junos_live_diff(auth, platform, base, other, offset, limit, secret_offset):
         services = SimpleNamespace(
-            _ios_identity=_engine._ios_identity, _transport_failure=_engine._transport_failure,
+            _ios_identity=_rules().engine_config__config_diff__junos_live_diff(_engine=_services),
+            _transport_failure=_engine._transport_failure,
             _config_firmware_fields=_engine._config_firmware_fields, read_from_device=_engine.read_from_device,
             _cli_refused=_engine._cli_refused, candidate_session=candidate_session,
             _SSH_LOGIN_TIMEOUT_SECONDS=_engine._SSH_LOGIN_TIMEOUT_SECONDS,
@@ -304,7 +308,8 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
         if live:
             response.update(firmware_fields)
         else:
-            response.update(_cisco.stored_firmware_fields(stored, metadata))
+            response.update(layer(Family.CISCO, "read.family_cisco_config").stored_firmware_fields(
+                stored, metadata, _engine=_services))
         if live:
             if native_status is False and not identical:
                 native_status = None

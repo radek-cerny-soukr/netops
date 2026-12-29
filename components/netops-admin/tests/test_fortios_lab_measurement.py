@@ -185,8 +185,8 @@ def _check_lab_permissions(tree, path, admin_root):
         for value in _lab_permission_values(node):
             if isinstance(value, ast.Constant):
                 assert value.value is False or (value.value is True and path == admin_root / "cli.py"), location
-            elif path == admin_root / "legacy.py":
-                # The adapter may only forward the caller's flag unchanged.
+            elif path == admin_root / "operation_host.py":
+                # The host service may only forward the caller's flag unchanged.
                 assert isinstance(node, ast.Call) and ast.unparse(node.func) in {
                     "execute.preview", "execute.apply", "execute.preview_undo", "execute.undo",
                 }, location
@@ -228,10 +228,11 @@ def test_lab_permission_guard_detects_statically_known_keyword_values(source, mo
     "execute.preview(runtime, device, request, allow_lab=call.apply)",
     "other.preview(runtime, device, request, allow_lab=call.allow_lab)",
 ])
-def test_legacy_adapter_cannot_grant_or_redirect_lab_permission(source):
+def test_host_service_cannot_grant_or_redirect_lab_permission(source):
+    module = "operation_host.py"
     root = Path("netops_admin")
-    with pytest.raises(AssertionError, match="legacy.py"):
-        _check_lab_permissions(ast.parse(source), root / "legacy.py", root)
+    with pytest.raises(AssertionError, match=module):
+        _check_lab_permissions(ast.parse(source), root / module, root)
 
 
 def outcome(function, *arguments, **kwargs):

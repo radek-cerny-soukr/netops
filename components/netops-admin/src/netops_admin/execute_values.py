@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import re
 
-from netops_admin import engine, family_cisco_dispatch, plugin_host
+
+from netops_admin import engine, plugin_host
 
 
 # How long after the proven end of a timer the configuration before the change may still be on its way back.
@@ -54,7 +55,8 @@ EXOS_SAVE_MODE = engine.EXOS_SAVE_MODE
 EXOS_SAVED, EXOS_RUNNING_ONLY = engine.EXOS_SAVE_MODES
 # a failure that is returned by the expiry of the timer although the adapter can return at once: the enrollment
 # self-test is left unconfirmed on purpose, and recover decides by the state of the timer
-EXPIRY_ONLY_REASONS = ("enrollment self-test", "interrupted", *family_cisco_dispatch.EXPIRY_ONLY_REASONS)
+EXPIRY_ONLY_REASONS = ("enrollment self-test", "interrupted",
+                       *plugin_host.cisco_layer("adapter.aapply").execute_values__EXPIRY_ONLY_REASONS)
 UNVERIFIED_CYCLE = ("interrupted after an unverified confirmation; the port is back on its configuration before, "
                     "the cycle is not confirmed")
 UNPROVEN_IDENTITY = ("interrupted; the device shows the change under an identity it assigned (uuid_changed) and the"
@@ -65,7 +67,7 @@ FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
 # a save keeps the reason code it had before every apply required the approved preview
 SAVE_PREVIEW_REQUIRED = {
     **plugin_host.family_layer("eos", "adapter.family_eos_dispatch").SAVE_PREVIEW_REQUIRED,
-    **family_cisco_dispatch.SAVE_PREVIEW_REQUIRED,
+    **plugin_host.cisco_layer("adapter.aapply").execute_values__SAVE_PREVIEW_REQUIRED,
     "exos": "exos_save_preview_required",  # importing the Admin loads no write layer of this plugin
 }
 FIRED_DURING_CONFIRMATION = "safeguard fired during confirmation"

@@ -12,8 +12,11 @@ from fake_ios import FakeIos
 from test_ios import make_runtime as _make_runtime, request, steps
 from test_mcp_server import call
 
-from netops_admin import engine, exec_ios, execute, ios_cycle, mcp_server
+from netops_admin import engine, execute, mcp_server, plugin_host
 from netops_admin.access import AccessError
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios_cycle = plugin_host.cisco_layer("adapter.ios_cycle")
 
 make_runtime = partial(_make_runtime, simulate_unmeasured_profiles=True)
 
@@ -283,7 +286,8 @@ def test_recovery_rechecks_link_after_interrupted_confirmation(legacy_cycle, tmp
     rt = make_runtime(tmp_path, device, seconds=300)
     wanted = bounce(PORT)
     plan = preview(rt, wanted)
-    finish = execute._finish
+    services = plugin_host.host().execute
+    finish = services.finish
 
     class Interrupted(BaseException):
         pass
@@ -291,10 +295,10 @@ def test_recovery_rechecks_link_after_interrupted_confirmation(legacy_cycle, tmp
     def disconnect(*args, **kwargs):
         raise Interrupted
 
-    monkeypatch.setattr(execute, "_finish", disconnect)
+    monkeypatch.setattr(services, "finish", disconnect)
     with pytest.raises(Interrupted):
         apply(rt, wanted, plan)
-    monkeypatch.setattr(execute, "_finish", finish)
+    monkeypatch.setattr(services, "finish", finish)
     assert device.timer is None
     device.link_returns = False
     [record] = execute.recover(rt, TARGET)

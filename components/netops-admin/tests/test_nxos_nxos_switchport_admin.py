@@ -4,10 +4,12 @@ from pathlib import Path
 import pytest
 
 from fake_nxos import FakeNxos
-from netops_admin import execute, nxos
+from netops_admin import execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_nxos import FIRMWARE, KEY, make_runtime, request
+
+nxos = plugin_host.cisco_layer("plan.nxos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nxos_nxos_switchport_admin"
 VLAN = "3900"

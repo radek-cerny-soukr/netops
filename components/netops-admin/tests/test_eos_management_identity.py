@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import cisco_accounts, execute, mcp_server, plugin_host
+from netops_admin import execute, mcp_server, plugin_host
+from netops_core.plugins.cs.plan import cisco_accounts
 from netops_admin.request import parse_request
 from netops_core.plugins.ar.adapter.eos_maintenance import config_hash
 from test_eos import make_runtime

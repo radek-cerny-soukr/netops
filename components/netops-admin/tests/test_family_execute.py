@@ -3,14 +3,14 @@
 import ast
 import datetime
 from functools import partial
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import engine, execute, plugin_host
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
+from netops_core.host import role_callback
 from netops_core.plugins.ju.plan import junos_aaa
 
 SOURCE = Path(execute.__file__).with_name("execute_change.py")
@@ -41,7 +41,7 @@ def family(name):
         return plugin_host.family_layer("fortios", "adapter.change_fortinet")
     if name == "xt":
         return plugin_host.xt_layer("adapter.change_extreme")
-    return importlib.import_module("netops_admin.family_%s_change" % name)
+    return plugin_host.cisco_layer(f"adapter.family_{name}_change")
 
 
 def raises(error):
@@ -236,25 +236,25 @@ def test_a_separate_save_needs_the_verified_running_configuration(monkeypatch, s
 # --- Cisco, EOS and Junos ---------------------------------------------------------------------------------------------
 
 def test_a_changed_cisco_starting_scope_is_not_written(monkeypatch):
-    from netops_admin import admin_accounts, cisco_accounts
+    from netops_core.plugins.cs.plan import cisco_accounts
 
     verdict = {"result": "match"}
     monkeypatch.setattr(cisco_accounts, "plan_start", lambda *_: None)
-    monkeypatch.setattr(admin_accounts, "verify", lambda *_: verdict)
+    monkeypatch.setattr(plugin_host.host().admin_accounts, "verify", role_callback(lambda *_: verdict))
     check = family("cisco").identity_recheck_failure
     access = SimpleNamespace(snapshot=lambda: "text")
     assert check(True, None, None, access, None, {}, {}) is None
     verdict["result"] = "mismatch"
     assert check(True, None, None, access, None, {}, {}) == "Rejected"
-    assert check(True, None, None, SimpleNamespace(snapshot=raises(OSError())), None, {}, {}) == "OSError"
+    assert check(True, None, None, SimpleNamespace(snapshot=role_callback(raises(OSError()))), None, {}, {}) == "OSError"
     assert check(False, None, None, None, None, {}, {}) is None
 
 
 def test_a_span_session_is_checked_again_before_the_write(monkeypatch):
-    from netops_admin import cisco_capture_profiles
+    from netops_core.plugins.cs.plan import cisco_capture_profiles
 
     verdict, seen = {"result": "match"}, []
-    monkeypatch.setattr(engine, "verify", lambda *_: verdict)
+    monkeypatch.setattr(plugin_host.host().engine, "verify", role_callback(lambda *_: verdict))
     plan = {"platform": "iosxe", "table": cisco_capture_profiles.SPAN, "op": "create", "prechecks": ["earlier"]}
     adapter = SimpleNamespace(plan_prechecks=lambda *arguments: seen.append(arguments[2]["prechecks"]))
     access = SimpleNamespace(snapshot=lambda: "text")
@@ -268,7 +268,7 @@ def test_a_span_session_is_checked_again_before_the_write(monkeypatch):
 
 @pytest.mark.parametrize("when", ["before", "during"])
 def test_a_cisco_identity_must_hold_through_the_confirmation(monkeypatch, when):
-    from netops_admin import cisco_accounts
+    from netops_core.plugins.cs.plan import cisco_accounts
 
     monkeypatch.setattr(cisco_accounts, "matches_after", lambda *_: False)
     with pytest.raises(Rejected, match="the verified Cisco identity changed %s confirmation" % when):

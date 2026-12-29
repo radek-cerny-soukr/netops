@@ -3836,6 +3836,41 @@ class ReapedBeforeRestatProfile(unittest.TestCase):
 
 
 class EarlyParentLinkControls(unittest.TestCase):
+    def test_same_tick_helper_reaped_while_reading_parent_stat(self):
+        tick = 100 * col.os.sysconf("SC_CLK_TCK")
+        for vanish_at_pin in (False, True):
+            with self.subTest(vanish_at_pin=vanish_at_pin):
+                kernel = Kernel(HELPER[0], None, 0, ("helper",))
+                parent = (RUNC_PARENT[0], tick)
+                child = (HELPER[0], tick)
+                kernel.procs[parent[0]]["key"] = parent
+                kernel.procs[child[0]].update(key=child, parent=parent)
+                original_stat, original_pin = kernel.stat_at, kernel.pidfd_open
+
+                def pin(pid, flags):
+                    fd = original_pin(pid, flags)
+                    if pid == parent[0] and vanish_at_pin:
+                        kernel.procs[child[0]]["state"] = "gone"
+                    return fd
+
+                def stat(fd, pid):
+                    if pid == parent[0]:
+                        kernel.procs[child[0]]["state"] = "gone"
+                    return original_stat(fd, pid)
+
+                kernel.pidfd_open, kernel.stat_at = pin, stat
+                result = kernel.inventory()
+                if vanish_at_pin:
+                    self.assertFalse(result["complete"])
+                    self.assertEqual(result["failures"][0]["diagnostic"]["point"], "retire-reaped-parent-not-older")
+                    continue
+                self.assertTrue(result["complete"], result["failures"])
+                link = result["exited_helpers"][0]["parent_link"]
+                self.assertEqual(link["method"], "child-restat-under-pinned-parent")
+                self.assertEqual(link["child_restat_key"], list(child))
+                self.assertEqual(link["child_restat_parent"], parent[0])
+                self.assertTrue(link["parent_pin"]["alive_after_proof"])
+
     def test_child_reaped_during_parent_proof_keeps_proven_link(self):
         kernel = Kernel(HELPER[0], None, 0, ("helper",))
         kernel.procs[RUNC_PARENT[0]]["key"] = (RUNC_PARENT[0], HELPER[1])

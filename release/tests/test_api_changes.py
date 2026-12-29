@@ -28,11 +28,12 @@ class Changes(unittest.TestCase):
                 api_compare.declaration(None, str(path), *PAIR.values())
 
     def test_all_release_files(self):
-        for patch in range(4, 25):
-            path = RELEASE.parent / api_changes.declaration_path(f"1.0.{patch}", f"1.0.{patch + 1}")
+        for path in (RELEASE / "acceptance").glob("api-changes-*.json"):
             with self.subTest(path=path):
                 doc = api_changes.read(None, path)
                 self.assertEqual(path.name, Path(api_changes.declaration_path(doc["from"], doc["to"])).name)
+        for patch in range(4, 25):
+            self.assertTrue((RELEASE.parent / api_changes.declaration_path(f"1.0.{patch}", f"1.0.{patch + 1}")).is_file())
         self.assertTrue((RELEASE.parent / api_changes.declaration_path(*PAIR.values())).is_file())
 
     def test_separate_consumers(self):
@@ -79,23 +80,22 @@ class Changes(unittest.TestCase):
             with self.assertRaises(ValueError):
                 api_changes.parse(json.dumps(dict(base, behavior=[bad])))
 
-    def test_a_fingerprint_record_holds_only_sha256_of_the_same_profiles(self):
-        path = RELEASE / "acceptance/api-changes-1.0.27-1.0.28.json"
-        name = "fabric-engine-smlt.json"
-
-        def edited(change):
-            doc = json.loads(path.read_text(encoding="utf-8"))
-            record, = (item for item in doc["behavior"] if item.get("point") == "fingerprint")
-            change(record)
-            return json.dumps(doc)
-
-        self.assertEqual(api_changes.parse(edited(lambda record: None)), api_changes.read(None, path))
+    def test_fingerprints_only_on_the_sides_that_have_the_profile(self):
+        old, new = "a" * 64, "b" * 64
+        record = dict(CHANGE, operation="admin_enroll", point="fingerprint")
+        for before, after in (({}, {"added.json": new}), ({"removed.json": old}, {}),
+                              ({"removed.json": old, "both.json": old}, {"added.json": new, "both.json": new})):
+            doc = dict(PAIR, changes=[], behavior=[dict(record, before=before, after=after)])
+            with self.subTest(before=before, after=after):
+                self.assertEqual(api_changes.parse(json.dumps(doc)), doc)
+        with self.assertRaises(ValueError):
+            api_changes.parse(json.dumps(dict(PAIR, changes=[], behavior=[dict(record, before={}, after={})])))
         for side in ("before", "after"):
+            item = dict(record, before={}, after={})
             for bad in ({}, None, [], "", "0", "A" * 64, "0" * 63, "0" * 64 + "\n", 0, True):
+                item[side] = {"profile.json": bad}
                 with self.subTest(side=side, bad=bad), self.assertRaisesRegex(ValueError, "SHA-256 maps"):
-                    api_changes.parse(edited(lambda record: record[side].update({name: bad})))
-            with self.subTest(side=side, bad="absent"), self.assertRaisesRegex(ValueError, "SHA-256 maps"):
-                api_changes.parse(edited(lambda record: record[side].pop(name)))
+                    api_changes.parse(json.dumps(dict(PAIR, changes=[], behavior=[item])))
 
     def test_invalid_documents_and_duplicates(self):
         base = dict(PAIR, changes=[])

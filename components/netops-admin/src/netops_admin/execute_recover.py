@@ -9,9 +9,7 @@ from contextlib import ExitStack
 from netops_core.host import role_callback
 
 import netops_admin
-from netops_admin import (
-    family_cisco_dispatch, family_cisco_recover, family_cisco_return, family_ruckus, plugin_host,
-)
+from netops_admin import family_ruckus, plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.slots import SECRET_KINDS
@@ -22,6 +20,7 @@ from netops_admin.execute_values import (
 )
 
 
+@plugin_host.converting()
 def recover(runtime, device_name: str) -> list:
     from netops_admin import admin_accounts, oneshot, secret_object
     from netops_admin.access import operation
@@ -31,6 +30,8 @@ def recover(runtime, device_name: str) -> list:
     linux = plugin_host.lx_layer("adapter.recover_linux")
     ruckus = plugin_host.ru_layer("adapter.recover_ruckus")
     family_eos_recover = plugin_host.family_layer("eos", "adapter.family_eos_recover")
+    steps_for_device = plugin_host.cisco_layer("adapter.aback").execute_recover__recover(runtime, device_name)
+    recovery = plugin_host.cisco_steps(steps_for_device)
     family_junos_recover = plugin_host.family_layer("junos", "adapter.family_junos_recover")
     IRREVERSIBLE_KINDS = netops_admin.execute._irreversible_kinds()
 
@@ -89,22 +90,19 @@ def recover(runtime, device_name: str) -> list:
                 settled.append(fortinet.recover_certificate(plugin_host.plugin_call, runtime, device, record))
                 continue
             if record.get("kind") in SECRET_KINDS:
-                # recover of a create or a removal with a secret only reads; a verified Cisco SNMP user is saved
-                if family_cisco_recover.snmp_user(record):
-                    settled.append(family_cisco_recover.recover_snmp_user(runtime, device, record))
-                else:
-                    settled.append(secret_object.recover(runtime, device, record))
+                recovered = recovery.secret(device, record)
+                if recovered is None:
+                    recovered = secret_object.recover(runtime, device, record)
+                settled.append(recovered)
                 continue
             if record.get("kind") in IRREVERSIBLE_KINDS or fortinet.quarantine(record):
                 steps = {step["step"] for step in record["steps"]}
                 if "change_start" in steps:
                     netops_admin.execute._step(runtime, record, "recovery_start")
                     plan = record["plan"]
-                    if family_cisco_recover.capture_unfinished(plan, steps):
-                        settled.append(family_cisco_recover._recover_capture(runtime, device, record, steps))
-                        continue
-                    if family_cisco_recover.refresh_sent(plan, steps):
-                        settled.append(netops_admin.execute._finish(runtime, record, "refresh-sent", family_cisco_dispatch.BGP_REFRESH_SENT))
+                    recovered = recovery.irreversible(device, record, plan, steps)
+                    if recovered is not None:
+                        settled.append(recovered)
                     elif "postcheck_passed" in steps:
                         settled.append(netops_admin.execute._finish(runtime, record, "confirmed"))
                     else:
@@ -135,7 +133,7 @@ def recover(runtime, device_name: str) -> list:
                     if fortinet.schema_plan(plan):
                         access = fortinet.schema_access(access, device, host=plugin_host.host())
                     else:
-                        access = family_cisco_recover.channel_access(access, device, plan)
+                        access = recovery.channel_access(access, device, plan)
                     if extreme.transfers_file(plan):
                         access = extreme.file_access(as_api(access), record, plan)
                 except Exception as exc:
@@ -216,11 +214,8 @@ def recover(runtime, device_name: str) -> list:
                         is_before = netops_admin.execute._returned(plan, text, access=access, record=record)
                     else:
                         is_before = admin_accounts.verify(runtime, plan, text, "before")["result"] == "match"
-                    is_before = is_before and family_cisco_return._snmp_notify_matches(access, plan, "before")
-                    is_after = is_after and family_cisco_return._snmp_notify_matches(access, plan, "after")
-                    if is_after and family_cisco_recover.account_plan(plan):
-                        is_after = family_cisco_recover.account_after(runtime, adapter, access, device, record, plan,
-                                                                      text.decode(), steps, unverified)
+                    is_before, is_after = recovery.verify_sides(
+                        adapter, plugin_host.cisco_access(access), device, record, plan, text, steps, unverified, is_before, is_after)
                     if fortinet.another_identity(record, warnings, unproven):
                         is_after = False
                     if is_after and warnings:
@@ -243,10 +238,9 @@ def recover(runtime, device_name: str) -> list:
                     settled.append(netops_admin.execute._finish(runtime, record, "unknown", UNPROVEN_IDENTITY))
                 elif eos_cycle:
                     settled.append(family_eos_recover.recover_cycle(runtime, adapter, as_api(access), record, is_before))
-                elif family_cisco_recover.bounce_confirmed(device, record, steps):
-                    settled.append(family_cisco_recover.recover_bounce(runtime, adapter, access, record, plan, is_before))
-                elif family_cisco_recover.cycle(device, record, CYCLE_KINDS):
-                    settled.append(family_cisco_recover.recover_cycle(runtime, access, record, is_before, steps))
+                elif (recovered := recovery.port_return(
+                        adapter, plugin_host.cisco_access(access), device, record, plan, is_before, steps, CYCLE_KINDS)) is not None:
+                    settled.append(recovered)
                 elif record.get("kind") in CYCLE_KINDS and is_before and "confirm_start" in steps:
                     # the cycle ends on the before side: power was observed back on before confirm_start
                     saved = netops_admin.execute._persist(runtime, adapter, access, record)

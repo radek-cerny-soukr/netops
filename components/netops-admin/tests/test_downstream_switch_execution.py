@@ -13,7 +13,7 @@ import pytest
 from fake_eos import FakeEos
 from fake_junos import FakeJunos
 from enrollment_helpers import certify
-from netops_admin import endpoint_neighbors, exec_nxos, execute, ios_cycle, oneshot, plugin_host, profiles
+from netops_admin import endpoint_neighbors, execute, oneshot, plugin_host, profiles
 from netops_admin.errors import Rejected
 from oneshot_endpoint_replay import (GATEWAY, HARDWARE, STP_ROOT, capture, ios_route, nx_macs, nx_route, refused,
                                      replay, replay_check, safety_answers)
@@ -22,6 +22,10 @@ from test_ios_ios_port_maintenance import PORT as IOS_PORT, cycle, device_with, 
 from test_ios_xe_port_maintenance import Switch, make_runtime as xe_runtime
 from test_junos_junos_port_maintenance import NAME as JUNOS_NAME, PORT as JUNOS_PORT, cycle_request, make_runtime as junos_runtime
 from test_nxos_oneshot_endpoints import KEY as NX_PORT, bounce_request, configured, endpoint_switch
+from netops_core.plugins.cs.adapter import exec_nxos as nxos_adapter
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+ios_cycle = plugin_host.cisco_layer("adapter.ios_cycle")
 
 eos_cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
 exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
@@ -63,7 +67,11 @@ def setup(platform, tmp_path, monkeypatch, *, tagged=True):
             answers[f"show interfaces {port} switchport"] = capture(f"{platform}-trunk")
         device.saved = list(device.lines)
         runtime = (xe_runtime if platform == "iosxe" else ios_runtime)(tmp_path, device)
-        request = lambda impact: cycle(action, port, impact=impact)
+
+        @plugin_host.converting()
+        def request(impact):
+            return cycle(action, port, impact=impact)
+
         peer = "203.0.113.252"
     elif platform == "junos":
         name, port, device, adapter = JUNOS_NAME, JUNOS_PORT, FakeJunos(), junos_cycle
@@ -81,8 +89,8 @@ def setup(platform, tmp_path, monkeypatch, *, tagged=True):
         device, answers = endpoint_switch(tagged)
         command = "show lldp neighbors detail"
         answers[command] = capture("nxos-lldp-switch").replace("Enabled Capabilities: B, R", "Enabled Capabilities: B")
-        monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
-        request = bounce_request
+        monkeypatch.setattr(nxos_adapter, "PAUSE", device.advance)
+        request = plugin_host.converting()(bounce_request)
         runtime = configured(device, tmp_path)
         runtime.config.devices[name] = replace(runtime.config.devices[name], safeguard_seconds=420)
         certify(runtime, device, name)
@@ -206,7 +214,7 @@ def test_switch_checks_chassis_on_check_account_after_partial_boot_output(tmp_pa
     assert not any(text in check for check in preview["prechecks"] for text in QUALIFICATION)
     contexts = []
     if platform == "nxos":
-        readers, attribute = exec_nxos, "port_neighbors"
+        readers, attribute = nxos_adapter, "port_neighbors"
         state_cmd = f"show interface {port} | json"
         running = device.check_query
         partial_links = []
@@ -224,7 +232,8 @@ def test_switch_checks_chassis_on_check_account_after_partial_boot_output(tmp_pa
 
         monkeypatch.setattr(device, "check_query", read_link)
     elif platform in ("ios", "iosxe"):
-        readers, attribute = ios_cycle.ONESHOT_DRIVER, "read_neighbors"
+        with plugin_host.converting():
+            readers, attribute = ios_cycle.ONESHOT_DRIVER, "read_neighbors"
     else:
         readers, attribute = None, None
     if readers is not None:
@@ -350,15 +359,16 @@ def test_nxos_recover_checks_current_chassis_independently(tmp_path, monkeypatch
     monkeypatch.setattr(device, "check_query", read)
     request = req(port)
     preview = adapter.preview(runtime, name, "port-bounce", request)
-    original_persist = execute._persist
+    execution = plugin_host.host().execute
+    original_persist = execution.persist
 
     def interrupt(*_args, **_kwargs):
         raise KeyboardInterrupt
 
-    monkeypatch.setattr(execute, "_persist", interrupt)
+    monkeypatch.setattr(execution, "persist", interrupt)
     with pytest.raises(KeyboardInterrupt):
         adapter.apply(runtime, name, "port-bounce", request, expected_plan_sha256=preview["plan_sha256"])
-    monkeypatch.setattr(execute, "_persist", original_persist)
+    monkeypatch.setattr(execution, "persist", original_persist)
     assert device.clean()
     if not same:
         discovery[detail] = discovery[detail].replace("53a1", "53a2")
@@ -475,7 +485,7 @@ def test_exos_replays_the_full_fdb_and_per_vr_routes():
 
 
 def test_removed_path_checks_are_gone():
-    from netops_admin import exec_ios, exec_nxos, plugin_host
+    from netops_core.plugins.cs.adapter import exec_ios, exec_nxos
     exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
     exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
@@ -501,8 +511,9 @@ def test_action_link_reads_the_port_link_with_the_check_account(monkeypatch, pla
     monkeypatch.setattr(switch, "query", lambda command: pytest.fail("used the write account: %s" % command))
     monkeypatch.setattr(switch, "check_query", lambda command: reads.append(command) or check(command))
     state = {"status": "connected"} if action == "port-bounce" else None
-    if action == "port-bounce":
-        state = module.ONESHOT_DRIVER.read(switch, action, port)
-        assert reads == ["show interfaces %s status" % port]
-    assert module._action_link(switch, action, port, state) in (True, False)
+    with plugin_host.converting():
+        if action == "port-bounce":
+            state = module.ONESHOT_DRIVER.read(switch, action, port)
+            assert reads == ["show interfaces %s status" % port]
+        assert module._action_link(switch, action, port, state) in (True, False)
     assert reads[-1] == "show interfaces %s status" % port

@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import datetime
 
+
 import netops_admin
-from netops_admin import family_cisco_undo, plugin_host
+from netops_admin import plugin_host
 from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import MCP_UNBLOCK_RESULTS, MCP_UNBLOCK_SIDE, unblock_digest
@@ -99,7 +100,9 @@ def _unblock_check(runtime, device):
     adapter = netops_admin.execute._adapter(plan["platform"], undo_fortinet.is_schema_plan(plan), plan["table"])
     try:
         with operation(runtime.access_factory(device)) as access:
-            access = family_cisco_undo.unblock_access(access, device, plan)
+            steps = plugin_host.cisco_layer("adapter.aback").execute_unblock___unblock_check(runtime, device)
+            steps = plugin_host.cisco_steps(steps)
+            access = steps.unblock_access(access, plan)
             access = undo_fortinet.schema_access(access, device, plan)
             adapter_key = netops_admin.execute._adapter_key(plan["platform"], plan["table"])
             file_access = undo_extreme.file_access(adapter_key, as_api(access), plan)
@@ -107,12 +110,17 @@ def _unblock_check(runtime, device):
                 access = file_access
             text = netops_admin.execute._snapshot(access, adapter, plan["table"])
             accounts = admin_accounts.observe(runtime, adapter, access, device, text)
-            leftovers = adapter.leftovers(access)
+            with plugin_host.converting():
+                leftovers = adapter.leftovers(access)
             leftovers = undo_fortinet.unblock_leftovers(as_api(access), plan, record, leftovers)
             side = engine.observed_side(plan, text.encode("utf-8"))
             kwargs = {**family_junos_undo.observe_arguments(adapter, plan, side),
                       **undo_fortinet.observe_arguments(plan, side)}
-            seen = engine.observed_state(plan, adapter.observe(access, plan, **kwargs)) if side is not None else None
+            seen = None
+            if side is not None:
+                with plugin_host.converting():
+                    observed = adapter.observe(access, plan, **kwargs)
+                seen = engine.observed_state(plan, observed)
             if plan.get("oneshot") and not oneshot.driver_for(plan).oneshot_restored(
                     access, plan, record.get("cycle", {}), since_on=netops_admin.execute.since_on_sent(record)):
                 raise Rejected(["the port or its powered endpoint has not returned"],
@@ -140,7 +148,7 @@ def _unblock_check(runtime, device):
                         " investigates, runs admin recover if needed and lifts the block with the operator command"
                         " admin unblock" % record["change_id"]], reason_codes=["unblock_operator_only"])
     expected = plan["predicted"][side]
-    if (plan.get("oneshot") or family_cisco_undo.compares_check_view(device, plan)
+    if (plan.get("oneshot") or steps.compares_check_view(plan)
             or family_eos_undo.compares_check_view(device, plan)):
         expected = engine.check_view(plan, expected)
     if seen != expected:

@@ -9,10 +9,13 @@ from uuid import uuid4
 import pytest
 import api_declarations
 
-from netops_admin import cisco_snmp_profile, cisco_snmp_vacm as vacm, engine, execute
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile
 from test_cisco_identity import SNMP_FIXTURES, IdentityIos, ios_request, ios_runtime, outcome, return_change
+
+cisco_snmp_profile = plugin_host.cisco_layer("plan.cisco_snmp_profile")
+vacm = plugin_host.cisco_layer("plan.cisco_snmp_vacm")
 
 CONFIG = (
     "snmp-server group ExamplePeer v3 priv read example-other",

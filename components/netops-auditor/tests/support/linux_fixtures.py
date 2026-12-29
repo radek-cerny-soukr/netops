@@ -9,7 +9,9 @@ checks that the committed files equal this output. The module imports no product
 from __future__ import annotations
 
 import json
+import re
 import shlex
+import subprocess
 import sys
 from pathlib import Path
 
@@ -40,7 +42,7 @@ COMMANDS = {
     "timedatectl": "timedatectl show",
     "timesync": "timedatectl show-timesync --all",
     "chrony": "sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; printf \"%s\\n\" \"$out\"; exit $rc'",
-    "rsyslog": "grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d",
+    "rsyslog": "grep -rsHZ -e '' /etc/rsyslog.conf /etc/rsyslog.d",
     "journald": "systemd-analyze cat-config systemd/journald.conf",
     "journal-dir": "stat -c %F /var/log/journal",
     "nft": "sudo -n /usr/sbin/nft list ruleset",
@@ -96,6 +98,23 @@ def command_key(command):
     return " ".join(shlex.split(command))
 
 
+def run_rsyslog(root, command=None):
+    """The answer of the rsyslog source for the files under root, run by the real shell and grep."""
+    command = (command or COMMANDS["rsyslog"]).replace("/etc/rsyslog", "etc/rsyslog")
+    done = subprocess.run(["sh", "-c", "env LC_ALL=C " + command], cwd=root, capture_output=True, timeout=30)
+    output = done.stdout
+    if done.returncode == 2 and b"BusyBox" in done.stderr and b"unrecognized option: Z" in done.stderr:
+        # The Alpine test image has only BusyBox grep. Keep its file order, line bytes and status,
+        # supplying the missing -Z delimiter from the known fixture paths. Never guess at a colon.
+        assert command == COMMANDS["rsyslog"].replace("/etc/rsyslog", "etc/rsyslog")
+        plain = command.replace("-rsHZ", "-rsH")
+        done = subprocess.run(["sh", "-c", "env LC_ALL=C " + plain], cwd=root, capture_output=True, timeout=30)
+        paths = [bytes(p.relative_to(root)) for p in (root / "etc").rglob("*") if p.is_file()]
+        names = b"|".join(map(re.escape, sorted(paths, key=len, reverse=True)))
+        output = re.sub(rb"(?m)^(" + names + b"):", lambda m: m[1] + b"\0", done.stdout)
+    return done.returncode, re.sub(rb"(?m)^(?=etc/)", b"/", output), done.stderr
+
+
 def _load(name):
     return json.loads((FIXTURES / name).read_text(encoding="utf-8"))
 
@@ -131,6 +150,12 @@ def sources(rule=None, case=None, identity=DEFAULT_IDENTITY):
                 merged[name] = {**merged[name], "text": text}
             else:
                 merged[name] = change
+    if rule == "logging.no-remote":
+        # The stored form of a continued comment, a blank terminator and a single comment.
+        prefix = "/etc/rsyslog.d/60-remote.conf"
+        rows = {"positive": ["#\\", "#"], "negative": ["#\\", ""], "not-evaluated": ["#"]}
+        markers = "".join(f"{prefix}:{row}\n" for row in rows[case])
+        merged["rsyslog"]["text"] = merged["rsyslog"]["text"].replace(prefix, markers + prefix)
     return {name: merged[name] for name in COMMANDS if name in merged}
 
 

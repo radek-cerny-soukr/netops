@@ -122,8 +122,9 @@ def _extreme_entries(path):
     """Key -> value node of the Extreme entries of the module level PLATFORM_NAMES dict literal."""
     for node in ast.parse(path.read_text(encoding="utf-8")).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "PLATFORM_NAMES" for t in node.targets):
+            # Unpacked Cisco name tables have no key node in ast.Dict.
             return {key.value: value for key, value in zip(node.value.keys, node.value.values)
-                    if key.value in platforms.NAMES}
+                    if key is not None and key.value in platforms.NAMES}
     raise AssertionError("no PLATFORM_NAMES in %s" % path)
 
 

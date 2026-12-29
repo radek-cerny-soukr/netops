@@ -20,6 +20,7 @@ from netops_core.api import (
     SNAPSHOT_FIRMWARE_MISMATCH, SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
 )
 from netops_core.host import role_callback
+from netops_core.plan_state import CONTROL, checked_text as _text, port_usage_unreadable as unreadable
 
 
 vlan_numbers: Callable
@@ -48,7 +49,6 @@ MANAGEMENT = re.compile(r"^Management[0-9]+(?:/[0-9]+)?$")
 VLAN_HEADER = re.compile(r"^vlan ([0-9,-]+)$")
 VLAN_RANGE = re.compile(r"^vlan ([1-9][0-9]{0,3})-([1-9][0-9]{0,3})$")
 DEFAULT_VLAN = "1"
-CONTROL = re.compile(r"[\x00-\x1f\x7f]")
 # eos port maintenance: tables changed only by their own operation (profiles.ACTIONS): the port bounce owns the shutdown line, the
 # PoE cycle the line "poe disabled" (measured shutdown on cEOS 4.36.1F; poe disabled from the Arista EOS manual)
 BOUNCE_TABLE = "port-bounce"
@@ -466,12 +466,6 @@ def load(text: str, firmware: str | None) -> Snapshot:
 def absent(snapshot, table: str, key: str) -> list:
     return ["interface %s is not in the running configuration; EOS would create it without an error, so the change "
             "is refused" % key]
-
-
-def _text(value: str) -> str:
-    if CONTROL.search(value) or value != value.strip():
-        raise Rejected(["the value cannot be written safely"], reason_codes=[VALUE_INVALID])
-    return value
 
 
 def _description(value: str) -> str:
@@ -955,10 +949,6 @@ def short_name(key: str) -> str:
         if key.startswith(long):
             return short + key[len(long):]
     return key
-
-
-def unreadable(what: str):
-    return Rejected(["the %s is not recognised" % what], reason_codes=["port_usage_unreadable"])
 
 
 def privilege(text: str) -> int:

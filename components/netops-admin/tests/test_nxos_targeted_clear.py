@@ -10,9 +10,12 @@ from pathlib import Path
 import pytest
 
 from fake_nxos import FakeNxos
-from netops_admin import exec_nxos, execute, nxos_clear
+from netops_admin import execute, plugin_host
 from netops_admin.errors import Rejected
 from test_nxos import FIRMWARE, make_runtime, request, steps
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+nxos_clear = plugin_host.cisco_layer("adapter.nxos_clear")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nxos_nxos_targeted_clear"
 

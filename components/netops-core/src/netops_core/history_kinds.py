@@ -16,7 +16,7 @@ Fortinet rules (availability of a kind, projection, completeness, planned reads)
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .tools import PlanArgumentError, valid_since, valid_utc
@@ -71,6 +71,14 @@ KINDS: dict[str, Kind] = {kind.name: kind for kind in (
     Kind("redundancy", "", ("kind", "member"), ("state", "role"), default=False, on_target=False),
 )}
 DEFAULT_KINDS = tuple(name for name, kind in KINDS.items() if kind.default)
+
+# Keep the pair kinds for old snapshots. Each attribute belongs to a particular next hop, including under ECMP.
+ROUTE_PATH_FIELDS = ("preference", "metric", "best", "selected")
+ROUTE_PATH_KINDS = {
+    name: replace(kind, multi=(*kind.multi, *ROUTE_PATH_FIELDS))
+    for name, kind in KINDS.items() if kind.table == "route"
+}
+
 # `default` expands to the default kinds, so a timer can add the explicit ones: --kinds default,lag,port_vlan.
 DEFAULT_ALIAS = "default"
 # Overview facts are assembled by the overview adapters from several reads (PoE: power budget and per-port detail;

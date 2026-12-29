@@ -38,10 +38,11 @@ import re
 from typing import Callable, Iterable, Optional
 
 from . import registry
+from .api import Family
 from .disclosure import failed_logins
 from .disclosure.failed_logins import (  # noqa: F401  (names of this module before 1.0.24)
     COMMON_NAMES, PLACEHOLDERS, PSEUDONYM, REASONS, VISIBLE, Decision, LinePattern, Result, is_placeholder)
-from .platforms import PlatformError, normalize
+from .platforms import MANIFEST, PlatformError, normalize
 
 
 # The anonymized fixtures widen the spaces after replaced tokens, so no pattern relies on one space.
@@ -73,31 +74,23 @@ _OPENSSH = (
         _SSHD + r'pam_succeed_if\(sshd:auth\): requirement "[^"]*" was met by user "(?P<name>[^"]*)"')),
     _SSHD_ACCEPTED,
 )
-_NXOS = (_PAM_ILLEGAL_USER, _PAM_AUTHENTICATION_FAILURE)
-IOS_NAME_LENGTH = 15
 
 
-def _cisco(truncated):
-    return (
-        LinePattern("cisco-sec-login-failed", "failed", re.compile(
-            r"%SEC_LOGIN-4-LOGIN_FAILED: Login failed \[user: (?P<name>[^\]]*)\]\s*\[Source:"),
-            truncated=truncated),
-        LinePattern("cisco-sec-login-success", "success", re.compile(
-            r"%SEC_LOGIN-5-LOGIN_SUCCESS: Login Success \[user: (?P<name>[^\]]*)\]")),
-    )
+def _login(platform):
+    declared = registry.login_patterns(platform)
+    if declared is None and platform in MANIFEST and MANIFEST[platform].vendor == "cisco":
+        return registry.layer(Family.CISCO, "identity.ksys").LOGIN_PATTERNS.get(platform)
+    return declared
 
 
-# Only IOS cuts the name (its fixture); the IOS XE fixture logs the whole name, so it matches exactly.
-_CISCO_IOS = _cisco(IOS_NAME_LENGTH)
-_CISCO_XE = _cisco(None)
-
-
-CATALOG = {
-    "linux": _OPENSSH,
-    "cisco_nxos": _NXOS,
-    "cisco_ios": _CISCO_IOS,
-    "cisco_xe": _CISCO_XE,
-}
+def __getattr__(name):
+    # Expose the Cisco plugin's login tables through the existing module attributes.
+    if name == "CATALOG":
+        rows = registry.layer(Family.CISCO, "identity.ksys").LOGIN_PATTERNS
+        return {"linux": _OPENSSH, **{os: row[0] for os, row in rows.items()}}
+    if name in {"_ACCOUNTS", "IOS_NAME_LENGTH"}:
+        return getattr(registry.layer(Family.CISCO, "identity.ksys"), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _platform(platform) -> Optional[str]:
@@ -109,8 +102,10 @@ def _platform(platform) -> Optional[str]:
 
 def patterns(platform) -> tuple:
     os = _platform(platform)
-    declared = registry.login_patterns(os)
-    return declared[0] if declared is not None else CATALOG.get(os, ())
+    declared = _login(os)
+    if declared is not None:
+        return declared[0]
+    return _OPENSSH if os == "linux" else ()
 
 
 def successful_logins(platform, text: str) -> frozenset:
@@ -136,18 +131,11 @@ def _prefixed(pattern):
     return accounts
 
 
-_ACCOUNTS = {
-    "cisco_ios": _prefixed(_USERNAME),
-    "cisco_xe": _prefixed(_USERNAME),
-    "cisco_nxos": _prefixed(_USERNAME),
-}
-
-
 def account_names(platform, text: str) -> frozenset:
     """Local account names of a saved configuration (casefolded); empty for unknown platforms."""
     os = _platform(platform)
-    declared = registry.login_patterns(os)
-    return failed_logins.account_names(declared[1] if declared is not None else _ACCOUNTS.get(os), text)
+    declared = _login(os)
+    return failed_logins.account_names(declared[1] if declared is not None else None, text)
 
 
 def pseudonymize_failed_logins(text: str, platform, *, pseudonym: Callable[[str], str],

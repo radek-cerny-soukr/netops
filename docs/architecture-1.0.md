@@ -205,6 +205,18 @@ The image contains no AI agents. Clients use enrolled aliases and receive findin
 
 Details: [Architecture](architecture-1.0.md) · [Security policy](../SECURITY.md) · [CIS Docker Benchmark mapping](security/cis-docker-benchmark.md)
 
+## Vendor plugins
+
+Core registers every vendor family directly. The Cisco plugin supplies IOS, IOS XE and
+NX-OS reads, audit rules and Admin operations. The roles use this registry from the first
+request. The transitional adapter and the role-local Cisco fallback have been removed.
+
+In Admin, the internal `plugin_call` entry point accepts typed Cisco `Preview`, `Apply` and
+`Undo` requests with their own runtime. It uses the same checks as `pin`. NetOps 1.0.29
+refused these requests at this entry point. Malformed requests and requests without their
+own runtime still fail before any service call or write. CLI and MCP keep their existing
+execution path, permissions and enrollment checks.
+
 ## Core inventory and transport
 
 The shared engine used by the other roles: inventory and credential-vault schemas and the SSH/SFTP transport with host-key pinning. See [Core inventory](../components/netops-core/docs/inventory.md) and [Core vault](../components/netops-core/docs/vault.md).

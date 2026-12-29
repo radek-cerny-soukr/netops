@@ -8,10 +8,12 @@ from contextlib import ExitStack
 from functools import wraps
 from typing import Any
 
+from netops_core import registry
+from netops_core.api import Family
 from netops_core.read import sources as core_sources
 
 from . import engine as _engine
-from . import deferred, family_cisco_locate, plugin_host
+from . import deferred, plugin_host
 from . import normalization
 
 
@@ -186,8 +188,9 @@ def _locate_endpoint_correlate(auths, endpoint, progress, deadline, connections)
 
     # wireless path: the client reads of the controllers, handed to the common wireless course.
     ruckus = locate.family("ruckus_unleashed").client_reader(_engine, serialized, device, locate.LimitReached)
-    c9800_client = family_cisco_locate.client_reader(_engine, serialized, device, verified)
-    c9800_port = family_cisco_locate.port_reader(_engine, auths, locate_endpoint_read)
+    c9800_client, c9800_port = registry.layer(Family.CISCO, "read.hwifi").engine_locate___locate_endpoint_correlate(
+        _engine, serialized, device, verified, auths, locate_endpoint_read,
+        host=plugin_host.host(), LimitReached=locate.LimitReached)
 
     from . import locate_wifi
     kind, value = locate.selector(endpoint)

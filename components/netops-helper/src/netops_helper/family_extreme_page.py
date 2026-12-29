@@ -40,6 +40,19 @@ def capture_state(p):
     return _PAGE().capture_state(p)
 
 
+def response(p, result):
+    if p.query not in {"route_table", "route_table_vr", "ipv6_route_table", "ipv6_route_table_vr"}:
+        return
+    # A cached final page is complete but contains only the tail of the capture.
+    if p.offset or not result["complete"] or not result["ok"] or p.capture_state != "ok":
+        return
+    from . import tables
+
+    parsed = tables.parse(p.normalized, "route", p.query, p.cleaned, rc=p.rc, command=p.command)
+    if parsed["ok"] and parsed["coverage"]["complete"]:
+        result["normalized"] = parsed
+
+
 def answered(result, state, body):
     return _PAGE().answered(result, state, body)
 

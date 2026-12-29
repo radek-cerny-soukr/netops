@@ -11,7 +11,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_helper import family_cisco_slots as slots, proxy as MODULE
+from netops_core.plugins.cs.read import family_cisco_slots as slots
+from netops_helper import proxy as MODULE
 
 Proxy = MODULE.Proxy
 ALIAS = "lab-fw"

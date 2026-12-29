@@ -60,7 +60,7 @@ VERIFIED = "docs/verified-support.md"
 SUMMARY_HEADING = "Supported platforms"
 CLIENTS = ("Codex CLI", "Claude Code")
 # The roles of the README platform summary, in column order. Helper reads every listed platform; the Auditor and
-# Admin columns are checked against the platform registries of the code (ROLE_REGISTRIES).
+# Admin columns are checked against the platform registries of the code.
 ROLES = ("Helper", "Auditor", "Admin")
 # The role table appears in the README summary and, byte for byte, in this section of the support guide.
 ROLE_HEADING = "Roles by platform"
@@ -98,10 +98,9 @@ UNRECORDED_VERSION_BUILDS = ("proxmox-ve 13.7",)
 # Tool names of the Auditor server (TOOL_NAMES and its delegated collection tool): their evidence counts for Auditor.
 AUDITOR_TOOLS = frozenset(("audit_collect", "audit_status", "list_rules", "rule_detail", "list_findings",
                            "finding_detail", "compare", "schema_report", "findings_summary"))
-# Role -> (source file, assigned dictionary): the platform keys a role registers in the product.
-ROLE_REGISTRIES = {
-    "Admin": ("components/netops-admin/src/netops_admin/profiles.py", "PLATFORM_NAMES"),
-}
+ADMIN_PROFILES = "components/netops-admin/src/netops_admin/profiles.py"
+CISCO_AREQ = "components/netops-core/src/netops_core/plugins/cs/plan/areq.py"
+CISCO_PLATFORM_DICTS = {"profiles__PLATFORM_NAMES", "profiles__NXOS_NAME"}
 # The Auditor derives its platforms and their inventory aliases from the Core manifest, so no literal dictionary
 # names them. A child interpreter reads the registry of the tree under check.
 AUDITOR_PROBE = r"""
@@ -734,23 +733,56 @@ def auditor_registry(root, python=None):
     return _probe(root, "Auditor", AUDITOR_PROBE, python)
 
 
+def _assignment(tree, path, name):
+    values = [node.value for node in tree.body if isinstance(node, ast.Assign)
+              and any(isinstance(target, ast.Name) and target.id == name for target in node.targets)]
+    if len(values) != 1:
+        raise EvidenceError(f"{path}: expected one assignment to {name}")
+    return values[0]
+
+
+def _platform_keys(tree, path, name, *, allowed=()):
+    mapping = _assignment(tree, path, name)
+    if not isinstance(mapping, ast.Dict):
+        raise EvidenceError(f"{path}: no {name} dictionary")
+    keys, unpacked = set(), set()
+    for key, value in zip(mapping.keys, mapping.values):
+        match key, value:
+            case ast.Constant(value=str(platform)), _:
+                keys.add(platform)
+            case None, ast.Attribute(value=ast.Name(id="_cs"), attr=attr) if attr in allowed and attr not in unpacked:
+                unpacked.add(attr)
+            case None, _:
+                raise EvidenceError(f"{path}:{value.lineno}: unsupported dictionary unpacking in {name}")
+            case _:
+                raise EvidenceError(f"{path}:{key.lineno}: expected a literal platform name in {name}")
+    return keys, unpacked
+
+
+def _admin_platforms(root):
+    """Read literal keys and the two known Cisco dictionaries without executing either module."""
+    admin = ast.parse((Path(root) / ADMIN_PROFILES).read_text(encoding="utf-8"), filename=ADMIN_PROFILES)
+    keys, unpacked = _platform_keys(admin, ADMIN_PROFILES, "PLATFORM_NAMES", allowed=CISCO_PLATFORM_DICTS)
+    if not unpacked:
+        return keys
+    if unpacked != CISCO_PLATFORM_DICTS:
+        raise EvidenceError(f"{ADMIN_PROFILES}: expected both Cisco platform dictionaries")
+    match _assignment(admin, ADMIN_PROFILES, "_cs"):
+        case ast.Call(func=ast.Attribute(value=ast.Name(id="plugin_host"), attr="cisco_layer"),
+                      args=[ast.Constant(value="plan.areq")], keywords=[]):
+            pass
+        case _:
+            raise EvidenceError(f"{ADMIN_PROFILES}: expected _cs from plugin_host.cisco_layer('plan.areq')")
+    plugin = ast.parse((Path(root) / CISCO_AREQ).read_text(encoding="utf-8"), filename=CISCO_AREQ)
+    for name in sorted(unpacked):
+        plugin_keys, _ = _platform_keys(plugin, CISCO_AREQ, name)
+        keys.update(plugin_keys)
+    return keys
+
+
 def role_platforms(root):
     """Role -> the platform keys the product registers for it (Auditor PLATFORMS, Admin PLATFORM_NAMES)."""
-    found = {"Auditor": set(auditor_registry(root))}
-    for role, (path, variable) in ROLE_REGISTRIES.items():
-        keys = None
-        for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and any(getattr(target, "id", None) == variable for target in node.targets):
-                value = node.value
-                # Auditor wraps its dictionary in MappingProxyType({...}).
-                if isinstance(value, ast.Call) and value.args:
-                    value = value.args[0]
-                if isinstance(value, ast.Dict):
-                    keys = {key.value for key in value.keys if isinstance(key, ast.Constant)}
-        if keys is None:
-            raise EvidenceError(f"{path}: no {variable} dictionary")
-        found[role] = keys
-    return found
+    return {"Auditor": set(auditor_registry(root)), "Admin": _admin_platforms(root)}
 
 
 def helper_registry(root, python=None):
@@ -1039,30 +1071,10 @@ def check_qualification(data, current, findings):
 
 def role_aliases(root):
     """Role -> {platform key or alias: platform key} of the Auditor and Admin registries of the code."""
-    found = {"Auditor": {name: key for key, aliases in auditor_registry(root).items()
-                         for name in (key, *aliases)}}
-    for role, (path, variable) in ROLE_REGISTRIES.items():
-        aliases = None
-        for node in ast.parse((Path(root) / path).read_text(encoding="utf-8")).body:
-            if isinstance(node, ast.Assign) and any(getattr(target, "id", None) == variable for target in node.targets):
-                value = node.value
-                if isinstance(value, ast.Call) and value.args:
-                    value = value.args[0]
-                if isinstance(value, ast.Dict):
-                    aliases = {}
-                    for key, spec in zip(value.keys, value.values):
-                        if not isinstance(key, ast.Constant):
-                            continue
-                        aliases[key.value] = key.value
-                        # Auditor Platform(parser, checks, channels, aliases, ...): inventory aliases of the key.
-                        names = spec.args[3] if isinstance(spec, ast.Call) and len(spec.args) > 3 else None
-                        for alias in getattr(names, "elts", ()):
-                            if isinstance(alias, ast.Constant):
-                                aliases[alias.value] = key.value
-        if aliases is None:
-            raise EvidenceError(f"{path}: no {variable} dictionary")
-        found[role] = aliases
-    return found
+    return {
+        "Auditor": {name: key for key, aliases in auditor_registry(root).items() for name in (key, *aliases)},
+        "Admin": {key: key for key in _admin_platforms(root)},
+    }
 
 
 def evidence_platform_key(evidence, role, aliases):

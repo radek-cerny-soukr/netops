@@ -22,7 +22,7 @@ enrollment.
 With ``--declared FROM TO`` the changed profile fingerprints must equal the ``fingerprint`` record for that release pair,
 read by the shared reader ``api_changes`` (PASS, else FAIL with the profiles that are extra or missing). A declaration
 without that record declares no change, so any changed, added or removed profile is a FAIL. The record holds the SHA-256
-of both sides, so an added or removed profile cannot be declared and is always extra.
+on each side where the profile exists. An addition appears only in after and a removal only in before.
 Values that come from the operator configuration, account rights or
 detected firmware are outside the comparison.
 rc 0 = compared (the verdict is in the output), 1 = the changed fingerprints differ from --declared,
@@ -45,7 +45,9 @@ CONFIG = ADMIN + "/config.py"
 PROFILES = ADMIN + "/profiles"
 PLUGINS = "components/netops-core/src/netops_core/plugins"
 # Tree.files checks each root in the requested revision. A plugin directory can be absent on either side.
-PROFILE_DIRECTORIES = (PROFILES, *(f"{PLUGINS}/{family}/plan/profiles" for family in ("xt", "ft", "ar", "ju")))
+CISCO_PROFILES = f"{PLUGINS}/cs/plan/profiles"
+PROFILE_DIRECTORIES = (PROFILES, *(f"{PLUGINS}/{family}/plan/profiles" for family in ("xt", "ft", "ar", "ju")),
+                       CISCO_PROFILES)
 # The one directory that the enrollment reads: files(plans) / "profiles" in fabric_engine_evidence and the directory
 # that family_ruckus.zoneflex_execution provides.
 READ_DIRECTORIES = {"fabric_engine": f"{PLUGINS}/xt/plan/profiles", "ruckus_zoneflex": PROFILES}
@@ -213,6 +215,23 @@ def _validate_selection(selection, label):
                 raise ValueError(f"{label}: malformed selection field {group}.{key}")
 
 
+def _profile_files(tree):
+    """Index each profile once, including trees with temporary Cisco copies in Admin."""
+    profiles = {}
+    for directory in PROFILE_DIRECTORIES:
+        for name, data in tree.files(directory).items():
+            if not name.endswith(".json"):
+                continue
+            if name in profiles:
+                # Only a byte-identical copy in these two locations represents the same file.
+                if (directory == CISCO_PROFILES and name.startswith(("ios-", "iosxe-", "nxos-"))
+                        and profiles[name] == (PROFILES, data)):
+                    continue
+                raise ValueError("%s: Admin profile %s exists in more than one profile directory" % (tree.label, name))
+            profiles[name] = (directory, data)
+    return profiles
+
+
 def snapshot(tree):
     """Release-dependent inputs of the enrollment binding of one tree."""
     source = tree.text(ENROLLMENT)
@@ -235,13 +254,9 @@ def snapshot(tree):
     if set(fields) != set(DATACLASSES):
         raise ValueError("%s: %s lacks the Device or Notify dataclass" % (tree.label, CONFIG))
     profiles, locations = {}, {}
-    for directory in PROFILE_DIRECTORIES:
-        for name, data in tree.files(directory).items():
-            if name.endswith(".json"):
-                if name in profiles:
-                    raise ValueError("%s: Admin profile %s exists in more than one profile directory" % (tree.label, name))
-                profiles[name] = hashlib.sha256(data).hexdigest()
-                locations[name] = directory
+    for name, (directory, data) in _profile_files(tree).items():
+        profiles[name] = hashlib.sha256(data).hexdigest()
+        locations[name] = directory
     if not profiles:
         raise ValueError("%s: no Admin profile files in %s" % (tree.label, ", ".join(PROFILE_DIRECTORIES)))
     return {"schema": SNAPSHOT_SCHEMA, "ref": tree.label, "commit": tree.commit, "version": tree.version(),
@@ -308,7 +323,7 @@ def _profile_impact(old, new, profiles, reasons, *, shared):
 
 def profile_count(tree):
     """The number of Admin profiles in a tree: profile_manifest() of the installed Admin has as many entries."""
-    return len({name for directory in PROFILE_DIRECTORIES for name in tree.files(directory) if name.endswith(".json")})
+    return len(_profile_files(tree))
 
 
 def compare(old, new):
@@ -345,11 +360,13 @@ def compare(old, new):
             "profiles": profiles, "profile_impact": impact, "transfer": None, "not_compared": NOT_COMPARED}
 
 
-def declared(path):
-    """{profile file: [SHA-256 before, after]} of the fingerprint record of an API change declaration file, read by
+def declared(path, *, pair=None):
+    """{profile file: [SHA-256 before, after]} with None internally for a missing side, read by
     the shared reader (the declaration is the only source of the expected fingerprint changes). Without the record the
     release declares no change: the map is empty and the measured difference must be empty too."""
     document = api_changes.read(None, str(Path(path).resolve()))
+    if pair is not None and (document["from"], document["to"]) != pair:
+        raise ValueError("fingerprint declaration release pair mismatch")
     records = [item for item in document.get("behavior", [])
                if item.get("operation") == "admin_enroll" and item.get("point") == "fingerprint"]
     if not records:
@@ -357,7 +374,7 @@ def declared(path):
     if len(records) != 1:
         raise ValueError("%s: expected at most one admin_enroll fingerprint record, found %d" % (path, len(records)))
     before, after = records[0]["before"], records[0]["after"]
-    return {name: [before[name], after[name]] for name in sorted(before)}
+    return {name: [before.get(name), after.get(name)] for name in sorted(before.keys() | after.keys())}
 
 
 def check_declared(old, new, declaration):

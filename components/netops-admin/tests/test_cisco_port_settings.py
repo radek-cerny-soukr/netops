@@ -9,10 +9,16 @@ import pytest
 
 from fake_ios import FakeIos
 from fake_nxos import FakeNxos
-from netops_admin import cisco_port_settings, engine, exec_ios, exec_nxos, execute, ios, nxos, prediction
+from netops_admin import engine, execute, plugin_host, prediction
 from netops_admin.errors import Rejected
 from test_ios import make_runtime as ios_runtime, request as ios_request
 from test_nxos import KEY as NX_KEY, make_runtime as nxos_runtime, request as nxos_request
+from netops_core.plugins.cs.adapter import exec_nxos
+
+cisco_port_settings = plugin_host.cisco_layer("plan.cisco_port_settings")
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
+nxos = plugin_host.cisco_layer("plan.nxos")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 SCOPED_PORT = "show running-config interface "

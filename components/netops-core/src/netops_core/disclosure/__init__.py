@@ -11,7 +11,7 @@ The modules of this package carry the shared contract of the roles; they import 
 * ``classes``: the closed list of secret classes;
 * ``pseudonyms``: stable pseudonyms of names that must not leave NetOps in plain text;
 * ``failed_logins``: which names of failed logins stay visible and which get a pseudonym;
-* ``secret_syntax_cisco`` and ``secret_syntax_junos``: the dialect rules of the secret classes of Cisco IOS,
+* ``secret_syntax_indented`` and ``secret_syntax_junos``: the dialect rules of the secret classes of Cisco IOS,
   IOS XE, NX-OS, Arista EOS and Junos, shared by the Helper configuration captures and the Admin save texts.
 
 ``strict_markers``, ``strict_projection``, ``strict_subset`` and ``strict_log`` hold the common core of the
@@ -22,7 +22,7 @@ operating system are supplied by its plugin or adapter; the strict modules name 
 The final credential-attribute pass (``netops_core.credential_attributes``) and the terminal form of untrusted text
 (``netops_core.terminal_text``) are Core modules already and stay where they are.
 """
-from . import secret_syntax_cisco
+from . import secret_syntax_indented
 
 
 def _dialect_rules(compile_rule, storage_type, value):
@@ -32,4 +32,4 @@ def _dialect_rules(compile_rule, storage_type, value):
 
 
 # Supply the mandatory rules on first use, keeping the dialect independent of Core imports.
-secret_syntax_cisco._dialect_rules = _dialect_rules
+secret_syntax_indented._dialect_rules = _dialect_rules

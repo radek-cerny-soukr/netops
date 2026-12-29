@@ -6,6 +6,7 @@ import pytest
 
 from netops_core import failed_login, pseudonym
 from netops_core.plugins.ar.identity import ksys as eos
+from netops_core.plugins.cs.identity import ksys as cisco
 from netops_core.plugins.ft.disclosure import failed_login_fortios
 from netops_core.plugins.ju.identity import ksys as junos
 from netops_core.plugins.xt.disclosure import failed_login_exos
@@ -154,7 +155,7 @@ def test_platforms_without_a_failed_login_fixture_are_unchanged():
 
 def test_only_ios_matches_a_15_character_name_by_prefix():
     """IOS cuts the name to 15 characters (prefix match); the IOS XE fixture has the whole name (exact match)."""
-    assert pattern_of("cisco_ios", "cisco-sec-login-failed").truncated == failed_login.IOS_NAME_LENGTH
+    assert pattern_of("cisco_ios", "cisco-sec-login-failed").truncated == cisco.IOS_NAME_LENGTH
     assert pattern_of("cisco_xe", "cisco-sec-login-failed").truncated is None
     # A real line of each fixture, names cut to the length IOS logs; the NetOps login is the whole name.
     for platform, relative in (("cisco_ios", "cisco_ios/show-logging-login.txt"),
@@ -162,7 +163,7 @@ def test_only_ios_matches_a_15_character_name_by_prefix():
         text = (FAILED_LOGIN / relative).read_text(encoding="utf-8")
         line = next(item for item in text.splitlines(keepends=True) if "LOGIN_FAILED" in item)
         name = pattern_of(platform, "cisco-sec-login-failed").regex.search(line).group("name")
-        cut = line.replace(name, name[:failed_login.IOS_NAME_LENGTH])
+        cut = line.replace(name, name[:cisco.IOS_NAME_LENGTH])
         result = failed_login.pseudonymize_failed_logins(
             cut, platform, pseudonym=KEY.user, netops_logins=(name,))
         reasons = [item.reason for item in result.decisions]
@@ -181,9 +182,10 @@ def test_catalog_has_patterns_only_for_platforms_with_a_real_fixture():
     declared = {platform: rows[0] for module in (failed_login_fortios, failed_login_exos, eos, junos)
                 for platform, rows in module.LOGIN_PATTERNS.items()}
     assert set(declared) == {"fortios", "exos", "arista_eos", "juniper_junos", "juniper_junos_els"}
-    assert not set(declared) & set(failed_login.CATALOG)
-    assert set(failed_login.CATALOG) | set(declared) == captured | {"exos", "juniper_junos_els"}
-    for platform, catalog in {**failed_login.CATALOG, **declared}.items():
+    remaining = {"linux": failed_login._OPENSSH, **{os: row[0] for os, row in cisco.LOGIN_PATTERNS.items()}}
+    assert not set(declared) & set(remaining)
+    assert set(remaining) | set(declared) == captured | {"exos", "juniper_junos_els"}
+    for platform, catalog in {**remaining, **declared}.items():
         assert len({pattern.id for pattern in catalog}) == len(catalog), platform
         assert {pattern.kind for pattern in catalog} <= {"failed", "success"}
         assert any(pattern.kind == "failed" for pattern in catalog), platform

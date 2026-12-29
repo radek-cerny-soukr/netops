@@ -6,8 +6,10 @@ import stat
 
 import pytest
 
-from netops_admin import backup_nxos, cli
+from netops_admin import cli, plugin_host
 from netops_core import hostkey, ssh
+
+backup_nxos = plugin_host.cisco_layer("adapter.backup_nxos")
 
 REAL = Path(__file__).resolve().parents[2] / 'netops-helper/tests/fixtures/real/cisco_nxos'
 RUNNING = (REAL / 'nxos_config_9.3.12/nexus-peer-a-running.out').read_bytes()

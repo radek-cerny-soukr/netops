@@ -62,7 +62,8 @@ def _stream(redactor, text):
 def capture(platform: str, body: str) -> str:
     """The text the configuration read of the platform stores for a device configuration with this body (the
     framing of test_secret_class_canaries.config_capture)."""
-    from netops_helper import config_cisco_ios, config_indented, sanitize
+    from netops_core.plugins.cs.read import config_cisco_ios, hcfg
+    from netops_helper import config_indented, sanitize
     from netops_core.plugins.xt.disclosure import config_exos, config_fabric_engine_adapter
     from netops_core.plugins.ft.disclosure import config_fortios
     from netops_helper import configuration
@@ -73,7 +74,7 @@ def capture(platform: str, body: str) -> str:
                        "Building configuration...\n\nCurrent configuration : 512 bytes\n!\nversion 15.9\n!\n"
                        + body + "!\nend\n")
     if platform == "nxos":
-        return _stream(config_indented.NxosStreamRedactor((), "all"),
+        return _stream(hcfg.NxosStreamRedactor((), "all"),
                        "\n!Command: show running-config\n!Time: Sat Nov 14 18:01:46 2026\n\nversion 9.3(12)\n" + body)
     if platform == "eos":
         return _stream(config_indented.bind_redactor(EosStreamRedactor)((), "all"),

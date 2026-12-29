@@ -1,7 +1,7 @@
 """Preview and verify an irreversible EOS copy from running-config to startup-config.
 
 The plan shows the whole running/startup diff. Every line is published as the device printed it; only the values
-of the secret classes are masked by the shared Cisco dialect rules (``netops_core.disclosure.secret_syntax_cisco``,
+of the secret classes are masked by the shared Cisco dialect rules (``netops_core.plugins.cs.disclosure.secret_syntax_cisco``,
 docs/security/secret-classes.md). ``snapshot_input`` names that public form (``redacted-v2``); ``diff_sha256``
 is computed over the unredacted diff. The NX-OS save diff (exec_nxos) uses the same state shape.
 """

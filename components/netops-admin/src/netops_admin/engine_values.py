@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from netops_admin import family_cisco_state, plugin_host
+from netops_admin import plugin_host
 
 
 FORTINET = ("fortios", "fortiadc")
@@ -20,10 +20,16 @@ REFERENCE_TEXT_ATTRIBUTES = {"vlan-membership": ("untagged",)}
 EXOS_SAVE_MODE = "exos_save_mode"
 EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
 
-BATCH_UNSUPPORTED = "profile batches are available on %s, %s, %s, %s, %s and %s" % (
-    family_cisco_state.BATCH_NXOS, plugin_host.family_layer("eos", "adapter.family_eos_state").BATCH_SYSTEM,
-    plugin_host.family_layer("junos", "adapter.family_junos_state").BATCH_SYSTEM,
-    plugin_host.family_layer("fortios", "plan.state_fortinet").BATCH_SYSTEM, *family_cisco_state.BATCH_IOS)
+
+def __getattr__(name):
+    if name != "BATCH_UNSUPPORTED":
+        raise AttributeError(name)
+    first, last = plugin_host.cisco_layer("plan.aread").engine_values__BATCH_UNSUPPORTED()
+    return "profile batches are available on %s, %s, %s, %s, %s and %s" % (
+        first, plugin_host.family_layer("eos", "adapter.family_eos_state").BATCH_SYSTEM,
+        plugin_host.family_layer("junos", "adapter.family_junos_state").BATCH_SYSTEM,
+        plugin_host.family_layer("fortios", "plan.state_fortinet").BATCH_SYSTEM, *last)
+
 
 PLAN_FIELDS = frozenset((
     "format", "admin_version", "platform", "firmware", "table", "op", "key", "device", "request_id",

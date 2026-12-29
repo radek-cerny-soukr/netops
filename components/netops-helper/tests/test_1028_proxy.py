@@ -21,20 +21,24 @@ FUNCTIONS = {
 FAMILY_FILES = ("family_cisco_proxy", "family_eos_proxy", "family_junos_proxy")
 
 
-def functions():
-    tree = ast.parse((SOURCE / "proxy.py").read_text(encoding="utf-8"))
+def functions(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
     return {node.name: node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)}
 
 
 @pytest.mark.parametrize("name", FUNCTIONS)
 def test_the_common_function_names_no_platform(name):
-    named = {node.value for node in ast.walk(functions()[name])
+    parts = [functions(SOURCE / "proxy.py")[name]]
+    if name == "_validate_role_arguments":
+        parts.append(functions(Path(plugin_host.cs_layer("read.proxy").__file__))["guess_platform"])
+    named = {node.value for part in parts for node in ast.walk(part)
              if isinstance(node, ast.Constant) and isinstance(node.value, str)}
     assert named & PLATFORMS == FUNCTIONS[name]
 
 
 def test_the_family_files_never_import_the_proxy():
-    packages = {"family_eos_proxy": "netops_core.plugins.ar.read",
+    packages = {"family_cisco_proxy": "netops_core.plugins.cs.read",
+                "family_eos_proxy": "netops_core.plugins.ar.read",
                 "family_junos_proxy": "netops_core.plugins.ju.read"}
     for name in FAMILY_FILES:
         path = Path(importlib.import_module(packages.get(name, "netops_helper") + "." + name).__file__)

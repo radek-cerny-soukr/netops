@@ -7,9 +7,13 @@ import pytest
 
 from netops_admin import plugin_host
 from netops.files import write_private
-from netops_admin import backup, backup_ios, backup_nxos, backup_xe
+from netops_admin import backup
 from netops_core.plugins.ft.adapter import fortios_restore
 from netops_admin.errors import Rejected
+
+backup_ios = plugin_host.cisco_layer("adapter.backup_ios")
+backup_nxos = plugin_host.cisco_layer("adapter.backup_nxos")
+backup_xe = plugin_host.cisco_layer("adapter.backup_xe")
 
 backup_eos = plugin_host.family_layer("eos", "adapter.backup_eos")
 backup_junos = plugin_host.family_layer("junos", "adapter.backup_junos")

@@ -10,9 +10,9 @@ from netops_core import api
 from netops_core.host import role_callback
 
 import netops_admin
-from netops_admin import family_cisco_prepare, family_ruckus, plugin_host
-from netops_admin.plugin_host import as_api
-from netops_admin import endpoint_neighbors, engine, gate, iosxe_wlc_profiles, port_guard
+from netops_admin import family_ruckus, plugin_host
+from netops_admin.plugin_host import as_api, cisco_steps as _steps
+from netops_admin import endpoint_neighbors, engine, gate, port_guard
 from netops_admin.slots import SECRET_CREATE
 from netops_admin.errors import (
     ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, DEVICE_STATE_CHANGED, OPERATION_UNFINISHED, PRECONDITION_FAILED,
@@ -31,9 +31,8 @@ def _write_preflight(runtime, device, changes=1, *, ios_enrolling=False):
     ft.check_pending(runtime, device, records)
     blocked = runtime.store.blocked(device.name)
     if blocked is not None:
-        change_id = family_cisco_prepare.blocking_change(ios_enrolling, blocked)
-        if change_id:
-            family_cisco_prepare._refuse_stale_ios_enrollment(runtime, device, (runtime.store.operation(change_id),))
+        _steps(plugin_host.cisco_layer("adapter.aprep").execute_prepare___write_preflight(
+            runtime, device, changes, ios_enrolling=ios_enrolling)).blocked(blocked)
         raise Rejected(["the device is blocked (%s, operation %s); a person must investigate and unblock it"
                         % (blocked.get("reason"), blocked.get("change_id") or "none")], reason_codes=["device_blocked"])
     undelivered = netops_admin.execute._undelivered(runtime, device.name, records=records)
@@ -43,7 +42,8 @@ def _write_preflight(runtime, device, changes=1, *, ios_enrolling=False):
     running = [record for record in records
                if record.get("device") == device.name and record.get("status") == "running"]
     if running:
-        family_cisco_prepare.refuse_running_enrollment(ios_enrolling, runtime, device, running)
+        _steps(plugin_host.cisco_layer("adapter.aprep").execute_prepare___write_preflight(
+            runtime, device, changes, ios_enrolling=ios_enrolling)).running(running)
         raise Rejected(["an unfinished operation exists on this device; run recover first"], reason_codes=["operation_unfinished"])
     runtime.store.check_writable()
     runtime.audit.check_writable()
@@ -57,7 +57,9 @@ def _check_accounts(runtime, adapter, access, device, text, *, preview=False, en
     from netops_admin import admin_accounts
 
     try:
-        accounts = admin_accounts.observe(runtime, adapter, access, device, text)
+        with plugin_host.converting(plugin_host.host):
+            accounts = plugin_host.cisco_layer("adapter.aprep").execute_prepare___check_accounts(
+                runtime, adapter, access, device, text, preview=preview, enrolling=enrolling)
         admin_accounts.check_baseline(runtime, device, accounts, preview=preview)
     except Rejected as exc:
         # An enrollment whose inventory `accounts` differs from the administrators the write account sees has read only:
@@ -73,16 +75,17 @@ def _clear_target(platform, request):
     actions = plugin_host.exports("actions")
     ft = plugin_host.family_layer("fortios", "adapter.prepare_fortinet")
 
-    target = family_cisco_prepare.capture_target(platform, request)
+    targets = _steps(plugin_host.cisco_layer("adapter.aprep").execute_prepare___clear_target(platform, request))
+    target = targets.capture()
     if target is None:
         target = actions.fortiadc_counters_target(platform, request)
     if target is None:
-        target = family_cisco_prepare.refresh_target(platform, request)
+        target = targets.refresh()
     if target is None:
         family_junos_prepare = plugin_host.family_layer("juniper_junos", "adapter.family_junos_prepare")
         target = family_junos_prepare.action_target(platform, request)
     if target is None:
-        target = family_cisco_prepare.clear_target(platform, request)
+        target = targets.clear()
     if target is None:
         family_eos_prepare = plugin_host.family_layer("arista_eos", "adapter.family_eos_prepare")
         target = family_eos_prepare.clear_target(platform, request)
@@ -97,6 +100,7 @@ def _clear_target(platform, request):
     return {**targets, **dict.fromkeys(dispatch.CLEAR_PLATFORMS, extreme.clear_target)}[platform](request)
 
 
+@plugin_host.converting()
 def _prepared(runtime, device, adapter, request, expected_before, enrolling, stack, missing=None, undo=False,
               expected_plan=None, undo_plan=None, ticket=None, action=None, *, changeset=False, measurement=False,
               adc_scope=None, adc_action=None, wireless_details=None):
@@ -136,11 +140,15 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     saving = not transaction and request.op == "save"
     # the configuration after the operation, when the plan of its family predicts it
     operation_text = None
-    cisco = family_cisco_prepare.facts(adapter, device, request, transaction=transaction, batch=batch, saving=saving)
+    cs = _steps(plugin_host.cisco_layer("adapter.aprep").execute_prepare___prepared(
+        runtime, device, adapter, request, expected_before, enrolling, stack, missing, undo=undo,
+        expected_plan=expected_plan, undo_plan=undo_plan, ticket=ticket, action=action, changeset=changeset,
+        measurement=measurement, adc_scope=adc_scope, adc_action=adc_action, wireless_details=wireless_details))
+    facts = cs.facts(transaction=transaction, batch=batch, saving=saving)
     ar = preparation("arista_eos", device, request, transaction)
     family_eos_prepare.refuse_changeset(ar.individual, changeset)
     if not (transaction or batch):
-        engine.cisco_snmp_profile.reject_user_update(device.platform, request)
+        cs.reject_user_update()
     guard = getattr(adapter, "request_prechecks", None)
     if guard is not None and not transaction:
         # a request the platform refuses by its target alone (Ruckus: a WLAN Admin may not write) is
@@ -156,18 +164,17 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     adc_role_action = ft.is_role_action(clear_target)
     adc_clear = clear_target is not None and on_fortiadc
     fos_clear = scoped or (clear_target is not None and on_fortios and ft.is_session_clear(request))
-    clears_ios = family_cisco_prepare.clears_ios(adapter, clear_target)
+    skip_prechecks = cs.skips_prechecks(clear_target)
     ju = preparation("juniper_junos", clear_target)
     family_junos_prepare.refuse_changeset(device, request, transaction, changeset)
-    family_cisco_prepare.refuse_changeset(cisco, changeset)
+    cs.refuse_changeset(facts)
     count = ft.change_count(request) if transaction else len(request.changes) if batch else 1
-    export = _write_preflight(runtime, device, count,
-                              ios_enrolling=family_cisco_prepare.enrolls_ios(adapter, enrolling))
+    export = _write_preflight(runtime, device, count, ios_enrolling=cs.enrolls())
     audit_input = None
     try:
         access = stack.enter_context(operation(runtime.access_factory(device)))
         access = (ft.transaction_access(access, device) if ft.is_transaction(request)
-                  else iosxe_wlc_profiles.channel_access(access, device, request.table, request.key))
+                  else cs.channel_access(access))
         file_access = xt.file_access(adapter_key, as_api(access), request.key)
         if file_access is not None:
             access = file_access
@@ -190,17 +197,17 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             # a clear installs no safeguard, so the safeguard of someone else's operation does not concern it
             lease_clear = clear_target is not None and on_fortios and ft.is_lease_clear(request)
             own_clear = clear_target is not None and any(
-                family.owns(adapter) for family in (family_cisco_prepare, family_junos_prepare, family_eos_prepare))
-            leftovers = ([] if cisco.service_change or lease_clear or own_clear
+                family.owns(adapter) for family in (cs, family_junos_prepare, family_eos_prepare))
+            leftovers = ([] if cs.skips_leftovers(facts) or lease_clear or own_clear
                          else adapter.leftovers(access))
             if leftovers:
-                codes = family_cisco_prepare.leftover_codes(adapter) or ar.leftover_codes()
+                codes = cs.leftover_codes() or ar.leftover_codes()
                 raise Rejected(["a safeguard of an earlier operation is still installed: %s" % ", ".join(leftovers)],
                                reason_codes=codes or [OPERATION_UNFINISHED])
             hostname = adapter.hostname(access, before_text)
             spec = adapter.prompt_spec(hostname)
-        if not (clears_ios or fos_clear):
-            if clear_target is not None and (family_cisco_prepare.clears_runtime(adapter) or ar.clears_runtime()):
+        if not (skip_prechecks or fos_clear):
+            if clear_target is not None and (cs.clears_runtime() or ar.clears_runtime()):
                 # a clear writes no configuration: the preconditions of a timed return do not apply
                 clear_firmware, reasons = adapter.clear_device_prechecks(access, device, before_text), []
             elif ju.restarts():
@@ -209,9 +216,9 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 reasons = adapter.prechecks(access, device, before_text, spec, clearing=True)
             elif xt.allows_unsaved(adapter_key, request, saving):
                 reasons = adapter.prechecks(access, device, before_text, spec, allow_unsaved=True)
-            elif (options := family_cisco_prepare.precheck_options(cisco, adapter, device, request, action)) is not None:
+            elif (options := cs.precheck_options(facts)) is not None:
                 reasons = adapter.prechecks(access, device, before_text, spec, **options)
-            elif saving or cisco.action or ar.individual:
+            elif saving or cs.is_action(facts) or ar.individual:
                 reasons = adapter.prechecks(access, device, before_text, spec, saving=True)
             else:
                 reasons = adapter.prechecks(access, device, before_text, spec)
@@ -227,10 +234,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             raise Rejected(["the %s configuration could not be read before the clear" % unread],
                            reason_codes=["clear_readback_unreadable"]) from None
         raise fortiadc_audit_rejected(exc.failure) from None
-    except SnapshotRejected as exc:
-        family_cisco_prepare.refuse_snapshot(cisco, saving, exc)
+    except (SnapshotRejected, api.SnapshotRejected) as exc:
+        cs.refuse_snapshot(facts, saving, exc)
         raise
-    except Rejected:
+    except (Rejected, api.Rejected):
         raise
     except Exception as exc:
         if batch and isinstance(exc, AccessError):
@@ -239,11 +246,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         refused = xt.vlan_read_refusal(adapter_key, request, isinstance(exc, (AccessError, OSError, EOFError)))
         if refused is not None:
             raise refused from None
-        refused = family_cisco_prepare.read_refusal(cisco, adapter, request, exc, transaction=transaction, saving=saving,
-                                                    clear_target=clear_target)
+        refused = cs.read_refusal(facts, exc, transaction=transaction, saving=saving, clear_target=clear_target)
         if refused is not None:
             raise refused from None
-        unread = family_cisco_prepare.clear_system(clears_ios) or ft.clear_system(adc_clear, fos_clear)
+        unread = cs.clear_system(skip_prechecks) or ft.clear_system(adc_clear, fos_clear)
         if unread is not None:
             raise Rejected(["the %s configuration could not be read before the clear" % unread],
                            reason_codes=["clear_readback_unreadable"]) from None
@@ -253,13 +259,13 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     if prepared is not None:
         plan = engine.build_fortios_runtime_plan(device, request, prepared, firmware=clear_firmware,
                                                  model=model, checksum=checksum)
-    elif cisco.action:
-        plan, operation_text = family_cisco_prepare.action_plan(access, device, request, before_text)
+    elif cs.is_action(facts):
+        plan, operation_text = cs.action_plan(access, before_text)
     elif ju.restarts():
         plan = ju.restart_plan(as_api(access), device, request, before_text, spec,
                                build_clear_plan=role_callback(engine.build_clear_plan))
-    elif family_cisco_prepare.plans_target(clear_target):
-        plan = family_cisco_prepare.target_plan(access, device, request, clear_target, before_text, clear_firmware)
+    elif cs.plans_target(clear_target):
+        plan = cs.target_plan(access, clear_target, before_text, clear_firmware)
     elif xt.saves(adapter_key, saving):
         plan, denied, earlier_save = xt.prepare_save(as_api(access), device, request, before_text, spec)
         if denied is not None:
@@ -285,8 +291,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             adapter, access, device, request, clear_target, before_text, on_fortiadc=on_fortiadc,
             scope=(clear_firmware, model, checksum) if fos_clear else None, hostname=hostname)
         plan = engine.build_clear_plan(device, clear_text, request, clear_target, observed, **fields)
-    elif clears_ios:
-        plan = family_cisco_prepare.clear_plan(access, device, request, clear_target, before_text)
+    elif skip_prechecks:
+        plan = cs.clear_plan(access, clear_target, before_text)
     elif clear_target is not None and on_fortios:
         try:
             observed = ft.client_clear(exec_fortios, access, device, request, clear_target)
@@ -300,7 +306,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         observed = adapter.observe_clear(access, request.table, clear_target)
         try:
             checked = adapter.clear_prechecks(access, device, request.table, clear_target, observed, before_text)
-        except Rejected:
+        except (Rejected, api.Rejected):
             raise
         except Exception as exc:
             raise Rejected(["the device could not be read before any change: %s" % exc],
@@ -308,8 +314,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         plan = engine.build_clear_plan(device, before_text, request, clear_target, observed, firmware=clear_firmware)
         plan["prechecks"].extend(checked)
     elif saving:
-        diff = (family_cisco_prepare.read_save_diff(adapter, access, device, before_text)
-                if family_cisco_prepare.owns(adapter) else ar.read_save_diff(as_api(access), device, before_text))
+        diff = (cs.read_save_diff(access, before_text)
+                if cs.owns(adapter) else ar.read_save_diff(as_api(access), device, before_text))
         plan = engine.build_save_plan(device, before_text, request, diff)
         denied = family_eos_prepare.save_refusal(adapter, as_api(access), diff)
         if denied is not None:
@@ -317,19 +323,15 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 raise denied
             missing.append(denied)
     elif ar.individual:
-        from netops_admin.cisco_accounts import inventory
-
+        inventory = admin_accounts._switch_accounts().inventory
         plan, operation_text = ar.individual_plan(
             runtime, as_api(access), device, request, before_text,
             baseline_document=role_callback(lambda name: runtime.store.baseline_document(name)),
             inventory=role_callback(inventory))
-    elif cisco.snmp_user:
-        plan = family_cisco_prepare.snmp_user_plan(access, device, request, before_text, runtime.store.secret_tag_key())
-    elif cisco.identity_change:
-        plan = family_cisco_prepare.identity_plan(runtime, access, device, request, before_text, undo_plan)
-        if family_cisco_prepare.undoes_account(undo_plan):
-            original = runtime.store.operation(request.request_id.removeprefix("undo-"))
-            family_cisco_prepare.require_same_account(runtime, original, undo_plan, before_text)
+    elif cs.is_user_change(facts):
+        plan = cs.user_plan(access, before_text, runtime.store.secret_tag_key())
+    elif cs.is_identity_change(facts):
+        plan = cs.identity_plan(runtime, access, before_text, undo_plan)
     elif ft.is_transaction(request):
         plan = ft.transaction_plan(device, request, before_text, enrolling=enrolling)
     elif batch:
@@ -340,10 +342,10 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
             device=device.name, undo_plan=undo_plan, manual_policy_uuid=manual_uuid,
             check=lambda step, text, earlier: adapter.batch_prechecks(
                 access, device, step, text, earlier, undo=undo, **batch_options))
-        family_cisco_prepare.note_batch(cisco, plan)
+        cs.note_batch(facts, plan)
     else:
         manual_uuid = ft.policy_uuid(on_fortios, exec_fortios, access, request, undo_plan)
-        snmp_notify = family_cisco_prepare.snmp_notify(access, device, request)
+        snmp_notify = cs.snmp_notify(access)
         plan, selected_operation = engine.build_plan_with_operation(
                                  device.platform, before_text.encode("utf-8"), request,
                                  firmware=device.firmware, protected=device.protected, enrollment_probe=enrolling,
@@ -387,13 +389,13 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         # admin_gate enforce: the port check of a one-shot action decides on the facts these prechecks read
         with port_guard.observing() as port_facts:
             try:
-                reasons = [] if (saving or clear_target or batch or cisco.snmp_user or cisco.action
+                reasons = [] if (saving or clear_target or batch or cs.skips_observation(facts)
                                  or ar.individual) else adapter.plan_prechecks(
                     access, device, plan, before_text,
                     **({"preview_details": wireless_details} if wireless_details is not None else {}),
                     **({"undo": True} if undo and (on_fortiadc or xt.configures(adapter_key) or
-                        family_cisco_prepare.owns(adapter) or ar.owns()) else {}))
-            except Rejected as exc:
+                        cs.owns(adapter) or ar.owns()) else {}))
+            except (Rejected, api.Rejected) as exc:
                 port_guard.before_consent(plan, port_facts, exc)
                 raise
         if ft.returns_api_checksum(plan):
@@ -403,13 +405,13 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         if plan.get("oneshot"):
             plan["oneshot"] = oneshot.with_neighbor_return(plan["oneshot"], plan)
         if endpoint_neighbors.approved_switch(plan):
-            family_cisco_prepare.require_switch_margin(adapter, device)
+            cs.require_switch_margin()
         xt.check_changeset_ports(adapter_key, changeset and not undo, access, plan, before_text)
         if admin_accounts.is_plan(plan):
             other_admins = admin_accounts.bind_plan(access, device, plan, accounts, adapter.clock, netops_admin.execute.time.monotonic)
             if missing is not None and other_admins:
                 plan["prechecks"].append("Other visible administrators: " + json.dumps(other_admins))
-    except Rejected:
+    except (Rejected, api.Rejected):
         raise
     except Exception as exc:
         raise Rejected(["the device could not be read before any change: %s" % exc],
@@ -458,7 +460,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     if measurement:
         plan["lab_measurement_pin"] = device.host_key_fingerprint
     if {"cycle_state", "port_impact", "cycle_action", "accounts_fp", "lab_measurement_pin"}.union(
-            *(family.DIGEST_FIELDS for family in (ft, xt, ru, family_cisco_prepare, family_eos_prepare,
+            *(family.DIGEST_FIELDS for family in (ft, xt, ru, cs, family_eos_prepare,
                                                   family_junos_prepare))).intersection(plan):
         plan["plan_sha256"] = engine.plan_digest(plan)
     ru.refuse_earlier_approval(family_ruckus.matches_legacy_ruckus_approval(plan, before_text, expected_plan))
@@ -483,7 +485,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         audit_text = source_text or before_text
         if operation_text is not None:
             predicted_text = operation_text
-        elif (scoped or clear_target is not None or saving or cisco.snmp_user or cisco.action or ar.individual
+        elif (scoped or clear_target is not None or saving or cs.skips_observation(facts) or ar.individual
               or plan.get("oneshot")):
             predicted_text = audit_text
         elif batch:
@@ -553,7 +555,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     except Exception as exc:
         raise Rejected(["the auditor could not evaluate the snapshot before the change (%s)"
                         % type(exc).__name__], reason_codes=[ANSWER_UNREADABLE]) from None
-    if scoped or clear_target is not None or saving or batch or cisco.snmp_user or cisco.action or ar.individual:
+    if scoped or clear_target is not None or saving or batch or cs.skips_observation(facts) or ar.individual:
         return access, before_text, accounts, hostname, plan, audit_before, policy, coverage
     role = "write" if ft.observed_by_writer(on_fortios, plan) else "check"
     try:
@@ -566,7 +568,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         seen = engine.observed_state(plan, observed)
     except SSHConnectionRefused as exc:
         raise exc.rejection() from None
-    except Rejected as exc:
+    except (Rejected, api.Rejected) as exc:
         raise Rejected(["the %s account answer about the object before the change was refused: %s"
                         % (role, "; ".join(exc.reasons))],
                        reason_codes=exc.reason_codes, reason_details=exc.reason_details) from None
@@ -687,8 +689,10 @@ def _plan_required(device, request, expected_plan, *, undo=False, enrolling=Fals
         reason = SAVE_PREVIEW_REQUIRED.get(device.platform, "plan_changed")
     else:
         composite = ft.is_transaction(request) or isinstance(request, ProfileBatch)
-        reason = (family_cisco_prepare.preview_reason(device.platform, request.table)
-                  or ft.preview_reason(device.platform, request.table, composite) or "plan_changed")
+        with plugin_host.converting(plugin_host.host):
+            reason = plugin_host.cisco_layer("adapter.aprep").execute_prepare___plan_required(
+                device, request, expected_plan, undo=undo, enrolling=enrolling)
+        reason = reason or ft.preview_reason(device.platform, request.table, composite) or "plan_changed"
     what = ("a profile batch" if isinstance(request, ProfileBatch) else "a schema transaction"
             if ft.is_transaction(request) else "the %s %s change" % (device.platform, request.table))
     raise Rejected(["%s requires the approved preview's plan_sha256" % what], reason_codes=[reason])

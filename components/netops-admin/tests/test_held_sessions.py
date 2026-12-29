@@ -7,9 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from fortinet_ssh_fixture import BLOB, PUBLIC_KEY
-from netops_admin import access, exec_ios, exec_nxos, plugin_host
+from netops_admin import access, plugin_host
 from netops_core import hostkey, session, ssh
 from netops_core.vault import Credential
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
 
 exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 

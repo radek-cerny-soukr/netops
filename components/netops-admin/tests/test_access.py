@@ -4,8 +4,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import access, cisco_accounts, errors, exec_ios, plugin_host
+from netops_admin import access, errors, plugin_host
 from netops_admin.fortinet_execution import exec_fortios
+
+cisco_accounts = plugin_host.cisco_layer("plan.cisco_accounts")
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
 
 exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 

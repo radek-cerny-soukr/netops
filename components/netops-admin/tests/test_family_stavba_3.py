@@ -1,7 +1,6 @@
 """The commands of a plan by vendor: the plugins and the family_* files decide, the shared step keeps the order."""
 
 import ast
-import importlib
 from pathlib import Path
 
 import pytest
@@ -12,6 +11,7 @@ from netops_admin import engine, errors
 from netops_admin.request import parse_request
 from netops_core import registry
 from netops_core.api import Family
+from test_family_plan_cteni import cisco_hook, member_calls
 from test_ios_ios_etherchannel import ACTIVE, FW as IOS_FIRMWARE, PASSIVE, plan as ios_plan
 from test_ios_ios_etherchannel import request as member_request
 from test_nxos_nxos_routing_admin import PORT, PORT_IP, ReplayMeasuredChanges, layer3_request
@@ -39,7 +39,7 @@ def module(name):
         return registry.layer(Family.ARISTA if name == "eos" else Family.JUNIPER,
                               f"adapter.family_{name}_build_commands")
     if name == "cisco":
-        return importlib.import_module("netops_admin.family_cisco_build_commands")
+        return registry.layer(Family.CISCO, "adapter.family_cisco_build_commands")
     return registry.layer(Family[name.upper()], "plan.build_commands_" + name)
 
 
@@ -49,10 +49,21 @@ def shared_step():
 
 
 def test_the_shared_step_asks_the_vendors_in_the_order_of_the_refusals():
-    asked = [node for node in ast.walk(shared_step()) if isinstance(node, ast.Call)
-             and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) in VENDORS]
-    asked.sort(key=lambda node: (node.lineno, node.col_offset))
-    assert [(node.func.value.id, node.func.attr) for node in asked] == CALLS
+    step = shared_step()
+    hook = cisco_hook(step, "plan.aplan", "engine_build_commands__render_commands",
+                      "family_cisco_build_commands", "render")
+    groups = {node.name: member_calls(node, "cisco") for node in hook.body if isinstance(node, ast.FunctionDef)}
+    unpack, = [node for node in step.body if isinstance(node, ast.Assign)
+               and ast.unparse(node.value) == "map(plugin_host.converting(), render)"]
+    assert ast.unparse(unpack.targets[0]) == ast.unparse(hook.body[-1].value)
+    calls = [node for node in ast.walk(step) if isinstance(node, ast.Call)]
+    asked = []
+    for node in sorted(calls, key=lambda node: (node.lineno, node.col_offset)):
+        if isinstance(node.func, ast.Name) and node.func.id in groups:
+            asked.extend(("cisco", method) for method in groups[node.func.id])
+        elif isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) in VENDORS:
+            asked.append((node.func.value.id, node.func.attr))
+    assert asked == CALLS
 
 
 @pytest.mark.parametrize("name", VENDORS)

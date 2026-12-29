@@ -10,6 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 
+from . import api
 from .domain_schema import UNPROVEN, VISIBLE, SectionVisibility
 from .platforms import DeviceIdentity
 
@@ -114,6 +115,14 @@ class Check:
             raise CheckError("Auditor context is required for applicability or partial evaluation")
         if self.partial and self.status is None:
             raise CheckError("partial evaluation requires a status callback")
+
+
+def rule_handler(check: Check, resources, request):
+    if not isinstance(request, api.RuleRequest):
+        raise TypeError("invalid Auditor rule request")
+    if check.audit_context or check.contextual:
+        return check.function(request.tree, request.argument)
+    return check.function(request.tree)
 
 
 @dataclass(frozen=True)

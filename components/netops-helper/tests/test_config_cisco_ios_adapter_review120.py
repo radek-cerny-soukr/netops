@@ -8,7 +8,7 @@ import pathlib
 
 import pytest
 
-from netops_helper import config_cisco_ios_adapter as ad
+from netops_core.plugins.cs.read import config_cisco_ios_adapter as ad
 
 REAL = pathlib.Path(__file__).parent / 'fixtures' / 'real' / 'cisco_ios' / 'iosv_15.9.3M12' / 'version.txt'
 IOSV = REAL.read_text()

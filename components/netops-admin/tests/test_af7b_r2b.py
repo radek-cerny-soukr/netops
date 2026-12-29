@@ -7,9 +7,10 @@ import re
 import pytest
 
 from enrollment_helpers import certify
-from netops_admin import execute, ios, mcp_server, oneshot, profiles
+from netops_admin import execute, mcp_server, oneshot, profiles
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core.plugins.cs.plan import ios
 from test_af7b_guards import approved_hash, assert_refused, protect, request_for
 from test_af7b_ports import approved, mutation_blocks
 from test_fortios_oneshot import Interrupted
@@ -91,7 +92,8 @@ def test_iosxe_stackwise_virtual_link_is_refused(tmp_path, monkeypatch, action):
 
 def _session(platform, key, action):
     """Commands of the off step and the prompts of a session that answers every line."""
-    from netops_admin import exec_ios, plugin_host
+    from netops_admin import plugin_host
+    exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
     exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
     exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 
@@ -363,6 +365,9 @@ def test_action_never_waits_longer_than_its_phase_limits(tmp_path, monkeypatch, 
         monkeypatch.setattr(junos_cycle, "_action_restored", lambda *_args: False)
     else:
         driver = oneshot.driver_for({"platform": platform})
+        if platform in ("ios", "iosxe"):
+            # Each lookup wraps the same OffOn instance. Its wait loop reads off and on from that instance.
+            driver = driver._target
         monkeypatch.setattr(driver, "off", lambda *_args: False)
         monkeypatch.setattr(driver, "on", lambda *_args: False)
     sending, send = [], device.apply

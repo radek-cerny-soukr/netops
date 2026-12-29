@@ -8,8 +8,9 @@ import stat
 
 import pytest
 
-from netops_admin import backup_xe, cli
+from netops_admin import cli
 from netops_core import ssh
+from netops_core.plugins.cs.adapter import backup_xe
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'netops-helper/tests/fixtures/real/cisco_xe/xe-config'
 PIN = 'SHA256:AEDEktUNmcPvCUTzy+fdyqWAbjUm+gT5GdG985wWBuc'

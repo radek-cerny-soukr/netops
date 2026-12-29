@@ -3,9 +3,6 @@ from __future__ import annotations
 from functools import cache
 
 from netops_admin import family_ruckus, plugin_host
-from netops_admin import (
-    cisco_management_auth, cisco_port_auth, cisco_port_settings, cisco_snmp_profile, cisco_snmp_vacm,
-)
 from netops_admin.errors import Rejected
 from netops_core import plan_state
 from netops_core.config.policy import policy_digest as _digest
@@ -13,7 +10,7 @@ from netops_core.plan_state import MAX_SNAPSHOT_BYTES, PLAN_FORMAT, SECURITY_MOD
 # The parts reach each other through this module at call time, so every name stays available here.
 from netops_admin.engine_values import (
     FORTINET, UNMEASURED_FIELDS, UNMEASURED_KEYS, REFERENCE_TEXT_ATTRIBUTES, EXOS_SAVE_MODE,
-    EXOS_SAVE_MODES, BATCH_UNSUPPORTED, PLAN_FIELDS, PLAN_TEXTS, PLAN_OPTIONAL_TEXTS, PLAN_COUNTS,
+    EXOS_SAVE_MODES, PLAN_FIELDS, PLAN_TEXTS, PLAN_OPTIONAL_TEXTS, PLAN_COUNTS,
     PLAN_TEXT_LISTS, SECRET_PLAN_FIELDS, _HEX64, EXOS_AAA_REST,
 )
 from netops_admin.engine_state import (
@@ -39,7 +36,21 @@ from netops_admin.engine_verify import verify, _verify, _exos_exact_undo
 
 
 def __getattr__(name):
-    """Keep the former Junos module exports available on first access."""
+    """Keep the former module exports available on first access."""
+    if name == "BATCH_UNSUPPORTED":
+        from netops_admin.engine_values import BATCH_UNSUPPORTED
+
+        return BATCH_UNSUPPORTED
+    if name == "cisco_management_auth":
+        return plugin_host.cisco_layer("plan.cisco_management_auth")
+    if name == "cisco_port_auth":
+        return plugin_host.cisco_layer("plan.cisco_port_auth")
+    if name == "cisco_port_settings":
+        return plugin_host.cisco_layer("plan.cisco_port_settings")
+    if name == "cisco_snmp_profile":
+        return plugin_host.cisco_layer("plan.cisco_snmp_profile")
+    if name == "cisco_snmp_vacm":
+        return plugin_host.cisco_layer("plan.cisco_snmp_vacm")
     if name == "junos":
         return plugin_host.family_layer("junos", "plan.junos")
     if name == "junos_g140":
@@ -62,13 +73,13 @@ fortios = _Planner("fortios")
 
 @cache
 def _adapters():
-    from netops_admin import ios, nxos
+    first, last = plugin_host.cisco_layer("plan.aread").engine___adapters()
     eos = plugin_host.family_layer("eos", "plan.eos")
     junos = plugin_host.family_layer("junos", "plan.junos")
 
     return plugin_host.Adapters(
-        {"fortios": fortios, "eos": eos, "ios": ios, "iosxe": ios,
-         "fortiadc": _Planner("fortiadc"), "nxos": nxos, "junos": junos, "ruckus": family_ruckus.planning()},
+        {"fortios": fortios, "eos": eos, **first,
+         "fortiadc": _Planner("fortiadc"), **last, "junos": junos, "ruckus": family_ruckus.planning()},
         exos=lambda: plugin_host.xt_layer("plan.exos"),
     )
 
@@ -86,34 +97,35 @@ def _port_tables():
 @cache
 def _impact_platforms():
     """Platforms whose port changes accept endpoint_impact."""
-    from netops_admin import ios
+    first, last = plugin_host.cisco_layer("plan.aread").engine___impact_platforms()
 
-    return ios.PLATFORMS + (plugin_host.family_layer("eos", "plan.aread").engine__impact_platforms(),
-                            plugin_host.family_layer("junos", "plan.aread").engine__impact_platforms(), "nxos")
+    return first + (plugin_host.family_layer("eos", "plan.aread").engine__impact_platforms(),
+                    plugin_host.family_layer("junos", "plan.aread").engine__impact_platforms(), last)
 
 
 @cache
 def _batch_platforms():
-    from netops_admin import ios
+    first, last = plugin_host.cisco_layer("plan.aread").engine___batch_platforms()
 
-    return ("nxos", plugin_host.family_layer("eos", "plan.aread").engine__batch_platforms(),
-            plugin_host.family_layer("junos", "plan.aread").engine__batch_platforms(), "fortios", *ios.PLATFORMS)
+    return (first, plugin_host.family_layer("eos", "plan.aread").engine__batch_platforms(),
+            plugin_host.family_layer("junos", "plan.aread").engine__batch_platforms(), "fortios", *last)
 
 
 @cache
 def _batch_rollback():
-    from netops_admin import ios
+    first, last = plugin_host.cisco_layer("plan.aread").engine___batch_rollback()
 
     return {
-        "nxos": "timed NX-OS configuration return",
+        **first,
         **plugin_host.family_layer("eos", "plan.aread").engine__batch_rollback(),
         **plugin_host.family_layer("junos", "plan.aread").engine__batch_rollback(),
-        **{platform: "IOS archive and timed configuration return" for platform in ios.PLATFORMS},
+        **last,
     }
 
 
 @cache
 def _plan_ops():
-    from netops_admin.profiles import CISCO_EXEC_ACTIONS
+    with plugin_host.converting():
+        actions = plugin_host.cisco_layer("plan.aread").engine___plan_ops()
 
-    return ("create", "update", "delete", "move", "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
+    return ("create", "update", "delete", "move", "clear", "save", "failover", "reboot", "execute", *actions)

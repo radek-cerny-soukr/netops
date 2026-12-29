@@ -18,6 +18,17 @@ if set(profiles.ACTIONS) != set(ONESHOT):
     raise RuntimeError("Admin action registry disagrees with the one-shot action kinds")
 
 
+class _ActionAdapter(plugin_host.ConvertingObject):
+    """Resolve lazy tables and the journal driver with the operation's Admin host."""
+
+    def __getattr__(self, name):
+        with plugin_host.converting():
+            value = super().__getattr__(name)
+        if name == "ONESHOT_DRIVER":
+            return plugin_host.cisco_steps(value)
+        return value
+
+
 def action_adapter(platform):
     # Lazy imports keep the platform modules free to use the journal helpers below.
     execution = _fortinet.execution_actions.get(platform)
@@ -29,9 +40,10 @@ def action_adapter(platform):
         if not hasattr(eos_cycle, "ONESHOT_DRIVER") and hasattr(eos_cycle, "bind_oneshot"):
             eos_cycle.bind_oneshot(eos_cycle, OffOn, plugin_host.as_api)
         return eos_cycle if hasattr(eos_cycle, "ONESHOT_DRIVER") else None
-    if platform in ("ios", "iosxe"):
-        from netops_admin import ios_cycle
-        return ios_cycle if hasattr(ios_cycle, "ONESHOT_DRIVER") else None
+    with plugin_host.converting():
+        adapter = plugin_host.cisco_layer("adapter.aback").oneshot__action_adapter(platform)
+    if adapter is not NotImplemented:
+        return None if adapter is None else plugin_host.cisco_steps(adapter, _ActionAdapter)
     if platform == "junos":
         junos_cycle = plugin_host.family_layer(platform, "adapter.junos_cycle")
         return junos_cycle if hasattr(junos_cycle, "ONESHOT_DRIVER") else None
@@ -193,10 +205,7 @@ class OffOn:
 
     @staticmethod
     def context(plan):
-        if plan["platform"] in ("ios", "iosxe"):
-            return {"xe": plan["platform"] == "iosxe",
-                    "trunk": plan.get("port_impact", {}).get("discovery_tagged") is True}
-        return {}
+        return plugin_host.cisco_layer("adapter.aback").oneshot__OffOn_context(plan)
 
     def oneshot_restored(self, access, plan, cycle, *, since_on=None):
         """The current state after an interruption, with the port link up for an approved downstream switch.
@@ -261,7 +270,8 @@ def recheck(access, device, adapter, plan):
         fresh.pop(field, None)
     with port_guard.observing() as facts:
         try:
-            reasons = adapter.plan_prechecks(access, device, fresh, text)
+            with plugin_host.converting():
+                reasons = adapter.plan_prechecks(access, device, fresh, text)
         except Rejected as exc:
             port_guard.before_consent(fresh, facts, exc)
             raise

@@ -6,17 +6,9 @@ from functools import partial
 from netops_core import api
 from netops_core.domain import Role
 from netops_core.platforms import MANIFEST
-from netops_core.read.query import slot_contract
+from netops_core.read.query import handle_query as _query
 
 from .. import OS
-
-
-def _query(entry, resources, request):
-    if request is None:
-        return entry
-    if isinstance(request, api.Slots):
-        return slot_contract(entry)
-    raise TypeError("invalid Helper query request")
 
 
 def _disclosure(profile, resources, request):

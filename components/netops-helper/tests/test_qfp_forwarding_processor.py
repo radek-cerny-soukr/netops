@@ -4,7 +4,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_helper.query_catalog.cisco import QFP_QUERIES
+from netops_core.plugins.cs.read.query_catalog.cisco import QFP_QUERIES
 from test_xe_health_ios_xe_health import public, read  # noqa: F401 - established IOS XE transport fixture
 
 FIXTURES = Path(__file__).parent / "fixtures/real/cisco_xe/forwarding_processor_qfp"

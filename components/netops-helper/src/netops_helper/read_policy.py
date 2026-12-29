@@ -5,8 +5,10 @@ from __future__ import annotations
 import ipaddress
 import re
 from string import Formatter
+from types import SimpleNamespace
 from typing import Mapping
 
+from netops_core import api, registry
 from netops_core.api import Family
 from netops_core.platforms import HELPER_CATALOGS
 from netops_core.registry import layer
@@ -14,13 +16,24 @@ from netops_core.read import policy as _policy, query as _query
 from netops_core.read.policy import (LOG_SEVERITIES, LOOKUP_KINDS, MAX_SHOWN_PLATFORM,
                                      canonical_address as _canonical_address, check_log_range, normalize_platform)
 
-from . import family_cisco_policy as _cisco, plugin_host
-from .family_cisco_slots import _CISCO_CANONICALIZERS
+from . import normalization, plugin_host
 from .query_catalog import READ_QUERIES
 from .query_catalog.model import DEVICE_TYPES, LITERAL, Query, SequenceQuery, Slot
 from .query_catalog.table_sources import CANDIDATES
 
 
+def proxy_layer(*, require_rules=False):
+    """A missing policy must stop the read, including when reserving its cost."""
+    try:
+        module = registry.layer(Family.CISCO, "read.proxy")
+        if require_rules:
+            module.proxy_rules()
+        return module
+    except (ImportError, KeyError) as exc:
+        raise api.PolicyScopeError() from exc
+
+
+_SLOT_HOST = SimpleNamespace(normalization=normalization)
 PLATFORM_MAP = HELPER_CATALOGS
 CATALOG_PLATFORM_FILTER = re.compile(r"(?:[A-Za-z0-9_.-]{0,64}|fabric engine)")
 
@@ -29,6 +42,8 @@ SAFE_INTERFACE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}")
 SAFE_SERVICE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@-]{0,127}")
 SAFE_SWITCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 
+_catalogue_policy = plugin_host.cs_layer("read.family_cisco_policy")
+_catalogue_slots = plugin_host.cs_layer("read.family_cisco_slots")
 _ft = plugin_host.read_catalogue()
 _xt = plugin_host.xt_layer("read.read_policy_extreme")
 _lx = plugin_host.lx_layer("read.read_policy_linux")
@@ -37,7 +52,7 @@ _ar = layer(Family.ARISTA, "read.hproxy")
 _ju = layer(Family.JUNIPER, "read.hproxy")
 _DNS_NAME_KINDS = frozenset({"diagnostic_dns_name"}) | _ar._DNS_NAME_KINDS | _ju._DNS_NAME_KINDS
 _DNS_NAME_PLATFORMS = _ft.platforms | _ar._DNS_NAME_PLATFORMS | _xt.DNS_NAME_PLATFORMS | _ju._DNS_NAME_PLATFORMS
-_LOG_WINDOW_LIMITS = {**_ar._LOG_WINDOW_LIMITS, **_cisco.LOG_WINDOW_LIMITS}
+_LOG_WINDOW_LIMITS = {**_ar._LOG_WINDOW_LIMITS, **proxy_layer().read_policy___LOG_WINDOW_LIMITS(_catalogue_policy)}
 _LOG_RANGE_QUERIES = _ar._LOG_RANGE_QUERIES | _xt.LOG_RANGE_QUERIES
 _canonical_fortios_interface = _ft.interfaces["fortios_interface"]
 
@@ -51,12 +66,20 @@ def _canonical_decimal(value: str, minimum: int, maximum: int) -> int | None:
     return number
 
 
-_VENDOR_INTERFACE_CANONICALIZERS = {**_ft.interfaces, **_CISCO_CANONICALIZERS}
+def __getattr__(name):
+    if name == "_CISCO_CANONICALIZERS":
+        return _catalogue_slots._CISCO_CANONICALIZERS
+    raise AttributeError(name)
+
+
+_VENDOR_INTERFACE_CANONICALIZERS = {
+    **_ft.interfaces, **proxy_layer().read_policy___VENDOR_INTERFACE_CANONICALIZERS(_catalogue_slots),
+}
 
 
 # The short and the full IOS name of one port are the same enrolled port (router ports r3): both sides are
 # canonicalized by the slot's own validator; other kinds keep the exact comparison.
-_CANONICAL_MEMBERSHIP_KINDS = frozenset({"cisco_ios_interface", "cisco_ios_physical_interface", "cisco_ios_switchport", "cisco_xe_switchport"})
+_CANONICAL_MEMBERSHIP_KINDS = proxy_layer().read_policy___CANONICAL_MEMBERSHIP_KINDS
 
 
 def enrolled_interface(value: object, kind: str, listed: object) -> bool:
@@ -75,14 +98,13 @@ FORTIOS_EXTENDER_SERIAL = _ft.extender_serial
 SAFE_FORTIADC_OBJECT = _ft.safe_adc_object
 _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "acl_policy": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"),
-    "nxos_image_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,123}\.bin"),
-    "nxos_acl_name": re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}"),
+    **proxy_layer().read_policy___TOKEN_PATTERNS,
     "interface": SAFE_INTERFACE,
     "service": SAFE_SERVICE,
     "switch": SAFE_SWITCH,
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
     **_ju._VLAN_PATTERNS,
-    "c9800_ap_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
+    **proxy_layer()._AP_PATTERNS,
     "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
     "wifi_mac_literal": re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"),
     "extreme_physical_port": re.compile(
@@ -94,13 +116,13 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
 }
 
 _KIND_INVENTORY = {
-    "acl_policy": None, "nxos_acl_name": None, "nxos_image_name": None, "diagnostic_dns_name": None,
+    "acl_policy": None, **proxy_layer().read_policy___KIND_INVENTORY, "diagnostic_dns_name": None,
     **_ar._DNS_INVENTORY, **_ju._DNS_INVENTORY,
     **_ju._LOG_INVENTORY,
     "fabric_engine_port": "interfaces", "fabric_engine_vrf": "vrfs",
     "fabric_engine_vlan": None, "fabric_engine_mlt": None,
     "fabric_engine_account": None, "fabric_engine_syslog_host": None,
-    "vlan_id": None, "vpc_id": None, "etherchannel_group_id": None, "mac_literal": None, "ip_literal": None,
+    "vlan_id": None, **proxy_layer()._CHANNEL_INVENTORY, "mac_literal": None, "ip_literal": None,
     "ipv4_neighbor": None, "ipv6_neighbor": None,
     "route_map": "route_maps", "vrf": "vrfs", "vr": "virtual_routers", "routing_instance": "routing_instances",
     "interface": "interfaces",
@@ -111,14 +133,14 @@ _KIND_INVENTORY = {
     "managed_switch_serial": "managed_switches",
     "managed_switch_port": "managed_switch_ports",
     "managed_switch_trunk": "managed_switch_trunks",
-    "c9800_ap_name": None,
+    **proxy_layer()._AP_INVENTORY,
     "certificate_name": "certificates",
     "fortios_address_object": "firewall_addresses",
     "fortios_station_mac": "wireless_clients",
     "fortios_wtp_id": "wtp_ids",
     "ruckus_wlan_name": "wlan_names",
     "wifi_log_lines": LITERAL,
-    **_ar._LOG_INVENTORY, "nxos_log_count": None, "log_severity": None, "log_date": None, "log_time": None,
+    **_ar._LOG_INVENTORY, **proxy_layer()._LOG_INVENTORY,
     "exos_log_source": None, "exos_log_severity": None,
     "wifi_mac_literal": LITERAL,
     "flow_port": "flow_ports",
@@ -199,9 +221,7 @@ _FORBIDDEN_SHOW_SECOND = re.compile(
 # IOS and IOS XE display the device buffer. NX-OS accepts a bounded count.
 # Client-side NX-OS filters do not change the CLI template.
 _NETWORK_LOG_COMMANDS = {
-    "cisco_ios": frozenset({"show logging"}),
-    "cisco_xe": frozenset({"show logging"}),
-    "cisco_nxos": frozenset({"show logging last 200", "show logging last {count}", "show logging info"}),
+    **proxy_layer().read_policy___NETWORK_LOG_COMMANDS,
     **_ar._NETWORK_LOG_COMMANDS,
 }
 _QUERY_NAME = re.compile(r"[a-z][a-z0-9_]{0,63}")
@@ -285,11 +305,8 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
     validated = _xt.validate_slot(value, kind)
     if validated is not None:
         return validated
-    if kind == "etherchannel_group_id":
-        if len(value) <= 3 and _canonical_decimal(value, 1, 128) is not None:
-            return value
-        raise ValueError("invalid typed etherchannel_group_id value")
-    validated = _cisco.validate_slot(value, kind, lookup_only=lookup_only)
+    validated = proxy_layer().read_policy___validate_slot(
+        value, kind, lookup_only=lookup_only, policy_host=_SLOT_HOST)
     if validated is not None:
         return validated
     validated = _ft.validate_slot(value, kind, fortiadc_log_recipes=_ft.adc_log_recipes)
@@ -322,7 +339,7 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
         raise ValueError(f"invalid typed {kind} value")
     if kind == "acl_policy" and value.casefold() in {"all", "any", "none", "detail", "dynamic", "profile", "rule"}:
         raise ValueError("reserved policy selector")
-    for refuse_reserved in (_cisco.refuse_reserved, _ru.refuse_reserved, _ju.refuse_reserved, _ar._validate_slot):
+    for refuse_reserved in (proxy_layer().refuse_reserved, _ru.refuse_reserved, _ju.refuse_reserved, _ar._validate_slot):
         refuse_reserved(value, kind)
     if kind == "vlan_name" and value.casefold() in {
         "all", "any", "none", "detail", "ipv4", "ipv6", "tag", "ports",
@@ -400,7 +417,7 @@ def _validate_query_command(platform: str, command: object) -> None:
     if _ft.validate_command(platform, inspected):
         return
 
-    if any(rules.reviewed_command(platform, inspected) for rules in (_cisco, _xt, _ar, _ju, _ru)):
+    if any(rules.reviewed_command(platform, inspected) for rules in (_catalogue_policy, _xt, _ar, _ju, _ru)):
         return
     words = inspected.split(" ")
     if len(words) < 2 or words[0] != "show":
@@ -409,7 +426,7 @@ def _validate_query_command(platform: str, command: object) -> None:
         return
     if inspected in _NETWORK_LOG_COMMANDS.get(platform, ()):
         return
-    if _cisco.reviewed_show(platform, inspected):
+    if proxy_layer().read_policy___validate_query_command(_catalogue_policy, platform, inspected):
         return
     if _FORBIDDEN_SHOW_SECOND.fullmatch(words[1]) or (
         len(words) >= 3
@@ -442,7 +459,8 @@ def _validate_query_catalogs(
                 raise RuntimeError("query description must be non-empty and canonical")
             if type(query.high_volume) is not bool:
                 raise RuntimeError("query high_volume must be a boolean")
-            prompt_allowed = platform in _ft.platforms or _cisco.prompt_allowed(platform, name, query)
+            prompt_allowed = platform in _ft.platforms or proxy_layer().read_policy___validate_query_catalogs(
+                _catalogue_policy, platform, name, query)
             if type(query.pty) is not bool or (query.pty and not prompt_allowed):
                 raise RuntimeError("query pty is reserved for reviewed prompt-read platforms")
             if type(query.empty_allowed) is not bool:
@@ -459,12 +477,12 @@ def _validate_query_catalogs(
                 raise RuntimeError("command sequences are reserved for reviewed Fortinet queries")
             filter_only = query.filter_slots
             required_filters = not sequence and (_ju._validate_query_catalogs(platform, query)
-                                                 or _cisco.required_log_filters(platform, name, query))
+                                                 or proxy_layer().required_log_filters(_catalogue_policy, platform, name, query))
             if not required_filters and not filter_only <= query.optional_slots:
                 raise RuntimeError("output filter parameters must be optional")
             if not sequence and filter_only and not (
                 _ar._validate_query_catalogs(platform, name, query) or _xt.log_interface_filter(platform, name, query)
-                or required_filters or _cisco.reviewed_log_filters(platform, name, query)
+                or required_filters or proxy_layer().reviewed_log_filters(_catalogue_policy, platform, name, query)
             ):
                 raise RuntimeError("single-command output filters are reserved for reviewed log queries")
             for slot_name, slot in query.slots.items():
@@ -519,7 +537,7 @@ _validate_query_catalogs(READ_QUERIES)
 
 
 LOG_WINDOW_KINDS = frozenset({
-    *_ar.LOG_WINDOW_KINDS, "nxos_log_count", "log_severity", "log_date", "log_time", "exos_log_source", "exos_log_severity",
+    *_ar.LOG_WINDOW_KINDS, *proxy_layer().read_policy__LOG_WINDOW_KINDS, "exos_log_source", "exos_log_severity",
 })
 
 
@@ -527,8 +545,9 @@ def _valid_log_window_value(value: str, kind: str) -> bool:
     """Validate typed log source, severity, minutes, date or time selectors."""
     if kind in _LOG_WINDOW_LIMITS:
         return len(value) <= 4 and _canonical_decimal(value, 1, _LOG_WINDOW_LIMITS[kind]) is not None
-    if kind == "log_severity":
-        return value in LOG_SEVERITIES
+    valid = proxy_layer().read_policy___valid_log_window_value(value, kind, LOG_SEVERITIES)
+    if valid is not None:
+        return valid
     valid = _xt.valid_log_value(value, kind)
     if valid is not None:
         return valid
@@ -573,7 +592,7 @@ def render_read_query(
         rendered["prefix"] = prefix
     if (normalized, query_name) in _LOG_RANGE_QUERIES:
         check_log_range(rendered)
-    for render in (_cisco.render, _xt.render, _ju.render_read_query):
+    for render in (proxy_layer().read_policy__render_read_query, _xt.render, _ju.render_read_query):
         render(normalized, query_name, rendered)
     command = query.command
     for name in query.optional_slots - query.filter_slots:

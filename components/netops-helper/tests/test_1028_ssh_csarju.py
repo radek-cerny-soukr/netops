@@ -22,11 +22,11 @@ MOVED = {
         'holder["ios_empty_allowed"]', 'holder["ios_qos_nat_vpn"]', 'holder["ios_management"]',
         'holder["xe_log_history"]', 'holder["xe_detail"]', 'holder["ios_security_read"]', "_nxos_firmware",
         "_ios_security_firmware", "_ios_xe_port_firmware", "c9800.DOCUMENTED_RELEASES", "15.9(3)M12",
-        "health_rules.XE_HEALTH_TESTED", 'holder.get("xe_source_privileged"', "etherchannel_load_balance",
+        "hdiag.triage_health__XE_HEALTH_TESTED", 'holder.get("xe_source_privileged"', "etherchannel_load_balance",
         "redact_cisco_sa_keys", "redact_access_session_redirect", "redact_ios_management",
         "c9800_preserve_numeric_counters", "redact_nxos_snmp_communities", "nxos_management_output", "xe_redact_fhrp",
-        "ios_log_warnings", "redact_boot_urls", "upgrade_impact", "health_rules.xe_log_history", "nxos_log_history",
-        "_nxos_probe_complete", "nxos_gateway_detail", "nxos_logging_info", "health_rules.xe_detail",
+        "ios_log_warnings", "redact_boot_urls", "upgrade_impact", "log_cisco.xe_log_history", "nxos_log_history",
+        "_nxos_probe_complete", "nxos_gateway_detail", "nxos_logging_info", "fhrp.xe_detail",
         "nxos_overlay_diagnostics", "parse_nxos_forwarding", "parse_nxos_qos_hardware", "ios_security_diagnostic",
         "ios_qos_nat_vpn_diagnostics", "summarize_c9800", "ios_xe_qfp_diagnostic", "_snmp_table_masked=",
         "NXOS_MANAGEMENT_QUERIES", "IOS_MANAGEMENT_QUERIES"),
@@ -46,7 +46,8 @@ def _text(name):
 
 
 def _family(name):
-    packages = {"family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
+    packages = {"family_cisco_page": "netops_core.plugins.cs.read",
+                "family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
     return importlib.import_module(packages.get(name, "netops_helper") + "." + name)
 
 
@@ -82,9 +83,17 @@ def test_the_platforms_of_a_family_have_no_other_family(name):
 
 
 def test_only_the_common_page_imports_the_family_steps():
-    users = {path.name for path in SOURCE.rglob("*.py") for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-             if isinstance(node, (ast.Import, ast.ImportFrom)) and any(name in ast.unparse(node) for name in FAMILIES)}
-    assert users == {"engine_page.py"}
+    def users(root, *, loaded=False):
+        # `loaded` also counts a family step named for the layer loader.
+        return {path.relative_to(root).as_posix() for path in root.rglob("*.py")
+                for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                if (isinstance(node, (ast.Import, ast.ImportFrom)) and any(name in ast.unparse(node) for name in FAMILIES))
+                or (isinstance(node, ast.Attribute) and node.attr == "engine_page___page_families")
+                or (loaded and isinstance(node, ast.Constant) and isinstance(node.value, str)
+                    and node.value.removeprefix("read.") in FAMILIES)}
+
+    assert users(SOURCE) == {"engine_page.py"}
+    assert users(Path(_family("family_cisco_page").__file__).parent, loaded=True) == {"hpage.py"}
 
 
 def _read(monkeypatch, platform, query, text, parameters=None, max_bytes=48000, rc=0):

@@ -98,7 +98,7 @@ def test_phase1_surface_ignores_catalog_comments_and_docstrings(tmp_path: Path) 
     ("config_arista_eos_adapter.py", "show running-config", 1),
     ("config_cisco_nxos_adapter.py", "show running-config", 1),
     ("config_cisco_xe_adapter.py", "show running-config", 1),
-    ("config_indented.py", "show running-config", 1),
+    ("hcfg.py", "show running-config", 1),
     ("config_cisco_ios_adapter.py", "show running-config", 1),
     ("config_exos_adapter.py", "show configuration", 1),
     ("config_fortiadc.py", "show full-configuration", 2),
@@ -110,9 +110,11 @@ def test_phase1_config_read_allowances_are_exact(tmp_path: Path, name: str, patt
     source = tmp_path / "src/netops_helper"
     source.mkdir(parents=True)
     (source / "server.py").write_text("", encoding="utf-8")
-    folders = {"config_exos_adapter.py": "xt/disclosure", "config_arista_eos_adapter.py": "ar/read"}
-    if name.startswith("config_forti") or name in folders:
-        relative = Path("netops-core/src/netops_core/plugins") / folders.get(name, "ft/disclosure") / name
+    folders = {"config_exos_adapter.py": "xt/disclosure", "config_arista_eos_adapter.py": "ar/read",
+               "hcfg.py": "cs/read"}
+    if name.startswith(("config_forti", "config_cisco_")) or name in folders:
+        family = "cs/read" if name.startswith("config_cisco_") else folders.get(name, "ft/disclosure")
+        relative = Path("netops-core/src/netops_core/plugins") / family / name
         source_file = PRODUCT / "components" / relative
         allowed = tmp_path.parent / relative
         allowed.parent.mkdir(parents=True, exist_ok=True)
@@ -144,13 +146,16 @@ def test_phase1_config_read_allowances_are_exact(tmp_path: Path, name: str, patt
 
 
 def test_nxos_startup_diff_allowance_requires_exact_commands(tmp_path: Path) -> None:
+    tmp_path = tmp_path / "netops-helper"
     gate = _load_release_module("check_public_release")
     source = tmp_path / "src/netops_helper"
     source.mkdir(parents=True)
     (source / "server.py").write_text("", encoding="utf-8")
     name = "config_cisco_nxos_adapter.py"
-    original = (ROOT / "src/netops_helper" / name).read_text(encoding="utf-8")
-    adapter = source / name
+    relative = Path("netops-core/src/netops_core/plugins/cs/read") / name
+    original = (PRODUCT / "components" / relative).read_text(encoding="utf-8")
+    adapter = tmp_path.parent / relative
+    adapter.parent.mkdir(parents=True, exist_ok=True)
     mutations = (
         original.replace("show running-config diff'", "show running-config diff extra'"),
         original + '\nEXTRA = "show startup-config"\n',

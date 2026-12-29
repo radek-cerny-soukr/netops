@@ -32,16 +32,14 @@ import sys
 
 from netops_core.api import Family
 from netops_core.registry import layer
+from . import configuration, deferred
 from .config_buffers import ContentBuilder, ContentLimitError, HiddenRecords
 from .config_limits import ConfigurationLimits
 from .configuration import (ConfigurationBudgetError, ConfigurationRedactionError,
                             ConfigurationRefusedError, _budget)
-from netops_core.disclosure import secret_syntax_cisco as cisco
-
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION
 
-# The replacement of one secret value on NX-OS and EOS, and the redaction version of their captures.
-NXOS_MARKER = cisco.REDACTED
+# The redaction version shared by both masked dialects.
 REDACTION_VERSION = SECRET_CLASS_REDACTION_VERSION
 MAX_HIDDEN_RECORDS = 1 << 20
 
@@ -53,7 +51,6 @@ _QUOTED_STOP = re.compile(r'[\\"]')
 
 # Multi-line records.
 _BANNER_WORD = re.compile(r'banner(?:[ \t]|$)')
-_NXOS_BANNER = re.compile(r'banner[ ]+[a-z][a-z0-9-]{0,31}[ ]+(.+)', re.S)
 _CARET = re.compile(r'\^[@A-Z\[\\\]^_]')
 _PRINTABLE = re.compile(r'[\x21-\x7e]')
 _HEREDOC_END = 'EOF'
@@ -482,7 +479,8 @@ class _MaskingStreamRedactor(_IndentedStreamRedactor):
         # ``projection`` is accepted for the section reads; every line is copied, so it changes nothing here.
         forbidden = tuple(forbidden)
         super().__init__(forbidden, section, limits=limits, projection=projection)
-        self._masker = cisco.Masker(self.RULES, forbidden)
+        from netops_core.disclosure import secret_syntax_indented
+        self._masker = secret_syntax_indented.Masker(self.RULES, forbidden)
         self._commands = False        # the open here-document holds commands (EOS ``action bash``)
         self._SECRET = self.DIALECT + ' / secret-value'
 
@@ -568,62 +566,34 @@ class _MaskingStreamRedactor(_IndentedStreamRedactor):
         return self._masker.open
 
 
-_NXOS_HEADER = re.compile(r'!Command: show running-config[ ]*')
-
-
-class NxosStreamRedactor(_MaskingStreamRedactor):
-    """Cisco NX-OS ``show running-config``: two-space indentation, no ``!`` separators, no ``end``."""
-
-    MARKER = NXOS_MARKER
-    DIALECT = 'cisco-nxos'
-    RULES = 'nxos'
-    UNIT = 2
-
-    def _preamble(self, line, end):
-        # The first non-blank line must be the exact command frame; anything else is not a verified
-        # start of a running-config.
-        if not _NXOS_HEADER.fullmatch(line):
-            raise ValueError('missing running-config header')
-        self._out(self._masker.text(line), end)
-        return True
-
-    def _end(self, line, end):
-        return False  # NX-OS prints no 'end'; an unindented 'end' is an ordinary statement
-
-    def _banner(self, line, end):
-        match = _NXOS_BANNER.fullmatch(line)
-        if match is None:
-            raise ValueError('unknown banner form')
-        rest = match.group(1)
-        if _CARET.match(rest):
-            delimiter = rest[:2]
-        elif _PRINTABLE.match(rest):
-            delimiter = rest[0]
-        else:
-            raise ValueError('unknown banner delimiter')
-        self._commands = False
-        self._open('banner', line, end)
-        if delimiter in rest[len(delimiter):]:
-            self._block = None
-        else:
-            self._delimiter = delimiter
-
-    def _heredoc(self, body):
-        return False
-
-    def _last_line(self):
-        # A last physical line without a line ending may be truncated: not a complete stream.
-        raise self._failure('stream-incomplete')
-
-    def _complete(self):
-        return self._phase == 'body'
-
-
 @cache
 def bind_redactor(redactor):
     """Combine the plugin's stream grammar with the corresponding bounded decoder once."""
+    # Direct users of the shared decoder may select another dialect before the host is built.
+    _stream_rules()
     base = _MaskingStreamRedactor if hasattr(redactor, 'RULES') else _IndentedStreamRedactor
     return type(redactor.__name__, (redactor, base), {
         '_BLANK': _BLANK,
         'ConfigurationRefusedError': ConfigurationRefusedError,
     })
+
+
+@deferred.once
+def _stream_rules():
+    rules = configuration._bind_config_services()
+    rules.bind_stream(bind_redactor=bind_redactor, decoder=_MaskingStreamRedactor, caret=_CARET, printable=_PRINTABLE)
+    return rules
+
+
+@deferred.once
+def bind_adapter():
+    _stream_rules()
+    adapter = layer(Family.CISCO, "read.config_cisco_nxos_adapter")
+    adapter.bind(REDACTION_VERSION=REDACTION_VERSION)
+    return adapter
+
+
+def __getattr__(name):
+    if name in ("NXOS_MARKER", "NxosStreamRedactor", "_NXOS_HEADER", "_NXOS_BANNER"):
+        return getattr(_stream_rules(), "config_indented__" + name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

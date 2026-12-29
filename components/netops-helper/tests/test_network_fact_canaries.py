@@ -244,7 +244,7 @@ def test_snmp_receiver_of_exos():
 
 
 def test_fhrp_key_chain_of_ios():
-    from netops_helper.triage_health import xe_redact_fhrp
+    from netops_core.plugins.cs.read.fhrp import xe_redact_fhrp
     assert_kept(xe_redact_fhrp('  Authentication MD5, key-chain "HSRP-KC"\n'), "MD5", "HSRP-KC")
 
 

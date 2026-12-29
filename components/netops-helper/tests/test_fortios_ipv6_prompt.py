@@ -19,7 +19,8 @@ import pytest
 from netops_helper import tables
 
 FIXTURES = Path(__file__).parent / "fixtures" / "real" / "fortios" / "fg60f_7.6.8_ipv6_20261114"
-CONNECTED = {"prefix": "::1/128", "next_hop": None, "interface": "root", "protocol": "connected", "vrf": "default"}
+CONNECTED = {"prefix": "::1/128", "next_hop": None, "interface": "root", "protocol": "connected", "vrf": "default",
+             "preference": 0, "metric": 0, "best": True}
 LOOKUP_03 = (FIXTURES / "03-lookup-loopback.txt").read_text(encoding="utf-8")
 LOOKUP_04 = (FIXTURES / "04-lookup-documentation-address.txt").read_text(encoding="utf-8")
 

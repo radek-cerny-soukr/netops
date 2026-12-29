@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = Path("components/netops-helper/src/netops_helper")
 CORE = Path("components/netops-core/src/netops_core")
 FORTI = CORE / "plugins/ft/disclosure"
+CISCO_TABLE = CORE / "plugins/cs/disclosure/disclosure_strict/tables/cisco_ios.py"
 TABLES = CORE / "disclosure_strict/tables"
 TAG = "refs/tags/v1.0.17"
 TAG_OBJECT = "5791f7d11a9b3e00770ecf516f05bc4c1c4adbcf"
@@ -99,6 +100,15 @@ def table_paths(root=ROOT):
             if name in paths:
                 raise ValueError(f"duplicate strict table {name}")
             paths[name] = path
+    if "cisco_ios.py" in paths and paths["cisco_ios.py"] != root / CISCO_TABLE:
+        raise ValueError(f"expected cisco_ios.py at {CISCO_TABLE}")
+    return paths
+
+
+def output_paths(root=ROOT):
+    paths = table_paths(root)
+    paths.setdefault("forti.py", root / FORTI / "tables/forti.py")
+    paths.setdefault("cisco_ios.py", root / CISCO_TABLE)
     return paths
 
 
@@ -210,18 +220,18 @@ def main():
         if args.fingerprint:
             print(fingerprint(files))
             return 0
-        paths = table_paths()
         if args.check:
+            paths = table_paths()
             current = {name: path.read_bytes() for name, path in paths.items()}
             changed = sorted(name for name in current.keys() | files.keys() if current.get(name) != files.get(name))
             if changed:
                 parser.exit(1, "strict allowlist tables differ: " + ", ".join(changed) + "\n")
             return 0
-        (ROOT / TABLES).mkdir(parents=True, exist_ok=True)
-        paths.setdefault("forti.py", ROOT / FORTI / "tables/forti.py")
+        paths = output_paths()
         for name, content in sorted(files.items()):
             path = paths.get(name, ROOT / TABLES / name)
             if not path.is_file() or path.read_bytes() != content:
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(content)
     except subprocess.CalledProcessError as error:
         parser.exit(1, f"git {error.cmd[1]} failed: {error.stderr.strip()}\n")

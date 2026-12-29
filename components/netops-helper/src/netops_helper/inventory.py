@@ -14,8 +14,9 @@ from typing import Any
 
 from netops_core import inventory as core
 
+from . import deferred
 from .config_limits import ConfigurationLimits
-from .query_catalog.cisco import IOS_ADMIN_READS, IOS_XE_ADMIN_READS, XE_LOG_HISTORY
+from .plugin_host import cs_proxy as _cs
 from .query_catalog.model import DEVICE_TYPES
 
 from netops_core.platforms import HELPER_CATALOGS as PLATFORM_MAP
@@ -74,8 +75,19 @@ EGRESS_POLICY_FIELDS = (
 ACCOUNT_ROLE = "read-only"
 ADMIN_BOUNDED_ROLE = "admin-bounded"
 CATALOGUE_ROLE_BOUNDARY = "catalogue"
-ADMIN_BOUNDED_PLATFORMS = frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex", "cisco_ios", "cisco_xe", "cisco_nxos", "exos"})
-CONFIG_ONLY_ADMIN_PROFILES = frozenset({"cisco_nxos", "exos"})
+
+
+@deferred.once
+def _admin_bounded_platforms():
+    return frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex",
+                      *_cs().inventory__ADMIN_BOUNDED_PLATFORMS, "exos"})
+
+
+@deferred.once
+def _config_only_admin_profiles():
+    return frozenset({*_cs().inventory__CONFIG_ONLY_ADMIN_PROFILES, "exos"})
+
+
 INVENTORY_PLATFORM_NAMES = core.platforms.HELPER_INVENTORY
 CREDENTIAL_KINDS = ("password", "ssh-key")
 SNMP_CREDENTIAL_KIND = "snmpv3-authpriv"
@@ -657,22 +669,18 @@ def _checked_role_boundary(
             "%s: account_role %r requires role_boundary %r, got %s"
             % (where, ADMIN_BOUNDED_ROLE, CATALOGUE_ROLE_BOUNDARY, type(item.get("role_boundary")).__name__)
         )
-    if platform not in ADMIN_BOUNDED_PLATFORMS:
+    if _cs().inventory___checked_role_boundary(platform, _admin_bounded_platforms()):
         raise RoleError(
             "%s: account_role %r is accepted only for a supported ssh_platform"
             " account (%s); use %r, got ssh_platform %r"
-            % (where, ADMIN_BOUNDED_ROLE, ", ".join(sorted(ADMIN_BOUNDED_PLATFORMS)),
+            % (where, ADMIN_BOUNDED_ROLE, ", ".join(sorted(_admin_bounded_platforms())),
                ACCOUNT_ROLE, platform)
         )
     return CATALOGUE_ROLE_BOUNDARY
 
 
 def ios_management_read_only(queries, roots, read_inventory, snmp_credential):
-    """Limit privileged IOS enrollment to fixed reads and optional log interface scope."""
-    populated = {name for name, values in read_inventory.items() if values}
-    allowed_inventory = {"interfaces"} if XE_LOG_HISTORY in queries else set()
-    return (bool(queries) and set(queries) <= IOS_ADMIN_READS and not roots
-            and populated <= allowed_inventory and snmp_credential is None)
+    return _cs().inventory__ios_management_read_only(queries, roots, read_inventory, snmp_credential)
 
 
 def configuration_access_only(queries, roots, read_inventory, snmp_credential):
@@ -796,10 +804,8 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
                 % (where, error)
             ) from None
     with _field("helper.enabled_queries"):
-        if platform == "cisco_xe" and role == ADMIN_BOUNDED_ROLE and (
-            set(queries) - IOS_XE_ADMIN_READS or (not queries and "read" not in read_inventory.get("config_access", ()))
-        ):
-            raise RoleError("%s: an IOS XE admin-bounded account is limited to supported diagnostic queries" % where)
+        _cs().inventory__section(where, platform, role, queries, read_inventory,
+                                  ADMIN_BOUNDED_ROLE=ADMIN_BOUNDED_ROLE, RoleError=RoleError)
     with _field("helper.configuration_limits"):
         try:
             configuration_limits = ConfigurationLimits.from_mapping(item.get('configuration_limits', {}))
@@ -849,15 +855,13 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
         snmp_credential = _checked_snmp_credential(where, item.get("snmp_credential"), kinds)
     with _field("helper.intent"):
         intent = _checked_intent(item.get("intent", {}))
-    if platform == "cisco_ios" and role == ADMIN_BOUNDED_ROLE:
-        with _field("helper.account_role"):
-            if not ios_management_read_only(queries, roots, read_inventory, snmp_credential):
-                raise RoleError("%s: an IOS admin-bounded account is limited to supported diagnostic queries" % where)
+    _cs().check_ios_account(where, platform, role, queries, roots, read_inventory, snmp_credential,
+                            ADMIN_BOUNDED_ROLE=ADMIN_BOUNDED_ROLE, RoleError=RoleError, _field=_field)
     _fabric_engine().check_section(where, entry, platform, role, queries, roots, read_inventory, snmp_credential,
                                    inventory_error=InventoryError, role_error=RoleError)
     _zoneflex().check_section(where, entry, kinds, platform, role, queries, roots, read_inventory, snmp_credential,
                               inventory_error=InventoryError, role_error=RoleError)
-    if catalog_platform(platform) in CONFIG_ONLY_ADMIN_PROFILES and role == ADMIN_BOUNDED_ROLE:
+    if catalog_platform(platform) in _config_only_admin_profiles() and role == ADMIN_BOUNDED_ROLE:
         with _field("helper.account_role"):
             if not configuration_access_only(queries, roots, read_inventory, snmp_credential):
                 raise RoleError("%s: a configuration admin-bounded account is limited to config_access" % where)
@@ -895,10 +899,9 @@ def _fortios_read_only_refused_queries():
     return tuple(name for name, entry in READ_QUERIES["fortinet"].items() if entry.read_only_account == "refused")
 
 
-def __getattr__(name):
-    if name == "FORTIOS_READ_ONLY_REFUSED_QUERIES":
-        return _fortios_read_only_refused_queries()
-    raise AttributeError(name)
+__getattr__ = deferred.attributes(
+    __name__, FORTIOS_READ_ONLY_REFUSED_QUERIES=_fortios_read_only_refused_queries,
+    ADMIN_BOUNDED_PLATFORMS=_admin_bounded_platforms, CONFIG_ONLY_ADMIN_PROFILES=_config_only_admin_profiles)
 
 
 def section_warnings(name: str, section: Any) -> list:

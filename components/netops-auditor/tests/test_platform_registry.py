@@ -89,11 +89,18 @@ def test_native_catalogs_use_plugin_resources_and_scope_markers():
 
 
 def test_check_refuses_registration_after_engine_assembly(monkeypatch):
-    monkeypatch.setattr(engine, "_ADAPTED", dict(engine._ADAPTED))
-    engine.rule_engine()
+    from netops_auditor import plugin_host
+    from netops_core import rules
+
+    audit = plugin_host.cisco_audit()
+    monkeypatch.setattr(audit, "_ADAPTED", dict(audit._ADAPTED))
+    assembled = engine.rule_engine()
     with pytest.raises(engine.CheckError, match="already assembled"):
-        engine.check("late_check")(lambda tree: ())
-    assert "late_check" not in engine._ADAPTED
+        audit.check("late_check")(lambda tree: ())
+    assert "late_check" not in audit._ADAPTED
+    check = assembled.checks[engine.load_catalog("cisco-ios")[0].check]
+    with pytest.raises(engine.CheckError, match="duplicate check " + check.name):
+        rules.RuleEngine(assembled.catalogs, [check, check], assembled.schema)
 
 
 FABRIC_ENGINE_CONFIG = Path(__file__).parent / "fixtures" / "fabric-engine" / "running-verbose-4220-fe9330.conf"

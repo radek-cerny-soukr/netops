@@ -12,16 +12,17 @@ from netops_core.registry import layer
 from netops_core.read import counter_join
 
 from . import plugin_host
-from .normalization import normalize_port
+from .normalization import normalize_mac, normalize_port, output_status
 from .query_catalog import READ_QUERIES
 from .read_policy import _validate_slot, enrolled_interface
 
 _ar = layer(Family.ARISTA, "read.hport")
 _ju = layer(Family.JUNIPER, "read.hport")
+_cs = plugin_host.cs_layer("read.hport")
 
 FIELDS = ('port', 'rx_errors', 'crc', 'tx_errors', 'discards_in', 'discards_out',
           'last_flap', 'link_flaps', 'carrier_transitions')
-PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos', *_ar.PROFILES, 'exos', *_ju.PROFILES)
+PROFILES = (*_cs.port_errors__PROFILES, *_ar.PROFILES, 'exos', *_ju.PROFILES)
 IGNORED_COLUMNS = {'Align-Err', 'UnderSize', 'Single-Col', 'Multi-Col', 'Late-Col',
                    'Excess-Col', 'Exces-Col', 'Carri-Sen', 'Runts', 'Giants', 'Symbol', 'Align',
                    'Stomped-CRC', 'SQETest-Err', 'Deferred-Tx', 'IntMacTx-Er', 'IntMacRx-Er', 'Symbol-Err'}
@@ -56,21 +57,13 @@ def request(profile, interface):
         def validate(value, query):
             return _validate_slot(value, READ_QUERIES[profile][query].slots['interface'].kind)
         return _ju.request(profile, interface, normalize_port=normalize_port, validate=validate)
-    query = extreme.QUERY if extreme else 'interfaces_counters_errors'
-    filters, parameters = {}, {}
+    if not extreme:
+        return _cs.port_errors__request(profile, interface)
+    filters = {}
     if interface is not None:
-        if extreme:
-            value = extreme.port(interface)
-        else:
-            slot_query = 'interface_errors'
-            value = _validate_slot(normalize_port(interface)['name'], READ_QUERIES[profile][slot_query].slots['interface'].kind)
+        value = extreme.port(interface)
         filters['port'] = normalize_port(value)['name']
-        if profile == 'cisco_nxos' and '.' in value:
-            # NX-OS accepts the bounded counter command on configured Ethernet subinterfaces.
-            # A switch-wide counter read cannot substitute for it.
-            query = 'interface_errors'
-            parameters['interface'] = value
-    return query, parameters, filters
+    return extreme.QUERY, {}, filters
 
 
 def _metadata(value):
@@ -117,168 +110,10 @@ def _tabular(profile, text):
     return join, unknown
 
 
-_IOS_CLEARING = re.compile(r'Last clearing of "show interface" counters (.+)')
-_IOS_CLEARING_CLOCK = re.compile(r'([0-9]{1,8}):([0-5][0-9]):([0-5][0-9])')
-_IOS_CLEARING_AGE = re.compile(r'(?:[0-9]{1,8}[ywdhms]){1,6}')
-_IOS_CLEARING_UNITS = {'y': 31536000, 'w': 604800, 'd': 86400, 'h': 3600, 'm': 60, 's': 1}
-IOS_DETAIL_HEADER = re.compile(
-    r'(\S+) is (up|down|administratively down|reset|deleted), line protocol is (?:up|down)'
-    r'(?: \([\w -]+\))?(?:\s*, Autostate (?:Enabled|Disabled))?'
-)
-
-
-def _ios_clearing_value(value):
-    return (isinstance(value, str) and (value == 'never' or _IOS_CLEARING_CLOCK.fullmatch(value)
-                                       or _IOS_CLEARING_AGE.fullmatch(value)))
-
-
-def _ios_clearing_age(value):
-    """Age and display resolution of an IOS last-clearing duration."""
-    if clock := _IOS_CLEARING_CLOCK.fullmatch(value):
-        hours, minutes, seconds = map(int, clock.groups())
-        return hours * 3600 + minutes * 60 + seconds, 1
-    parts = [(int(count), _IOS_CLEARING_UNITS[unit])
-             for count, unit in re.findall(r'([0-9]+)([ywdhms])', value)]
-    return sum(count * unit for count, unit in parts), parts[-1][1]
-
-
-def _ios_clearing_changed(before, after, interval):
-    if before is None or after is None or interval is None or interval <= 0:
-        return False
-    if 'never' in (before, after):
-        return before != after
-    old_age, old_resolution = _ios_clearing_age(before)
-    new_age, new_resolution = _ios_clearing_age(after)
-    # The displayed durations are rounded down. Compare the possible clearing times
-    # and allow one second for capture timing on opposite sides of a CLI refresh.
-    shift = interval + old_age - new_age
-    return shift > new_resolution + 1 or shift < -old_resolution - 1
-
-
-def ios_details(text, *, xe=False):
-    """Whole `show interfaces`; resets and Last input/output are not flap evidence."""
-    rows, unknown, current = [], [], None
-    operational = False
-    deleted = False
-    metadata = (
-        r'Hardware is .+', r'Description:.*', r'Internet address is \S+',
-        r'MTU \d+ bytes, BW \d+ Kbit/sec, DLY \d+ usec,',
-        r'reliability \d+/\d+, txload \d+/\d+, rxload \d+/\d+',
-        r'Encapsulation .+', r'Keepalive (?:set \(.+\)|not supported)',
-        r'(?:Auto|Full|Half)[ -]Duplex, .*', r'(?:Full|Half)-duplex, .*',
-        r'(?:output flow-control is \w+, input flow-control is \w+|input flow-control is \w+, output flow-control is \w+)',
-        r'ARP type: .+', r'Last input .+, output .+, output hang .+',
-        r'Queueing strategy: .+',
-        r'Output queue: \d+/\d+(?:/\d+/\d+)? \(size/max(?: total/threshold/drops)?\)',
-        r'\d+ minute (?:input|output) rate \d+ bits/sec, \d+ packets/sec',
-        r'\d+ packets (?:input|output), \d+ bytes(?:, \d+ (?:no buffer|underruns))?',
-        r'(?:Received|Output) \d+ broadcasts \(\d+ (?:IP )?multicasts\)',
-        r'\d+ runts, \d+ giants, \d+ throttles',
-        r'\d+ watchdog, \d+ multicast, \d+ pause input',
-        r'\d+ input packets with dribble condition detected', r'\d+ unknown protocol drops',
-        r'\d+ babbles, \d+ late collision, \d+ deferred',
-        r'\d+ lost carrier, \d+ no carrier(?:, \d+ pause output)?',
-        r'\d+ output buffer failures, \d+ output buffers swapped out',
-        r'Restart-Delay is \d+ secs', r'Conversations\s+\d+/\d+/\d+ \(active/max active/max total\)',
-        r'Reserved Conversations \d+/\d+ \(allocated/max allocated\)',
-        r'Available Bandwidth \d+ kilobits/sec',
-    )
-    for number, raw in enumerate(text.splitlines(), 1):
-        value = re.sub(r'\x1b\[[0-9;]*[A-Za-z]', '', raw).strip()
-        if not value or _metadata(value):
-            continue
-        match = IOS_DETAIL_HEADER.fullmatch(value)
-        if match:
-            deleted = match[2] == 'deleted'
-            if deleted:
-                current = None
-                continue
-            current = record(match[1])
-            operational = match[2] == 'up'
-            rows.append(current)
-            if xe:
-                current.update(dict.fromkeys(TRAFFIC_FIELDS))
-            continue
-        if deleted and raw[:1].isspace():
-            continue
-        if current is not None:
-            if clearing := _IOS_CLEARING.fullmatch(value):
-                if _ios_clearing_value(clearing[1]):
-                    current['last_counter_clear'] = clearing[1]
-                continue
-            if xe:
-                packets = re.fullmatch(r'\d+ packets (input|output), (\d+) bytes(?:, \d+ (?:no buffer|underruns))?', value)
-                if packets:
-                    current['rx_octets' if packets[1] == 'input' else 'tx_octets'] = int(packets[2])
-                    continue
-                speed = re.fullmatch(r'(?:Full|Half)-duplex, (\d+(?:\.\d+)?)\s*(Mb/s|Gb/s)(?:, .*)?', value)
-                if speed and operational:
-                    current['link_speed_bps'] = int(float(speed[1]) * (1_000_000 if speed[2] == 'Mb/s' else 1_000_000_000))
-                    continue
-            match = re.fullmatch(r'(\d+) input errors, (\d+) CRC(?:, \d+ (?:frame|overrun|ignored|abort))*', value)
-            if match:
-                current.update(rx_errors=int(match[1]), crc=int(match[2]))
-                continue
-            match = re.fullmatch(r'(\d+) output errors(?:, \d+ collisions)?, \d+ interface resets', value)
-            if match:
-                current['tx_errors'] = int(match[1])
-                continue
-            match = re.fullmatch(r'Input queue: \d+/\d+/(\d+)/\d+ \(size/max/drops/flushes\)(?:; Total output drops: (\d+))?', value)
-            if match:
-                current['discards_in'] = int(match[1])
-                if match[2] is not None:
-                    current['discards_out'] = int(match[2])
-                continue
-            match = re.fullmatch(r'(\d+) carrier transitions\s+DCD=\w+\s+DSR=\w+\s+DTR=\w+\s+RTS=\w+\s+CTS=\w+', value)
-            if match:
-                current['carrier_transitions'] = int(match[1])
-                continue
-            if any(re.fullmatch(pattern, value) for pattern in metadata):
-                continue
-        unknown.append({'line': number, 'text': raw})
-    return rows, unknown
-
-
-def nxos_details(text):
-    """Read the cumulative counters and operational speed of one Ethernet port."""
-    header = re.findall(r'(?m)^(Ethernet[0-9/]+) is (up|down)(?:[ \t]+[^\n]*)?[ \t]*$', text)
-    if len(header) != 1:
-        return [], [{'line': 1, 'text': 'missing or ambiguous NX-OS interface header'}]
-    name, state = header[0]
-    row = record(name)
-    row.update(dict.fromkeys(TRAFFIC_FIELDS))
-    patterns = {
-        'rx_octets': r'[0-9]+ input packets[ \t]+([0-9]+) bytes',
-        'tx_octets': r'[0-9]+ output packets[ \t]+([0-9]+) bytes',
-        'rx_errors': r'([0-9]+) input errors?[ \t]+[0-9]+ short frame',
-        'tx_errors': r'([0-9]+) output errors?[ \t]+[0-9]+ collision',
-        'crc': r'[0-9]+ runts[ \t]+[0-9]+ giants[ \t]+([0-9]+) CRC',
-        'discards_in': r'[0-9]+ input with dribble[ \t]+([0-9]+) input discard',
-        'discards_out': r'[0-9]+ lost carrier[ \t]+[0-9]+ no carrier[ \t]+[0-9]+ babble[ \t]+([0-9]+) output discard',
-    }
-    unknown = []
-    for field, pattern in patterns.items():
-        hits = re.findall(r'(?m)^[ \t]+' + pattern + r'(?:[ \t].*)?$', text)
-        if len(hits) == 1:
-            row[field] = int(hits[0])
-        else:
-            unknown.append({'line': 1, 'text': 'missing or ambiguous NX-OS counter: ' + field})
-    speeds = re.findall(r'(?m)^[ \t]+(?:full|half)-duplex, ([0-9]+) (Mb|Gb)/s(?:,.*)?[ \t]*$', text)
-    if state == 'up' and len(speeds) == 1:
-        value, scale = speeds[0]
-        row['link_speed_bps'] = int(value) * (1_000_000 if scale == 'Mb' else 1_000_000_000)
-    flaps = re.findall(r'(?m)^[ \t]+Last link flapped[ \t]+([^\r\n]*\S)[ \t]*$', text)
-    if len(flaps) == 1:
-        row['last_flap'] = flaps[0]
-    return [row], unknown
-
-
 def parse(profile, text, command=None):
-    # Whole `show interfaces` or the bounded `show interfaces <if>` (router ports); not `... counters errors`.
-    if profile in ('cisco_ios', 'cisco_xe') and command and re.fullmatch(r'show interfaces(?: \S+)?', command):
-        return ios_details(text, xe=profile == 'cisco_xe' and command != 'show interfaces')
-    if profile == 'cisco_nxos' and command and re.fullmatch(r'show interface Ethernet[0-9/]+', command):
-        return nxos_details(text)
+    parsed = _cs.port_errors__parse(profile, text, command)
+    if parsed is not None:
+        return parsed
     if extreme := _extreme(profile):
         return extreme.exos(text, record=record, _metadata=_metadata)
     parsed = _ju.port_errors_parse(profile, text, command, record=record, normalize_port=normalize_port, _metadata=_metadata)
@@ -322,18 +157,14 @@ def finalize(result):
         result['ok'] = result['coverage']['complete'] = False
         result['warnings'].append('counter_values_absent')
     _ju.finalize(result)
-    if result.get('profile') == 'cisco_xe' and any(
-            'rx_octets' in row and any(row.get(field) is None for field in ('rx_octets', 'tx_octets', 'rx_errors', 'tx_errors'))
-            for row in result['records']):
-        result['coverage']['complete'] = False
-        if 'interface_sample_incomplete' not in result['warnings']:
-            result['warnings'].append('interface_sample_incomplete')
-    return result
+    return _cs.port_errors__finalize(result)
 
 
 def read(auth, interface, query_read):
     from . import tables
     profile = auth.ssh_platform
+    if profile in _cs.port_errors__PROFILES:
+        return _cs.port_errors__read(auth, interface, query_read)
     query, parameters, filters = request(profile, interface)
 
     def fetch(name, params=None):
@@ -343,48 +174,8 @@ def read(auth, interface, query_read):
 
     if query is None:
         return tables.parse(profile, 'interface_errors', None, '', status='unsupported')
-    primary, fallback_query, fallback_parameters = query, 'interfaces_details', {}
-    bounded = {}
-    if profile == 'cisco_nxos' and interface is not None:
-        scope = nxos_detail_scope(interface, auth.enabled_queries, auth.read_inventory)
-        if scope is not None:
-            primary, parameters = 'interface_details', scope
-    if profile == 'cisco_xe' and interface is not None:
-        bounded = bounded_queries(profile, interface, auth.enabled_queries, auth.read_inventory)
-        if bounded:
-            if 'interface_details' in bounded:
-                primary, parameters = 'interface_details', bounded['interface_details']
-                fallback_query, fallback_parameters = 'interface_errors', bounded.get('interface_errors', {})
-            else:
-                primary, parameters = 'interface_errors', bounded['interface_errors']
-                fallback_query = 'interface_details'
-    if profile == 'cisco_ios' and interface is not None:
-        # router ports (IOS only, verified on IOSvL2): an enrolled port with a slot query enabled is read only with its per-port
-        # queries (`show interfaces <if> counters errors`, then `show interfaces <if>`), exactly the set the proxy
-        # authorizes for it (proxy.py, bounded_queries); a missing one is skipped, never replaced by a whole-switch read.
-        # Without any usable per-port query the whole tables stay the source.
-        bounded = bounded_queries(profile, interface, auth.enabled_queries, auth.read_inventory)
-        if bounded:
-            primary, parameters = 'interface_errors', bounded.get('interface_errors', {})
-            fallback_query, fallback_parameters = 'interface_details', bounded.get('interface_details', {})
-    if bounded and primary not in bounded:
-        result = tables.parse(profile, 'interface_errors', primary, '', status='permission_denied')
-    else:
-        result = fetch(primary, parameters)
-    if bounded and fallback_query not in bounded and result['status'] in ('unsupported', 'permission_denied', 'empty'):
-        result['warnings'].append('one_port_details_query_not_enabled')
-        result['hint'] = ('interface_details is not enabled for this port; the whole-switch `show interfaces` '
-                          'is not read for a one-port request, so the counters are incomplete')
-    elif profile in ('cisco_ios', 'cisco_xe') and result['status'] in ('unsupported', 'permission_denied', 'empty'):
-        fallback = fetch(fallback_query, fallback_parameters)
-        if fallback['status'] in ('ok', 'empty', 'unparsed'):
-            fallback['sources'] = result['sources'] + fallback['sources']
-            fallback['warnings'].append('counters_unavailable_used_interfaces_details'
-                                        if fallback_query != 'interface_errors' else 'details_unavailable_used_interface_errors')
-            result = fallback
-        else:
-            result = counter_join.merge([result, fallback], COUNTERS + TRAFFIC_FIELDS)
-    elif extreme := _extreme(profile):
+    result = fetch(query, parameters)
+    if extreme := _extreme(profile):
         result = extreme.read_errors(result, fetch, COUNTERS + TRAFFIC_FIELDS)
     elif profile in _ar.PROFILES:
         secondary, warning = _ar.port_errors_read(profile, result['status'], auth.enabled_queries)
@@ -392,58 +183,18 @@ def read(auth, interface, query_read):
             result = counter_join.merge([result, fetch(secondary)], COUNTERS + TRAFFIC_FIELDS)
         elif warning:
             result['warnings'].append(warning)
-    if profile == 'cisco_xe' and bounded and any(row['port'] != filters['port'] for row in result['records']):
-        result.update(status='unparsed', ok=False)
-        result['coverage']['complete'] = False
-        result['warnings'].append('answer_for_another_interface')
     result['records'] = [row for row in result['records'] if all(row.get(k) == v for k, v in filters.items())]
     return finalize(result)
-
-
-def nxos_detail_scope(interface, enabled_queries, inventory):
-    if 'interface_details' not in enabled_queries:
-        return None
-    kind = READ_QUERIES['cisco_nxos']['interface_errors'].slots['interface'].kind
-    port = _validate_slot(normalize_port(interface)['name'], kind)
-    listed = inventory.get('interfaces', ())
-    if '.' not in port and port in listed:
-        return {'interface': port}
-    return None
-
-
-def bounded_queries(profile, interface, enabled_queries, inventory):
-    """IOS/IOS XE per-port slot queries usable for an enrolled interface, with their parameters."""
-    listed = set((inventory or {}).get('interfaces', ()))
-    found = {}
-    for name in ('interface_errors', 'interface_details'):
-        if name not in enabled_queries:
-            continue
-        try:
-            value = _validate_slot(interface, READ_QUERIES[profile][name].slots['interface'].kind)
-        except (ValueError, TypeError):
-            continue
-        kind = READ_QUERIES[profile][name].slots['interface'].kind
-        enrolled = [item for item in (interface, value) if enrolled_interface(item, kind, listed)]
-        if enrolled:
-            found[name] = {'interface': enrolled[0]}
-    return found
 
 
 def read_cost(profile, interface, enabled_queries):
     return 1 + (_extreme(profile) is not None or
                 _ar.read_cost(profile, enabled_queries) or
-                profile in ('cisco_ios', 'cisco_xe'))
+                _cs.port_errors__read_cost(profile, interface, enabled_queries))
 
 
 def output_state(profile, query, text, state, rc):
-    # IOS hides commands behind syntax errors too. For this optional switch
-    # counter table report unsupported; the fallback is separately authorized.
-    if (profile in ('cisco_ios', 'cisco_xe') and query in ('interfaces_counters_errors', 'interface_errors')
-            and state == 'permission_denied' and rc in (0, None)):
-        from .normalization import output_status
-        if output_status(text) == 'unsupported':
-            return 'unsupported'
-    return state
+    return _cs.port_errors__output_state(profile, query, text, state, rc)
 
 
 # Counter deltas and short output modes (1.0.12 X-08). The Helper keeps no state
@@ -511,7 +262,7 @@ def decode_baseline(token, key):
             or not isinstance(document['k'], str) or type(document['t']) not in (int, float)
             or not math.isfinite(document['t']) or not isinstance(rows, dict)
             or not isinstance(clearing, dict)
-            or not all(port in rows and _ios_clearing_value(value) for port, value in clearing.items())
+            or not _cs.port_errors__decode_baseline(clearing, rows)
             or not all(isinstance(port, str) and isinstance(values, list) and len(values) in (len(COUNTERS), len(COUNTERS + TRAFFIC_FIELDS))
                        and all(value is None or type(value) is int and value >= 0 for value in values)
                        for port, values in rows.items())):
@@ -527,26 +278,6 @@ def decode_baseline(token, key):
 
 def _nonzero(row):
     return [field for field in COUNTERS if isinstance(row.get(field), int) and row[field] > 0]
-
-
-def _nxos_flap_in_interval(age, interval):
-    """One observed flap is possible evidence; NX-OS supplies no cumulative flap count."""
-    if interval is None or interval <= 0 or age is None:
-        return None
-    if age.lower() == 'never':
-        return False
-    from .ios_ports import _seconds
-    weeks = re.fullmatch(r'([0-9]{1,6})week\(s\)[ \t]+([0-9]{1,6})day\(s\)', age)
-    if weeks:  # NX-OS ages over a week, e.g. `1week(s) 0day(s)`, have a resolution of one day
-        seconds, resolution = (int(weeks[1]) * 7 + int(weeks[2])) * 86400, 86400
-    else:
-        seconds = _seconds(age)
-        if seconds is None:
-            return None
-        resolution = 1 if ':' in age else 3600 if age.endswith('h') else 86400 if age.endswith('d') else 604800
-    if seconds >= interval:
-        return False
-    return True if seconds + resolution <= interval else None
 
 
 def shape(result, key, baseline=None, summary=None):
@@ -592,8 +323,8 @@ def shape(result, key, baseline=None, summary=None):
                 new += 1
                 changed.append(row)
                 continue
-            clearing_changed = _ios_clearing_changed(before.get('last_counter_clear'),
-                                                     row.get('last_counter_clear'), interval)
+            clearing_changed = _cs.port_errors___ios_clearing_changed(before.get('last_counter_clear'),
+                                                                      row.get('last_counter_clear'), interval)
             if clearing_changed:
                 row['counter_status'] = 'counters_reset'
             delta, reset = {}, []
@@ -611,7 +342,7 @@ def shape(result, key, baseline=None, summary=None):
             resets += bool(reset or clearing_changed)
             if reset or clearing_changed or any(delta.values()):
                 changed.append(row)
-        if _ju.shape(result.get('profile')) or result.get('profile') in ('cisco_nxos', 'cisco_xe'):
+        if _ju.shape(result.get('profile')) or _cs.port_errors__shape(result.get('profile')):
             for row in records:
                 delta = row['delta'] or {}
                 row['errors_per_minute'] = {
@@ -620,13 +351,13 @@ def shape(result, key, baseline=None, summary=None):
                     for field in ('rx_errors', 'tx_errors', 'crc')
                 }
         for row in records:
-            if 'rx_octets' not in row or (result.get('profile') == 'cisco_xe' and not complete):
+            if 'rx_octets' not in row or _cs.port_errors__shape__skipped(result.get('profile'), complete):
                 continue
             before = previous.get(row['port'], {})
             speed = row['link_speed_bps']
             stable_speed = speed if speed and speed == before.get('link_speed_bps') else None
             sample = {'interval_seconds': round(interval, 3) if interval is not None else None,
-                      'flap_observed_since_baseline': _nxos_flap_in_interval(row['last_flap'], interval)}
+                      'flap_observed_since_baseline': _cs.port_errors___nxos_flap_in_interval(row['last_flap'], interval)}
             clearing_changed = row.get('counter_status') == 'counters_reset'
             if clearing_changed:
                 sample['status'] = 'counters_reset'
@@ -671,3 +402,31 @@ def shape(result, key, baseline=None, summary=None):
     report['ports_listed'] = len(result['records'])
     result['summary'] = report
     return result
+
+
+# One binding serves every module of the role whose Cisco part is in the plugin. The table registry imports this
+# module, so the layer asks for it at each parse.
+from . import ip_interfaces, optics, port_vlan, switch_dhcp  # noqa: E402
+
+
+def _tables():
+    from . import tables
+    return tables
+
+
+_cs.bind_tables(_tables)
+_cs.bind_normalization(normalize_port, normalize_mac, output_status)
+_cs.bind_policy(_validate_slot, enrolled_interface, READ_QUERIES)
+_cs.bind_port_errors(record, tabular, _metadata, finalize, COUNTERS, TRAFFIC_FIELDS)
+_cs.bind_port_vlan(port_vlan.row, port_vlan.campus_interfaces, port_vlan.trunks, port_vlan.membership, port_vlan.combine)
+_cs.bind_ip_interfaces(ip_interfaces.name, ip_interfaces.address, ip_interfaces.SVI)
+_cs.bind_optics(optics._empty, optics._blank_metric, optics._number)
+_cs.bind_dhcp(switch_dhcp._IPV4, switch_dhcp._ipv4)
+plugin_host.cs_layer("read.cdp").bind_parsers(_tables, normalize_port)
+
+# The names whose code is in the plugin, for the modules that read them here.
+IOS_DETAIL_HEADER = _cs.port_errors__IOS_DETAIL_HEADER
+ios_details = _cs.port_errors__ios_details
+nxos_details = _cs.port_errors__nxos_details
+nxos_detail_scope = _cs.port_errors__nxos_detail_scope
+bounded_queries = _cs.port_errors__bounded_queries

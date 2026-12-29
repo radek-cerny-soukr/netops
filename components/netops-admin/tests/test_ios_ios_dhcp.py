@@ -7,10 +7,13 @@ import pytest
 from conftest import request_bytes
 from fake_ios import FakeIos
 from test_ios import make_runtime, steps
-from netops_admin import engine, exec_ios, execute, ios
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ios_ios_dhcp"
 POOL = "NETOPS-IOS-DHCP-POOL"

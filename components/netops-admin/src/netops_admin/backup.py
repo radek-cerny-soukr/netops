@@ -88,12 +88,13 @@ def _save(directory, prefix, data, keep, key, *, magic=MAGIC, verify_readback=Fa
                         previous.append((info.st_mtime_ns, path))
             previous.sort(reverse=True)
             if read_previous is not None:
-                # Formats that carry device identity (IOS v2): authenticate every candidate and keep
+                # Formats that carry device identity: authenticate every candidate and keep
                 # archives that cannot be verified for this device; they are never pruned.
                 retained_candidates = []
                 for _, path in previous:
                     try:
-                        read_previous(path)
+                        with plugin_host.converting():
+                            read_previous(path)
                     except Rejected:
                         continue
                     retained_candidates.append(path)

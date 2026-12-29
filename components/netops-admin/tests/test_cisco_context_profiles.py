@@ -10,10 +10,16 @@ import pytest
 from fake_cisco_routing import FakeCiscoRouting
 from fake_ios import FakeIos
 from fake_nxos import FakeNxos
-from netops_admin import engine, exec_ios, exec_nxos, execute, ios, nxos, nxos_overlay_profiles, prediction
+from netops_admin import engine, execute, plugin_host, prediction
 from netops_admin.errors import Rejected
 from test_cisco_routing_profiles import NODES, add, planned, request
 from test_ios import make_runtime
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+ios = plugin_host.cisco_layer("plan.ios")
+nxos = plugin_host.cisco_layer("plan.nxos")
+nxos_overlay_profiles = plugin_host.cisco_layer("plan.nxos_overlay_profiles")
 
 
 def base(platform):
@@ -854,6 +860,6 @@ object-group ip address Clients
 def test_overlay_rejects_an_inactive_configured_trunk_that_carries_the_vlan():
     text = overlay_config().replace("interface Ethernet1/48\n", "interface Ethernet1/48\n"
                                     "  switchport mode trunk\n  switchport trunk allowed vlan 233-235\n")
-    snapshot = nxos.load(text, FakeNxos().firmware)
+    snapshot = engine.adapter_for("nxos").load(text, FakeNxos().firmware)
     with pytest.raises(Rejected, match="overlay VLAN is on a trunk"):
         nxos_overlay_profiles.protect_trunks(snapshot, "vxlan-vlan-vni", "234", set())

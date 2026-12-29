@@ -12,44 +12,11 @@ from netops_core.read.query import (  # noqa: F401
     VISIBILITY_CLASSES, Query, SequenceQuery, Slot, slot_contract,
 )
 
-CISCO_IOS_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_ios_interface"),
-})
-CISCO_IOS_PHYSICAL_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_ios_physical_interface"),
-})
-CISCO_IOS_SWITCHPORT: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_ios_switchport"),
-})
-CISCO_XE_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_xe_interface"),
-})
-CISCO_XE_PHYSICAL_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_xe_physical_interface"),
-})
-CISCO_XE_SWITCHPORT: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_xe_switchport"),
-})
-CISCO_NXOS_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_nxos_interface"),
-})
-CISCO_NXOS_ERRORS_INTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_nxos_errors_interface"),
-})
-CISCO_NXOS_NON_SUBINTERFACE: Mapping[str, Slot] = MappingProxyType({
-    "interface": Slot("interfaces", "cisco_nxos_non_subinterface"),
-})
 SERVICE: Mapping[str, Slot] = MappingProxyType({
     "service": Slot("services", "service"),
 })
 ADDRESS: Mapping[str, Slot] = MappingProxyType({
     "address": Slot("addresses", "address"),
-})
-IPV4_ADDRESS: Mapping[str, Slot] = MappingProxyType({
-    "address": Slot("addresses", "ipv4_address"),
-})
-IPV6_ADDRESS: Mapping[str, Slot] = MappingProxyType({
-    "address": Slot("addresses", "ipv6_address"),
 })
 IPV4_LOOKUP: Mapping[str, Slot] = MappingProxyType({
     "address": Slot("addresses", "ipv4_lookup"),
@@ -57,3 +24,16 @@ IPV4_LOOKUP: Mapping[str, Slot] = MappingProxyType({
 SWITCH: Mapping[str, Slot] = MappingProxyType({
     "switch": Slot("switches", "switch"),
 })
+
+
+def __getattr__(name):
+    from netops_core import registry
+    from netops_core.api import Family
+
+    if name not in (
+        "CISCO_IOS_INTERFACE", "CISCO_IOS_PHYSICAL_INTERFACE", "CISCO_IOS_SWITCHPORT",
+        "CISCO_NXOS_ERRORS_INTERFACE", "CISCO_NXOS_INTERFACE", "CISCO_NXOS_NON_SUBINTERFACE", "CISCO_XE_INTERFACE",
+        "CISCO_XE_PHYSICAL_INTERFACE", "CISCO_XE_SWITCHPORT",
+    ):
+        raise AttributeError(name)
+    return getattr(registry.layer(Family.CISCO, "read.query_catalog.model"), name)

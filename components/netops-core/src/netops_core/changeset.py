@@ -18,6 +18,18 @@ MAX_FILE_BYTES = 64 * 1024
 DOCUMENT_FIELDS = ("changeset_id", "reason", "user_request", "steps")
 
 
+def check_trunk_addition(new_ids, after, before, *, vlan_numbers, unrelated):
+    new = {int(vid) for vid in new_ids}
+    requested = after.get("allowed-vlans", "all" if after.get("mode") == "trunk" else "none")
+    desired = vlan_numbers(requested)
+    if unrelated(new, desired):
+        return
+    allowed = before.get("allowed-vlans", "all")
+    explicit = allowed not in ("all", "none") and requested != "all"
+    previous = vlan_numbers(allowed)
+    return new, desired, previous, explicit
+
+
 def step_request_id(changeset_id: str, index: int) -> str:
     """The request_id of step index (1-based): <changeset_id>:<NN>."""
     return "%s:%02d" % (changeset_id, index)

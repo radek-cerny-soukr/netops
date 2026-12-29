@@ -35,13 +35,17 @@ PROFILE_ORDER = (
     "fortiadc",
 )
 # Recorded query declarations of the native plugins (profile -> directory under tests/fixtures/real). The Extreme,
-# Linux and Ruckus recordings are kept outside the capture directories, whose entries the capture tests enumerate.
+# Linux, Cisco and Ruckus recordings are kept outside the capture directories, whose entries the capture tests enumerate.
+# Each Helper profile's registered queries are compared with its recorded declarations.
 RECORDED_CATALOGUES = {
     "fortinet": "fortinet",
     "fortiadc": "fortiadc",
     "exos": "extreme_exos_catalogue",
     "fabric_engine": "fabric_engine_catalogue",
     "linux": "linux_catalogue",
+    "cisco_ios": "cisco_ios_catalogue",
+    "cisco_xe": "cisco_xe_catalogue",
+    "cisco_nxos": "cisco_nxos_catalogue",
     "arista_eos": "arista_eos_catalogue",
     "juniper_junos": "juniper_junos_catalogue",
     "juniper_junos_els": "juniper_junos_els_catalogue",
@@ -115,11 +119,10 @@ def load_catalog() -> Mapping[str, Mapping[str, Any]]:
     for source_root in (ROOT / "src", ROOT.parent / "netops-core" / "src", ROOT.parents[1] / "src"):
         if str(source_root) not in sys.path:
             sys.path.insert(0, str(source_root))
-    from netops_core.api import Family
     from netops_core.domain import Operation, Role
     from netops_core.platforms import MANIFEST
-    from netops_helper import legacy, plugin_host
-    from netops_helper.query_catalog import READ_QUERIES, slot_contract
+    from netops_helper import plugin_host
+    from netops_helper.query_catalog import READ_QUERIES
 
     # The recorded declarations are independent of the registered plugin.
     originals = {profile: json.loads((ROOT / "tests/fixtures/real" / directory / "catalogue.json").read_text())
@@ -129,25 +132,18 @@ def load_catalog() -> Mapping[str, Mapping[str, Any]]:
         profile = spec.helper
         if profile is None:
             continue
-        original = None
-        if not Family[spec.vendor.upper()].adapted:
-            _fail(profile in originals, f"no independent declaration: {profile}")
-            original = originals[profile]
-            _fail(list(original) == list(READ_QUERIES[profile]), f"registered queries differ: {profile}")
+        _fail(profile in originals, f"no independent declaration: {profile}")
+        original = originals[profile]
+        _fail(list(original) == list(READ_QUERIES[profile]), f"registered queries differ: {profile}")
         for name, query in READ_QUERIES[profile].items():
-            if original is None:
-                # Slot metadata needs no host services. The release renderer runs with -I -S.
-                slots = plugin_host.plugin_call(name, spec.os, legacy.Slots(), services=())
-                _fail(slots == slot_contract(query), f"registered slots differ: {profile}/{name}")
-            else:
-                capability = registry.select(Operation(Role.HELPER, spec.os, name))
-                expected = original[name]["values"]
-                slots = [[k, v.inventory, v.kind, v.lookup_only] for k, v in query.slots.items()]
-                _fail(capability.slots == tuple(slot[0] for slot in expected["slots"])
-                      and slots == expected["slots"]
-                      and query.optional_slots == set(expected["optional_slots"])
-                      and query.filter_slots == set(expected["filter_slots"]),
-                      f"registered slots differ: {profile}/{name}")
+            capability = registry.select(Operation(Role.HELPER, spec.os, name))
+            expected = original[name]["values"]
+            slots = [[k, v.inventory, v.kind, v.lookup_only] for k, v in query.slots.items()]
+            _fail(capability.slots == tuple(slot[0] for slot in expected["slots"])
+                  and slots == expected["slots"]
+                  and query.optional_slots == set(expected["optional_slots"])
+                  and query.filter_slots == set(expected["filter_slots"]),
+                  f"registered slots differ: {profile}/{name}")
     return READ_QUERIES
 
 

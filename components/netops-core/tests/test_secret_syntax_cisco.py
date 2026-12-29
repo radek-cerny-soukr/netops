@@ -1,5 +1,5 @@
 """Dialect rules of the secret classes for Cisco IOS / IOS XE, NX-OS and Arista EOS
-(netops_core.disclosure.secret_syntax_cisco).
+(netops_core.disclosure.secret_syntax_indented and netops_core.plugins.cs.disclosure.secret_syntax_cisco).
 
 The rules mask only the value of a secret class; the keyword, type, algorithm, key id, names, addresses and the
 rest of the line stay (docs/security/secret-classes.md).  The syntax forms come from netops_core.secret_classes;
@@ -13,18 +13,19 @@ import re
 
 import pytest
 
-from netops_core.disclosure import secret_syntax_cisco as cisco
+from netops_core.disclosure import secret_syntax_indented as indented
+from netops_core.plugins.cs.disclosure import secret_syntax_cisco as cisco
 from netops_core.secret_classes import CLASSES
 
 # Synthetic probes are split so secret scanners do not flag them.
 _PEM_BEGIN = '-----BEGIN'
 
-R = cisco.REDACTED
+R = indented.REDACTED
 CISCO = ("ios", "nxos", "eos")
 
 
 def masked(line, dialect="ios", secrets=()):
-    return cisco.mask_command(line, dialect, secrets)[0]
+    return indented.mask_command(line, dialect, secrets)[0]
 
 
 # ---------------------------------------------------------------------------------------------------------------
@@ -43,7 +44,7 @@ TAXONOMY = [(item.id, syntax.platform, index, syntax.form) for item in CLASSES i
 def test_every_taxonomy_form_of_the_dialects_is_masked(case):
     class_id, platform, index, form = case
     value = "Kv%s%s%02dQz" % (re.sub(r"[^a-z]", "", class_id)[:6], platform, index)
-    masker = cisco.Masker(platform)
+    masker = indented.Masker(platform)
     lines = [masker.command(line)[0] for line in form.replace("{secret}", value).split(" / ")]
     assert value not in "\n".join(lines), (form, lines)
     # Only the value is replaced: the text before the first secret position stays as it was.
@@ -211,7 +212,7 @@ UNCHANGED = (
 @pytest.mark.parametrize("dialect", CISCO)
 @pytest.mark.parametrize("line", UNCHANGED)
 def test_exceptions_and_network_facts_are_returned_unchanged(dialect, line):
-    assert cisco.mask_command(line, dialect) == (line, 0)
+    assert indented.mask_command(line, dialect) == (line, 0)
 
 
 def test_free_text_masks_only_hashes_known_secrets_urls_and_private_keys():
@@ -223,12 +224,12 @@ def test_free_text_masks_only_hashes_known_secrets_urls_and_private_keys():
 
 def test_known_secrets_are_masked_in_every_line_and_merge_with_rule_values():
     assert masked("snmp-server community Kn0wn RO", "ios", ("Kn0wn",)) == "snmp-server community " + R + " RO"
-    assert cisco.mask_command("description uplink Kn0wn-x", "nxos", ("Kn0wn",)) == ("description uplink " + R + "-x", 1)
-    assert cisco.mask_command("hostname edge-Kn0wn", "eos", ("Kn0wn", "")) == ("hostname edge-" + R, 1)
+    assert indented.mask_command("description uplink Kn0wn-x", "nxos", ("Kn0wn",)) == ("description uplink " + R + "-x", 1)
+    assert indented.mask_command("hostname edge-Kn0wn", "eos", ("Kn0wn", "")) == ("hostname edge-" + R, 1)
 
 
 def test_multi_line_private_keys_and_public_blocks():
-    masker = cisco.Masker("ios")
+    masker = indented.Masker("ios")
     lines = ["crypto pki certificate chain TP", " certificate ca 01", "  3082FF00 password 0102", "  quit",
              "crypto key pubkey-chain rsa", " named-key peer", "  key-string", "   30819F30 secret 5", "  quit",
              f"{_PEM_BEGIN} ENCRYPTED PRIVATE KEY-----", "MIIBkey", " body2", "-----END ENCRYPTED PRIVATE KEY-----",
@@ -237,20 +238,20 @@ def test_multi_line_private_keys_and_public_blocks():
     assert out[:9] == lines[:9]            # certificate and public-key bodies: public material, no rule reads them
     assert out[9] == lines[9] and out[10] == R and out[11] == " " + R and out[12] == lines[12]
     assert out[13] == "snmp-server community " + R + " RO" and not masker.open
-    open_key = cisco.Masker("eos")
+    open_key = indented.Masker("eos")
     open_key.command(f"{_PEM_BEGIN} RSA PRIVATE KEY-----")
     assert open_key.open and open_key.command("end") == (R, 1)
     # An unindented line always ends a public block (a missing quit does not hide later rules).
-    public = cisco.Masker("ios")
+    public = indented.Masker("ios")
     for line in (" certificate ca 01", "  3082"):
         public.command(line)
     assert public.command("snmp-server community c RO")[0] == "snmp-server community " + R + " RO"
     # NX-OS and EOS have no IOS public blocks: their key-string always carries a value.
-    assert cisco.Masker("nxos").command("  key-string x")[0] == "  key-string " + R
+    assert indented.Masker("nxos").command("  key-string x")[0] == "  key-string " + R
 
 
 def test_unknown_dialect_is_refused():
     with pytest.raises(ValueError):
-        cisco.Masker("junos")
+        indented.Masker("junos")
     with pytest.raises(ValueError):
-        cisco.command_spans("snmp-server community x", "exos")
+        indented.command_spans("snmp-server community x", "exos")

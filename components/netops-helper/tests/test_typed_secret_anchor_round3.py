@@ -32,6 +32,7 @@ import pytest
 from netops.redaction import redact as product_redact
 from netops.redaction_spans import Marked
 from netops_core.disclosure import response_chain as core_chain
+from netops_core.plugins.cs.read import hcfg
 from netops_helper import sanitize as S
 from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
@@ -235,7 +236,7 @@ def test_helper_enable_rule_hides_both_value_tokens():
     # the earlier change: the rule hides the value tokens whole (as in r2); what a later rule of the
     # 1.0.8 chain took after an anchor among them is kept hidden by the floor of that chain.
     def sub(text):
-        return S.CISCO_ENABLE_ACCOUNT_SECRET.sub(S._replace_enable, text)
+        return S.CISCO_ENABLE_ACCOUNT_SECRET.sub(hcfg.sanitize___replace_enable, text)
 
     assert sub("enable algorithm-type scrypt secret $9$h set\npasswd x") == (
         "enable algorithm-type scrypt secret <REDACTED>\npasswd x")

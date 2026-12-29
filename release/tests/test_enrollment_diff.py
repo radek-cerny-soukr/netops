@@ -406,6 +406,44 @@ class SourceTrees(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stdout)
         self.assertIn("enrollment_diff: declared fingerprints PASS: changed=1 declared=1", proc.stdout)
 
+    def test_declared_added_and_removed_profiles_match_by_side_name_and_digest(self):
+        directory = self.repo / enrollment_diff.PROFILES
+        removed = directory / self.profiles[0]
+        added = directory / "added.json"
+        data = removed.read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        version = Tree(self.repo).version()
+        for side, profile in (("after", added), ("before", removed)):
+            with self.subTest(side=side):
+                record = dict(operation="admin_enroll", aspect="state", point="fingerprint", reason="test",
+                              before={}, after={})
+                record[side] = {profile.name: digest}
+                path = self.write_declaration([record])
+                pair = api_changes.read(None, path)
+                command = [sys.executable, "-B", str(TOOL), "--root", str(self.repo), "--from-ref", "v" + version,
+                           "--declared", pair["from"], pair["to"]]
+
+                def check(rc, message):
+                    result = subprocess.run(command, capture_output=True, text=True, timeout=60)
+                    self.assertEqual(result.returncode, rc, result.stdout + result.stderr)
+                    self.assertIn(message, result.stdout)
+
+                check(1, "missing: " + profile.name)
+                if profile == added:
+                    added.write_bytes(data)
+                else:
+                    removed.unlink()
+                check(0, "PASS: changed=1 declared=1")
+                record[side][profile.name] = "0" * 64
+                self.write_declaration([record])
+                check(1, "extra: " + profile.name)
+                self.write_declaration([])
+                check(1, "extra: " + profile.name)
+                if profile == added:
+                    added.unlink()
+                else:
+                    removed.write_bytes(data)
+
     def test_an_undeclared_changed_profile_fails(self):
         proc, check = self.declared_check([self.profiles[1]], edit=(1, 2))
         self.assertEqual((check["verdict"], check["extra"], check["missing"]), ("FAIL", [self.profiles[2]], []))
@@ -448,10 +486,10 @@ class SourceTrees(unittest.TestCase):
                   "after": {"a": new}, "reason": "test"}
         self.assertEqual(enrollment_diff.declared(self.write_declaration([record])), {"a": [old, new]})
         for records, message in (([record, dict(record, after={"a": other})], "at most one"),
-                                 ([dict(record, after={})], "maps of the same profiles"),
-                                 ([dict(record, before={"a": {}})], "maps of the same profiles"),
-                                 ([dict(record, before={"a": None})], "maps of the same profiles"),
-                                 ([dict(record, before=old, after=new)], "maps of the same profiles")):
+                                 ([dict(record, after=None)], "SHA-256 maps"),
+                                 ([dict(record, before={"a": {}})], "SHA-256 maps"),
+                                 ([dict(record, before={"a": None})], "SHA-256 maps"),
+                                 ([dict(record, before=old, after=new)], "SHA-256 maps")):
             with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
                 enrollment_diff.declared(self.write_declaration(records))
 
@@ -479,7 +517,7 @@ class ProfileImpact(unittest.TestCase):
         self.admin = self.repo / enrollment_diff.PROFILES
         shutil.copytree(ROOT / enrollment_diff.PROFILES, self.admin)
         self.plugins = self.repo / enrollment_diff.PLUGINS
-        for family in ("xt", "ft", "ar", "ju"):
+        for family in ("xt", "ft", "ar", "ju", "cs"):
             directory = Path(enrollment_diff.PLUGINS, family, "plan", "profiles")
             shutil.copytree(ROOT / directory, self.repo / directory)
         git(self.repo, "init", "-q")
@@ -510,6 +548,44 @@ class ProfileImpact(unittest.TestCase):
         result = enrollment_diff.compare(old, self.before)
         self.assertEqual(result["from"]["binding"], result["to"]["binding"])
         self.assert_impact(result)
+
+    def test_cisco_profiles_count_once_before_during_and_after_the_move(self):
+        directory = self.plugins / "cs/plan/profiles"
+        files = list(directory.glob("*.json"))
+        self.assertEqual(len(files), 209)
+        for path in files:
+            path.replace(self.admin / path.name)
+        directory.rmdir()
+        original = enrollment_diff.snapshot(Tree(self.repo))
+        self.assertEqual(len(original["profiles"]), 461)
+        directory.mkdir()
+        for path in files:
+            shutil.copyfile(self.admin / path.name, path)
+        for layout in ("both", "plugin"):
+            with self.subTest(layout=layout):
+                if layout == "plugin":
+                    for path in files:
+                        (self.admin / path.name).unlink()
+                tree = Tree(self.repo)
+                self.assertEqual(enrollment_diff.profile_count(tree), 461)
+                self.assertEqual(enrollment_diff.snapshot(tree), original)
+                self.assert_impact(self.compare())
+        files[0].write_bytes(files[0].read_bytes() + b"\n")
+        result = self.compare()
+        self.assertEqual(result["profiles"]["changed"], [files[0].name])
+        self.assert_impact(result, "common")
+
+    def test_conflicting_cisco_copies_are_refused(self):
+        source = next((self.plugins / "cs/plan/profiles").glob("ios-*.json"))
+        (self.admin / source.name).write_bytes(source.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "more than one profile directory"):
+            enrollment_diff.snapshot(Tree(self.repo))
+
+    def test_non_cisco_duplicate_in_cisco_directory_is_refused(self):
+        source = next(self.admin.glob("ruckus-*.json"))
+        shutil.copyfile(source, self.plugins / "cs/plan/profiles" / source.name)
+        with self.assertRaisesRegex(ValueError, "more than one profile directory"):
+            enrollment_diff.snapshot(Tree(self.repo))
 
     def test_duplicate_across_ar_and_ju_is_refused(self):
         source = next((self.plugins / "ar/plan/profiles").glob("*.json"))

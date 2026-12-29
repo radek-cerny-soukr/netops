@@ -1,4 +1,4 @@
-"""Auditor contracts at the transition from adapted to native rule catalogs."""
+"""Auditor contracts for native rule catalogs."""
 
 from contextlib import contextmanager
 from dataclasses import replace
@@ -7,7 +7,7 @@ import sys
 
 import pytest
 
-from netops_auditor import legacy, plugin_host
+from netops_auditor import plugin_host
 from netops_core import api, registry, rules
 from netops_core.domain import Operation, Role, Variant
 from netops_core.identity import NO_BUILD, DeviceIdentity, SessionIdentity
@@ -20,18 +20,13 @@ SYSTEMS = [
 ]
 
 
-def test_request_types_are_shared_with_core():
-    assert legacy.RuleRequest is api.RuleRequest
-    assert legacy.DisclosureRequest is api.AuditDisclosure
-
-
 @pytest.mark.parametrize("key,os,family,count", SYSTEMS)
 def test_layers_follow_registration(key, os, family, count, monkeypatch):
     for platform in (key, os):
         assert plugin_host.family_layer(platform, "audit.collect_role") is None
         assert plugin_host.family_layer(platform, "audit.cli_role") is None
         audit = plugin_host.family_layer(platform, "audit.disclosure_role")
-        assert not family.adapted
+        assert family in registry.native_families()
         assert audit is registry.layer(family, "audit.uaudit")
         assert len(audit.catalog_checks()[1]) == count
         with pytest.raises(KeyError) as missing:
@@ -58,10 +53,11 @@ from netops_core.api import Family
 view = plugin_host.registry()
 native = plugin_host.native_registry()
 assert plugin_host.registry() is view and plugin_host.native_registry() is native
-assert len(view.operations) == 397 and len(native.operations) == 331
-assert set(view.operations) - set(native.operations) == {op for op in view.operations if op.os.startswith("cisco_")}
+assert len(view.operations) == 397
+assert Family.CISCO.value in plugins.PACKAGE_NAMES
+assert native is view and {p.id for p in view.plugins} == set(Family)
+assert "netops_auditor.legacy" not in sys.modules
 assert all(op.role is Role.AUDITOR for op in view.operations)
-assert {p.id for p in view.plugins if p.id.adapted} == {Family.CISCO}
 assert set(plugins._ROLES) == {Role.AUDITOR} and "PLUGINS" not in vars(plugins)
 assert not {"netops_admin", "netops_helper", "netops_auditor.collect"} & sys.modules.keys()
 """
@@ -75,6 +71,8 @@ def test_native_catalog_and_projection_without_collection(key, os, family, count
 
     monkeypatch.setattr(plugin_host, "_host", None)
     view = plugin_host.native_registry()
+    assert api.Family.CISCO in registry.native_families()
+    assert view is plugin_host.registry() and len(view.operations) == 397
     catalog = engine.load_catalog(key)
     assert len(catalog) == count
     names = [op.name for op in view.operations if op.os == os]
@@ -85,7 +83,7 @@ def test_native_catalog_and_projection_without_collection(key, os, family, count
     for field in (*layer.EVIDENCE_CLASSES[key], "unknown"):
         for value in ("", "private evidence"):
             finding = {"rule_id": catalog[0].id}
-            request = legacy.DisclosureRequest(finding, field, value)
+            request = api.AuditDisclosure(finding, field, value)
             result = plugin_host.plugin_call("disclosure", os, request, static=True)
             assert result == disclosure.project_value(key, finding, field, value)
 
@@ -99,7 +97,7 @@ def test_inventory_os_and_catalog_default(monkeypatch):
         return pin(view, operation, *args, **kwargs)
 
     monkeypatch.setattr(registry.Registry, "pin", record)
-    request = legacy.DisclosureRequest({}, "state", "active")
+    request = api.AuditDisclosure({}, "state", "active")
     device = DeviceIdentity("juniper", "juniper_junos_els", None, NO_BUILD, None)
     for platform, identity in (("juniper-junos", None), ("juniper-junos", device), ("juniper_junos_els", None)):
         plugin_host.plugin_call("disclosure", platform, request, device=identity, static=True)
@@ -125,7 +123,7 @@ def test_pin_closes_the_scope_on_selection_failure_and_on_return():
     for wrong in (replace(op, role=Role.ADMIN), replace(op, name="collect_ssh")):
         with pytest.raises(api.MissingOperation), view.pin(wrong, scope()):
             pytest.fail("unexpected binding")
-    request = legacy.DisclosureRequest({}, "count", "2")
+    request = api.AuditDisclosure({}, "count", "2")
     with view.pin(op, scope()) as invoke:
         assert invoke(request).text == "2"
     assert events == ["enter", "exit"] * 3
@@ -145,7 +143,7 @@ def test_host_context_closes_after_one_failed_variant(monkeypatch, error):
     op = Operation(Role.AUDITOR, "juniper_junos_els", "disclosure")
     device = DeviceIdentity("juniper", op.os, None, NO_BUILD, "special")
     session = SessionIdentity("target", object(), device)
-    request = legacy.DisclosureRequest({}, "state", "active")
+    request = api.AuditDisclosure({}, "state", "active")
     calls = []
 
     @contextmanager

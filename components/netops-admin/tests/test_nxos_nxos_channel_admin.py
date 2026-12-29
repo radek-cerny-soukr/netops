@@ -6,10 +6,16 @@ from pathlib import Path
 import pytest
 
 from fake_nxos import FakeNxos, fixture as baseline
-from netops_admin import exec_nxos, execute, mcp_server, nxos
+from netops_admin import execute, mcp_server, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core import registry
+from netops_core.api import Family
 from test_nxos import KEY, make_runtime, request, steps
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+nxos = plugin_host.cisco_layer("plan.nxos")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nxos_nxos_channel_admin"
 CHANNEL = "port-channel140"
@@ -213,7 +219,7 @@ class G101Device(FakeNxos):
 @pytest.fixture
 def device(monkeypatch):
     switch = G101Device()
-    monkeypatch.setattr(exec_nxos, "PAUSE", switch.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", switch.advance)
     return switch
 
 

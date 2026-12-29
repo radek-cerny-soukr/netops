@@ -16,7 +16,7 @@ A development build was **verified by live reading** on 2026-12-03. `collect` re
 - The sudoers entry below was installed on the Debian and the Ubuntu 26.04 host: `visudo -c` accepts it with sudo and sudo-rs, the listed commands run without a password and other commands are refused. On the other two hosts the existing accounts had more rights than the entry, so they say nothing about it.
 - The live findings covered 17 rules. `aaa.empty-password`, `aaa.sudo-unsafe-dropin`, `time.no-ntp-source`, `time.not-synchronized`, `logging.journald-volatile`, `l3.input-accept-any`, `l3.rp-filter`, `snmp.v1v2c-community`, `snmp.rw-access`, `services.cleartext` and `services.reboot-required` were read live only in their clean state; their findings are verified on **synthetic** fixtures written from the documented output formats. No host ran an SNMP agent, so SNMP masking was verified only with fixtures; no host had a password hash in `getent` output, and no hash appeared in any stored snapshot, report, log or MCP answer.
 - The real answers of the Debian 13.7 and Ubuntu 26.04.1 hosts and a Proxmox VE firewall excerpt are kept as anonymized test fixtures; the tests replay them and the synthetic fixtures through the real SSH collector with a fake transport, the parser, the rules, the store and the MCP read tools, and run the import recipe below against stub commands.
-- Rule changes made after the live reading were checked against the real output of the tools in throwaway Debian 13 (sudo 1.9.16p2, rsyslog 8.2504, procps 4.0.4, OpenSSH 10.0) and Ubuntu 26.04.1 (sudo-rs 0.2.13, rsyslog 8.2512, OpenSSH 10.2) containers: the sudoers entry below with `""` (the listed commands run, `iptables-legacy-save` with any argument is refused, `visudo -c` parses it), `grep -rsHv` over `/etc/rsyslog.conf` and `/etc/rsyslog.d` with a disabled drop-in (`rsyslogd -N1` loads no action from it), `sysctl -a -r` for the per-interface `rp_filter` values, `sshd -T` with `AuthenticationMethods` and `apt-config dump` with `APT::Periodic::Enable "0"`. The live captures above predate the `rp-filter` source; replayed, `l3.rp-filter` on the Debian capture (`all` = 0) stays `not-evaluated` for the missing source. Both archived snapshots list services only. Replaying either leaves `services.no-auto-updates` unevaluated because the snapshot contains no timer rows.
+- Rule changes made after the live reading were checked against the real output of the tools in throwaway Debian 13 (sudo 1.9.16p2, rsyslog 8.2504, procps 4.0.4, OpenSSH 10.0) and Ubuntu 26.04.1 (sudo-rs 0.2.13, rsyslog 8.2512, OpenSSH 10.2) containers: the sudoers entry below with `""` (the listed commands run, `iptables-legacy-save` with any argument is refused, `visudo -c` parses it), the earlier filtered rsyslog read over `/etc/rsyslog.conf` and `/etc/rsyslog.d` with a disabled drop-in (`rsyslogd -N1` loads no action from it), `sysctl -a -r` for the per-interface `rp_filter` values, `sshd -T` with `AuthenticationMethods` and `apt-config dump` with `APT::Periodic::Enable "0"`. The live captures above predate the `rp-filter` source; replayed, `l3.rp-filter` on the Debian capture (`all` = 0) stays `not-evaluated` for the missing source. Both archived snapshots list services only. Replaying either leaves `services.no-auto-updates` unevaluated because the snapshot contains no timer rows.
 - The three package rules on Fedora and the `sudoers` source on Ubuntu 26.04 were verified live on 2026-12-23 with the dedicated account: Fedora 45 and Fedora 44 (dnf5) before and after package updates and with `dnf5-plugin-automatic` installed, and Ubuntu 26.04.1 with `cvtsudoers.ws` and the extra sudoers line below. The other rules were not compared with a manual reading on Fedora.
 - Other distributions (RHEL and derivatives, Alpine, OpenWrt, VyOS) and other releases are not tested. On a distribution outside the Debian family other than Fedora the package rules stay `not-evaluated`.
 
@@ -40,7 +40,7 @@ Ubuntu 26.04 uses sudo-rs and ships the program only as `cvtsudoers.ws`. Add thi
 netops-audit ALL = (root) NOPASSWD: /usr/bin/cvtsudoers.ws -f sudoers /etc/sudoers
 ```
 
-NetOps 1.0.27 changed the command of the `chrony` source, and NetOps 1.0.28 changed it again. If you restrict the account to your own exact list of SSH commands, allow the new command from the [table of sources](#sources), preceded by `env LC_ALL=C`; until then the time rules stay `not-evaluated` on a host with chrony. The sudoers entry does not change.
+If you restrict the account to exact SSH commands, allow the updated `chrony` and `rsyslog` commands from the [table of sources](#sources). Prefix each with `env LC_ALL=C`. Without the new `rsyslog` command, `logging.no-remote` stays `not-evaluated`. Without the `chrony` command, the time rules stay `not-evaluated` on hosts that use chrony. The sudoers entry does not change.
 
 A refused read of `/etc/os-release` or `sshd -T` creates no audit. Any other refused, missing or failed read leaves only the rules that need it `not-evaluated`, with the cause: `access-denied: <source>`, `command-unavailable: <source>`, `file-missing: <source>` or `unproven: <source>`. The collection report names the distribution, version, family and kernel release read from the host.
 
@@ -57,7 +57,7 @@ A refused read of `/etc/os-release` or `sshd -T` creates no audit. Any other ref
 | `sudoers-files` | `sudo -n /usr/bin/find /etc/sudoers /etc/sudoers.d -maxdepth 1 -ls` | owner and mode |
 | `timedatectl`, `timesync` | `timedatectl show`, `timedatectl show-timesync --all` | |
 | `chrony` | `sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; printf "%s\n" "$out"; exit $rc'` | read through a pipe of the shell, without the input and standard error of the session: SELinux on Fedora does not let `chronyc` use the pipes of an SSH session and logs each one as a denial |
-| `rsyslog` | `grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d` | each line with its file name; only `/etc/rsyslog.conf` and the files its includes load count; password values and database credentials are masked |
+| `rsyslog` | `grep -rsHZ -e '' /etc/rsyslog.conf /etc/rsyslog.d` | each file name followed by NUL and one physical line, blank lines included. The collector replaces full-line comments with markers before hashing, logging or storage. Passwords, tokens, database credentials and URL userinfo in other lines are masked |
 | `journald`, `journal-dir` | `systemd-analyze cat-config systemd/journald.conf`, `stat -c %F /var/log/journal` | |
 | `nft`, `iptables-legacy`, `pve-firewall` | `sudo -n /usr/sbin/nft list ruleset`, `sudo -n /usr/sbin/iptables-legacy-save`, `sudo -n /usr/sbin/pve-firewall status` | |
 | `snmpd` | `sudo -n /usr/bin/cat /etc/snmp/snmpd.conf` | communities (also a quoted value with spaces), passphrases, keys and the values of any directive whose name contains `pass`, `secret` or `key` are masked, also the `-c`, `-A`, `-X` and `-3m`/`-3M`/`-3k`/`-3K` values of `trapsess` and `proxy` |
@@ -72,6 +72,10 @@ A refused read of `/etc/os-release` or `sshd -T` creates no audit. Any other ref
 The `sudoers` source is one shell command:
 
 `sh -c 'p=$(command -v cvtsudoers || command -v cvtsudoers.ws) || { echo "cvtsudoers: command not found" >&2; exit 1; }; exec sudo -n "$p" -f sudoers /etc/sudoers'`
+
+The collector accepts exit statuses 0 and 1 from `grep`. The full answer travels over SSH. The rsyslog read requires `grep -Z`, supported by GNU grep on Debian, Ubuntu, Fedora and Raspberry Pi OS. BusyBox grep in the Alpine test image rejects this option (exit 2). The collector has no fallback to ambiguous delimiters.
+
+The snapshot still uses `file:line`. For paths containing a colon, CR or LF, the collector adds a second leading slash and percent-encodes the path. For example, `/etc/rsyslog.d/a:b.conf` becomes `//etc/rsyslog.d/a%3Ab.conf`. Only these marked paths are decoded before matching and sorting includes. Literal percent signs in ordinary names retain their meaning. Even when the read fails, the collector discards the text of full-line rsyslog comments before recording the response size or digest.
 
 On Fedora the collector reads `clock` after `dnf-security` and `dnf-lists` so a metadata refresh during the read can be dated against the later clock. The stored block order stays the same. The Fedora sources run as the audit account without sudo. The dnf commands use a temporary home, cache and state directory that is removed at the end, and `--cacheonly`: nothing is downloaded and no cache or log stays on the host. dnf copies the metadata of the system into that directory for the time of the command (about 100 MB in `/tmp`).
 
@@ -135,7 +139,17 @@ A single reachable legacy forwarding action or `omfwd` or `omrelp` action establ
 
 Without forwarding evidence, a statement that could hide an action, an incomplete block or an unresolved ruleset call gives `unproven: rsyslog syntax`. A dynamic or ambiguous include path gives `unproven: rsyslog include path`, and an external include gives `unproven: rsyslog include outside /etc/rsyslog.d`. A remote action that cannot be assigned to a file gives `unproven: rsyslog file names`.
 
-The check bounds repeated include expansion and wildcard scans in proportion to the captured input. Exceeding this bound gives `unproven: rsyslog include expansion`. The collector omits blank lines and lines beginning with `#` after indentation. If an omitted comment ends with a backslash, the snapshot cannot show that the next line was also commented out. This can make a disabled forwarding action appear active. Check the original file and verify receipt at the destination.
+The check bounds repeated include expansion and wildcard scans in proportion to the captured input. Exceeding this bound gives `unproven: rsyslog include expansion`.
+
+A full-line `#` comment ending in a backslash also disables the next line, even with spaces after the backslash. Each further trailing backslash extends the comment by one line. A blank line or the end of the file ends the continuation. The snapshot keeps the file name, `#` and any continuation backslash for each commented line. It keeps blank lines with their file names. The text of these comments can be in any encoding. Bytes outside UTF-8 in any other line, including the text of a `/* ... */` block and a comment after a statement, still end the collection with `invalid-utf8`.
+
+Inside a `/* ... */` block `#` has no meaning to rsyslog and the first `*/` ends the block, also on a line starting with `#` or on its continuation. A commented line that contains `*/` therefore keeps it (`#*/`). If text follows on the same or the continued line, `NETOPS_REDACTED` replaces it. rsyslog runs that text when a block was open, so the audit stops reading the file there. Without other forwarding evidence it gives `unproven: rsyslog syntax`. Outside a block the whole line is a comment.
+
+A backslash may split a parameter or its value across lines. If the joined line ends inside an open object or expression, rsyslog can reject the configuration. This also applies before `then` in an unparenthesized `if`, before `do` in a `foreach` and before the semicolon of `set`, `unset` or `call_indirect`. A joined line can end just after the delimiter. Newlines within a quoted string or a block comment belong to that string or comment. Ordinary multiline objects without a backslash are unaffected.
+
+Inside a multiline string a physical line beginning with `#` is data. The marker can conceal a closing quote followed by a `stop` or another action. In this case and for rejected continuations the audit stops following the script, including the rest of any file that included it. Without prior forwarding evidence the result is `not-evaluated` (`unproven: rsyslog syntax`).
+
+Older snapshots collected with `grep -rsHv` omit full-line comments and blank lines. A disabled forwarding action after a continued comment can therefore appear active in those snapshots. The result is now `not-evaluated` if an older snapshot contains `foreach` without parentheses or a continued line that ends inside an open object or expression after joining, unless earlier evidence already establishes forwarding. Collect a new snapshot or check the original file and verify receipt at the destination.
 
 ### Package evidence
 
@@ -180,7 +194,7 @@ To collect a new audit through MCP, configure Auditor with `catalog: "linux"` an
 
 If a saved snapshot lists only services under `unit-files`, collect a new snapshot with NetOps 1.0.17 or later to check the update timer.
 
-Offline `auditor import-snapshot --platform linux` masks the sources with the same rules as `auditor collect` before it stores the snapshot, in the form that `collect` stores for the same sources. A snapshot that starts with `# netops-linux-snapshot 1` is imported this way also without `--platform`, and an invalid one is refused. `auditor run --platform linux` fingerprints the stored, masked bytes. The reference recipe below has limited masking of its own, and the import applies the collector rules to its output. Keep that output private until it is imported.
+Offline `auditor import-snapshot --platform linux` masks the sources with the same rules as `auditor collect` before it stores the snapshot, in the form that `collect` stores for the same sources. A snapshot that starts with `# netops-linux-snapshot 1` is imported this way also without `--platform`, and an invalid one is refused. `auditor run --platform linux` fingerprints the stored, masked bytes. The reference recipe below has limited masking of its own, and the import applies the collector rules to its output. Keep that output private until it is imported. The recipe uses Python 3 to replace rsyslog comment text before printing the snapshot. Discard partial output if the recipe exits with an error.
 
 <!-- linux-snapshot-recipe -->
 ```sh
@@ -193,11 +207,64 @@ export LC_ALL
 err=$(mktemp) || exit 1
 trap 'rm -f "$err"' EXIT
 printf '%s\n' '# netops-linux-snapshot 1'
+# Keep the NUL delimiters out of shell variables. Prefix the masked answer with the grep status.
+read_rsyslog() {
+  python3 -c '
+import subprocess
+import sys
+from urllib.parse import quote_from_bytes
+
+result = subprocess.run(["sh", "-c", sys.argv[1]], stdout=subprocess.PIPE)
+sys.stdout.buffer.write(b"%d " % result.returncode)
+records = iter(result.stdout.split(b"\0"))
+path = next(records)
+continued = {}
+for record in records:
+    raw, _, following = record.partition(b"\n")
+    body = raw.strip()
+    ended, star = continued.pop(path, (None, b""))
+    if body and (ended is not None or body.startswith(b"#")):
+        more = body.endswith(b"\\")
+        body = star + (body[:-1] if more else body)
+        marker = b"#"
+        if ended == 1:
+            marker = b"NETOPS_REDACTED" if body else b""
+            ended = 2 if body else 1
+        elif not ended:
+            _, end, rest = body.partition(b"*/")
+            ended = 0 if not end else 2 if rest.strip() else 1
+            marker += end + (b" NETOPS_REDACTED" if rest.strip() else b"")
+        if more:
+            continued[path] = ended, b"*" if body.endswith(b"*") else b""
+            marker += b"\\"
+        raw = marker
+    try:
+        path.decode("utf-8")
+        raw.decode("utf-8")
+    except UnicodeDecodeError:
+        sys.exit("invalid-utf8")
+    if any(c in path for c in b":\r\n"):
+        path = b"/" + quote_from_bytes(path).encode("ascii")
+    sys.stdout.buffer.write(path + b":" + (raw[:-1] if raw.endswith(b"\r") else raw) + b"\n")
+    path = following
+if path:
+    sys.exit("invalid grep output")
+' "$1"
+}
 fedora=no
 while IFS='|' read -r name command; do
   case $name in dnf-*) [ "$fedora" = yes ] || continue ;; esac
-  out=$(sh -c "$command" </dev/null 2>"$err")
-  rc=$?
+  if [ "$name" = rsyslog ]; then
+    out=$(read_rsyslog "$command" </dev/null 2>"$err") || {
+      cat "$err" >&2
+      exit 1
+    }
+    rc=${out%% *}
+    out=${out#* }
+  else
+    out=$(sh -c "$command" </dev/null 2>"$err")
+    rc=$?
+  fi
   if [ "$rc" -eq 0 ]; then class=none
   elif [ "$rc" -eq 127 ] || grep -qi 'command not found' "$err"; then class=command-missing
   elif grep -qiE 'a password is required|is not allowed to execute|not in the sudoers|may not run sudo|permission denied|operation not permitted|access denied|i.m afraid i can.t do that' "$err"; then class=denied
@@ -213,7 +280,9 @@ while IFS='|' read -r name command; do
       -e 's/^([[:space:]]*(createuser|usmuser)[[:space:]]+(-e[[:space:]]+[^[:space:]]+[[:space:]]+)?[^[:space:]]+).*/\1 NETOPS_REDACTED/I' \
       -e 's/^([[:space:]]*[^[:space:]#]*(pass|secret|key)[^[:space:]]*)[[:space:]].*/\1 NETOPS_REDACTED/I' \
       -e '/^[[:space:]]*([Tt][Rr][Aa][Pp][Ss][Ee][Ss][Ss]|[Pp][Rr][Oo][Xx][Yy])[[:space:]]/s/([[:space:]]-(c|A|X|3[mMkK]))[[:space:]]*("[^"]*"|'\''[^'\'']*'\''|[^[:space:]]+)/\1 NETOPS_REDACTED/g') ;;
-    rsyslog) out=$(printf '%s\n' "$out" | sed -E \
+    rsyslog)
+      out=$(printf '%s\n' "$out" | sed -E \
+      -e 's#([A-Za-z][A-Za-z0-9+.-]*://)[^/[:space:]"'\'']+@#\1NETOPS_REDACTED@#g' \
       -e 's/((pwd|pass|password|passphrase|secret|token|apikey|api_key|key)[[:space:]]*=[[:space:]]*)"[^"]*"/\1"NETOPS_REDACTED"/Ig' \
       -e 's/(:om(my|pg)sql:[^,[:space:]]*,[^,[:space:]]*,[^,[:space:]]*,)[^;[:space:]]*/\1NETOPS_REDACTED/Ig') ;;
     apt-config) out=$(printf '%s\n' "$out" | awk 'index($0, "APT::Periodic::") == 1 || tolower($0) ~ /^acquire::(http|https|ftp)::proxy(::.*)?[ \t]+"/' \
@@ -234,7 +303,7 @@ sudoers-files|sudo -n /usr/bin/find /etc/sudoers /etc/sudoers.d -maxdepth 1 -ls
 timedatectl|timedatectl show
 timesync|timedatectl show-timesync --all
 chrony|sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; printf "%s\n" "$out"; exit $rc'
-rsyslog|grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d
+rsyslog|grep -rsHZ -e '' /etc/rsyslog.conf /etc/rsyslog.d
 journald|systemd-analyze cat-config systemd/journald.conf
 journal-dir|stat -c %F /var/log/journal
 nft|sudo -n /usr/sbin/nft list ruleset

@@ -3,7 +3,7 @@
 from ..api import Family, PluginV1
 from ..domain import Role
 
-PACKAGE_NAMES = ("ft", "xt", "lx", "ru", "ar", "ju")
+PACKAGE_NAMES = ("ft", "xt", "lx", "ru", "ar", "ju", "cs")
 
 # PACKAGES is bound on first use (module __getattr__): plugin packages in release order. Each declares its native
 # family in FAMILY; the registry reads it before the declarations below are built. A direct Extreme layer lookup

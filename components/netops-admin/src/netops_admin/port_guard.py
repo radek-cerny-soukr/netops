@@ -48,7 +48,13 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
+
+
+def _cs():
+    return plugin_host.cisco_layer("adapter.aacct")
+
 
 AXIS = "admin_gate"
 ENFORCE = "enforce"
@@ -109,7 +115,7 @@ _CDP = {
 }
 _CDP_WORD = "|".join(re.escape(name) for name in sorted(_CDP, key=len, reverse=True))
 _CDP_LIST = re.compile(rf"(?:{_CDP_WORD})(?:(?:[ \t]*,[ \t]*|[ \t]+)(?:{_CDP_WORD}))*")
-CDP_AP_PLATFORM = re.compile(r"(?:Cisco[ \t]+)?(?:AIR-(?:AP|CAP|LAP)\d[\w-]*|(?:C|CW)91\d{2}[\w-]*)", re.I)
+CDP_AP_PLATFORM = _cs().port_guard__CDP_AP_PLATFORM
 _NOT_ADVERTISED = re.compile(r"(?i)^(?:-[ \t]*)?not[ \t]+advertised$|^no[ \t]+advertise$")
 
 
@@ -415,7 +421,7 @@ def applies(plan):
         return False
     if plan.get("oneshot"):
         return True
-    return plan.get("platform") == "nxos" and plan.get("table") == "port-bounce"
+    return _cs().port_guard__applies(plan)
 
 
 def enforced(plan):
@@ -530,7 +536,11 @@ def observe_management(result, detail=None):
 
 # the platforms whose prechecks report the discovery neighbors of a one-shot action (endpoint_neighbors.guard_switch);
 # the others (FortiOS until its own reading) leave them unknown
-NEIGHBOR_PLATFORMS = frozenset({"eos", "exos", "ios", "iosxe", "junos", "nxos"})
+def _neighbor_platforms(platforms):
+    return frozenset({"eos", "exos", *platforms[:2], "junos", *platforms[2:]})
+
+
+NEIGHBOR_PLATFORMS = _neighbor_platforms(_cs().port_guard__NEIGHBOR_PLATFORMS)
 CONSENT = "endpoint_impact_required"
 
 
@@ -548,7 +558,8 @@ def before_consent(plan, observation, exc):
     if decision.allowed:
         return
     if (decision.reason_code in (NEIGHBOR_UNREADABLE, MANAGEMENT_PATH_UNREADABLE)
-            and plan.get("platform") in NEIGHBOR_PLATFORMS and not read_failed(facts)):
+            and plan.get("platform") in _neighbor_platforms(_cs().port_guard__before_consent(plan, observation, exc))
+            and not read_failed(facts)):
         return
     raise refusal(plan["key"], _action(plan), decision) from None
 

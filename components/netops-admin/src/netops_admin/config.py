@@ -8,9 +8,9 @@ from pathlib import Path
 
 from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected, shown
 from netops_admin.jsontext import loads
-from netops_admin import family_cisco_profile_rules, plugin_host
-from netops_admin.profiles import CISCO_EXEC_ACTIONS, PLATFORM_NAMES as PROFILE_NAMES, PLATFORMS as ADMIN_PLATFORMS
-from netops_admin.profiles import _eos, _junos, family_has, family_rule
+from netops_admin import plugin_host
+from netops_admin.profiles import PLATFORM_NAMES as PROFILE_NAMES, PLATFORMS as ADMIN_PLATFORMS
+from netops_admin.profiles import _cs, _eos, _junos, family_has, family_rule
 from netops_core.audit_management import fortios_checks
 from netops_core.config import audit_policy
 from netops_core.hostkey import HostKeyError, checked_public_key
@@ -45,24 +45,24 @@ SDWAN_TABLES = ("system sdwan/members", "system sdwan/health-check", "system sdw
 PATH_TABLES = ("firewall policy", "system interface", "router static", *IPSEC_TABLES, *NAT_TABLES, "router static6",
                *SDWAN_TABLES)
 ACCOUNT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
-CISCO_OPT_IN = ("cisco-boot", *CISCO_EXEC_ACTIONS.values())
+CISCO_OPT_IN = _cs.config__CISCO_OPT_IN
 JUNOS_OPT_IN = _junos.config__JUNOS_OPT_IN
 FORTIADC_SNMP_LIFECYCLE = "system snmp user/lifecycle"
 # E15 (1.0.16): the SNMP agent and the URL filter entries change what the device answers or lets through
 E15_TABLES = ("system snmp sysinfo", "webfilter urlfilter/entries", "system snmp community")
 OPT_IN_TABLES = (*JUNOS_OPT_IN, *PATH_TABLES, "firewall service custom", "system dns", "system ntp", "system ntp/ntpserver",
-                 "system admin", *CISCO_OPT_IN, FORTIADC_SNMP_LIFECYCLE, *E15_TABLES)
+                 "system admin", *_cs.config__OPT_IN_TABLES, FORTIADC_SNMP_LIFECYCLE, *E15_TABLES)
 FORTIADC_OPT_IN = ("system interface", "router static", "system dns")
 # platforms with a single administrator account: the check reads use the write account in an independent session
 SINGLE_ACCOUNT_PLATFORMS = ("ruckus", "ruckus_zoneflex")
 # platforms whose device entry must list the expected local accounts (the snapshot shows them)
-ACCOUNT_LIST_PLATFORMS = ("exos", "eos", "ios", "iosxe", "nxos", "junos")
+ACCOUNT_LIST_PLATFORMS = ("exos", "eos", *_cs.config__ACCOUNT_LIST_PLATFORMS, "junos")
 # platforms whose snapshot does not name the full firmware: the device entry states it and the prechecks compare it
 # with the live show version (Junos names it in the "set version" line of its snapshot)
-FIRMWARE_PLATFORMS = ("exos", "ios", "iosxe", "fabric_engine")
+FIRMWARE_PLATFORMS = ("exos", *_cs.config__FIRMWARE_PLATFORMS, "fabric_engine")
 # the Extreme names come from the Core name table through the Admin profile names
-PLATFORM_NAMES = {"exos": PROFILE_NAMES["exos"], "eos": "EOS", "ios": "Cisco IOS", "iosxe": "Cisco IOS XE",
-                  "nxos": "NX-OS", "junos": "Junos", "ruckus": "Ruckus Unleashed",
+PLATFORM_NAMES = {"exos": PROFILE_NAMES["exos"], "eos": "EOS", **_cs.config__PLATFORM_NAMES,
+                  "junos": "Junos", "ruckus": "Ruckus Unleashed",
                   "fabric_engine": PROFILE_NAMES["fabric_engine"],
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
 JUNOS_SAFEGUARD_SECONDS = _junos.config__JUNOS_SAFEGUARD_SECONDS
@@ -243,23 +243,15 @@ def _device(name, data) -> Device:
     for table in opt_in:
         if _junos.config__opt_in(data, name, table, _require):
             continue
-        if table in CISCO_OPT_IN:
-            _require(data["platform"] in ("ios", "iosxe", "nxos"),
-                     "device %s: %s is a Cisco table" % (name, table),
-                     field='config.devices[].opt_in', code='opt-in')
+        if _cs.config__opt_in(data, name, table, _require):
             continue
         platforms, platform_label = family_rule("fortios", "opt_in_platforms")(
             table, FORTIADC_SNMP_LIFECYCLE, FORTIADC_OPT_IN)
-        if table in family_cisco_profile_rules.OPT_IN_PLATFORMS:
-            cisco_platforms, cisco_label = family_cisco_profile_rules.OPT_IN_PLATFORMS[table]
-            platforms, platform_label = platforms + cisco_platforms, platform_label + " or " + cisco_label
+        platforms, platform_label = _cs.config__platforms(table, platforms, platform_label)
         _require(data["platform"] in platforms, "device %s: %s is a %s table" % (name, table, platform_label),
                  field='config.devices[].opt_in', code='opt-in')
     for table in PATH_TABLES:
-        if table == "ipsec-tunnel" and data["platform"] in ("ios", "iosxe"):
-            _require(table not in opt_in or protected.get("interface"),
-                     "device %s: %s changes need protected interface" % (name, table),
-                     field='config.devices[].protected', code='required')
+        if _cs.config__path(data, name, table, opt_in, protected, _require):
             continue
         _require(table not in opt_in or protected.get("system interface") or
                  (table in (*IPSEC_TABLES, *NAT_TABLES) and protected.get("interface")),
@@ -343,21 +335,10 @@ def _device(name, data) -> Device:
     maintenance = family_rule("fortios", "fortiadc_maintenance")(data, require=_require, absolute=_absolute)
     management_sources, rescue_admin = family_rule("fortios", "_trusthost_fields")(
         data, accounts, check_address, opt_in, require=_require)
-    _require("reauth_readback_seconds" not in data or data["platform"] in ("ios", "iosxe"),
-             "reauth_readback_seconds is an IOS and IOS XE field",
+    _require(*_cs.config___device(name, data),
              field="config.devices[].reauth_readback_seconds", code="platform")
     _eos.config__device(data, _require)
-    diagnostic_ports = data.get("isolated_diagnostic_ports", [])
-    if "isolated_diagnostic_ports" in data:
-        from netops_admin import ios, nxos
-
-        physical = nxos.ETHERNET if data["platform"] == "nxos" else ios.ETHERNET
-        _require(data["platform"] in (*ios.PLATFORMS, "nxos") and not protected_device
-                 and isinstance(diagnostic_ports, list)
-                 and all(isinstance(item, str) and physical.fullmatch(item) for item in diagnostic_ports)
-                 and len(set(diagnostic_ports)) == len(diagnostic_ports),
-                 "isolated_diagnostic_ports requires distinct physical Cisco ports on an isolated device",
-                 field="config.devices[].isolated_diagnostic_ports")
+    diagnostic_ports = _cs.config__diagnostic_ports(data, protected_device, _require)
     managed_users, reboot_window_field = _junos.config__device(data, accounts, _require)
     return Device(
         name=name, platform=data["platform"], address=data["address"],

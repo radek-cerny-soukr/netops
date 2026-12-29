@@ -55,18 +55,12 @@ def switch_sources(scope, args):
     if fortinet.add_local_mac(profile, table, serial, inventory, add):
         return result
     if table == "interface_errors":
-        if profile == "cisco_nxos" and interface is not None:
-            if (detail := port_errors.nxos_detail_scope(interface, enabled, inventory)) is not None:
-                query, parameters = "interface_details", detail
-        if profile in ("cisco_ios", "cisco_xe") and interface is not None:
-            bounded = port_errors.bounded_queries(profile, interface, enabled, inventory)
-            if bounded:
-                for name, slots in bounded.items():
-                    add(name, slots, required=len(bounded) == 1)
-                return result
-        if profile in ("cisco_ios", "cisco_xe"):
-            add("interfaces_details", required=False, optional_query=True)
-        else:
+        selection = layer(Family.CISCO, "read.hpage").sources__switch_sources(
+            scope, args, query=query, parameters=parameters, add=add, port_errors=port_errors)
+        if selection is None:
+            return result
+        query, parameters, handled = selection
+        if not handled:
             layer(Family.ARISTA, "read.htab").switch_sources(profile, add)
         extreme.add_error_joins(profile, add)
 
@@ -75,18 +69,12 @@ def switch_sources(scope, args):
         fortinet.add_vlan_joins(profile, serial, add)
         if profile in port_vlan.CAMPUS:
             add("interfaces", optional_query=True)
-            if profile in port_vlan.IOS_VOICE_PROFILES and interface is not None:
-                add(port_vlan.SWITCHPORT, {"interface": interface}, required=False, optional_query=True)
-    elif table == "vlan" and profile in ("cisco_ios", "cisco_xe"):
-        add("interfaces_trunk", required=False, optional_query=True)
-    elif table == "route" and profile in ("cisco_ios", "cisco_xe") and query == "route_lookup":
-        add("route_table", required=False, optional_query=True)
+            layer(Family.CISCO, "read.hpage").voice_source(profile, interface, add, port_vlan=port_vlan)
+    elif layer(Family.CISCO, "read.hpage").extra_source(profile, table, query, args, add):
+        pass
     elif table == "ip_interface":
-        if profile == "cisco_nxos" and args.get("vrf") is not None:
-            add("route_table_vrf", {"vrf": args["vrf"]}, optional_query=True)
-        else:
-            for join in ip_interfaces.join_queries(profile, enabled):
-                add(join, required=False)
+        for join in ip_interfaces.join_queries(profile, enabled):
+            add(join, required=False)
     elif table == "mac_entry":
         layer(Family.JUNIPER, "read.htab").switch_sources(profile, add)
 

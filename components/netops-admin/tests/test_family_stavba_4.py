@@ -1,7 +1,6 @@
 """The document of a plan by vendor: the plugins and the family_* files decide, the shared step keeps the order."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -14,6 +13,7 @@ from netops_admin import family_ruckus, plugin_host
 from netops_admin.request import parse_request
 from netops_core import registry
 from netops_core.api import Family
+from test_family_plan_cteni import planning_calls
 from test_ios import FakeIos, baseline, request as ios_request
 from test_junos import BASELINE, FIRMWARE, request as junos_request
 from test_port_inventory import FACTORY, FIRMWARE as EXOS_FIRMWARE, TWELVE
@@ -37,7 +37,7 @@ def module(name):
     if name in ("eos", "junos"):
         return plugin_host.family_layer(name, f"adapter.family_{name}_build_document")
     if name == "cisco":
-        return importlib.import_module("netops_admin.family_cisco_build_document")
+        return registry.layer(Family.CISCO, "adapter.family_cisco_build_document")
     return registry.layer(Family[name.upper()], "plan.build_document_" + name)
 
 
@@ -71,6 +71,9 @@ def test_the_steps_of_a_vendor_are_in_its_module_and_the_shared_step_asks_for_ea
     tree = shared()
     asked = {node.func.attr for node in ast.walk(tree) if isinstance(node, ast.Call)
              and isinstance(node.func, ast.Attribute) and getattr(node.func.value, "id", None) == name}
+    if name == "cisco":
+        asked.update(planning_calls(tree, "engine_build_document__write_document", "family_cisco_build_document",
+                                    "fields"))
     if name == "junos":
         # Two predicates reach the same family module through callbacks returned by the planning layer.
         layer = registry.layer(Family.JUNIPER, "plan.aplan")
@@ -168,8 +171,9 @@ def test_the_snmp_communities_of_ruckus_need_their_tag():
 
 
 def test_an_snmp_view_of_cisco_needs_its_exact_name():
-    cisco = module("cisco")
-    p = SimpleNamespace(platform="iosxe", profile=SimpleNamespace(table=cisco.cisco_snmp_vacm.VIEW), op="update",
+    cisco = plugin_host.cisco_layer("adapter.family_cisco_build_document")
+    vacm = registry.layer(Family.CISCO, "plan.cisco_snmp_vacm")
+    p = SimpleNamespace(platform="iosxe", profile=SimpleNamespace(table=vacm.VIEW), op="update",
                         key="view", snmp_group=False, request=SimpleNamespace(endpoint_impact="other"))
     assert refusal(cisco.check_snmp_impact, p).reason_codes == ["endpoint_impact_required"]
     p.request.endpoint_impact = "view"

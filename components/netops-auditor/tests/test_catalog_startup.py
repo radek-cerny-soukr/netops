@@ -39,7 +39,7 @@ def _run(platform, config, *options):
 
 def _probe(broken, fault):
     from netops_auditor import cli, engine, platforms, plugin_host
-    from netops_core.api import CapabilityKind
+    from netops_core.api import AuditDisclosure, CapabilityKind
     from netops_core.platforms import MANIFEST
 
     help_text = StringIO()
@@ -77,6 +77,7 @@ def _probe(broken, fault):
 
     assert set(CATALOGS) == set(platforms.PLATFORMS)
     assert engine.available_platforms() == tuple(key for key in platforms.PLATFORMS if key != broken)
+    error = OSError if fault == "directory" else engine.CatalogError
     operations = plugin_host.registry().operations
     for system, spec in MANIFEST.items():
         key = spec.auditor
@@ -87,9 +88,21 @@ def _probe(broken, fault):
             registered = {op.name for op, caps in operations.items() if op.os == system
                           and caps[0].kind == CapabilityKind.RULE and op.name != "rule_engine"}
             assert registered == {r.id for r in rules}, system
+            if key in CISCO:
+                request = AuditDisclosure({}, "state", "sample")
+                assert plugin_host.plugin_call("disclosure", system, request).text == "sample"
+                if key == broken:
+                    assert names == {"disclosure", "load_catalog"}
+                    with pytest.raises(error) as strict:
+                        plugin_host.plugin_call("load_catalog", system)
+                    with pytest.raises(error) as direct:
+                        engine.load_catalog(key)
+                    assert str(strict.value) == str(direct.value)
+                    if fault == "module":
+                        assert "is not implemented" in str(strict.value)
+                        assert "netops_auditor.checks_" + key.replace("-", "_") not in sys.modules
 
     if broken:
-        error = OSError if fault == "directory" else engine.CatalogError
         with pytest.raises(error):
             engine.available_platforms(require_all=True)
         if broken in FORTINET and fault == "missing" and find_spec("fastmcp"):
@@ -147,14 +160,14 @@ def _fortios_command(command):
 
 def _process(directory, broken, fault, *commands):
     # Copy only the affected package. The installed files may be read-only.
-    import netops_auditor
     import netops_core
 
     if broken:
-        source = netops_auditor if broken in CISCO else netops_core
-        package = shutil.copytree(Path(source.__file__).parent, directory / source.__name__,
+        package = shutil.copytree(Path(netops_core.__file__).parent, directory / netops_core.__name__,
                                   ignore=shutil.ignore_patterns("__pycache__"))
-        if broken == "fortios":
+        if fault == "module":
+            path = package / "plugins/cs/audit" / ("checks_" + broken.replace("-", "_") + ".py")
+        elif broken == "fortios":
             path = package / "plugins/ft/audit/fortios.json"
         else:
             path, = package.glob(f"**/catalog/{broken}.json")
@@ -191,6 +204,29 @@ def test_one_unavailable_catalog_at_startup(tmp_path, healthy, catalog, fault):
     with TemporaryDirectory(dir=tmp_path) as directory:
         omitted = {catalog, "sarif"} if catalog == "fortios" else {catalog}
         assert _startup(Path(directory), catalog, fault) == {k: v for k, v in healthy.items() if k not in omitted}
+
+
+@pytest.mark.parametrize("catalog", CISCO)
+def test_missing_check_module_only_disables_its_catalog(tmp_path, healthy, catalog, monkeypatch):
+    assert _startup(tmp_path, catalog, "module") == {k: v for k, v in healthy.items() if k != catalog}
+
+    from netops_auditor import plugin_host
+    from netops_core import registry
+    from netops_core.api import Family
+
+    name = "audit.checks_" + catalog.replace("-", "_")
+    layer = registry.layer
+    dependency = ModuleNotFoundError(name="dependency")
+
+    def broken(family, module):
+        if module == name:
+            raise dependency
+        return layer(family, module)
+
+    monkeypatch.setattr(registry, "layer", broken)
+    with pytest.raises(ModuleNotFoundError) as failure:
+        plugin_host.cisco_audit()._check_module(Family.CISCO, name)
+    assert failure.value is dependency
 
 
 @pytest.mark.parametrize("command", ("schema", "schema-policy", "import-policy"))

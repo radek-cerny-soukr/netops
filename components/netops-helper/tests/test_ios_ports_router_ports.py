@@ -14,7 +14,8 @@ import pytest
 
 from conftest import _target
 import test_proxy_contracts as contracts
-from netops_helper import engine, ios_ports, normalization, optics, tables
+from netops_core.plugins.cs.read import hport, ios_ports
+from netops_helper import engine, normalization, tables
 from netops_helper.auth import TargetAuth
 from netops_helper.query_catalog import READ_QUERIES
 from netops_helper.read_policy import _validate_query_command, render_read_query
@@ -662,20 +663,20 @@ def test_documented_dom_values_thresholds_and_alarms(monkeypatch):
 def test_dom_threshold_evaluation(rx, status):
     # DERIVED: the documented receive-power row with another reading.
     text = doc('interface_transceiver').replace('Gi1/1/1  -23.5   ', f'Gi1/1/1  {rx:<8}')
-    summary = optics.ios_transceiver(text, 'GigabitEthernet1/1/1')
+    summary = hport.optics__ios_transceiver(text, 'GigabitEthernet1/1/1')
     assert summary['readings']['rx_power']['status'] == status
     assert summary['alarms'] == [f'rx_power: {status}']
 
 
 def test_dom_device_flag_is_kept():
     text = doc('interface_transceiver').replace('Gi1/1/1  -23.5              -5.0', 'Gi1/1/1  -29.0 -            -5.0')  # DERIVED
-    summary = optics.ios_transceiver(text, 'GigabitEthernet1/1/1')
+    summary = hport.optics__ios_transceiver(text, 'GigabitEthernet1/1/1')
     assert summary['readings']['rx_power']['device_flag'] == 'low_warning'
 
 
 def test_dom_other_port_or_unknown_line_is_not_measured():
-    assert optics.ios_transceiver(doc('interface_transceiver'), 'GigabitEthernet1/1/2')['state'] == 'unparsed'
-    summary = optics.ios_transceiver(doc('interface_transceiver') + 'Gi1/1/1 garbage\n', 'GigabitEthernet1/1/1')  # DERIVED
+    assert hport.optics__ios_transceiver(doc('interface_transceiver'), 'GigabitEthernet1/1/2')['state'] == 'unparsed'
+    summary = hport.optics__ios_transceiver(doc('interface_transceiver') + 'Gi1/1/1 garbage\n', 'GigabitEthernet1/1/1')  # DERIVED
     assert summary['state'] == 'partial' and 'unparsed_lines' in summary['missing_fields']
 
 

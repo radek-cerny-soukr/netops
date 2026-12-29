@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-28",
+  "device": {
+    "build": null,
+    "model": "IOL-L2 XE",
+    "os": "cisco_xe",
+    "version": "17.18.2"
+  },
+  "digest": "sha256:46b0fe2ef5a298e96e85fa31311035f882596472e00b8dd2913683e19926429e",
+  "digest_kind": "config",
+  "function": "lag",
+  "id": "iol-l2-xe-17.18.2.helper.topology.lag",
+  "index_digest": null,
+  "kind": "read",
+  "limits": "Virtual switch, one aggregate compared",
+  "operation": "lag_summary",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Helper",
+  "run": "iol-l2-xe-20261228",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "read-only",
+    "vdom": "none"
+  }
+}

@@ -17,15 +17,18 @@ from . import engine as _engine
 from . import deferred, plugin_host
 from . import progress
 from .auth import TargetAuth
-from . import family_cisco_tables, family_fortinet_tables
+from . import family_fortinet_tables
 from . import normalization
 
 _audit_device_call = _engine._audit_device_call
 
 # The families whose steps live in their own files: a file of the role by its PLATFORMS, a module of a plugin by its
 # platform here. STEPS of a family lists the platforms that each of its steps serves. The order of the steps stays here.
+_cs_steps = deferred.once(lambda: plugin_host.cs_table_steps(
+    family=_family, family_step=_family_step, table_step=_table_step, query_source=_engine,
+    join_early=_table_join_early, join_late=_table_join_late, narrow=_table_narrow))
 _role_steps = deferred.once(lambda: {platform: family for family in (
-    family_cisco_tables, plugin_host.ar_page()._TABLE_STEPS, family_fortinet_tables, plugin_host.ju_page()._TABLE_STEPS)
+    _cs_steps(), plugin_host.ar_page()._TABLE_STEPS, family_fortinet_tables, plugin_host.ju_page()._TABLE_STEPS)
     for platform in family.PLATFORMS})
 _PLUGIN_STEPS = {"exos": "read.table_read_extreme", "fabric_engine": "read.table_read_extreme"}
 # Lambdas, because every function defined in a part is a name that engine.py hands out.
@@ -212,17 +215,28 @@ def _table_narrow(s, ask, result):
 
 
 _ROLE_TABLE_FAMILY = SimpleNamespace(
-    table_claim=_table_claim, preflight=_table_preflight, join_early=_table_join_early,
-    join_late=_table_join_late, narrow=_table_narrow)
+    cs_steps=_cs_steps, table_claim=_table_claim, preflight=_table_preflight,
+    join_early=_table_join_early, join_late=_table_join_late, narrow=_table_narrow)
 
 
 def check_intent(plan_name, plans, read_switch):
     """Compare declared checks against normalized switch_read results for one invocation."""
+    from contextlib import suppress
+
     from . import port_vlan, switch_pages, tables
     from .history.lag_members import lacp_only
+
+    def port_selector(platform, name):
+        if platform in port_vlan._ju().port_vlan_BINDINGS:
+            # Keep the original filter for names the port grammar refuses.
+            with suppress(ValueError):
+                port = normalization.normalize_port(name)
+                if port["kind"] in ("physical", "aggregate") and port["unit"] is None:
+                    return None
+        return name
 
     return _engine._planned_ft("check_intent", plan_name=plan_name, plans=plans, read_switch=read_switch,
                        steps=lambda total: progress.Steps("check_intent", total=total),
                        normalize_port=normalization.normalize_port, membership=port_vlan.membership,
                        lag_flags=tables.LAG_FLAGS, max_bytes=switch_pages.MAX_BYTES, max_limit=switch_pages.MAX_LIMIT,
-                       lacp_only=lacp_only)
+                       port_selector=port_selector, lacp_only=lacp_only)

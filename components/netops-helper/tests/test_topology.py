@@ -12,7 +12,7 @@ import time
 import pytest
 
 from netops_core.plugins.xt.identity import fabric_engine_ssh
-from netops_helper import engine, plugin_host, query_catalog, registry, server, sources, tables
+from netops_helper import engine, overview, plugin_host, query_catalog, registry, server, sources, tables
 from netops_core import tools
 from netops_helper.auth import TargetAuth
 from netops_helper.history import changes, kinds, store
@@ -35,6 +35,7 @@ from test_network_overview_ruckus import setup as ruckus
 
 edp = plugin_host.xt_layer("read.edp")
 
+LINUX_LOADER = overview._LOADERS["linux"]
 REAL = Path(__file__).parent / "fixtures/real"
 FORTI = REAL / "fortinet/fortigate80f_8.0.2_build0251"
 EXOS = REAL / "exos/exosvm_33.6.1.14"
@@ -53,6 +54,77 @@ def topology(setup, **arguments):
     assert json.loads(result["content"][0]["text"]) == public
     assert public["device_output_trust"] == "untrusted"
     return public
+
+
+@pytest.fixture
+def topology_plans(setup, monkeypatch):
+    """Observe the actual bridge request once, without a second reservation or a copy of the auth context."""
+    # The overview harness substitutes an adapter for Linux. Exercise its production loader here.
+    monkeypatch.setitem(overview._LOADERS, "linux", LINUX_LOADER)
+    proxy = setup.bridge.proxy
+    request = proxy.request
+    plans = {}
+
+    def observe(message):
+        call = json.loads(message)
+        assert call["method"] == "tools/call" and call["params"]["name"] == "topology"
+        live = call["params"]["arguments"]["source"] == "live"
+        histories = (proxy.rate_history, proxy.triage_history)
+        before = [{name: len(items) for name, items in history.items()} for history in histories]
+        forwarded = request(message)
+        plans.clear()
+        for row in json.loads(forwarded)["params"]["arguments"]["overview_plan"]["rows"]:
+            assert row["reason"] is None, row["reason"]
+            name = row["target"]
+            plans[name] = steps = row["steps"]
+            cost = sum(step["spec"]["cost"] for step in steps if live and step["reason"] is None)
+            for history, counts in zip(histories, before):
+                assert len(history.get(name, ())) - counts.get(name, 0) == cost
+        return forwarded
+
+    monkeypatch.setattr(proxy, "request", observe)
+    return plans
+
+
+def reserved_steps(plans, node):
+    """Match the proxy's ordered reservations and omissions to the public reads of this node."""
+    specs = []
+    for step in plans[node["target"]]:
+        spec = step["spec"]
+        kind, serial = snapshot_kind(spec)
+        if serial != node["managed_switch"]:
+            continue
+        if step["reason"] is None:
+            specs.append(spec)
+        else:
+            gap = {"kind": kind, "reason": step["reason"], "read_id": spec["id"]}
+            if step["reason"] == "rate_limited":
+                assert step["retry_after_seconds"] > 0
+                gap["retry_after_seconds"] = step["retry_after_seconds"]
+            assert gap in node["missing"]
+    assert [(read["id"], read["commands_reserved"]) for read in node["reads"]] == [
+        (spec["id"], spec["cost"]) for spec in specs]
+    return specs
+
+
+def checked_commands(platform, specs):
+    """An exec join verifies identity before each query. A standalone identity costs one command."""
+    identity = sources.identity_query(platform)
+    catalogue = query_catalog.READ_QUERIES[platform]
+
+    def command(query):
+        if query == "non_els_srx_vlans":
+            return "show vlans | no-more"
+        return catalogue[query].command
+
+    expected = []
+    for spec in specs:
+        queries = [item["query"] for item in spec["sources"]]
+        assert queries[-1] == identity and queries.count(identity) == 1
+        lines = [command(name) for query in queries[:-1] for name in (identity, query)] or [command(identity)]
+        assert len(lines) == spec["cost"], spec["id"]
+        expected.extend(lines)
+    return expected
 
 
 def forti_options(serials=SERIALS, *, enabled=FORTI_QUERIES, vdoms=()):
@@ -130,7 +202,7 @@ def test_real_exos_path_reports_settings_only_edp_and_unresolved_peers(setup):
     assert all("show edp" not in name or name == "show edp" for _, name in setup.calls)
 
 
-def test_topology_keeps_the_engine_command_ceiling_for_an_underreserved_step(setup, monkeypatch):
+def test_topology_keeps_the_engine_command_ceiling_for_an_underreserved_step(setup, monkeypatch, topology_plans):
     setup.configure(forti_options(SERIALS[:1]))
     fake = Device(monkeypatch, answers=forti_answers())
     commands = sources.commands
@@ -141,7 +213,9 @@ def test_topology_keeps_the_engine_command_ceiling_for_an_underreserved_step(set
     result = topology(setup, source="live", targets=["controller"])
     child = next(node for node in result["nodes"] if node["managed_switch"])
     assert result["edges"] == []
-    assert str(SERIALS[0]) not in " ".join(fake.commands)
+    assert fake.commands == ["get system status", "get system status"]
+    assert [spec["id"] for spec in reserved_steps(topology_plans, child)] == [
+        f"lldp@{SERIALS[0]}", f"interface@{SERIALS[0]}"]
     assert {item["reason"] for item in child["missing"] if item["kind"] in {"interface", "lldp"}} == {"source_limit"}
     assert {read["commands_reserved"] for read in child["reads"]} == {1}
 
@@ -180,7 +254,8 @@ def test_exos_edp_ports_runs_through_the_live_topology_path(setup, model, expect
 
 
 @pytest.mark.parametrize("requests, expected_commands", [(60, 27), (10, 10)])
-def test_exos_topology_reserves_vlan_lag_and_mlag_within_the_enrolled_limit(setup, requests, expected_commands):
+def test_exos_topology_reserves_vlan_lag_and_mlag_within_the_enrolled_limit(
+        setup, topology_plans, requests, expected_commands):
     fixtures = {
         "version": ("show version", "version.txt"),
         "ports": ("show ports no-refresh", "ports.txt"),
@@ -207,6 +282,7 @@ def test_exos_topology_reserves_vlan_lag_and_mlag_within_the_enrolled_limit(setu
 
     assert sum(read["commands_reserved"] for read in node["reads"]) == expected_commands
     assert len(setup.calls) == expected_commands
+    assert [cmd for _, cmd in setup.calls] == checked_commands("exos", reserved_steps(topology_plans, node))
     required = {"port_vlan", "vlan", "lag", "redundancy:mlag_peer", "redundancy:mlag_ports"}
     if requests == 60:
         assert required <= {read["id"] for read in node["reads"] if read["status"] == "ok"}
@@ -1099,10 +1175,11 @@ def vjunos(setup, *, requests=30, **replies):
     setup.handlers["192.0.2.23"] = answer
 
 
-def test_live_vjunos_with_every_query_enabled_is_complete(setup):
+def test_live_vjunos_with_every_query_enabled_is_complete(setup, topology_plans):
     vjunos(setup)
     result = topology(setup, source="live")
     node, = result["nodes"]
+    assert [cmd for _, cmd in setup.calls] == checked_commands(node["platform"], reserved_steps(topology_plans, node))
     assert node["missing"] == [] and result["status"] == "complete"
     assert [read["id"] for read in node["reads"]] == VJUNOS_PLAN
     status = {read["id"]: (read["status"], read.get("reason")) for read in node["reads"]}
@@ -1187,7 +1264,7 @@ def test_the_junos_cap_is_the_cost_of_the_longest_full_plan(setup, platform):
 
 
 @pytest.mark.parametrize("requests", [10, 30])
-def test_live_srx240_reads_its_private_vlans_and_its_cluster(setup, requests):
+def test_live_srx240_reads_its_private_vlans_and_its_cluster(setup, topology_plans, requests):
     entry = device("switch-a", 23, types=("firewall",), requests=requests,
                    enabled=(*JUNOS_LINKS, "lacp_interfaces", "non_els_srx_vlans", CLUSTER_READ))
     entry["platform"] = entry["helper"]["ssh_platform"] = "juniper_junos"
@@ -1200,6 +1277,7 @@ def test_live_srx240_reads_its_private_vlans_and_its_cluster(setup, requests):
     setup.handlers["192.0.2.23"] = lambda command, _: (
         vlans if command == "show vlans | no-more" else replies[names[command.removesuffix(" | no-more")]])
     node, = topology(setup, source="live")["nodes"]
+    assert [cmd for _, cmd in setup.calls] == checked_commands(node["platform"], reserved_steps(topology_plans, node))
     reads = {read["id"]: read["status"] for read in node["reads"]}
     late = {item.get("read_id"): item["reason"] for item in node["missing"] if item["reason"] == "read_limit"}
     if requests == 10:
@@ -1587,7 +1665,7 @@ def exec_replies(platform):
 
 @pytest.mark.parametrize("platform", ["arista_eos", "juniper_junos", "juniper_junos_els", "exos", "cisco_ios",
                                       "cisco_xe", "cisco_nxos", "linux"])
-def test_live_topology_of_exec_families_survives_every_selection_of_reads(setup, platform):
+def test_live_topology_of_exec_families_survives_every_selection_of_reads(setup, topology_plans, platform):
     types, links, _ = topology_queries(platform)
     assert links
     for number, selected in enumerate(selections(platform), 30):
@@ -1597,15 +1675,18 @@ def test_live_topology_of_exec_families_survives_every_selection_of_reads(setup,
         if platform != "linux":  # The harness itself answers the Linux reads.
             setup.handlers[f"192.0.2.{number}"] = exec_replies(platform)
         result = asyncio.run(setup.bridge.call(server.mcp, "topology", {"source": "live"}))
-        assert_evaluated(result, selected, applicable=platform != "linux")
+        node = assert_evaluated(result, selected, applicable=platform != "linux")
+        specs = reserved_steps(topology_plans, node)
+        assert [cmd for host, cmd in setup.calls if host == entry["address"]] == checked_commands(platform, specs)
 
 
 @pytest.mark.parametrize("platform", ["fortios", "fortiadc", "ruckus_unleashed"])
-def test_live_topology_of_terminal_families_survives_every_selection_of_reads(h5, monkeypatch, platform):
+def test_live_topology_of_terminal_families_survives_every_selection_of_reads(
+        setup, topology_plans, monkeypatch, platform):
     if platform == "fortios":
-        Device(monkeypatch, answers=forti_commands())
+        wire = Device(monkeypatch, answers=forti_commands())
     else:
-        (adc if platform == "fortiadc" else ruckus)(monkeypatch)
+        _, sent = (adc if platform == "fortiadc" else ruckus)(monkeypatch)
     for number, selected in enumerate(selections(platform), 30):
         if platform == "fortios":
             entry = controller(enabled=selected, rest=False, read_inventory={"interfaces": ["wan1"]})
@@ -1613,7 +1694,20 @@ def test_live_topology_of_terminal_families_survives_every_selection_of_reads(h5
         else:
             entry = overview_device(platform, selected, name=f"unit-{number}", number=number,
                                     role="admin-bounded" if platform == "ruckus_unleashed" else "read-only")
-        assert_evaluated(h5(entry, tool="topology", arguments={"source": "live"}), selected)
+        setup.configure(entry)
+        result = asyncio.run(setup.bridge.call(server.mcp, "topology", {"source": "live"}))
+        node = assert_evaluated(result, selected)
+        specs = reserved_steps(topology_plans, node)
+        if platform == "fortios":
+            commands = wire.commands
+            wire.events.clear()
+        elif platform == "fortiadc":
+            commands = [command for command, _ in sent if command not in ("open", "close")]
+            sent.clear()
+        else:
+            commands = sent.copy()
+            sent.clear()
+        assert commands == checked_commands(node["platform"], specs)
 
 
 def test_live_topology_of_fabric_engine_has_no_redundancy_read_to_evaluate(setup, monkeypatch):

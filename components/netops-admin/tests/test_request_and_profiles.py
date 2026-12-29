@@ -7,11 +7,13 @@ import re
 import pytest
 from conftest import request_bytes
 
-from netops_admin import cisco_routing, profiles
+from netops_admin import plugin_host, profiles
 from netops_core.plugins.ft.plan import fortios_tables
 from netops_admin.errors import Rejected
 from netops_admin.request import MAX_REQUEST_BYTES, parse_request
 from netops_admin.state import Store
+
+cisco_routing = plugin_host.cisco_layer("plan.cisco_routing")
 
 
 def test_valid_request_parses():

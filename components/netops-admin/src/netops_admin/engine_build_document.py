@@ -17,7 +17,7 @@ def write_document(p):
 
     The steps of one vendor are in its plugin or in its family_* file. Each is called for every platform and decides by
     itself; the order of the calls is the order of the refusals and of the fields."""
-    from netops_admin import family_cisco_build_document as cisco
+    fields = plugin_host.planning_steps(plugin_host.cisco_layer("plan.aplan").engine_build_document__write_document(p))
     eos = plugin_host.family_layer("eos", "adapter.family_eos_build_document")
     junos = plugin_host.family_layer("junos", "adapter.family_junos_build_document")
     extreme = plugin_host.family_layer("exos", "plan.build_document_extreme")
@@ -29,7 +29,7 @@ def write_document(p):
 
     fortinet.check_commands(p)
     extreme.check_commands(p)
-    own_prechecks = junos.prechecks(p) or cisco.prechecks(p) or extreme.prechecks(p)
+    own_prechecks = junos.prechecks(p) or fields.prechecks() or extreme.prechecks(p)
     adapter_prechecks, port_table, default_route = plugin_host.family_layer(
         "junos", "plan.aplan").engine_build_document__write_document(p, own_prechecks)
     needs_undo, append_impact = plugin_host.family_layer("eos", "plan.aplan").engine_build_document__write_document(p)
@@ -74,7 +74,7 @@ def write_document(p):
     fortinet.add_vdom(p, document)
     if p.action:
         document["oneshot"] = p.action_plan
-    cisco.add_fields(p, document)
+    fields.add_fields(document)
     ruckus.add_fields(p, document)
     fortinet.add_fields(p, document, fortios=fortios)
     eos.add_state_schema(p, document)
@@ -83,15 +83,15 @@ def write_document(p):
     if getattr(p.request, "endpoint_impact", None) is not None:
         port_change = p.platform in p.IMPACT_PLATFORMS and (
             port_table()
-            or cisco.impact_table(p) or junos.impact_table(p) or eos.impact_table(p))
-        cisco.check_snmp_impact(p)
-        if (not (port_change or cisco.takes_impact(p) or default_route() or ruckus.takes_impact(p)
+            or fields.impact_table() or junos.impact_table(p) or eos.impact_table(p))
+        fields.check_snmp_impact()
+        if (not (port_change or fields.takes_impact() or default_route() or ruckus.takes_impact(p)
                  or fortinet.takes_impact(p, fortios=fortios))
                 and p.platform not in extreme.IMPACT_PLATFORMS):
             raise Rejected(["endpoint_impact is not supported for this platform, table or object"],
                            reason_codes=["action_unsupported"])
         document["endpoint_impact"] = p.key if fortinet.impact_names_key(p, fortios=fortios) else p.request.endpoint_impact
-        note = (fortinet.impact_note(p, fortios=fortios) or junos.impact_note(p) or cisco.impact_note(p)
+        note = (fortinet.impact_note(p, fortios=fortios) or junos.impact_note(p) or fields.impact_note()
                 or ruckus.impact_note(p))
         if note is not None:
             document["prechecks"].append(note)
@@ -100,7 +100,7 @@ def write_document(p):
                        else "connected clients, phones and APs may lose traffic")
             document["prechecks"].append("Explicit endpoint impact accepted for %s: %s" % (p.key, warning))
     junos.finish_document(p, document)
-    cisco.finish_document(p, document, decode_snapshot=netops_admin.engine.decode_snapshot)
+    fields.finish_document(document, decode_snapshot=netops_admin.engine.decode_snapshot)
     extreme.finish_document(p, document, aaa_rest=EXOS_AAA_REST)
     fortinet.finish_document(p, document, secret_plan_check=netops_admin.engine.secret_plan_check,
                              secret_references=netops_admin.engine._secret_references, secret_create=SECRET_CREATE,

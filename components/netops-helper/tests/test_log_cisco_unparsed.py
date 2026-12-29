@@ -231,7 +231,7 @@ def test_eos_unfiltered_unreadable_line_stays_in_the_text_only(device):
 def test_eos_filter_keeps_the_engine_signature():
     from functools import partial
     from netops_core.plugins.ar.read import hcfg
-    from netops_helper.log_cisco import EOS_SEVERITIES, _HELPER_NOTE
+    from netops_core.plugins.cs.read.log_cisco import EOS_SEVERITIES, _HELPER_NOTE
 
     eos_log_summary = partial(hcfg.eos_log_summary, EOS_SEVERITIES=EOS_SEVERITIES, _HELPER_NOTE=_HELPER_NOTE)
 

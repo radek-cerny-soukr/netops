@@ -37,7 +37,7 @@ def _identity_queries():
     return {
         "linux": "kernel", "fortinet": "system_status", "fortiadc": "system_status",
         "ruckus_unleashed": "system_info", "fabric_engine": "version",
-        **dict.fromkeys(("exos", "cisco_ios", "cisco_xe", "cisco_nxos"), "version"),
+        **dict.fromkeys(("exos", *layer(Family.CISCO, "read.hpage").overview_model___identity_queries()), "version"),
         **layer(Family.ARISTA, "read.hdiag").IDENTITY_QUERIES,
         **layer(Family.JUNIPER, "read.hdiag").IDENTITY_QUERIES,
     }

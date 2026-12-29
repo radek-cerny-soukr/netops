@@ -32,6 +32,7 @@ from netops_core.api import (
 )
 from netops_core.domain import Role
 from netops_core.host import current_host, role_callback
+from netops_core.plan_state import _refuse_clear
 from netops_core.port_protection import port_name, port_protected
 
 from ..plan import eos
@@ -2472,11 +2473,6 @@ def observe_clear(access, table, target):
     if rc:
         raise eos_clear.unreadable()
     return eos_clear.observation(table, target, text)
-
-
-def _refuse_clear(why):
-    raise Rejected(["the selected clear scope includes a protected object: " + why],
-                   reason_codes=["clear_protected_target"])
 
 
 PROTECTION_CODES = frozenset({"port_uplink", "port_routed", "port_management_vlan", "port_protected",

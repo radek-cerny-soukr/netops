@@ -170,31 +170,19 @@ def _valid_account_fingerprints(document) -> bool:
 
 
 def _cisco_inventory_valid(document):
-    return (isinstance(document, dict) and set(document) == {"names", "configured", "enrolled_accounts"}
-            and isinstance(document["enrolled_accounts"], str)
-            and re.fullmatch(r"[a-f0-9]{64}", document["enrolled_accounts"]) is not None
-            and all(isinstance(document[field], list) and all(_text(name) for name in document[field])
-                    and document[field] == sorted(set(document[field])) for field in ("names", "configured")))
+    return plugin_host.cisco_layer("plan.aread").state___cisco_inventory_valid(document)
 
 
 def _baseline_valid(document):
     return (isinstance(document.get("accounts"), str) and _valid_account_fingerprints(document)
-            and ("cisco_inventory" not in document or _cisco_inventory_valid(document["cisco_inventory"]))
+            and plugin_host.cisco_layer("plan.aread").state___baseline_valid(document)
             and ("pending_trust_change" not in document
                  or isinstance(document["pending_trust_change"], str)
                  and CHANGE_NAME.fullmatch(document["pending_trust_change"]) is not None))
 
 
 def _cisco_transition_valid(document, *, before):
-    fingerprint = "configured" if before else "target"
-    if not isinstance(document, dict) or set(document) != {"accounts", "names", fingerprint}:
-        return False
-    names = document["names"]
-    configured = document["configured"] if before else []
-    digests = (document["accounts"],) if before else (document["accounts"], document["target"])
-    return (all(isinstance(group, list) and all(_text(name) for name in group)
-                and group == sorted(set(group)) for group in (names, configured))
-            and all(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{64}", value) for value in digests))
+    return plugin_host.cisco_layer("plan.aread").state___cisco_transition_valid(document, before=before)
 
 
 def _operation_valid(document, name: str) -> bool:
@@ -206,8 +194,7 @@ def _operation_valid(document, name: str) -> bool:
         and document["change_id"] == name and document["status"] in OPERATION_STATUSES
         and _optional(document, OPERATION_TEXTS, _text)
         and _valid_account_fingerprints(document)
-        and ("cisco_before" not in document or _cisco_transition_valid(document["cisco_before"], before=True))
-        and ("cisco_after" not in document or _cisco_transition_valid(document["cisco_after"], before=False))
+        and plugin_host.cisco_layer("plan.aread").state___operation_valid(document, name)
         and _optional(document, OPERATION_NUMBERS, _number)
         and ("budget_changes" not in document or type(document["budget_changes"]) is int and 1 <= document["budget_changes"] <= 32)
         and _optional(document, OPERATION_LISTS, lambda value: isinstance(value, list))
@@ -686,8 +673,9 @@ class Store:
             document.update(trust=trust, fp_version=2)
             if pending is not None:
                 document["pending_trust_change"] = pending
-        if cisco_inventory is not None:
-            document["cisco_inventory"] = cisco_inventory
+        add_inventory = plugin_host.cisco_layer("plan.aread").state__Store_save_baseline(
+            self, device, fingerprint, trust, pending=pending, cisco_inventory=cisco_inventory)
+        add_inventory(document)
         write_atomic(self.baselines / ("%s.json" % device), document)
 
     def replace_baseline(self, device: str, document: dict) -> None:

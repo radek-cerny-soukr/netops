@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import exec_nxos, gate, nxos, port_guard
+from netops_admin import gate, plugin_host, port_guard
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from enrollment_helpers import certify
@@ -19,6 +19,9 @@ from oneshot_endpoint_replay import capture, replay, replay_check, safety_answer
 from test_nxos_oneshot_endpoints import KEY, bounce_request, configured, endpoint_switch
 from test_nxos_nxos_channel_admin import capture as port_capture
 from test_port_guard import enforcing, recorded, refused
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+nxos = plugin_host.cisco_layer("plan.nxos")
 
 PATHS = Path(__file__).parent / "fixtures" / "mgmt-path" / "nxos" / "9.3.12"
 BASELINE = Path(__file__).parent / "fixtures" / "nxos_9_3_12"

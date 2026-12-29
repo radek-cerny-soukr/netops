@@ -8,12 +8,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from netops_core import api, legacy as core
+from netops_core import api
 from netops_core.disclosure_strict.projection import Projection
 from netops_core.domain import Operation, Role
 from netops_core.host import operation_context
 from netops_core.registry import Registry
-from netops_helper import auth, engine, legacy, plugin_host, proxy_sanitize, read_policy, read_visibility, tables
+from netops_helper import auth, engine, plugin_host, proxy_sanitize, read_policy, read_visibility, tables
 from netops_helper.proxy import Proxy
 from netops_helper.query_catalog import READ_QUERIES, slot_contract
 
@@ -68,10 +68,12 @@ def test_routing_uses_bound_parsers():
 PROFILES = {"arista_eos": 139, "juniper_junos": 94, "juniper_junos_els": 100}
 
 
-def test_only_cisco_is_adapted():
+def test_all_helper_families_are_native():
     view = plugin_host.registry()
     assert len(view.operations) == 1990 and all(op.role is Role.HELPER for op in view.operations)
-    assert set(core.helper(READ_QUERIES)) == {"cisco_ios", "cisco_xe", "cisco_nxos"}
+    assert {plugin.id for plugin in view.plugins} == set(api.Family)
+    cisco = next(plugin for plugin in view.plugins if plugin.id is api.Family.CISCO)
+    assert [system.name for system in cisco.systems] == ["cisco_ios", "cisco_xe", "cisco_nxos"]
     assert all(len(caps) == 1 and callable(caps[0].handler) for caps in view.operations.values())
 
 
@@ -88,10 +90,10 @@ def test_native_catalogue_and_projection(profile):
         assert not view.select(op).requires_host
         with view.pin(op, nullcontext(api.PluginResources("target"))) as invoke:
             assert invoke(None) is entry
-        assert plugin_host.plugin_call(op.name, profile, legacy.Slots()) == slot_contract(entry)
+        assert plugin_host.plugin_call(op.name, profile, plugin_host.Slots()) == slot_contract(entry)
     with pytest.raises(TypeError, match="invalid Helper query request"):
         plugin_host.plugin_call("version", profile, type("Slots", (), {})())
-    for request in (api.ReadDisclosure("unknown", "withheld"), legacy.Disclosure("unknown", "withheld")):
+    for request in (api.ReadDisclosure("unknown", "withheld"), plugin_host.Disclosure("unknown", "withheld")):
         result = plugin_host.plugin_call("disclosure", profile, request)
         assert isinstance(result, Projection) and "withheld" not in result.text
         assert result == read_visibility.project(profile, request.query, request.text)
@@ -101,16 +103,16 @@ def test_native_catalogue_and_projection(profile):
 def test_query_services(profile, monkeypatch):
     call = plugin_host.plugin_call
     query = "version"
-    assert call(query, profile, legacy.Render(None, {})) == read_policy.render_read_query(profile, query, None, {})
-    assert call(query, profile, legacy.OverviewCost({}, {})) == read_policy.overview_read_cost(profile, query, {}, {})
+    assert call(query, profile, plugin_host.Render(None, {})) == read_policy.render_read_query(profile, query, None, {})
+    assert call(query, profile, plugin_host.OverviewCost({}, {})) == read_policy.overview_read_cost(profile, query, {}, {})
     price = Mock(return_value=7)
     monkeypatch.setattr(Proxy, "_rate_cost", price)
     args = {"platform": profile, "query": query}
     for key in args:
         with pytest.raises(ValueError, match="rate cost arguments do not match the bound query"):
-            call(query, profile, legacy.RateCost({**args, key: "wrong"}, None))
+            call(query, profile, plugin_host.RateCost({**args, key: "wrong"}, None))
     price.assert_not_called()
-    assert call(query, profile, legacy.RateCost(args, None)) == 7
+    assert call(query, profile, plugin_host.RateCost(args, None)) == 7
     price.assert_called_once_with("ssh_read", None, None, args)
     assert price.call_args.args[-1] is args
     table = "interface"
@@ -118,7 +120,7 @@ def test_query_services(profile, monkeypatch):
     parse = Mock()
     monkeypatch.setattr(tables, "parse", parse)
     options = dict(rc=1, status="truncated", filters={}, command="show", refused=True, identity={})
-    assert call(query, profile, legacy.ParseTable(table, "data", **options)) is parse.return_value
+    assert call(query, profile, plugin_host.ParseTable(table, "data", **options)) is parse.return_value
     parse.assert_called_once_with(profile, table, query, "data", **options)
 
 
@@ -131,13 +133,13 @@ def test_native_table_preserves_the_parsed_envelope(profile, table, filename):
     query = tables.BINDINGS[profile][table]
     for output, options in ((text, {}), (text, {"status": "truncated"}), ("", {"rc": 1, "refused": True})):
         expected = tables.parse(profile, table, query, output, **options)
-        actual = plugin_host.plugin_call(query, profile, legacy.ParseTable(table, output, **options))
+        actual = plugin_host.plugin_call(query, profile, plugin_host.ParseTable(table, output, **options))
         assert actual == {**expected, "captured_at": actual["captured_at"]}
 
 
 def test_failed_selection_and_errors_close_one_host_scope(monkeypatch):
     op = Operation(Role.HELPER, "arista_eos", "version")
-    view = legacy.build_registry()
+    view = plugin_host.registry.__wrapped__()
     handler = Mock(side_effect=api.PolicyScopeError("outside policy"))
     cap = replace(view.select(op), handler=handler, requires_host=True)
     object.__setattr__(view, "operations", MappingProxyType({op: (cap,)}))

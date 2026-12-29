@@ -300,15 +300,15 @@ def _quotes(body, standard):
 ])
 def test_an_edited_or_shortened_quote_is_shown_by_the_class_of_its_query(invoke, monkeypatch, tool, device, profile,
                                                                          opaque):
-    from netops_helper import triage_routing
-    lines = triage_routing.CiscoRunbook.lines
+    from netops_core.plugins.cs.read.hdiag import triage_routing__CiscoRunbook as CiscoRunbook
+    lines = CiscoRunbook.lines
 
     def edited(query, text, pattern):
         # The quote is no longer a line of its read: spaces collapsed and the last character dropped.
         return [(match, {**line, "untrusted_device_output": " ".join(line["untrusted_device_output"].split())[:-1]})
                 for match, line in lines(query, text, pattern)]
 
-    monkeypatch.setattr(triage_routing.CiscoRunbook, "lines", staticmethod(edited))
+    monkeypatch.setattr(CiscoRunbook, "lines", staticmethod(edited))
     standard, exception, strict = _modes(
         monkeypatch, lambda: invoke(tool, device=device, profile=profile)[0], "device-a")
     body = check(standard, exception, strict, platform=profile)

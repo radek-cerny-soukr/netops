@@ -59,7 +59,7 @@ def test_the_common_access_compares_no_fortinet_platform():
 
 
 def test_the_platform_lists_come_from_the_families():
-    from netops_admin import family_cisco_device_access
+    family_cisco_device_access = plugin_host.cisco_layer("adapter.family_cisco_device_access")
     family_eos_device_access = plugin_host.family_layer("eos", "adapter.family_eos_device_access")
     family_junos_device_access = plugin_host.family_layer("junos", "adapter.family_junos_device_access")
 

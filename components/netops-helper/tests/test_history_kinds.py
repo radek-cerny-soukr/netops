@@ -253,8 +253,34 @@ def test_route_state_does_not_change_shared_route_kinds(name):
 def test_linux_route4_projection_distinguishes_paths_with_the_same_gateway():
     kind = kinds.for_platform("route4", "linux")
     assert kinds.for_platform("route6", "linux") is kinds.KINDS["route6"]
-    assert kinds.for_platform("route4", "exos") is kinds.KINDS["route4"]
+    assert kinds.for_platform("route4", "fortiadc") is kinds.KINDS["route4"]
     rows = kinds.project(kind, [dict(prefix="0.0.0.0/0", interface="eth0", metric=m, linkdown=False, dead=False)
                                 for m in (None, 0, 0)])
     entry = kinds.keyed(kind, rows)[("default", "0.0.0.0/0")]
     assert kinds.comparable(kind, entry) == [[None, "eth0", 0, False, False], [None, "eth0", None, False, False]]
+
+
+@pytest.mark.parametrize("platform", [
+    "cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "exos", "fabric_engine",
+    "juniper_junos", "juniper_junos_els", "fortinet",
+])
+@pytest.mark.parametrize(("name", "prefix"), [("route4", "0.0.0.0/0"), ("route6", "::/0")])
+def test_route_projection_has_uniform_paths_only_in_history(platform, name, prefix):
+    kind = kinds.for_platform(name, platform)
+    assert kinds.for_platform("interface", platform) is kinds.KINDS["interface"]
+    record = dict(prefix=prefix, interface="a", vdom="root")
+    measured = dict(record, vrf="blue", preference=0, metric=0, best=False)
+    if platform.startswith("juniper_"):
+        measured["selected"] = False
+    rows = kinds.project(kind, [record, measured])
+    assert rows == [
+        dict(scope="blue", prefix=prefix, interface="a", next_hop=None, preference=0, metric=0, best=False,
+             selected=measured.get("selected")),
+        dict(scope="root", prefix=prefix, interface="a", next_hop=None, preference=None, metric=None, best=None,
+             selected=None),
+    ]
+    assert type(rows[0]["metric"]) is type(rows[0]["preference"]) is int and rows[0]["best"] is False
+    assert rows[0]["selected"] is measured.get("selected")
+    assert "metric" not in record and kinds.incomplete(kind, {"status": "ok"}, rows) is None
+    missing = {"coverage": {"complete": False, "missing_fields": ["metric"]}}
+    assert kinds.incomplete(kind, missing, rows) == "incomplete"

@@ -1,7 +1,7 @@
 """The Admin's host for native plugins, and the Admin's access to plugin capabilities through the Core registry.
 
 A role never imports a plugin. The Admin reaches a plugin capability only through its process registry
-(`legacy.registry`, the Core `Registry` with the adapted families): it selects the one variant of
+(`native_registry`, the Core `Registry` with Admin request checks): it selects the one variant of
 (Role.ADMIN, OS, operation), pins it with `PluginResources` whose services are the operation context of this host
 (`operation_context`), and calls the handler once. The host is `AdminHost` of `netops_core.host`; each group is
 bound to the Admin module behind it (the configuration group, the Helper's configuration redaction as the Admin
@@ -32,13 +32,15 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from functools import cache
 from types import ModuleType, SimpleNamespace
-from typing import TYPE_CHECKING, get_type_hints
+from typing import TYPE_CHECKING, get_protocol_members, get_type_hints
 
 from netops_core import api, rules
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.host import (
-    AdminHost, ConvertingObject, CycleMargin, EosBackup, EosConfiguration, EosExecution, JunosExecution, SwitchAccess,
+    AdminHost, CiscoAccess, CiscoAccounts, CiscoConfig, CiscoEndpointNeighbors, CiscoEngine, CiscoExecution,
+    CiscoOneshot, CiscoPoe, CiscoProfiles, CiscoSave, CiscoSecrets, CiscoSlots, ConvertingObject, CycleMargin,
+    EosBackup, EosConfiguration, EosExecution, JunosExecution,
     bind_group, converting_errors, operation_context, role_service,
 )
 
@@ -50,9 +52,12 @@ if TYPE_CHECKING:
     from netops_core.registry import Registry
 
 DEFAULT_TARGET = "admin"
+PLUGIN_READ_ERRORS = (api.AccessError, api.Rejected)
+CISCO_SYSTEMS = ("cisco_ios", "cisco_xe", "cisco_nxos")
 # Members whose Admin name is not the member name with or without a leading underscore.
 RENAMED = {
     "configuration": {"cisco_masker": "Masker"},
+    "admin_accounts": {"switch_observe": "observe"},
     "execute": {"preview_plan": "_preview", "device_lock": "_target_lock"},
 }
 
@@ -180,6 +185,7 @@ def provide_configuration(supplier) -> None:
     The Admin never imports the Helper or the application package itself."""
     _CONFIGURATION[:] = [supplier]
     host.cache_clear()
+    _layer_host.cache_clear()
 
 
 class ConfigurationNotProvided(RuntimeError):
@@ -187,22 +193,106 @@ class ConfigurationNotProvided(RuntimeError):
 
 
 def _load_bundle(*, access, refs):
-    return plugin_call("secret_bundle.load", "fortios", dict(access=access, refs=refs))
+    return plugin_call("secret_bundle.load", "fortios", dict(access=as_api(access), refs=refs))
+
+
+def dispatch_table(factory):
+    """Resolve static dispatch tables once without loading their adapters at import time."""
+    return cache(factory)
+
+
+def cisco_layer(name):
+    """Resolve a Cisco write layer through the Core registry."""
+    from netops_core.registry import layer
+
+    return _family_object(api.Family.CISCO, name, layer(api.Family.CISCO, name))
+
+
+def wait_for_ios_enrollment_expiry(runtime, access, record, due):
+    """Keep the journal hook callable without loading the adapter during role import."""
+    returning = cisco_layer("adapter.family_cisco_return")
+    return returning._wait_for_ios_enrollment_expiry(runtime, access, record, due)
+
+
+class _PlanningSteps(ConvertingObject):
+    """Planning uses the offline services, including when a catalogue is loaded before startup."""
+
+    def _wrap(self, value):
+        def call(*args, **kwargs):
+            # The shared account functions pass the common access view, whose errors the Cisco readers do not catch.
+            args = tuple(cisco_access(item) if isinstance(item, PluginAccess) else item for item in args)
+            with converting():
+                result = value(*args, **kwargs)
+            return to_role(result) if isinstance(result, Exception) else result
+        return call
+
+
+def planning_steps(steps):
+    return _PlanningSteps(steps, to_role)
+
+
+def cisco_steps(steps, view=ConvertingObject):
+    """Keep the same boundary for methods deferred by a Cisco layer. Adapters keep their identity."""
+    return view(steps, to_role, to_api=to_api, host=lambda: host(), role=Role.ADMIN)
+
+
+def _secret_services():
+    group = bind_group(CiscoSecrets, exports("fortios_secrets"))
+    group.load = _load_bundle
+    return group
 
 
 @cache
 def _bind_eos():
     """Install stateless callbacks before the first planner or execution call, never a session."""
-    from . import access, cisco_snmp_profile, engine, fortinet_execution, ios
+    from . import access, engine, fortinet_execution, switch_accounts, switch_values
+
+    vlan = dict(numbers=switch_values.vlan_numbers, text=switch_values.vlan_text)
+    route = dict(key=switch_values.route_key, name=switch_values.route_name)
+    ios = cisco_layer("plan.ios")
+    ios.bind_vlan(**vlan)
+    ios.bind_route(**route)
 
     secrets = exports("fortios_secrets")
     family_layer("eos", "adapter.bindings").bind_services(
-        vlan=dict(numbers=ios.vlan_numbers, text=ios.vlan_text),
-        route=dict(key=ios.route_key, name=ios.route_name),
+        vlan=vlan, route=route,
         snmp=dict(placeholder=secrets.placeholder, reference=secrets.REFERENCE, unusable=secrets.SecretUnusable,
                   value_unsupported=secrets.VALUE_UNSUPPORTED, canonical=engine.canonical_changes,
-                  load=_load_bundle, user_spec=cisco_snmp_profile.UserSpec),
+                  load=_load_bundle, user_spec=switch_accounts.UserSpec),
         execution=dict(prompt_type=fortinet_execution.PromptSpec, fresh_readback=access.fresh_ssh_readback))
+
+
+def _accounts():
+    from . import admin_accounts, switch_accounts
+
+    sources = dict.fromkeys(("observe", "verify", "match", "check_baseline"), admin_accounts)
+    sources["bind_accounts"] = family_layer("eos", "plan.eos_identity")
+    eos = family_layer("eos", "adapter.aacct")
+    hooks = family_layer("eos", "adapter.acs")
+    for name in get_protocol_members(CiscoAccounts):
+        if name.startswith("family_cisco_"):
+            sources[name] = hooks
+        elif name.startswith("cisco_accounts__") or name in ("unexpected_impact", "normalize_local", "require_key_ref"):
+            sources[name] = eos
+    return bind_group(CiscoAccounts, switch_accounts, sources=sources,
+                      renamed=RENAMED["admin_accounts"], wrap=_service)
+
+
+class _LayerHost:
+    """Offline planning needs accounts and profiles without opening the Helper configuration."""
+
+    def __getattr__(self, name):
+        return getattr(host(), name)
+
+
+@cache
+def _layer_host():
+    from . import profiles
+
+    current = _LayerHost()
+    current.admin_accounts = _accounts()
+    current.profiles = bind_group(CiscoProfiles, profiles, wrap=_service)
+    return current
 
 
 @cache
@@ -211,38 +301,55 @@ def host() -> AdminHost:
 
     The configuration group is the one installed by provide_configuration; without it the group stays absent, so
     operation_context refuses a plugin call and reading host().configuration raises ConfigurationNotProvided."""
-    from . import (access, admin_accounts, audit, audit_gate, backup, cli, config, endpoint_neighbors, engine, enrollment,
-                   execute, gate, live_admin_builds, oneshot, port_guard, prediction, profiles, public_output, readiness,
-                   request, state)
+    from . import (access, audit, audit_gate, backup, cli, config, endpoint_neighbors, engine, enrollment,
+                   execute, fortinet_execution, gate, live_admin_builds, oneshot, port_guard, prediction, profiles,
+                   public_output, readiness, request, slots, state, switch_accounts)
 
-    modules = dict(access=access, admin_accounts=admin_accounts, audit=audit, audit_gate=audit_gate,
+    from netops_core.disclosure import secret_syntax_indented
+    from .operation_host import Grammar
+
+    modules = dict(access=access, audit=audit, audit_gate=audit_gate,
                    backup=backup, cli=cli, config=config, configuration=_CONFIGURATION[0]() if _CONFIGURATION else None,
                    endpoint_neighbors=endpoint_neighbors, engine=engine, enrollment=enrollment, errors=errors,
                    execute=execute, gate=gate, live_builds=live_admin_builds,
-                   oneshot=oneshot, port_guard=port_guard, prediction=prediction, profiles=profiles,
+                   oneshot=oneshot, port_guard=port_guard, prediction=prediction,
                    public_output=public_output, readiness=readiness, request=request, state=state)
     protocols = get_type_hints(AdminHost)
-    sources = {}
-    eos = not api.Family.ARISTA.adapted
-    if eos:
-        from . import ios_cycle, ios_save
-
-        protocols.update(access=SwitchAccess, backup=EosBackup, configuration=EosConfiguration, execute=EosExecution)
-        sources["configuration"] = dict(cisco_masker=ios_save.cisco)
-        services = SimpleNamespace(**access.backup_services())
-        sources["backup"] = dict.fromkeys(vars(services), services)
-    if not api.Family.JUNIPER.adapted:
-        from . import fortinet_execution
-
-        protocols.update(access=SwitchAccess, execute=JunosExecution)
-        sources["execute"] = dict(PromptSpec=fortinet_execution, sleep=execute.time)
-    bound = _Host(**{
+    protocols.update(backup=EosBackup, configuration=EosConfiguration, execute=JunosExecution)
+    services = SimpleNamespace(**access.backup_services())
+    sources = {
+        "configuration": dict(cisco_masker=secret_syntax_indented),
+        "backup": dict.fromkeys(vars(services), services),
+        "execute": dict(PromptSpec=fortinet_execution, sleep=execute.time),
+    }
+    protocols.update(access=CiscoAccess, config=CiscoConfig,
+                     endpoint_neighbors=CiscoEndpointNeighbors, engine=CiscoEngine,
+                     oneshot=CiscoOneshot, profiles=CiscoProfiles, slots=CiscoSlots)
+    modules["slots"] = slots
+    modules["profiles"] = profiles
+    bound = _Host(Grammar=Grammar, admin_accounts=_layer_host().admin_accounts, **{
         name: bind_group(protocol, modules[name], renamed=RENAMED.get(name),
                          sources=sources.get(name), wrap=_service)
-        for name, protocol in protocols.items() if modules[name] is not None})
-    if eos:
-        bound.execute.cycle_margin = bind_group(CycleMargin, ios_cycle.exos_poe, wrap=_service)
-        _bind_eos()
+        for name, protocol in protocols.items() if modules.get(name) is not None})
+    extra = bind_group(CiscoExecution, execute, renamed=RENAMED["execute"], wrap=_service, sources={
+        "PromptSpec": fortinet_execution,
+    })
+    for name in get_protocol_members(CiscoExecution) - get_protocol_members(protocols["execute"]):
+        setattr(bound.execute, name, getattr(extra, name))
+    # Resolve journal callbacks at the time of the operation, as the role does.
+    bound.execute.count_rejection = _service(lambda runtime: execute._count_rejection(runtime))
+    bound.execute.error_detail = role_service(bound.execute.error_detail, to_api, role_argument=_admin_access_error)
+    bound.execute.wait_for_ios_enrollment_expiry = _service(
+        lambda *args: execute._wait_for_ios_enrollment_expiry(*args))
+    poe = family_layer("exos", "plan.exos_poe")
+    save = family_layer("eos", "adapter.eos_save")
+    bound.save = bind_group(CiscoSave, save, wrap=_service)
+    # NX-OS save_module also exposes the plan fields of the shared EOS save.
+    bound.save.TABLE, bound.save.COMMAND, bound.save.NO_UNDO = save.TABLE, save.COMMAND, save.NO_UNDO
+    bound.poe = bind_group(CiscoPoe, poe, sources={"SAFEGUARD_PREFIX": exports("fortios")}, wrap=_service)
+    bound.secrets = bind_group(CiscoSecrets, switch_accounts.secrets, wrap=_service)
+    bound.execute.cycle_margin = bind_group(CycleMargin, poe, wrap=_service)
+    _bind_eos()
     # The plugin catches this specific refusal before api.Rejected.
     bound.audit_gate.Incomplete = exports("schema_runtime").Incomplete
     # The Admin derives this limit from its configuration bounds.
@@ -275,10 +382,8 @@ class _Host(SimpleNamespace):
 
 @cache
 def registry() -> Registry:
-    """The Admin process registry: the native plugins and the adapted families."""
-    from . import legacy
-
-    return legacy.registry()
+    """The process registry shared with profile validation."""
+    return native_registry()
 
 
 # The Admin sees each Extreme write module and secret grammar as one ConvertingObject.
@@ -337,8 +442,7 @@ def ru_layer(name: str) -> ModuleType | ConvertingObject:
 def family_layer(platform: str, name: str) -> ModuleType | ConvertingObject | None:
     """A layer module of the plugin that serves a platform (an Admin platform such as "iosxe", or an OS), write layers as stable objects.
 
-    The family comes from the platform table, so the caller names no vendor. None for a family without a plugin: its
-    code is in the role. An unknown platform is refused, an unknown layer is a KeyError of the registry."""
+    Return None if the fixed registry has no package for the family. An unknown platform is refused."""
     from netops_core.registry import layer, role_family
 
     try:
@@ -366,12 +470,18 @@ def _family_object(family: api.Family, name: str, module: ModuleType) -> ModuleT
     if name.partition(".")[0] not in XT_WRITE_LAYERS:
         return module
     found = _FAMILY_OBJECTS.get((family, name))
+    if found is not None and family is api.Family.CISCO and found._target is not module:
+        # A registry scoped to a call need not supply the process-wide module.
+        return planning_steps(module) if name.startswith("plan.") else cisco_steps(module)
     if found is None:
         if family is api.Family.ARISTA and name in (
                 "plan.eos", "plan.eos_l2", "plan.eos_l3", "plan.eos_snmp_user", "adapter.exec_eos"):
             _bind_eos()
-        supplier = _eos_host if family is api.Family.ARISTA else host
-        view = ConvertingObject(module, to_role, to_api=to_api, host=supplier, role=Role.ADMIN)
+        supplier = _eos_host if family is api.Family.ARISTA else lambda: host()
+        if family is api.Family.CISCO:
+            view = planning_steps(module) if name.startswith("plan.") else cisco_steps(module)
+        else:
+            view = ConvertingObject(module, to_role, to_api=to_api, host=supplier, role=Role.ADMIN)
         found = _FAMILY_OBJECTS.setdefault((family, name), view)
     return found
 
@@ -408,7 +518,7 @@ def _refused(platform: object) -> Exception:
     return Rejected(["unknown platform %r" % (platform,)], reason_codes=[ACTION_UNSUPPORTED])
 
 
-def converting(host_supplier=host):
+def converting(host_supplier=_layer_host):
     """A block of calls in which plugin errors become Admin errors."""
     return converting_errors(to_role, to_api=to_api, host=host_supplier, role=Role.ADMIN)
 
@@ -418,7 +528,7 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
                 version: str | None = None, build: str | None = None, ssh_identity=None, runtime=None) -> object:
     """Select the variant of operation `name` for the platform (an Admin platform such as "fortios"), and call it
     once with `request` in the context of this host."""
-    from .legacy import Pair
+    from .operation_host import Pair
 
     view = registry()
     os = view.aliases.get(platform, platform) if isinstance(platform, str) else None
@@ -456,10 +566,8 @@ def capability(name: str, platform: str, **context) -> object:
 
 @cache
 def native_registry():
-    from .legacy import AdminRegistry
+    from .operation_host import AdminRegistry
 
-    # The full registry itself depends on load_profiles(). During role import and
-    # profile validation only the native declarations are available.
     return AdminRegistry(Role.ADMIN)
 
 
@@ -480,7 +588,7 @@ def profile_files():
     for platform in ("fortios", "fortiadc"):
         for filename, table, path in native("profile_files", platform):
             yield filename, platform, table, path
-    for os in ("arista_eos", "juniper_junos"):
+    for os in ("arista_eos", "juniper_junos", *CISCO_SYSTEMS):
         bindings = family_layer(os, "plan.bindings")
         if bindings is not None:
             for filename, path in bindings.profile_files(os):
@@ -520,8 +628,9 @@ def operation_host(name, platform):
 class PluginAccess:
     """Expose the current access object to the plugin, translating its method errors."""
 
-    def __init__(self, access):
+    def __init__(self, access, *, convert=to_api):
         object.__setattr__(self, "_access", access)
+        object.__setattr__(self, "_convert", convert)
 
     @property
     def __class__(self):
@@ -532,7 +641,7 @@ class PluginAccess:
         value = getattr(self._access, name)
         if not callable(value):
             return value
-        member = role_service(value, to_api, role_argument=_role_argument, access_member=True)
+        member = role_service(value, self._convert, role_argument=_role_argument, access_member=True)
         member._access_owner = self
         return member
 
@@ -544,6 +653,28 @@ class PluginAccess:
 
     def __delattr__(self, name):
         delattr(self._access, name)
+
+
+def _admin_access_error(value):
+    """The Admin access error behind its converted api error, whose text the journal accepts. A Core error that never
+    was an Admin error stays as it is, so the journal still keeps only its type."""
+    from .access import AccessError
+
+    return value.__cause__ if isinstance(value, api.AccessError) and isinstance(value.__cause__, AccessError) else value
+
+
+def _cisco_read_error(error):
+    # Cisco readers distinguish the access error supplied by the Admin host from plugin failures.
+    from .access import AccessError
+
+    return error if isinstance(error, AccessError) else to_api(error)
+
+
+def cisco_access(access):
+    """Keep the original transport error for recovery and SNMP reads, including deferred reads."""
+    if access is None:
+        return None
+    return PluginAccess(_role_argument(access), convert=_cisco_read_error)
 
 
 def as_api(access):

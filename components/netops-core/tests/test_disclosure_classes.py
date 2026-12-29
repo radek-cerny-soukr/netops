@@ -17,6 +17,7 @@ import netops_core
 from netops_core import failed_login, pseudonym, secret_classes
 from netops_core.disclosure import classes, failed_logins, pseudonyms
 from netops_core.plugins.ar.identity import ksys as eos
+from netops_core.plugins.cs.identity import ksys as cisco
 from netops_core.plugins.ju.identity import ksys as junos
 
 SOURCE = Path(__file__).resolve().parents[1] / "src"
@@ -150,7 +151,7 @@ def test_the_whole_package_passes_the_common_core_boundary():
 
 def test_common_failed_login_part_holds_no_platform_syntax():
     source = (PACKAGE / "failed_logins.py").read_text(encoding="utf-8").lower()
-    for platform in (*failed_login.CATALOG, *eos.LOGIN_PATTERNS, *junos.LOGIN_PATTERNS):
+    for platform in ("linux", *cisco.LOGIN_PATTERNS, *eos.LOGIN_PATTERNS, *junos.LOGIN_PATTERNS):
         assert platform not in source, platform
     for word in ("fortios", "exos", "sshd", "sec_login", "logdesc", "authfail"):
         assert word not in source, word

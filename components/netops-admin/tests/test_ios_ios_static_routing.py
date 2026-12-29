@@ -21,11 +21,14 @@ from fake_ios import FakeIos
 from test_ios import make_runtime, steps
 from test_ios_xe_static_routing import G80Ios
 
-from netops_admin import engine, exec_ios, execute, ios
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import DeviceAccess
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
 
 F = Path(__file__).parent / "fixtures" / "ios_ios_static_routing"
 FW = {"iosv": "15.9(3)M12", "iosvl2": "15.2(20200924:215240)"}
@@ -190,7 +193,8 @@ def test_ios_profiles_are_measured_on_both_images():
 # ---- static routes: plans from the measured running configuration ----
 
 def test_routes_of_the_measured_ios_configuration():
-    entries = ios.load(ROUTES, FW["iosv"]).entries("static-route")
+    # The planner lookup binds the shared route values; the plugin module alone relies on an earlier test for them.
+    entries = engine.adapter_for("ios").load(ROUTES, FW["iosv"]).entries("static-route")
     assert entries["198.51.100.0/25"].attributes == {"next-hop": "203.0.113.7"}
     assert entries["198.51.100.128/26"].attributes == {"next-hop": "203.0.113.7", "distance": "50"}
     assert entries["vrf:blue:198.51.100.192/27"].attributes == {"next-hop": "203.0.113.247"}
@@ -241,6 +245,10 @@ def test_interface_next_hop_and_named_route_are_outside_the_profile(key):
 
 
 def test_check_account_route_answers_of_ios():
+    # Select the planner as the product does: engine.adapter_for supplies the host's route conversions first, while
+    # cisco_layer alone only loads the module.
+    ios = plugin_host.planning_steps(engine.adapter_for("ios"))
+
     def state(name, key, node="iosv"):
         return ios.static_route_state(fixture(node, name), key)
     assert state("ro-show-ip-static-route__routes.txt", "198.51.100.128/26") == {"next-hop": "203.0.113.7",

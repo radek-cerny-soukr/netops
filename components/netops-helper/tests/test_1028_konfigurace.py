@@ -44,8 +44,9 @@ STEPS = {
 def rules(family):
     if family in PLUGINS:
         return registry.layer(PLUGINS[family], f"read.config_rules_{family}")
-    packages = {"eos": "netops_core.plugins.ar.read", "junos": "netops_core.plugins.ju.read"}
-    return importlib.import_module(f"{packages.get(family, 'netops_helper')}.family_{family}_config_rules")
+    packages = {"cisco": "netops_core.plugins.cs.read", "eos": "netops_core.plugins.ar.read",
+                "junos": "netops_core.plugins.ju.read"}
+    return importlib.import_module(f"{packages[family]}.family_{family}_config_rules")
 
 
 def auth(platform, rights=("read", "compare")):
@@ -86,9 +87,9 @@ def test_the_shared_step_names_no_platform(module, function):
     ("config_exos_adapter", "netops_core.plugins.xt.disclosure.config_exos_adapter"),
     ("config_fabric_engine_adapter", "netops_core.plugins.xt.disclosure.config_fabric_engine_adapter"),
     ("ruckus_profile", "netops_core.plugins.ru.read.ruckus_profile"),
-    ("config_cisco_ios_adapter", "netops_helper.config_cisco_ios_adapter"),
-    ("config_cisco_xe_adapter", "netops_helper.config_cisco_xe_adapter"),
-    ("config_cisco_nxos_adapter", "netops_helper.config_cisco_nxos_adapter"),
+    ("config_cisco_ios_adapter", "netops_core.plugins.cs.read.config_cisco_ios_adapter"),
+    ("config_cisco_xe_adapter", "netops_core.plugins.cs.read.config_cisco_xe_adapter"),
+    ("config_cisco_nxos_adapter", "netops_core.plugins.cs.read.config_cisco_nxos_adapter"),
     pytest.param("config_arista_eos_adapter", "netops_core.plugins.ar.read.config_arista_eos_adapter",
                  id="config_arista_eos_adapter-netops_helper.config_arista_eos_adapter"),
     pytest.param("config_junos_adapter", "netops_core.plugins.ju.read.config_junos_adapter",

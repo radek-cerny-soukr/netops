@@ -6,10 +6,11 @@ from pathlib import Path
 import pytest
 
 from fake_ios import FakeIos
-from netops_admin import execute, ios
+from netops_admin import execute
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
-from netops_core.c9800 import CLIENT_SUMMARY, colon_mac
+from netops_core.plugins.cs.identity.c9800 import CLIENT_SUMMARY, colon_mac
+from netops_core.plugins.cs.plan import ios
 from test_access import Shell, device_access
 from test_ios import make_runtime, request
 

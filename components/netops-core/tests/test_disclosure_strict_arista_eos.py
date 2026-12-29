@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from netops_core.disclosure_strict import Layer, markers, project
-from netops_core.disclosure_strict.grammars import cisco_nxos
+from netops_core.plugins.cs.disclosure.disclosure_strict.grammars import cisco_nxos
 from netops_core.disclosure_strict.projection import default_layer, split_lines
 from netops_core.disclosure_strict.tables.indented import TABLES as INDENTED
 from netops_core.plugins.ar.disclosure.disclosure_strict.grammars import arista_eos

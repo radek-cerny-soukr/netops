@@ -29,16 +29,14 @@ from netops_helper.auth import (
     _normalize_credential,
 )
 from netops_helper import plugin_host
+from netops_core.plugins.cs.read.query_catalog.cisco import IOS_QUERIES, IOS_XE_QUERIES, NXOS_QUERIES
 from netops_core.plugins.ru.read.query_catalog.catalog_ruckus_zoneflex import QUERIES as RUCKUS_ZONEFLEX_QUERIES
 from netops_helper.query_catalog import (
     ARISTA_EOS_QUERIES,
     FORTIADC_QUERIES,
     FORTINET_QUERIES,
-    IOS_QUERIES,
-    IOS_XE_QUERIES,
     JUNIPER_JUNOS_ELS_QUERIES,
     JUNIPER_JUNOS_QUERIES,
-    NXOS_QUERIES,
     READ_QUERIES as AUTHORITY_READ_QUERIES,
 )
 from netops_helper.query_catalog.model import Query, Slot
@@ -1218,7 +1216,7 @@ def test_phase1_server_and_engine_expose_no_generic_body_reads() -> None:
     source = root / "src/netops_helper"
     plugins = root.parent / "netops-core/src/netops_core/plugins"
     moved = [plugins / package / "read" / f"family_{family}_{part}.py"
-             for package, family in (("ar", "eos"), ("ju", "junos")) for part in ("engine", "page")]
+             for package, family in (("ar", "eos"), ("cs", "cisco"), ("ju", "junos")) for part in ("engine", "page")]
     engine_tree = ast.Module([
         node
         for path in (source / "engine.py", *_engine_parts(source), *moved)

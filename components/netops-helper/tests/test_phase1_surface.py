@@ -34,8 +34,9 @@ def test_server_declares_read_only_untrusted_boundary() -> None:
 
 def test_route_trace_is_absent_from_phase1_surface() -> None:
     source = ROOT / "src/netops_helper"
+    cisco = ROOT.parent / "netops-core/src/netops_core/plugins/cs/read"
     parts = [source / "engine.py", *source.glob("engine_*.py"), *source.glob("family_*_engine.py"),
-             *source.glob("family_*_page.py")]
+             *source.glob("family_*_page.py"), cisco / "family_cisco_engine.py", cisco / "family_cisco_page.py"]
     assert len(parts) > 1
     engine = "\n".join(path.read_text() for path in parts)
     server = (ROOT / "src/netops_helper/server.py").read_text()

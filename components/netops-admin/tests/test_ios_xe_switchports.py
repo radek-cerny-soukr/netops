@@ -10,10 +10,14 @@ from types import SimpleNamespace
 import pytest
 from conftest import request_bytes
 from fake_ios import FakeIos
-from netops_admin import engine, exec_ios, exec_ios_vlan, ios
+from netops_admin import engine, plugin_host
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+exec_ios_vlan = plugin_host.cisco_layer("adapter.exec_ios_vlan")
+ios = plugin_host.cisco_layer("plan.ios")
 
 F = Path(__file__).parent / 'fixtures' / 'ios_xe_switchports'
 PORT = 'Ethernet0/1'
@@ -125,6 +129,8 @@ def test_bad_allowed_lists_refused(value):
 
 @pytest.mark.parametrize('name',['switchport-before.txt','switchport-voice.txt','switchport-trunk.txt'])
 def test_independent_switchport_refused_or_cut_output(name):
+    # engine.adapter_for supplies the host's VLAN conversions first, as in the product; cisco_layer alone does not.
+    ios = plugin_host.planning_steps(engine.adapter_for("iosxe"))
     text=fixture(name)
     assert ios.switchport_membership(text,PORT) is not None
     with pytest.raises(Rejected):

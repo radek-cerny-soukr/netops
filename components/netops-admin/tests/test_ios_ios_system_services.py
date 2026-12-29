@@ -5,10 +5,15 @@ import re
 import pytest
 
 from fake_ios import FakeIos
-from netops_admin import engine, exec_ios, execute, ios, ios_save, ios_services
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
+from netops_core.plugins.cs.adapter import exec_ios
+from netops_core.plugins.cs.plan import ios_services
 from test_ios import make_runtime, request, steps
+
+ios = plugin_host.cisco_layer("plan.ios")
+ios_save = plugin_host.cisco_layer("adapter.ios_save")
 
 F = Path(__file__).parent / "fixtures" / "ios_ios_system_services"
 TARGET = "lab-ios"

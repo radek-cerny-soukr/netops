@@ -126,7 +126,7 @@ def test_the_command_count_of_a_read(profile, query, count):
 
 
 @pytest.mark.parametrize(("tool", "platform", "cap"), [
-    ("topology", "exos", 27), ("topology", "fortinet", tools.MULTI_TARGET["topology"]),
+    ("topology", "exos", 27), ("topology", "fortinet", 17),
     ("topology", "juniper_junos", 11), ("topology", "juniper_junos_els", 15),
     ("history_capture", "juniper_junos_els", tools.MULTI_TARGET["history_capture"]),
     ("history_capture", "exos", tools.MULTI_TARGET["history_capture"])])

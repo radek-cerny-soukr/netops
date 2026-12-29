@@ -160,7 +160,8 @@ def test_doctor_lists_untested_operations_and_the_t1_limit():
 def test_doctor_preserves_the_legacy_platform_operations():
     from netops_admin.profiles import load_profiles
 
-    from netops_admin import cisco_routing, oneshot
+    from netops_admin import oneshot, plugin_host
+    cisco_routing = plugin_host.cisco_layer("plan.cisco_routing")
     profiles = load_profiles()
     routing = cisco_routing.profile_keys()
     listed = {}  # the whole platform list of each (platform, firmware) once; every table of it is still checked

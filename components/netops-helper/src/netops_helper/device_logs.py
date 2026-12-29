@@ -23,9 +23,7 @@ def _other_log_queries():
     return {
         "exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
         "fabric_engine": {"log_messages"},
-        "cisco_ios": _LOG_MESSAGES | {"log_warnings"},
-        "cisco_xe": _LOG_MESSAGES | {"log_warnings"},
-        "cisco_nxos": _LOG_MESSAGES,
+        **layer(Family.CISCO, "read.hcfg").device_logs___other_log_queries(_LOG_MESSAGES),
         **layer(Family.ARISTA, "read.hcfg")._OTHER_LOG_QUERIES,
         **layer(Family.JUNIPER, "read.hcfg")._OTHER_LOG_QUERIES(_LOG_MESSAGES),
         "linux": {"service_logs_recent", "service_status"},
@@ -64,7 +62,7 @@ def is_log_recipe(recipe):
 def _unparsed_lines_coverage():
     return {
         **{(platform, "log_history"): "log_history"
-           for platform in ("exos", "cisco_ios", "cisco_xe", "cisco_nxos")},
+           for platform in ("exos", *layer(Family.CISCO, "read.hcfg").device_logs___unparsed_lines_coverage)},
         **layer(Family.ARISTA, "read.hcfg")._UNPARSED_LINES_COVERAGE,
     }
 

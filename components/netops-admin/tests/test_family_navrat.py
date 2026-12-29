@@ -7,11 +7,13 @@ from types import SimpleNamespace
 import pytest
 
 from netops_admin import (
-    access as access_module, admin_accounts, engine, exec_ios, exec_nxos, execute, execute_compensating,
-    execute_return, family_cisco_return, family_ruckus, fortinet_execution, ios, plugin_host,
+    access as access_module, admin_accounts, engine, execute, execute_compensating,
+    execute_return, family_ruckus, fortinet_execution, plugin_host,
 )
 from netops_admin.errors import Rejected
 from netops_core import api
+from netops_core.plugins.cs.adapter import exec_ios, exec_nxos
+from netops_core.plugins.cs.plan import ios
 
 exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
 family_junos_return = plugin_host.family_layer("junos", "adapter.family_junos_return")
@@ -21,7 +23,7 @@ LAYERS = {
     "ft": lambda: plugin_host.family_layer("fortios", "adapter.return_fortinet"),
     "xt": lambda: plugin_host.xt_layer("adapter.return_extreme"),
     "ru": lambda: plugin_host.ru_layer("adapter.return_ruckus"),
-    "cisco": lambda: family_cisco_return,
+    "cisco": lambda: plugin_host.cisco_layer("adapter.family_cisco_return"),
     "junos": lambda: family_junos_return,
 }
 OFFERED = {

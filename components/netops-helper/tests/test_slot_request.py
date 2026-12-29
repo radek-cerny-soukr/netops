@@ -5,7 +5,7 @@ import pytest
 from netops_core import api
 from netops_core.platforms import MANIFEST
 from netops_core.read import query
-from netops_helper import legacy, plugin_host
+from netops_helper import plugin_host
 from netops_helper.query_catalog import READ_QUERIES
 import test_fortiextender_firmware as extender
 import test_switch_mclag as mclag
@@ -16,7 +16,7 @@ class Slots:
 
 
 def test_helper_reexports_the_core_request():
-    assert legacy.Slots is query.Slots
+    assert plugin_host.Slots is query.Slots
     assert issubclass(query.Slots, api.Slots)
 
 
@@ -31,7 +31,7 @@ def test_lookup_preserves_catalogue_identity(os):
 def test_only_a_real_slot_request_returns_the_contract(os):
     for name, entry in READ_QUERIES[MANIFEST[os].helper].items():
         assert plugin_host.plugin_call(name, os, api.Slots()) == query.slot_contract(entry), name
-        assert plugin_host.plugin_call(name, os, legacy.Slots()) == query.slot_contract(entry), name
+        assert plugin_host.plugin_call(name, os, plugin_host.Slots()) == query.slot_contract(entry), name
         with pytest.raises(TypeError, match="invalid Helper query request"):
             plugin_host.plugin_call(name, os, Slots())
 

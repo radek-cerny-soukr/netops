@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": null,
+    "model": "IOL XE",
+    "os": "cisco_xe",
+    "version": "17.18.2"
+  },
+  "digest": "sha256:b6171e53e57d1405a3f20e5c83c0689cb49e85ce3243000e9995b5de2a2e0224",
+  "digest_kind": "config",
+  "function": "interface",
+  "id": "iol-xe-17.18.2.admin.interface.update.interruption.return",
+  "index_digest": null,
+  "kind": "return",
+  "limits": "Virtual router, interrupted before confirmation",
+  "operation": "update",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Admin",
+  "run": "iol-xe-20261229-r2",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "admin",
+    "vdom": "none"
+  }
+}

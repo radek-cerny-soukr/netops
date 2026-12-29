@@ -38,12 +38,13 @@ def kind_unavailable(kind, platform):
     return None
 
 
-def command_cap(tool, platform):
-    """The most commands of one call on one target where the platform needs more than the tool allows, or None."""
-    if tool == "topology" and platform in PLATFORMS:
-        # The full topology plan costs 27 commands (including identity checks).
-        return 27
-    return None
+def command_cap(tool: str, platform: str) -> int | None:
+    """Full live topology plans, including identity checks and Fabric Engine session commands."""
+    if tool != "topology":
+        return None
+    if platform == "fabric_engine":
+        return 28  # Four tables, each with its own seven-command session.
+    return 27 if platform in PLATFORMS else None
 
 
 def edp_steps(scope, *, ssh_step):

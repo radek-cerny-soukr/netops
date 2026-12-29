@@ -3,14 +3,18 @@ from collections import Counter
 
 import pytest
 
-from netops_admin import exec_nxos, execute
+from netops_admin import execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
-from netops_core import session, ssh
+from netops_core import registry, session, ssh
+from netops_core.api import Family
 from netops_core.firmware_warnings import with_firmware_warnings
 from fake_nxos import FIRMWARE, FakeNxos
 from test_junos_ssh_connections import wire
 from test_nxos import make_runtime, request
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 # answer times on a Nexus 9000v: show version 5 s, the rollback patch 3-4 s, show running-config diff 2-3 s, the whole
 # configuration 1-1.4 s and its scheduler section 0.2-0.4 s
@@ -26,7 +30,7 @@ CHANGE = {"show running-config": 5, "show version": 0, "show feature": 0, "show 
 def lab(tmp_path, monkeypatch):
     runtime, name, item, transport = wire(tmp_path, monkeypatch, "nxos")
     device, budget = transport.device, Counter()
-    monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", device.advance)
 
     def spend(_device, command):
         for read in (command, " ".join(command.split()[:3])):

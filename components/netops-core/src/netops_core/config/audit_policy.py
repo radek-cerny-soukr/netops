@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 
 from . import policy as shared_policy
+from .. import registry
 from ..api import Family
 from ..platforms import AUDITOR_RULES
 from .policy import PolicyError, _intent_list, _names, _prefix, _require
@@ -26,16 +27,14 @@ EXOS_RULES = ("vlan-empty", "vlan-policy", "port-policy", "port-native", "port-d
 # Ruckus Unleashed firmware: five numeric components.
 RUCKUS_VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){4}")
 
-PORT_PROTECTION_PLATFORMS = frozenset({"eos", "junos", "ios", "iosxe", "nxos"})
 PORT_PROTECTION_FIELDS = {"protected_ports", "management_vlans"}
 RUCKUS_FLAGS = {"allow_open_guest", "ntp_required", "syslog_required", "snmp_v3_required",
                 "wpa3_required", "pmf_required"}
-POLICY_FIELDS = {
+_POLICY_FIELDS = {
     "fortios": {"address_networks", "dhcp_networks", "protected_groups", "protected_ports"},
     "exos": {"vlan_tags", "port_vlans", "protected_ports", "management_vlans", "description_glob"},
     "fabric_engine": PORT_PROTECTION_FIELDS,
     "ruckus": RUCKUS_FLAGS | {"minimum_firmware", "management_prefixes"},
-    **dict.fromkeys(PORT_PROTECTION_PLATFORMS, PORT_PROTECTION_FIELDS),
 }
 
 EXOS_INTENT = frozenset({"compare_saved", "lag_members"})
@@ -63,9 +62,25 @@ class PolicyFacts:
     ruckus_version: re.Pattern = RUCKUS_VERSION
 
 
+def _port_protection_platforms():
+    return frozenset({"eos", "junos"}) | registry.layer(Family.CISCO, "identity.ksys").PORT_PROTECTION_PLATFORMS
+
+
+def _policy_fields():
+    return {**_POLICY_FIELDS, **dict.fromkeys(_port_protection_platforms(), PORT_PROTECTION_FIELDS)}
+
+
+def __getattr__(name):
+    if name == "PORT_PROTECTION_PLATFORMS":
+        return _port_protection_platforms()
+    if name == "POLICY_FIELDS":
+        return _policy_fields()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 def policy_fields(facts: PolicyFacts) -> dict:
     """The policy document fields per platform."""
-    return {**POLICY_FIELDS, "fortiadc": {facts.certificate_field}}
+    return {**_policy_fields(), "fortiadc": {facts.certificate_field}}
 
 
 def _linux():

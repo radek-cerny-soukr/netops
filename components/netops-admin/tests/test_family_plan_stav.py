@@ -1,7 +1,6 @@
 """The plan state by vendor: normalization, the view of the check account, references and the digest."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -11,6 +10,7 @@ import netops_admin
 from netops_admin import engine, engine_digest, engine_state, engine_values, errors, plugin_host
 from netops_core import registry
 from netops_core.api import Family
+from test_family_plan_cteni import cisco_hook, planning_calls
 
 SOURCE = Path(netops_admin.__file__).parent
 CISCO = {"read_only_state", "check_view", "restores_idle_timeout", "is_view_mode", "view_oids", "bind_members",
@@ -40,7 +40,7 @@ def module(name):
     if name in ("eos", "junos"):
         return plugin_host.family_layer(name, f"adapter.family_{name}_state")
     if name == "cisco":
-        return importlib.import_module("netops_admin.family_cisco_state")
+        return registry.layer(Family.CISCO, "adapter.family_cisco_state")
     return registry.layer(Family[name.upper()], "plan.state_" + name)
 
 
@@ -53,6 +53,32 @@ def test_the_steps_of_a_vendor_are_in_its_module_and_the_role_asks_for_each(name
     found = module(name)
     asked = {node.attr for part in ("engine_state", "engine_digest") for node in ast.walk(tree(part))
              if isinstance(node, ast.Attribute)}
+    if name == "cisco":
+        state = tree("engine_state")
+        calls = []
+        for step, binding in (("normalize", "read_only"), ("check_view", "state"), ("canonical_changes", "checks")):
+            function = next(node for node in state.body if getattr(node, "name", None) == step)
+            hook = cisco_hook(function, "plan.aread", "engine_state__" + step, "family_cisco_state", binding)
+            result = hook.body[-1].value
+            methods = result.elts if isinstance(result, ast.Tuple) else [result]
+            calls.extend(method.args[0].attr if ast.unparse(method.func) == "partial" else method.func.attr
+                         for method in methods)
+            callbacks = [binding] if step == "normalize" else []
+            if step == "canonical_changes":
+                unpack, = [node for node in function.body if isinstance(node, ast.Assign)
+                           and ast.unparse(node.value) == "map(plugin_host.converting(), checks)"]
+                callbacks = [node.id for node in unpack.targets[0].elts]
+                assert callbacks == ["restores_timeout", "is_view_mode", "view_oids"]
+            used = sorted((node.lineno, node.func.id) for node in ast.walk(function)
+                          if isinstance(node, ast.Call) and getattr(node.func, "id", None) in callbacks)
+            assert [method for _, method in used] == callbacks
+        assert calls == ["read_only_state", "check_view", "restores_idle_timeout", "is_view_mode", "view_oids"]
+        digest = planning_calls(tree("engine_digest"), "engine_digest__plan_digest", "family_cisco_state", "bindings")
+        assert digest == [
+            "bind_members", "bind_batch_step", "binds_object", "bind_profile", "is_refresh", "bind_refresh",
+            "is_capture", "bind_capture", "volatile_counters", "is_ios_clear", "bind_ios_clear", "stable_rows",
+            "bind_exec_action", "bind_removal"]
+        asked = set(calls + digest)
     assert STEPS[name] - CALLED_ELSEWHERE <= asked
     assert all(getattr(found, step).__module__ == found.__name__ for step in STEPS[name])
 
@@ -108,7 +134,8 @@ def test_normalize_drops_volatile_and_fixed_values_and_folds_lists():
     ("eos", "vlan", "l3-interface", False), ("ruckus", "wlan", "passphrase", None), ("eos", "wlan", "passphrase", False),
 ])
 def test_read_only_state_belongs_to_one_platform(platform, table, name, kept):
-    from netops_admin import cisco_snmp_vacm, family_ruckus
+    from netops_core.plugins.cs.plan import cisco_snmp_vacm
+    from netops_admin import family_ruckus
 
     if platform == "iosxe":
         table, name, kept = cisco_snmp_vacm.GROUP, cisco_snmp_vacm.GENERATED_NOTIFY, True
@@ -124,7 +151,7 @@ def test_only_a_junos_access_vlan_keeps_its_default():
 
 
 def test_the_view_of_the_check_account_by_platform():
-    from netops_admin import ios, nxos
+    from netops_core.plugins.cs.plan import ios, nxos
     eos = plugin_host.family_layer("eos", "plan.eos")
     junos = plugin_host.family_layer("junos", "plan.junos")
 
@@ -197,7 +224,7 @@ ACTION = {"key": "k", "request_sha256": "request"}
 
 
 def test_the_digest_binds_the_fields_of_each_platform(monkeypatch):
-    from netops_admin import cisco_routing, cisco_snmp_profile, nxos
+    from netops_core.plugins.cs.plan import cisco_routing, cisco_snmp_profile, nxos
     eos_maintenance = plugin_host.family_layer("eos", "adapter.eos_maintenance")
     junos_g140 = plugin_host.family_layer("junos", "plan.junos_g140")
 
@@ -225,7 +252,7 @@ def test_the_digest_binds_the_fields_of_each_platform(monkeypatch):
 
 @pytest.mark.parametrize("window", [{}, {"host_key_fingerprint": "SHA256:x"}])
 def test_the_digest_binds_the_fields_of_an_action(monkeypatch, window):
-    from netops_admin import cisco_bgp_profiles, cisco_capture_profiles
+    from netops_core.plugins.cs.plan import cisco_bgp_profiles, cisco_capture_profiles
 
     def action(op, table):
         return {"table": table, "op": op, "snapshot_sha256": "snapshot"}

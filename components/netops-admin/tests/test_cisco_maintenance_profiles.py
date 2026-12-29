@@ -1,5 +1,6 @@
 """Plan, write and restore Cisco maintenance and wireless changes in a CLI model."""
 from dataclasses import replace
+import json
 from pathlib import Path
 import re
 from types import SimpleNamespace
@@ -11,13 +12,17 @@ from enrollment_helpers import certify
 from fake_cisco_routing import FakeCiscoRouting
 from fake_ios import FakeIos
 from fake_nxos import FakeNxos
-from netops_admin import cisco_maintenance, cisco_restore, engine, execute, iosxe_wlc_profiles, prediction, profiles
-from netops_admin.access import AccessError, DeviceAccess
+from netops_admin import engine, execute, plugin_host, prediction, profiles
+from netops_admin.access import AccessError, DeviceAccess, SSHConnectionRefused, TransportSSHConnectionRefused
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
-from netops_core import ssh
+from netops_core import api, ssh
 from test_ios import make_runtime
 from test_nxos import make_runtime as make_nxos_runtime
+
+cisco_maintenance = plugin_host.cisco_layer("adapter.cisco_maintenance")
+cisco_restore = plugin_host.cisco_layer("adapter.cisco_restore")
+iosxe_wlc_profiles = plugin_host.cisco_layer("plan.iosxe_wlc_profiles")
 
 
 class ConfigModel(FakeCiscoRouting):
@@ -346,6 +351,52 @@ def test_checkpoint_uses_approved_plan_and_verifies_return(tmp_path):
     operation("delete", "Recovery")
     assert device.checkpoints == {}
     assert len(device.checkpoint_commands) == 7
+
+
+REFUSED_DETAIL = "SSHConnectionRefused: The device refused the SSH connection during setup."
+
+
+class CheckpointNxos(FakeNxos):
+    def query_status(self, command):
+        return 0, self.query(command)
+
+
+@pytest.mark.parametrize("failure,detail", [
+    (SSHConnectionRefused(), REFUSED_DETAIL),
+    (AccessError("query failed: password: Qz9SecretValue"), "AccessError: query failed: password: [REDACTED]"),
+    # None of these texts was written for the journal.
+    (api.AccessError("private core text"), "AccessError"),
+    (TransportSSHConnectionRefused(), "SSHConnectionRefused"),
+    (OSError("private system text"), "OSError"),
+    (RuntimeError("private program text"), "RuntimeError"),
+], ids=["refused", "admin", "core", "core-refused", "system", "program"])
+@pytest.mark.parametrize("platform,node", [("ios", "iosv"), ("iosxe", "iolxe"), ("nxos", None)])
+def test_failed_readback_detail_names_only_admin_access_errors(tmp_path, monkeypatch, platform, node, failure, detail):
+    device = CheckpointNxos() if platform == "nxos" else CheckpointDevice(node)
+    runtime = (make_nxos_runtime if platform == "nxos" else make_runtime)(tmp_path, device)
+    name, = (name for name, item in runtime.config.devices.items() if item.platform == platform)
+    runtime.config.devices[name] = replace(runtime.config.devices[name], opt_in=("cisco-checkpoint",))
+    certify(runtime, device, name)
+    selected = request("cisco-checkpoint", "Trial", {"operation": "create"} | (
+        {} if platform == "nxos" else {"filesystem": "flash:"}), op="checkpoint")
+    preview = execute.preview(runtime, name, selected)
+    assert preview["result"] == "ready", preview
+    snapshot = device.snapshot
+
+    def unavailable():
+        if device.checkpoints:
+            raise failure
+        return snapshot()
+
+    monkeypatch.setattr(device, "snapshot", unavailable)
+    record = execute.apply(runtime, name, selected, expected_plan_sha256=preview["plan_sha256"])
+    assert record["result"] == "unknown", record
+    stored = runtime.store.operation(record["change_id"])
+    listed = execute.status_record(runtime, stored)
+    for shown in (record, stored, listed):
+        assert [step["detail"] for step in shown["steps"] if step["step"] == "postcheck_failed"] == [detail]
+    audited = [json.loads(line) for line in Path(runtime.config.audit_file).read_text().splitlines()]
+    assert [event["detail"] for event in audited if event.get("step") == "postcheck_failed"] == [detail]
 
 
 def test_restore_refuses_unverified_recovery_before_dispatch(tmp_path):

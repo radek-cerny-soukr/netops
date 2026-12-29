@@ -13,7 +13,7 @@ SOURCE = Path(engine.__file__).parent
 PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 COMMON = ("engine_locate", "locate", "locate_wifi", "endpoint_worker")
 FILES = {
-    "cisco": SOURCE / "family_cisco_locate.py",
+    "cisco": PLUGINS / "cs/read/family_cisco_locate.py",
     "fortinet": SOURCE / "family_fortinet_locate.py",
     "fortinet plugin": PLUGINS / "ft/read/locate.py",
     "exos": PLUGINS / "xt/read/locate_exos.py",

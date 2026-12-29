@@ -1,16 +1,16 @@
 """The planned operations by vendor: the plugins and the family_* files decide, the shared step keeps the order."""
 
 import ast
-import importlib
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 import netops_admin
-from netops_admin import engine, engine_operations, errors, ios, plugin_host, prediction
+from netops_admin import engine, engine_operations, errors, plugin_host, prediction
 from netops_core import registry
 from netops_core.api import Family
+from netops_core.plugins.cs.plan import ios
 from test_ios import FakeIos, baseline
 from test_junos import BASELINE, FIRMWARE
 
@@ -43,7 +43,7 @@ def module(name):
     if name in ("eos", "junos"):
         return plugin_host.family_layer(name, f"adapter.family_{name}_operations")
     if name == "cisco":
-        return importlib.import_module("netops_admin.family_cisco_operations")
+        return plugin_host.cisco_layer("adapter.family_cisco_operations")
     return registry.layer(Family[name.upper()], "plan.operations_" + name)
 
 

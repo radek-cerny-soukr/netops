@@ -13,7 +13,7 @@ SOURCE = Path(engine.__file__).parent
 PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 FILES = {
     "engine_triage": SOURCE / "engine_triage.py",
-    "cisco": SOURCE / "family_cisco_triage.py",
+    "cisco": PLUGINS / "cs/read/family_cisco_triage.py",
     "eos": PLUGINS / "ar/read/family_eos_triage.py",
     "fortinet": SOURCE / "family_fortinet_triage.py",
     "junos": PLUGINS / "ju/read/family_junos_triage.py",

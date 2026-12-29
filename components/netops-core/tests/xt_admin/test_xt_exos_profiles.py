@@ -112,6 +112,9 @@ def plans():
 
 
 if __name__ == "__main__":
+    from exos_reference import pin_admin_version
+
+    pin_admin_version()
     print(plans())
 
 

@@ -6,12 +6,14 @@ import os
 from pathlib import Path
 import re
 import stat
+from unittest.mock import Mock
 
 import pytest
 
 from netops.files import write_private
-from netops_admin import backup, backup_ios, cli
+from netops_admin import backup, cli
 from netops_core import hostkey, ssh
+from netops_core.plugins.cs.adapter import backup_ios
 
 FIXTURES = Path(__file__).resolve().parents[2] / 'netops-helper/tests/fixtures/real/cisco_ios/router-config'
 PIN = 'SHA256:' + 'A' * 43
@@ -83,6 +85,19 @@ def _publish(directory, args, run):
     rc, result = run(args)
     assert rc == 0 and result['result'] == 'confirmed' and result['retention_ok']
     return directory / result['artifact']
+
+
+@pytest.mark.parametrize('error,reason', [
+    (hostkey.HostKeyUnavailable('no response'), 'backup_transport_failed'),
+    (hostkey.HostKeyError('wrong key'), 'backup_identity_mismatch'),
+])
+def test_ios_scan_failure_stops_before_login(operator, wire, monkeypatch, error, reason):
+    directory, args, _, run = operator
+    events, _, _ = wire
+    monkeypatch.setattr(hostkey, 'scan', Mock(side_effect=error))
+    rc, result = run(_confirmed(args, run))
+    assert rc == 3 and result['reason_codes'] == [reason]
+    assert events == [] and not list(directory.iterdir())
 
 
 def test_ios_retention_preserves_previous_device_on_same_endpoint(wire, operator):

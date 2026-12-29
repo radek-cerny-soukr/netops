@@ -5,6 +5,7 @@ from importlib import import_module
 from types import MappingProxyType, SimpleNamespace
 
 from netops_core.api import Family
+from netops_core.platforms import MANIFEST
 from netops_core.registry import layer
 
 from .. import deferred
@@ -20,6 +21,32 @@ def _adapter(rules, key, services):
     return SimpleNamespace(plan=module.plan, assemble=partial(module.assemble, **services(rules)))
 
 
+def _port_errors():
+    from .. import port_errors
+
+    return port_errors
+
+
+class _CiscoAdapter:
+    @staticmethod
+    @deferred.once
+    def _reader():
+        _, readers = layer(Family.CISCO, "read.hpage").overview___adapters()
+        return readers["cisco"]
+
+    @property
+    def module_name(self):
+        return self._reader().module_name
+
+    def __call__(self):
+        load = self._reader()
+        module = load()
+        from .. import normalization
+
+        module.bind(normalization, _port_errors)
+        return module
+
+
 def _ar_services(_ar):
     from .. import normalization
 
@@ -29,7 +56,8 @@ def _ar_services(_ar):
 
     def load_tables():
         from .. import tables
-        return tables.cisco, tables.port, tables.STATUS_UP
+        parser = layer(Family.CISCO, "read.hpage").overview___ar_services__load_tables()
+        return parser, tables.port, tables.STATUS_UP
 
     health = SimpleNamespace(_TOP_CPU=_ar._TOP_CPU, _TOP_MEM=_ar._TOP_MEM, eos_cpu=_ar.eos_cpu,
                              eos_environment=_ar.eos_environment)
@@ -62,9 +90,10 @@ def _adapters():
     _ar = layer(Family.ARISTA, "read.hdiag")
     _ju = layer(Family.JUNIPER, "read.hdiag")
 
+    # Use inventory order without loading Cisco for every other platform.
     adapters = MappingProxyType({
         "fortinet": "fortinet", "exos": "exos", "fabric_engine": "fabric_engine",
-        "cisco_ios": "cisco", "cisco_xe": "cisco", "cisco_nxos": "cisco",
+        **{spec.helper: "cisco" for spec in MANIFEST.values() if spec.helper and spec.vendor == "cisco"},
         **_ar.ADAPTERS, **_ju.ADAPTERS,
         "fortiadc": "fortiadc", "ruckus_unleashed": "ruckus", "linux": "linux",
     })
@@ -72,7 +101,7 @@ def _adapters():
         "fortinet": lambda: import_module(".fortinet", __package__),
         "exos": lambda: _extreme("read.overview.overview_exos"),
         "fabric_engine": lambda: _xt_layer("read.overview.overview_fabric_engine"),
-        "cisco": lambda: import_module(".cisco", __package__),
+        "cisco": _CiscoAdapter(),
         **{key: partial(_adapter, _ar, key, _ar_services) for key in _ar._LOADERS},
         **{key: partial(_adapter, _ju, key, _ju_services) for key in _ju._LOADERS},
         "fortiadc": lambda: import_module(".fortiadc", __package__),
@@ -143,7 +172,7 @@ def adapter(platform):
     module = adapters.get(platform)
     if module is None:
         return None
-    name = f"{__name__}.{module}"
+    name = getattr(loaders[module], "module_name", f"{__name__}.{module}")
     try:
         return loaders[module]()
     except ModuleNotFoundError as error:

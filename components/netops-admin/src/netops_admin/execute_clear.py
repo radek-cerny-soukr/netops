@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import hashlib
 
+
 import netops_admin
-from netops_admin import family_cisco_clear, plugin_host
+from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.execute_values import PLAN_CHANGED
 
@@ -18,9 +19,10 @@ def _execute_save(runtime, access, record):
 
     plan = record["plan"]
     approved = plan["predicted"]["before"]
-    family = (family_cisco_clear if plan["platform"] == "nxos"
+    cisco = plugin_host.cisco_layer("adapter.aapply").execute_clear___execute_save(plan["platform"])
+    family = (plugin_host.cisco_steps(cisco) if cisco is not None
               else plugin_host.family_layer("eos", "adapter.family_eos_clear"))
-    reader = access if family is family_cisco_clear else plugin_host.as_api(access)
+    reader = access if cisco is not None else plugin_host.as_api(access)
     try:
         diff, current = family.read_save(reader, approved)
         if diff != approved or current != plan["snapshot_sha256"]:
@@ -61,6 +63,7 @@ def _execute_clear(runtime, access, record, request) -> dict:
     fortinet = plugin_host.family_layer("fortios", "adapter.clear_fortinet")
     extreme = plugin_host.xt_layer("adapter.clear_extreme")
     run_clock = readback_clock = False
+    cisco = None
     if platform in fortinet.PLATFORMS:
         family = fortinet
     elif platform in extreme.PLATFORMS:
@@ -75,11 +78,13 @@ def _execute_clear(runtime, access, record, request) -> dict:
             family = plugin_host.family_layer(platform, "adapter.family_eos_clear")
             readback_clock = True
         else:
-            family = family_cisco_clear
+            cisco = plugin_host.cisco_layer("adapter.aapply").execute_clear___execute_clear()
+            family = plugin_host.cisco_steps(cisco)
     traits = family.clear_traits(plan, target)
     if "own-run" in traits:
         options = {"now": netops_admin.execute.time.time} if run_clock else {}
-        return family.run_clear(runtime, access, record, target, request, **options)
+        runner_access = plugin_host.cisco_access(access) if cisco is not None else access
+        return family.run_clear(runtime, runner_access, record, target, request, **options)
     spec = netops_admin.execute._spec(record)
     if "recheck" in traits:
         refusal = family.recheck_clear(runtime, access, record, target)

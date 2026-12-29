@@ -46,6 +46,7 @@ def test_review_reproductions_are_bounded_and_report_unparsed():
 
 def parser_patterns():
     from netops_core.plugins.ar import read as ar_read
+    from netops_core.plugins.cs import read as cs_read
     from netops_core.plugins.ju import read as ju_read
     from netops_core.plugins.ft import read as ft_read
 
@@ -57,8 +58,9 @@ def parser_patterns():
     extreme = Path(plugin_host.xt_layer('read.log_exos').__file__).parent
     # fhrp, log_cisco, log_exos and fortiextender hold parsers moved out of triage_health.
     listed = ({directory / name for name in ('tables.py', 'normalization.py', 'wifi_parse.py',
-                                             'page_metadata.py', 'ip_interfaces.py',
-                                             'fhrp.py', 'log_cisco.py')} |
+                                             'page_metadata.py', 'ip_interfaces.py')} |
+              {Path(cs_read.__file__).parent / name for name in
+               ('fhrp.py', 'log_cisco.py', 'switch_vpc.py', 'tables.py', 'hfam.py', 'hdiag.py', 'hport.py', 'hwifi.py')} |
               {Path(read.__file__).parent / name for read in (ar_read, ju_read)
                for name in ('hcfg.py', 'hdiag.py', 'hport.py', 'htab.py')} |
               {Path(ar_read.__file__).parent / name for name in
@@ -171,6 +173,7 @@ def test_refusal_classification_of_400kb_blank_lines_is_linear():
 
 def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():
     from netops_core.plugins.ar.read import hport
+    from netops_core.plugins.cs.read import hfam
     from netops_core.plugins.ft.read import triage_health
     from netops_helper import normalization
     from support.classification_fixtures import real_captures
@@ -182,7 +185,7 @@ def test_line_prefix_regexes_preserve_fixture_and_whitespace_results():
             r'(?mi)^\s*(?:%\s*(?:Authorization failed|Authorization denied|Permission denied|Access denied)'
             r'|This user does not have permissions for this command|error:\s*permission denied'
             r'|Line has invalid autocommand|Error:\s*(?:Permission denied|You do not have))')),
-        (normalization._IOS_INVALID_INPUT, re.compile(r'(?mi)^\s*%\s*Invalid input')),
+        (hfam.normalization___IOS_INVALID_INPUT, re.compile(r'(?mi)^\s*%\s*Invalid input')),
         (hport._EOS_UNAVAILABLE, re.compile(
             r'(?mi)^\s*%\s*Unavailable command(?: \(not supported on this hardware platform\))?'
             r'(?: at line [0-9]+)?\s*?$')),

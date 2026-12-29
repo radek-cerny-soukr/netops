@@ -1,12 +1,16 @@
 """Device rows and configuration values must not appear in refusal messages."""
 import pytest
 
-from netops_admin import engine, ios, ios_port_guard, nxos
+from netops_admin import engine
 from netops_admin import plugin_host
 from netops_admin.errors import Rejected
 from netops_core import plan_state
 from netops_core.plugins.ft.disclosure import fortios_redact
 from netops_core.plugins.ft.plan import fortios
+
+ios = plugin_host.cisco_layer("plan.ios")
+ios_port_guard = plugin_host.cisco_layer("adapter.ios_port_guard")
+nxos = plugin_host.cisco_layer("plan.nxos")
 
 eos = plugin_host.family_layer("eos", "plan.eos")
 access = plugin_host.family_layer("eos", "plan.eos_access_profiles")

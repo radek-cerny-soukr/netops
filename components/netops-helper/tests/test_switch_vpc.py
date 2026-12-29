@@ -68,7 +68,7 @@ DOC_MEMBER = {"id": 20, "port": "Po20", "status": "up", "consistency": "success"
 
 
 def _summarize(text, capture_state="ok"):
-    from netops_helper import switch_vpc
+    from netops_core.plugins.cs.read import switch_vpc
     return switch_vpc.summarize(text, capture_state)
 
 
@@ -409,7 +409,7 @@ def _same(current, previous, text):
 
 
 def test_key_value_regex_is_equivalent_on_every_real_nxos_line_and_derived_text():
-    from netops_helper import switch_vpc
+    from netops_core.plugins.cs.read import switch_vpc
     current = switch_vpc._KEY_VALUE
     real = sorted((HERE / "fixtures/real/cisco_nxos").rglob("*.txt"))
     assert REAL_DIR / "vpc_status.txt" in real and REAL_DIR / "vpc_role.txt" in real
@@ -431,7 +431,7 @@ def test_key_value_regex_is_equivalent_on_every_real_nxos_line_and_derived_text(
 
 def test_key_value_regex_is_equivalent_on_all_short_strings():
     from itertools import product
-    from netops_helper import switch_vpc
+    from netops_core.plugins.cs.read import switch_vpc
     alphabet = ("a", "1", " ", "\t", ":", "(", "-", "!", "\n", "\r")
     count = 0
     for length in range(6):
@@ -449,7 +449,7 @@ def test_key_value_regex_is_equivalent_on_all_short_strings():
 ], ids=["label-spaces", "label-after-words", "value-spaces", "value-mixed-blanks"])
 def test_key_value_regex_is_linear_on_long_blank_runs(text):
     import signal
-    from netops_helper import switch_vpc
+    from netops_core.plugins.cs.read import switch_vpc
 
     def expired(*_):
         raise AssertionError("switch_vpc._KEY_VALUE exceeded the 10 s hard stop")

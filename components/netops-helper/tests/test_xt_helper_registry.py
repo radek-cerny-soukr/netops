@@ -262,11 +262,15 @@ from netops_helper.query_catalog import READ_QUERIES
 def plugins():
     return sorted(name for name in sys.modules if name.startswith('netops_core.plugins'))
 
+def other_plugins():
+    return [name for name in plugins() if name not in ('netops_core.plugins', 'netops_core.plugins.cs')
+            and not name.startswith('netops_core.plugins.cs.')]
+
 assert plugins() == [], plugins()
 assert len(READ_QUERIES) and 'fabric_engine' in READ_QUERIES and plugins() == [], plugins()
-assert READ_QUERIES['cisco_ios'] and plugins() == [], plugins()
+assert READ_QUERIES['cisco_ios'] and other_plugins() == [], plugins()
 sanitize.redact_device_log('x', platform='cisco_ios')
-assert plugins() == [], plugins()
+assert other_plugins() == [], plugins()
 sanitize.redact_device_log('x', platform='exos')
 layer = 'netops_core.plugins.xt.disclosure.sanitize_exos'
 assert layer in sys.modules and registry.layer(Family.EXTREME, 'disclosure.sanitize_exos') is sys.modules[layer]

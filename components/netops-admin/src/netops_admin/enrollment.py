@@ -9,7 +9,7 @@ from importlib import resources
 from netops_core import readiness as core
 from netops_admin import family_linux, family_ruckus, plugin_host, profiles
 
-from netops_admin import admin_accounts, audit, audit_gate, cisco_accounts, engine
+from netops_admin import admin_accounts, audit, audit_gate, engine
 from netops_admin.errors import DEVICE_STATE_CHANGED, OBJECT_MISSING, Rejected
 from netops_admin.request import parse_request
 
@@ -24,15 +24,23 @@ PROTOCOL = "netops-enrollment/1"
 ONESHOT_PROTOCOL = _fortinet.ONESHOT_PROTOCOL
 ONESHOT_SCOPE = _fortinet.ONESHOT_SCOPE
 PROBE_PREFIX = _fortinet.PROBE_PREFIX
+
+
+def _cs():
+    return plugin_host.cisco_layer("adapter.aacct")
+
+
+def _interface_probes(platforms):
+    return ("eos", *platforms, "junos", "ruckus")
+
+
 # the object the self-test changes and leaves unconfirmed: FortiOS creates an address with the probe network,
 # ExtremeXOS a VLAN with the probe tag, EOS, IOS, IOS XE and NX-OS set the description of the probe interface (their
 # objects are only updated)
 PROBES = {
     "exos": lambda key, probe: ("vlan", "create", {"tag": probe}),
     **_eos_accounts.enrollment__PROBES,
-    "ios": lambda key, probe: ("interface", "update", {"description": key}),
-    "iosxe": lambda key, probe: ("interface", "update", {"description": key}),
-    "nxos": lambda key, probe: ("interface", "update", {"description": key}),
+    **_cs().enrollment__PROBES,
     **_junos_accounts.enrollment__PROBES,
     # wireless wlans: Unleashed creates the selected WLAN named by the probe, disabled, and returns it in the same run
     "ruckus": lambda key, probe: ("wlan", "create", {"ssid": probe, "service": "disabled"}),
@@ -40,7 +48,7 @@ PROBES = {
 # the reason of an operation whose safeguard had too little time left before the first line of the change
 NO_TIME_TO_WRITE = "no time left to write"
 # platforms whose probe argument names the interface whose description the self-test changes
-INTERFACE_PROBES = ("eos", "ios", "iosxe", "nxos", "junos", "ruckus")
+INTERFACE_PROBES = _interface_probes(_cs().enrollment__INTERFACE_PROBES)
 # 1.0.16 marked an EOS baseline it migrated for an enrollment issued by 1.0.15, which 1.0.17 no longer accepts.
 EOS_1_0_15_MARKER = "eos_legacy_profiles"
 
@@ -66,9 +74,7 @@ def _recovered_eos_baseline(runtime, device, accounts):
                        reason_codes=[DEVICE_STATE_CHANGED])
     document = copy.deepcopy(baseline)
     del document[EOS_1_0_15_MARKER]
-    inventory = document.get("cisco_inventory")
-    if isinstance(inventory, dict):
-        inventory["enrolled_accounts"] = enrolled
+    _cs().enrollment___recovered_eos_baseline(runtime, device, accounts)(document, enrolled)
     return document
 
 
@@ -114,11 +120,12 @@ def _matched(runtime, device, accounts, firmware, certificate):
     """Return whether a matching certificate needs a fingerprint update, or None for a mismatch."""
     if certificate.get("binding") == binding(device, accounts, firmware, runtime.config):
         return False
-    if device.platform in ("ios", "iosxe", "nxos") or _eos_accounts.enrollment__matched(device):
+    if (_cs().enrollment___matched(runtime, device, accounts, firmware, certificate)
+            or _eos_accounts.enrollment__matched(device)):
         baseline = runtime.store.baseline_document(device.name)
         if baseline and (baseline["accounts"] == accounts
-                         or cisco_accounts.transition(runtime, device, baseline, accounts) is not None):
-            original = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
+                         or admin_accounts._switch_accounts().transition(runtime, device, baseline, accounts) is not None):
+            original = _cs().enrolled_accounts(baseline)
             if certificate.get("binding") == binding(device, original, firmware, runtime.config):
                 return False
     return _fortinet.matched(
@@ -213,7 +220,8 @@ def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
     else:
         key = PROBE_PREFIX + secrets.token_hex(6)
         table, op, changes = PROBES.get(device.platform, PROBES["exos"])(key, probe)
-        if device.platform in INTERFACE_PROBES:
+        if device.platform in _interface_probes(_cs().enrollment__run(
+                runtime, device_name, probe, oneshot=oneshot, fabric_engine=fabric_engine)):
             key = probe
 
     def self_test(**options):
@@ -222,7 +230,9 @@ def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
             "reason": "operator enrollment self-test", "user_request": "operator enrollment self-test",
             "request_id": "enroll-" + secrets.token_hex(12),
         }).encode())
-        return execute._apply(runtime, device_name, request, execute.ANY_STATE, enrolling=True, **options)
+        # As in execute._apply_counted: the Cisco adapters need the host and their errors leave as Admin errors.
+        with plugin_host.converting(plugin_host.host):
+            return execute._apply(runtime, device_name, request, execute.ANY_STATE, enrolling=True, **options)
 
     record = self_test()
     return self_test(full_countdown=True) if _too_slow(record, device) else record
@@ -245,6 +255,7 @@ def _too_slow(record, device) -> bool:
 fortiadc_probe = _fortinet.fortiadc_probe
 
 
+@plugin_host.converting()
 def complete(runtime, device, access, record):
     from netops_admin import execute
     if record.get("result") != "reverted" or record.get("reason") != "enrollment self-test":

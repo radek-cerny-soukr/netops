@@ -26,7 +26,8 @@ def test_ipv6_recursive_bgp_path_in_installed_table(monkeypatch):
     result = _table("route", ["ipv6_routing_table"], address_family="ipv6")
     assert result["coverage"]["complete"] is True
     assert result["records"] == [{"prefix": "2001:db8:1::/64", "next_hop": "2001:db8::2",
-                                  "interface": "agg1", "protocol": "bgp", "vrf": "default"}]
+                                  "interface": "agg1", "protocol": "bgp", "vrf": "default",
+                                  "preference": 200, "metric": 0}]
 
 
 def test_ipv6_recursive_bgp_path_in_database(monkeypatch):

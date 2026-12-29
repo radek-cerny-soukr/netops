@@ -8,8 +8,8 @@ from __future__ import annotations
 import pytest
 from fake_ios import FakeIos
 
-from netops_admin import exec_ios, family_cisco_dispatch
 from netops_admin.access import AccessError
+from netops_core.plugins.cs.adapter import exec_ios, family_cisco_dispatch
 from test_ios import CONFIRM, REVERT_NOW, make_runtime, steps
 
 # The device clock runs 10 % slow: an N-minute timer ends 10 % of N minutes after its nominal end.

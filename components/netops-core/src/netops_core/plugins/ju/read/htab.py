@@ -155,9 +155,10 @@ def route_junos(text, *, include_next_hop_type=False):
     def close_entry():
         if state['prefix'] is None or state['protocol'] is None or not state['active']:
             return
-        for hop, interface in state['hops'] or [(None, None)]:
+        for hop, interface, selected in state['hops'] or [(None, None, None)]:
             row = record('route', prefix=state['prefix'], next_hop=hop, interface=interface,
-                         protocol=state['protocol'], vrf=state['vrf'])
+                         protocol=state['protocol'], vrf=state['vrf'], preference=state['preference'],
+                         metric=state['metric'], best=state['active'], selected=selected)
             if include_next_hop_type and state['hop_type'] is not None:
                 row['next_hop_type'] = state['hop_type']
             out.append(row)
@@ -179,11 +180,11 @@ def route_junos(text, *, include_next_hop_type=False):
             return []
         if state['prefix'] is None:
             return [] if value in ('inet.0:', 'inet6.0:') or value.startswith('Limit/Threshold: ') else None
-        m = re.match(r'([*@]?)\s*(\w[\w-]*)\s+Preference: \d+', value)
+        m = re.match(r'([*@]?)\s*(\w[\w-]*)\s+Preference: (\d+)', value)
         if m:
             close_entry()
             state.update(protocol=JUNOS_ROUTE_PROTOCOL.get(m[2].lower(), m[2].lower()),
-                         active=m[1] == '*', hops=[], hop_type=None)
+                         preference=int(m[3]), metric=None, active=m[1] == '*', hops=[], hop_type=None)
             return []
         m = re.fullmatch(r'State: <([^>]*)>', value)
         if m:
@@ -193,13 +194,17 @@ def route_junos(text, *, include_next_hop_type=False):
         if m:
             state['hop_type'] = m[1]
             return []
-        m = re.fullmatch(r'Next hop:[ \t]+(?:([0-9a-fA-F:.]+)[ \t]+)?via[ \t]+(\S+?)(?:, selected)?', value)
+        m = re.fullmatch(r'Next hop:[ \t]+(?:([0-9a-fA-F:.]+)[ \t]+)?via[ \t]+(\S+?)(, selected)?', value)
         if m:
-            state['hops'].append((str(ipaddress.ip_address(m[1])) if m[1] else None, port(m[2])))
+            state['hops'].append((str(ipaddress.ip_address(m[1])) if m[1] else None, port(m[2]), bool(m[3])))
             return []
         if value.startswith(('Next hop:', 'Next hop type:')):
             return None
         if raw[:1].isspace():
+            # The metric can follow all the next hops, on the same line as Age.
+            metric = re.search(r'(?:^|\s)Metric:\s+(\d+)(?=,|\s|$)', value)
+            if metric:
+                state['metric'] = int(metric[1])
             return []           # the attribute lines of a route entry (Age, State, AS path ...)
         return None
     rows, unknown = scan(text, handle)
@@ -226,19 +231,21 @@ def route_junos_table(text):
         entries = state['entries']
         active = next((e for e in entries if e['active']), None)
         if active is not None:
-            if not active['hops']:
-                out.append(record('route', prefix=state['prefix'], protocol=active['protocol'], vrf=state['vrf']))
-            for hop, interface in active['hops']:
-                out.append(record('route', prefix=state['prefix'], next_hop=hop, interface=interface, protocol=active['protocol'], vrf=state['vrf']))
+            for hop, interface, selected in active['hops'] or [(None, None, None)]:
+                out.append(record('route', prefix=state['prefix'], next_hop=hop, interface=interface,
+                                  protocol=active['protocol'], vrf=state['vrf'], preference=active['preference'],
+                                  metric=active['metric'], best=active['active'], selected=selected))
         state.update(prefix=None, entries=[])
 
-    def entry(marker, name, rest):
+    def entry(marker, name, preference, rest):
         protocol = JUNOS_ROUTE_PROTOCOL.get(name.lower())
         if protocol is None:
             raise ValueError
         if not re.fullmatch(r'(?:(?:\d+w)?(?:\d+d)? ?\d{1,2}:\d{2}:\d{2}|(?:\d+[wdhms])+|\d+)(?:,.*)?', rest.strip()) and rest.strip():
             raise ValueError
-        state['entries'].append({'active': marker in ('+', '*'), 'protocol': protocol, 'hops': []})
+        metric = re.search(r',\s*metric\s+(\d+)(?=,|\s|$)', rest)
+        state['entries'].append({'active': marker in ('+', '*'), 'protocol': protocol, 'hops': [],
+                                 'preference': int(preference), 'metric': int(metric[1]) if metric else None})
 
     def handle(raw, value):
         m = re.fullmatch(r'(?:(\S+)\.)?(?:inet6?|mpls|iso|inet6color|inetcolor|bgp\.[a-z0-9.]+)\.?\d*: \d+ destinations?, \d+ routes? \(.*\)', value)
@@ -248,29 +255,29 @@ def route_junos_table(text):
             return []
         if matches(value, (r'Limit/Threshold: .*', r'\+ = Active Route, - = Last Active, \* = Both', r'Restart Complete', r'[a-z0-9._-]+: \d+ destinations?, .*')):
             return []
-        m = re.fullmatch(r'([0-9a-fA-F:.]+(?:/\d+)?)(?:\s+([*+-]?)\[([A-Za-z0-9-]+)/\d+\]\s*(.*))?', value)
+        m = re.fullmatch(r'([0-9a-fA-F:.]+(?:/\d+)?)(?:\s+([*+-]?)\[([A-Za-z0-9-]+)/(\d+)\]\s*(.*))?', value)
         if m and not raw[:1].isspace():
             close()
             prefix = m[1] if '/' in m[1] else m[1] + ('/128' if ':' in m[1] else '/32')
             state['prefix'] = str(ipaddress.ip_network(prefix, strict=False))
             if m[3]:
-                entry(m[2], m[3], m[4])
+                entry(m[2], m[3], m[4], m[5])
             return []
         if state['prefix'] is None:
             return None
-        m = re.fullmatch(r'([*+-]?)\[([A-Za-z0-9-]+)/\d+\]\s*(.*)', value)
+        m = re.fullmatch(r'([*+-]?)\[([A-Za-z0-9-]+)/(\d+)\]\s*(.*)', value)
         if m:
-            entry(m[1], m[2], m[3])
+            entry(*m.groups())
             return []
         if not state['entries']:
             return None
         m = re.fullmatch(r'>?\s*to\s+([0-9a-fA-F:.]+)(?:%\S+)?\s+via\s+(\S+?)(?:\s+(?:weight|Push|Pop|Swap)\b.*|,.*)?', value)
         if m:
-            state['entries'][-1]['hops'].append((str(ipaddress.ip_address(m[1])), port(m[2])))
+            state['entries'][-1]['hops'].append((str(ipaddress.ip_address(m[1])), port(m[2]), value.startswith('>')))
             return []
         m = re.fullmatch(r'>?\s*(?:Local\s+)?via\s+(\S+?)(?:\s+(?:weight|Push|Pop|Swap)\b.*|,.*)?', value)
         if m:
-            state['entries'][-1]['hops'].append((None, port(m[1])))
+            state['entries'][-1]['hops'].append((None, port(m[1]), value.startswith('>')))
             return []
         if matches(value, (r'MultiRecv', r'Discard', r'Reject', r'Receive', r'Multicast', r'Indirect', r'AS path:.*', r'Aggregate', r'>?\s*to table \S+')):
             return []

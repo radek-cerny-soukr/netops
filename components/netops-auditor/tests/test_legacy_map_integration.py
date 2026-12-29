@@ -1,4 +1,4 @@
-"""Role catalogues against the operation keys of the released 1.0.23 components."""
+"""Native role catalogues against released operation keys."""
 
 from contextlib import nullcontext
 from dataclasses import replace
@@ -14,20 +14,20 @@ import pytest
 pytest.importorskip("netops_admin")
 pytest.importorskip("netops_helper")
 
-from netops_admin import cli as admin_cli, config, family_ruckus, profiles
-from netops_admin import legacy as admin_legacy
+from netops_admin import cli as admin_cli, config, profiles
 from netops_admin import mcp_server as admin_mcp
-from netops_auditor import cli as audit_cli, engine, query
+from netops_auditor import cli as audit_cli, query
 from netops_auditor import mcp_server as audit_mcp
-from netops_core import formats, legacy, registry
-from netops_core.api import CapabilityKind, Family, MissingOperation, PluginResources
+from netops_core import registry
+from netops_core.api import CapabilityKind, Family, MissingOperation, OperationContext, PluginResources
 from netops_core.domain import Operation, Role, RoleKeys
 from netops_core.registry import Registry
+from netops_helper import plugin_host, query_catalog
 from netops_helper.query_catalog import READ_QUERIES
 
 
 COMPONENTS = Path(__file__).resolve().parents[2]
-# Independent of MANIFEST and the adapter. The shared keys apply only in their own column.
+# Independent of MANIFEST and the declarations. The shared keys apply only in their own column.
 SYSTEMS = {
     "exos": ("xt", "exos", "exos", "exos"),
     "fabric_engine": ("xt", "fabric_engine", "fabric-engine", "fabric_engine"),
@@ -41,10 +41,10 @@ SYSTEMS = {
     "ruckus_zoneflex": ("ru", "ruckus_zoneflex", "ruckus", "ruckus_zoneflex"),
     "linux": ("lx", "linux", "linux", "linux"),
 }
-# Compare Cisco and the two newly native families against the same released data.
+# Compare Cisco, Arista and Juniper against the same released data.
 PREVIOUSLY_NATIVE = ("exos", "fabric_engine", "ruckus_unleashed", "ruckus_zoneflex", "linux")
-MOVED = (Family.ARISTA, Family.JUNIPER)
-GRAMMARS = {"cisco_nxos": formats.CommandGrammar}
+MOVED = (Family.ARISTA, Family.JUNIPER, Family.CISCO)
+GRAMMARS = {"cisco_nxos"}
 # The released batch operation has no profile JSON. Junos ELS has no Admin role.
 BATCH_OS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos", "juniper_junos")
 
@@ -59,9 +59,7 @@ def released_operations(systems):
     sources = json.loads((COMPONENTS / "netops-helper/docs/query-sources.json").read_text())
     queries = [(q["profile"], q["query"]) for q in sources["queries"].values()
                if q["profile"] not in ("fortinet", "fortiadc")]
-    # The rule catalogues of the role and of every plugin.
-    catalogs = (COMPONENTS / "netops-auditor/src/netops_auditor/catalog",
-                *sorted((COMPONENTS / "netops-core/src/netops_core/plugins").glob("*/audit/catalog")))
+    catalogs = sorted((COMPONENTS / "netops-core/src/netops_core/plugins").glob("*/audit/catalog"))
     rules = [(path.stem, rule["id"])
              for directory in catalogs for path in directory.glob("*.json")
              if path.stem not in ("fortios", "fortiadc", "fortiswitch")
@@ -120,31 +118,15 @@ def unused(resources, request):
 
 
 @pytest.fixture(scope="module")
-def catalogs():
-    return {
-        Role.HELPER: legacy.helper(READ_QUERIES),
-        Role.AUDITOR: legacy.auditor({key: engine.load_catalog(key) for key in engine.available_platforms()}),
-        Role.ADMIN: admin_legacy.catalogs(),
-    }
-
-
-def bindings(role, catalog):
-    return {(Operation(role, system.name, cap.operation), cap.variant.name): unused
-            for plugin in legacy.declarations(role, catalog) for system in plugin.systems
-            for cap in system.capabilities if cap.role == role}
-
-
-@pytest.fixture(scope="module")
-def views(catalogs):
-    return {role: Registry(role, bindings(role, catalog), catalogs=catalog) for role, catalog in catalogs.items()}
+def views():
+    return {role: Registry(role) for role in Role}
 
 
 def test_complete_map_matches_released_operations(views):
     actual = {}
     for role, view in views.items():
-        families = {p.id for p in view.plugins if p.id.adapted}
-        assert families == {f for f in Family if f.adapted} == {Family.CISCO}
-        systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id is Family.CISCO or p.id in MOVED
+        assert {p.id for p in view.plugins} == set(Family)
+        systems = {s.name: (p.id, s.role_keys) for p in view.plugins if p.id in MOVED
                    for s in p.systems}
         assert systems == {os: (family, RoleKeys(*keys)) for os, (family, *keys) in SYSTEMS.items()
                            if os not in PREVIOUSLY_NATIVE}
@@ -154,7 +136,8 @@ def test_complete_map_matches_released_operations(views):
         for operation, variants in view.operations.items():
             if operation.os in systems:
                 cap, = variants
-                expected = handlers.get(operation, unused)
+                expected = handlers[operation]
+                assert callable(expected)
                 assert cap.variant.name == "default" and view.select(operation).handler is expected
                 actual[operation] = cap.kind
                 if cap.kind == CapabilityKind.QUERY:
@@ -184,13 +167,12 @@ def test_a_native_family_matches_released_operations(views, systems, count):
 def test_internal_linux_identity_does_not_add_a_public_query(views):
     view = views[Role.HELPER]
     assert READ_QUERIES["linux"]["version"] is READ_QUERIES["linux"]["kernel"]
-    assert legacy.LINUX_VERSION == Operation(Role.HELPER, "linux", "kernel")
-    assert view.select(legacy.LINUX_VERSION).kind == CapabilityKind.QUERY
+    assert view.select(Operation(Role.HELPER, "linux", "kernel")).kind == CapabilityKind.QUERY
     with pytest.raises(MissingOperation):
         view.select(Operation(Role.HELPER, "linux", "version"))
 
 
-def test_special_routes_and_no_implicit_admin(views, catalogs):
+def test_special_routes_and_no_implicit_admin(views):
     admin = views[Role.ADMIN]
     assert admin.aliases["voss"] == admin.aliases["vsp"] == "fabric_engine"
     assert admin.aliases["extreme_switch_engine"] == "exos"
@@ -201,76 +183,88 @@ def test_special_routes_and_no_implicit_admin(views, catalogs):
                      ("juniper_junos_els", "vlan:create"), ("ruckus_zoneflex", "radio:delete")):
         with pytest.raises(MissingOperation):
             admin.select(Operation(Role.ADMIN, os, name))
-    catalog = catalogs[Role.ADMIN]
-    extra = bindings(Role.ADMIN, catalog)
-    extra[Operation(Role.ADMIN, "juniper_junos_els", "vlan:create"), "default"] = unused
+    op = Operation(Role.ADMIN, "juniper_junos_els", "vlan:create")
     with pytest.raises(ValueError, match="unexpected"):
-        Registry(Role.ADMIN, extra, catalogs=catalog)
+        Registry(Role.ADMIN, {(op, "default"): unused})
 
 
-def test_native_collision_and_duplicate_adapted_variant(monkeypatch, catalogs):
-    catalog = catalogs[Role.HELPER]
-    first = catalog["cisco_ios"][0]
+def cisco_plugin(view):
+    return next(plugin for plugin in view.plugins if plugin.id is Family.CISCO)
+
+
+def test_native_collision_and_duplicate_variant(monkeypatch, views):
+    plugin = cisco_plugin(views[Role.HELPER])
+    first, *rest = plugin.systems
+    duplicate = replace(first, capabilities=(*first.capabilities, first.capabilities[0]))
+    monkeypatch.setitem(vars(registry), "PLUGINS", (replace(plugin, systems=(duplicate, *rest)),))
     with pytest.raises(ValueError, match="duplicate variant"):
-        Registry(Role.HELPER, catalogs={**catalog, "cisco_ios": (*catalog["cisco_ios"], first)})
-    adapted = legacy.declarations(Role.HELPER, catalog)[0]
-    system = replace(adapted.systems[0], capabilities=tuple(
-        replace(cap, handler=unused) for cap in adapted.systems[0].capabilities))
-    native = replace(adapted, id=Family.FORTINET, systems=(system,))
-    monkeypatch.setitem(vars(registry), "PLUGINS", (native,))
+        Registry(Role.HELPER)
+    collision = replace(plugin, id=Family.FORTINET)
+    monkeypatch.setitem(vars(registry), "PLUGINS", (plugin, collision))
     with pytest.raises(ValueError, match="duplicate OS"):
-        Registry(Role.HELPER, catalogs=catalog)
+        Registry(Role.HELPER)
 
 
-def test_missing_catalog_refused_and_zoneflex_left_to_its_plugin(catalogs):
+def test_missing_catalog_refused_and_zoneflex_left_to_its_plugin(monkeypatch, views):
+    monkeypatch.setattr(query_catalog, "READ_QUERIES", {k: v for k, v in READ_QUERIES.items() if k != "cisco_ios"})
     with pytest.raises(ValueError, match="catalogue for cisco_ios"):
-        Registry(Role.HELPER, catalogs={k: v for k, v in catalogs[Role.HELPER].items() if k != "cisco_ios"})
-    # The callers of Extreme still pass the parameter; no value of it brings ZoneFlex back to the adapter.
-    tables = family_ruckus.zoneflex_planning().FAMILIES
-    batches = [SimpleNamespace(platform=SYSTEMS[os][3], table="batch", ops=("update",), undo_ops=())
-               for os in BATCH_OS]
-    entries = (*profiles.load_profiles().values(), *batches)
-    assert legacy.admin(entries, zoneflex_tables=tables) == catalogs[Role.ADMIN]
-    assert not {"ruckus", "ruckus_zoneflex"} & catalogs[Role.ADMIN].keys()
+        plugin_host.registry.__wrapped__()
+    owners = {s.name: p.id for p in views[Role.ADMIN].plugins for s in p.systems if s.name.startswith("ruckus_")}
+    assert owners == {"ruckus_zoneflex": Family.RUCKUS, "ruckus_unleashed": Family.RUCKUS}
+
+
+def with_handler(plugin, op, handler):
+    system = next(s for s in plugin.systems if s.name == op.os)
+    original, = (cap for cap in system.capabilities if cap.role == op.role and cap.operation == op.name)
+    caps = tuple(replace(cap, handler=handler) if cap is original else cap for cap in system.capabilities)
+    systems = tuple(replace(s, capabilities=caps) if s is system else s for s in plugin.systems)
+    return replace(plugin, systems=systems)
 
 
 @pytest.mark.parametrize("role", list(Role))
-def test_disclosure_requires_a_binding_and_refuses_output_on_failure(catalogs, role):
-    catalog = catalogs[role]
-    handlers = bindings(role, catalog)
+def test_disclosure_requires_a_binding_and_refuses_output_on_failure(views, monkeypatch, role):
+    plugin = cisco_plugin(views[role])
     op = Operation(role, "cisco_ios", "disclosure")
-    del handlers[op, "default"]
-    with pytest.raises(ValueError, match="missing handler"):
-        Registry(role, handlers, catalogs=catalog)
+    with pytest.raises(ValueError, match="native capabilities require a handler"):
+        with_handler(plugin, op, None)
+
+    calls = []
 
     def unavailable(resources, request):
+        calls.append(request)
         raise MissingOperation(op)
 
-    handlers[op, "default"] = unavailable
-    view = Registry(role, handlers, catalogs=catalog)
+    monkeypatch.setitem(vars(registry), "PLUGINS", (with_handler(plugin, op, unavailable),))
+    view = Registry(role)
+    resources = PluginResources("target", services=OperationContext(op, object()))
     output = []
     with pytest.raises(MissingOperation) as error:
-        with view.pin(op, nullcontext(PluginResources("target"))) as invoke:
+        with view.pin(op, nullcontext(resources)) as invoke:
             output.append(invoke("unprocessed text"))
-    assert not output and "unprocessed text" not in str(error.value)
+    assert calls == ["unprocessed text"] and not output and "unprocessed text" not in str(error.value)
 
     # Fault injection after a successful startup. Selection must reject the lost
     # binding before an output writer ever receives a callable.
     object.__setattr__(view.select(op), "handler", None)
     with pytest.raises(MissingOperation) as missing:
-        with view.pin(op, nullcontext(PluginResources("target"))) as invoke:
+        with view.pin(op, nullcontext(resources)) as invoke:
             output.append(invoke("unprocessed text"))
-    assert missing.value.operation == op and not output
+    assert missing.value.operation == op and not output and len(calls) == 1
 
 
-def test_grammar_contracts_are_required_only_for_the_declared_admin_systems(catalogs):
-    assert legacy.GRAMMARS == GRAMMARS
-    catalog = catalogs[Role.ADMIN]
+def test_grammar_contracts_are_required_only_for_the_declared_admin_systems(views):
+    view = views[Role.ADMIN]
+    plugin = cisco_plugin(view)
+    assert {op.os for op in view.operations if op.os in SYSTEMS and op.name == "secret_syntax"} == (
+        GRAMMARS | {"exos", "fabric_engine"})
     for os in GRAMMARS:
-        handlers = bindings(Role.ADMIN, catalog)
-        del handlers[Operation(Role.ADMIN, os, "secret_syntax"), "default"]
-        with pytest.raises(ValueError, match="missing handler"):
-            Registry(Role.ADMIN, handlers, catalogs=catalog)
+        op = Operation(Role.ADMIN, os, "secret_syntax")
+        with pytest.raises(ValueError, match="native capabilities require a handler"):
+            with_handler(plugin, op, None)
+        host = SimpleNamespace(Grammar=SimpleNamespace)
+        resources = PluginResources("target", services=OperationContext(op, host))
+        with view.pin(op, nullcontext(resources)) as invoke:
+            assert callable(invoke(host.Grammar()).Masker)
 
 
 def test_auditor_cli_mcp_and_query_lists(views):

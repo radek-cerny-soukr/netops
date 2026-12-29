@@ -18,10 +18,11 @@ from fake_ios import FakeIos
 from test_ios import make_runtime as ios_runtime, request as ios_request
 from test_junos_ssh_connections import MATCH, Transport, series, wire
 
-from netops_admin import access, enrollment, exec_ios, execute, family_cisco_device_access, readiness
+from netops_admin import access, enrollment, execute, readiness
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_core import session
+from netops_core.plugins.cs.adapter import exec_ios, family_cisco_device_access
 
 NODES = ("iosv", "iosvl2", "iolxe", "iolxe-l2")
 FIXTURES = Path(__file__).parent / "fixtures"

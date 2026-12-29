@@ -48,6 +48,13 @@ def test_except_branch_coverage_baseline_follows_the_source() -> None:
     assert core["disclosure"]["min_percent"] >= 73
     assert core["plugins"]["min_percent"] >= 31
     assert core["plugins"]["covered"] >= 96
+    measured = [module for modules in gate.MODULES.values() for module in modules]
+    assert len(measured) == len(set(measured)), "a module is measured more than once"
+    assert "netops_core/plugins/cs/audit/family_cisco.py" in gate.SECURITY_MODULES["netops-auditor"]
+    package = ROOT / "components/netops-core/src/netops_core"
+    for path in (package / "plugins/cs").rglob("*.py"):
+        if gate.branches_of(path.read_text(encoding="utf-8")):
+            assert path.relative_to(package.parent).as_posix() in measured, path
     for module in ("netops_core/session.py", "netops_core/transport_session.py",
                    "netops_core/plugins/ft/identity/dialog.py"):
         assert core["modules"][module]["min_percent"] == 100
@@ -94,6 +101,8 @@ def test_except_branch_coverage_discovers_nested_plugins() -> None:
         assert core["plugins"] == {"branches": 1, "covered": 1, "min_percent": 100}
         assert not gate.judge("netops-core", results, baseline, None)
         assert gate.judge("netops-core", [], baseline, None)
+        core["modules"][modules[0]]["branches_in_source"] += 1
+        assert any("branches in source" in error for error in gate.judge("netops-core", results, baseline, None))
         core["modules"].clear()
         assert any("no baseline" in error for error in gate.judge("netops-core", results, baseline, None))
 

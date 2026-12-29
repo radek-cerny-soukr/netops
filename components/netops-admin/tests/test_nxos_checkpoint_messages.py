@@ -5,8 +5,10 @@ import pytest
 
 from fake_nxos import FakeNxos, fixture
 
-from netops_admin import exec_nxos
+from netops_admin import plugin_host
 from netops_admin.access import AccessError
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
 
 
 def test_named_checkpoint_can_be_created_and_deleted():

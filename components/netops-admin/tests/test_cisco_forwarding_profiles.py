@@ -10,12 +10,20 @@ import pytest
 from fake_cisco_forwarding import FakeCapture, FakeCiscoForwarding
 from fake_ios import FakeIos
 from fake_nxos import FakeNxos
-from netops_admin import cisco_capture_profiles as capture, cisco_forwarding_guard as guard
-from netops_admin import engine, exec_ios, exec_nxos, execute, ios, nxos, prediction, profiles
+from netops_admin import engine, execute, plugin_host, prediction, profiles
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_cisco_routing_profiles import add, planned, request
 from test_ios import make_runtime
+from netops_core.host import role_callback
+from netops_core.plugins.cs.plan import cisco_capture_profiles
+
+capture = plugin_host.cisco_layer("plan.cisco_capture_profiles")
+guard = plugin_host.cisco_layer("adapter.cisco_forwarding_guard")
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+ios = plugin_host.cisco_layer("plan.ios")
+nxos = plugin_host.cisco_layer("plan.nxos")
 
 FLOW = {"source": "198.51.100.5", "destination": "198.51.100.6", "protocol": "udp",
         "source-port": "42000", "destination-port": "5201"}
@@ -556,7 +564,7 @@ def test_capture_refuses_a_failed_final_scope_check_before_writing(tmp_path, mon
             raise observed
         return observed
 
-    monkeypatch.setattr(capture, "capture_prechecks", recheck)
+    monkeypatch.setattr(cisco_capture_profiles, "capture_prechecks", role_callback(recheck))
     preview = execute.preview(runtime, name, req)
     assert preview["result"] == "ready", preview
     record = execute.apply(runtime, name, req, expected_plan_sha256=preview["plan_sha256"])

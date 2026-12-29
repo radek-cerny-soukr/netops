@@ -9,6 +9,7 @@ import pytest
 
 from netops_core import failed_login, registry
 from netops_core.disclosure.failed_logins import LinePattern
+from netops_core.plugins.cs.identity import ksys as cisco
 from netops_core.plugins.ft.disclosure import failed_login_fortios
 from netops_core.plugins.xt.disclosure import failed_login_exos
 
@@ -40,7 +41,9 @@ def test_the_plugin_defines_the_symbols_and_core_does_not(os):
     module, symbols, *_ = MOVED[os]
     assert symbols <= defined(module.__file__)
     assert not symbols & defined(CORE)
-    assert os not in failed_login.CATALOG and os not in failed_login._ACCOUNTS
+    assert os not in cisco.LOGIN_PATTERNS
+    assert os not in cisco._ACCOUNTS
+    assert not {"CATALOG", "_ACCOUNTS"} & defined(CORE)
 
 
 @pytest.mark.parametrize("os", MOVED)
@@ -64,9 +67,11 @@ def test_core_asks_the_plugin_at_every_use(monkeypatch, os):
 
 
 def test_other_platforms_keep_the_rows_of_core():
-    for os, patterns in failed_login.CATALOG.items():
-        assert registry.login_patterns(os) is None
+    assert registry.login_patterns("linux") is None
+    assert failed_login.patterns("linux") is failed_login._OPENSSH
+    for os, (patterns, reader) in cisco.LOGIN_PATTERNS.items():
         assert failed_login.patterns(os) is patterns
+        assert failed_login._login(os)[1] is reader
     for os in ("fabric_engine", "fortiadc", "no-such-platform", None):
         assert failed_login.patterns(os) == ()
         assert failed_login.account_names(os, "username someone") == frozenset()

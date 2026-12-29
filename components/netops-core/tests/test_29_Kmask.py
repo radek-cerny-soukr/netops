@@ -7,10 +7,11 @@ import pytest
 
 from netops_core import credential_attributes as attributes, registry, secret_classes
 from netops_core.api import Family
-from netops_core.disclosure import classes, secret_syntax_cisco as cisco
+from netops_core.disclosure import classes, secret_syntax_indented as indented
 from netops_core.disclosure_strict import markers, projection
 from netops_core.plugins.ar.disclosure import kmask as eos
 from netops_core.plugins.ar.disclosure.disclosure_strict.grammars import arista_eos, log_arista_eos
+from netops_core.plugins.cs.disclosure import kmask as cisco
 from netops_core.plugins.ju.disclosure import kmask as junos
 from netops_core.plugins.ju.disclosure.disclosure_strict.grammars import junos as config_junos, log_junos
 
@@ -36,6 +37,7 @@ assert all(m.split('.')[2] == '{family}' for m in sys.modules if m.startswith('n
 def layers(monkeypatch):
     modules = {
         (Family.ARISTA, "disclosure.kmask"): eos,
+        (Family.CISCO, "disclosure.kmask"): cisco,
         (Family.JUNIPER, "disclosure.kmask"): junos,
         (Family.ARISTA, "disclosure.disclosure_strict.grammars.arista_eos"): arista_eos,
         (Family.JUNIPER, "disclosure.disclosure_strict.grammars.junos"): config_junos,
@@ -47,12 +49,12 @@ def layers(monkeypatch):
         assert original(*key) is module
 
     def lookup(family, name):
-        if family in (Family.ARISTA, Family.JUNIPER) and (family, name) not in modules:
+        if family in (Family.ARISTA, Family.JUNIPER, Family.CISCO) and (family, name) not in modules:
             raise KeyError((family, name))
         return original(family, name)
 
     monkeypatch.setattr(registry, "layer", lookup)
-    caches = (classes._rules, cisco._rules, projection.default_layer)
+    caches = (classes._rules, indented._rules, projection.default_layer)
     for cached in caches:
         cached.cache_clear()
     yield modules
@@ -106,32 +108,39 @@ def test_hierarchical_community_offsets_and_context(layers):
 @pytest.mark.parametrize("dialect", ["ios", "nxos", "eos"])
 def test_protocol_precedence_and_ios_extent(layers, dialect):
     line = "key 0A1B 8a sample extra"
-    assert cisco.command_spans(line, dialect) == ([(4, len(line))] if dialect == "ios" else [(12, 18)])
+    assert indented.command_spans(line, dialect) == ([(4, len(line))] if dialect == "ios" else [(12, 18)])
     line = "isis authentication key 8a sample level-1"
     start = line.index("sample")
-    assert cisco.command_spans(line, dialect) == [(start, start + 6)]
+    assert indented.command_spans(line, dialect) == [(start, start + 6)]
     assert classes.classify("key 0A1B 8a ", "sample", section="mac security").rule == "macsec-key"
     assert classes.classify("key 0A1B 8a ", "sample").rule != "macsec-key"
     assert secret_classes is classes
     assert len(classes._POSITIONAL_TYPE_RULES) == 10
-    labels = [label for label, _, _ in cisco._RULES]
+    labels = [label for label, _, _ in indented._RULES]
     assert labels.index("macsec-key") + 1 == labels.index("key")
     assert labels.index("isis-key") + 1 == labels.index("ikev2-psk")
 
 
 def test_missing_rules_cannot_yield_a_partial_table(layers):
-    del layers[Family.ARISTA, "disclosure.kmask"]
+    arista = layers.pop((Family.ARISTA, "disclosure.kmask"))
     with pytest.raises(KeyError):
-        cisco.mask_command("key 0A1B 8a sample", "nxos")
+        indented.mask_command("key 0A1B 8a sample", "nxos")
     with pytest.raises(KeyError):
         classes.classify("key 0A1B 8a ", "sample", section="mac security")
     assert not classes._rules.cache_info().currsize
-    assert not cisco._rules.cache_info().currsize
+    assert not indented._rules.cache_info().currsize
+    layers[Family.ARISTA, "disclosure.kmask"] = arista
+    del layers[Family.CISCO, "disclosure.kmask"]
+    with pytest.raises(KeyError):
+        _ = classes._CLASS_RULES
+    assert not classes._rules.cache_info().currsize
 
 
 def test_released_layer_identity_order_and_provenance(layers):
     grammars = projection.default_grammars()
-    for i, grammar in ((2, arista_eos.GRAMMAR), (4, config_junos.JUNOS),
+    ios, nxos, log_ios, log_nxos = cisco.grammars()
+    for i, grammar in ((0, ios), (1, nxos), (7, log_ios), (8, log_nxos),
+                       (2, arista_eos.GRAMMAR), (4, config_junos.JUNOS),
                        (9, log_arista_eos.GRAMMAR), (10, log_junos.GRAMMAR)):
         assert grammars[i] is grammar
         assert sum(item is grammar for item in grammars) == 1

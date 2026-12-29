@@ -15,8 +15,13 @@ from fake_ios import NODES, FakeIos
 from test_cisco_identity import IdentityIos, apply, snmp_request
 from test_ios import baseline, make_runtime, request, steps
 
-from netops_admin import cisco_snmp_profile as snmp, enrollment, exec_ios, execute, ios, nxos
+from netops_admin import enrollment, execute, plugin_host
 from netops_admin.engine import build_plan, verify
+
+snmp = plugin_host.cisco_layer("plan.cisco_snmp_profile")
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
+nxos = plugin_host.cisco_layer("plan.nxos")
 
 STAMP = "! Last configuration change at 22:10:20 UTC Sun Nov 15 2026 by netops-admin"
 SAVED = "! NVRAM config last updated at 22:11:02 UTC Sun Nov 15 2026 by netops-admin"

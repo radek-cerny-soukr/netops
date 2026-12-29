@@ -196,7 +196,7 @@ class ReleasedApi(unittest.TestCase):
         expected = {}
         for old, new in (("1.0.15", "1.0.16"), ("1.0.16", "1.0.17"), ("1.0.17", "1.0.18"), ("1.0.18", "1.0.19"),
                          ("1.0.19", "1.0.20"), ("1.0.20", "1.0.21"), ("1.0.21", "1.0.22"),
-                         ("1.0.27", "1.0.28"), ("1.0.28", "1.0.29")):
+                         *declaration_chain(tree, "1.0.27")):
             path = ROOT / "release" / "acceptance" / f"api-changes-{old}-{new}.json"
             self.assertTrue(path.is_file(), path)
             entries, problems, _ = load_api_changes(path, {"FROM_VERSION": old, "TO_VERSION": new})
@@ -461,6 +461,59 @@ class ReleasedApi(unittest.TestCase):
     def test_declared_change_without_source_change_is_information(self):
         rows = api_compare.check_declaration([], {("network_overview", "added")}, "d.json")
         self.assertEqual([r[0] for r in rows], ["INFO"])
+
+
+class AdminDescriptions(unittest.TestCase):
+    adapter = api_compare.CORE + "/plugins/cs/adapter/acli.py"
+
+    def test_adapter_edit_changes_only_the_affected_description(self):
+        tree = Tree(ROOT)
+        source = tree.text(dict(api_compare.SERVERS)["admin"])
+        adapter = tree.text(self.adapter)
+        before = api_compare.server_tools("admin", source, tree.text)
+        for tool, fragment in (
+            ("admin_apply", "Cisco BGP soft refresh returns"),
+            ("admin_preview", "An explicit NX-OS impact check"),
+            ("admin_changeset_preview", "Cisco checkpoints and upgrades"),
+        ):
+            with self.subTest(tool=tool):
+                self.assertIn(fragment, adapter)
+                edited = adapter.replace(fragment, "Changed " + fragment, 1)
+                after = api_compare.server_tools("admin", source,
+                                                 lambda path: edited if path == self.adapter else tree.text(path))
+                self.assertEqual(api_compare.compare({"api": before}, {"api": after}),
+                                 [{"object": tool, "kind": "definition", "parts": ["description"]}])
+
+    def test_invalid_adapter_fragments_fail(self):
+        for expression, adapter in (
+            ('parts["x"]', 'other = {"x": "text"}'),
+            ('parts["missing"]', 'mcp_server__admin_apply = {"x": "text"}'),
+            ('parts[key()]', 'mcp_server__admin_apply = {"x": "text"}'),
+            ('parts["x"]', 'mcp_server__admin_apply = {"x": build()}'),
+            ('parts["x"]', 'mcp_server__admin_apply = {"x": 42}'),
+            ('parts["x"]', 'mcp_server__admin_apply = "text"'),
+        ):
+            with self.subTest(expression=expression, adapter=adapter), self.assertRaises(ValueError):
+                source = ("parts = _acli().mcp_server__admin_apply\n"
+                          f"@mcp.tool(description={expression})\ndef tool(): pass")
+                api_compare.server_tools("admin", source, {self.adapter: adapter}.get)
+
+        source = '@mcp.tool(description=_acli().mcp_server__CHANGESET_PREVIEW_DESCRIPTION)\ndef tool(): pass'
+        for value in ("build()", "42"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                adapter = "mcp_server__CHANGESET_PREVIEW_DESCRIPTION = " + value
+                api_compare.server_tools("admin", source, {self.adapter: adapter}.get)
+
+    def test_unresolved_adapter_reference_changes_the_digest(self):
+        source = ('parts = _acli().mcp_server__admin_preview\n'
+                  '@mcp.tool(description="Plan " + parts["x"])\ndef tool(): pass')
+        read_text = {self.adapter: 'mcp_server__admin_preview = {"x": "changes"}'}.get
+        expected = api_compare.digest("Plan changes")
+        self.assertEqual(api_compare.server_tools("admin", source, read_text)["tool"]["description"], expected)
+        for code, reader in ((source, {}.get), (source.replace("_acli()", "_acli(arg)"), read_text),
+                             (source.replace("admin_preview", "unknown"), read_text)):
+            with self.subTest(code=code):
+                self.assertNotEqual(api_compare.server_tools("admin", code, reader)["tool"]["description"], expected)
 
 
 class SourceTree(unittest.TestCase):

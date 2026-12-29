@@ -18,7 +18,7 @@ A unit is never built from several calls. Only the default VRF/VR is read (on Fo
 | `counters` | `interface_errors`, every port including zeros | `port` | RX/TX errors, CRC, discards; `rx_octets`, `tx_octets` and `link_speed_bps` where the parser has them |
 | `mac` | `mac_entry` (FortiGate: enrolled software switches) | `mac`, `vlan_id` | set of ports |
 | `arp4`, `nd6` | `neighbor_l3`, IPv6 with `address_family` | scope (VRF or VDOM label, otherwise `default`), `ip` | MAC, interface |
-| `route4`, `route6` | `route` without `ip` (whole table), IPv6 with `address_family` | scope, `prefix` | set of (next_hop, interface), extended to (next_hop, interface, metric, linkdown, dead) for Linux `route4` |
+| `route4`, `route6` | `route` without `ip` (whole table), IPv6 with `address_family` | scope, `prefix` | set of paths by next hop and interface, including available route attributes below or metric, linkdown and dead for Linux `route4` |
 | `bgp4`, `bgp6`, `ospf4`, `ospf6` | `bgp_peer`, `ospf_neighbor`, IPv6 with `address_family` | scope, neighbor | state |
 | `lldp` | `lldp_neighbor` | local port, neighbor | neighbor port, management IP |
 | `lag`, `port_vlan` | `lag`, `port_vlan` | LAG name or port | protocol and members, or mode and VLANs |
@@ -207,6 +207,21 @@ a named kind that the target does not serve is in `unknown` with its reason (`un
 Changes are sorted by target, kind (table order above), serial and key. Their keys are `target`, `kind`,
 `managed_switch`, `key`, `change`, `before`, `after`, `first_observed`, `base_snapshot_id` and `end_snapshot_id`.
 For `counters`, a change compares only the error counters. Bytes always move and belong to the trend.
+
+**IPv4 and IPv6 route paths.** On IOS, IOS XE, NX-OS, EOS, Switch Engine, Fabric Engine, FortiOS and both
+Junos profiles, each path in a new snapshot of a supported whole table has six values in order
+`[next_hop, interface, preference, metric, best, selected]`. Missing [path attributes](normalization.md#route-attributes)
+are stored as `null`, distinct from zero or `false`. Switch Engine still lacks a whole-table `route6` capture.
+A change to just one value, such as a Junos next-hop
+selection, changes the prefix. Duplicate paths and ECMP ordering have no effect.
+
+- Older snapshots keep their original format. If either endpoint contains only pairs, the whole window
+  compares next hop and interface alone. The unit reports
+  `coverage.not_compared: ["preference", "metric", "best", "selected"]`. An unchanged pair cannot rule out a metric change.
+- With extended endpoints and an older intermediate sample, all six values count, but
+  `first_observed.precision` is `window`. A complete empty table loses no path information.
+- Mixing formats within one snapshot, dropping only some fields or using invalid types gives
+  `scope_changed`, even in an intermediate sample. Linux IPv6 retains the pair format.
 
 **Linux IPv4 routes.** Each prefix in a scope has a sorted set of paths. Reordering paths has no effect.
 For example, changing only the metric produces one `changed` prefix with

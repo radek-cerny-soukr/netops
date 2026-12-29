@@ -30,32 +30,45 @@ import re
 from typing import Any
 
 from netops_core import progress_tools, tools
+from netops_core.platforms import MANIFEST
 from netops_core.tools import (  # noqa: F401 (shared registration tables and planner error)
     CONFIGURATION_TOOLS, DISK_TOOLS, MULTI_TARGET, NEW_TOOLS, SCOPE_PLANNERS, PlanArgumentError,
 )
 
-from . import backup, clients, history, topology
+from . import backup, clients, history, plugin_host, topology
 
 # Multi-target device reads and the most device reads (rate-limit slots) one call reserves on one target.
 if set(MULTI_TARGET) != progress_tools.TARGET_PROGRESS:
     raise RuntimeError("the multi-target tools differ from netops_core.progress_tools")
 
 
-def _extreme() -> Any:
-    from . import plugin_host
-
-    return plugin_host.family_layer("exos", "read.topology_exos")
-
-
-def _juniper() -> Any:
-    from . import plugin_host
-
-    return plugin_host.family_layer("juniper_junos", "read.hproxy")
+_CAP_LAYER_BY_VENDOR = {
+    "arista": "read.hproxy",
+    "cisco": "read.proxy",
+    "extreme": "read.topology_exos",
+    "fortinet": "read.topology_fortinet",
+    "juniper": "read.hproxy",
+}
+_COMMAND_CAP_LAYERS = {
+    spec.helper: _CAP_LAYER_BY_VENDOR[spec.vendor] for spec in MANIFEST.values()
+    if spec.helper and spec.vendor in _CAP_LAYER_BY_VENDOR
+}
 
 
 def multi_target_command_cap(tool: str, platform: str) -> int:
-    return (_extreme().command_cap(tool, platform) or _juniper().command_cap(tool, platform)
-            or MULTI_TARGET[tool])
+    """Maximum reservation for one target, in commands including identity checks."""
+    default = MULTI_TARGET[tool]
+    name = _COMMAND_CAP_LAYERS.get(platform)
+    if tool != "topology" or name is None:
+        return default
+    layer = plugin_host.family_layer(platform, name)
+    if layer is None:
+        raise KeyError((platform, name))
+    # Cisco registers its proxy before it supplies the topology hook.
+    if name == "read.proxy" and "command_cap" not in vars(layer):
+        return default
+    cap = layer.command_cap(tool, platform)
+    return default if cap is None else cap
 
 
 SNMP_TOOLS = frozenset({"snmp_get", "snmp_walk"})
@@ -75,9 +88,10 @@ CONFIGURATION_CALL_SECONDS = 650
 LONG_TOOLS = frozenset({"config_backup", "config_drift"})
 TOPOLOGY_SOURCES = ("snapshot", "live")
 # Platforms of config_read whose complete redacted capture can be stored as a backup.
-CONFIGURATION_PLATFORMS = frozenset({"fortios", "fortinet", "fortiadc", "exos", "cisco_ios", "cisco_xe",
-                                     "cisco_nxos", "arista_eos", "juniper_junos", "juniper_junos_els",
-                                     "ruckus_unleashed"})
+CONFIGURATION_PLATFORMS = frozenset({
+    "fortios", "fortinet", "fortiadc", "exos", *plugin_host.cs_layer("read.hfam").registry__CONFIGURATION_PLATFORMS,
+    "arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed",
+})
 STEP_TOOLS = frozenset({"switch_read", "ssh_read", "wifi_clients"})
 
 INVENTORY_GROUP_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,31}$"

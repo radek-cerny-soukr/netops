@@ -67,7 +67,7 @@ BASELINE = Path(__file__).with_suffix(".json")
 # in the plugins; the dialog of the Fortinet plugin came from netops_core/session.py and keeps the floor of that module.
 SECURITY_MODULES = {
     "netops-auditor": (
-        "netops_auditor/collect.py", "netops_auditor/collect_exec.py", "netops_auditor/family_cisco.py",
+        "netops_auditor/collect.py", "netops_auditor/collect_exec.py", "netops_core/plugins/cs/audit/family_cisco.py",
         "netops_core/plugins/ar/audit/family_eos.py", "netops_core/plugins/ju/audit/family_junos.py",
         "netops_auditor/store.py", "netops_auditor/cli.py", "netops_core/ssh_collection.py",
         "netops_core/plugins/ft/audit/cli_role.py", "netops_core/plugins/ft/audit/collect_role.py",
@@ -81,11 +81,13 @@ SECURITY_MODULES = {
         "netops_admin/execute_prepare.py", "netops_admin/execute_preview.py", "netops_admin/execute_recover.py",
         "netops_admin/execute_return.py", "netops_admin/execute_unblock.py", "netops_admin/execute_undo.py",
         "netops_admin/execute_values.py", "netops_admin/execute_wait.py", "netops_admin/engine_build.py",
-        "netops_admin/engine_state.py", "netops_admin/engine_verify.py", "netops_admin/family_cisco_apply.py",
-        "netops_admin/family_cisco_change.py", "netops_admin/family_cisco_clear.py",
-        "netops_admin/family_cisco_dispatch.py", "netops_admin/family_cisco_prepare.py",
-        "netops_admin/family_cisco_recover.py", "netops_admin/family_cisco_return.py",
-        "netops_admin/family_cisco_undo.py", "netops_core/plugins/ar/adapter/family_eos_apply.py",
+        "netops_admin/engine_state.py", "netops_admin/engine_verify.py",
+        "netops_core/plugins/cs/adapter/family_cisco_apply.py",
+        "netops_core/plugins/cs/adapter/family_cisco_change.py", "netops_core/plugins/cs/adapter/family_cisco_clear.py",
+        "netops_core/plugins/cs/adapter/family_cisco_dispatch.py", "netops_core/plugins/cs/adapter/family_cisco_prepare.py",
+        "netops_core/plugins/cs/adapter/family_cisco_recover.py", "netops_core/plugins/cs/adapter/family_cisco_return.py",
+        "netops_core/plugins/cs/adapter/family_cisco_undo.py",
+        "netops_core/plugins/ar/adapter/family_eos_apply.py",
         "netops_core/plugins/ar/adapter/family_eos_change.py", "netops_core/plugins/ar/adapter/family_eos_clear.py",
         "netops_core/plugins/ar/adapter/family_eos_dispatch.py", "netops_core/plugins/ar/adapter/family_eos_prepare.py",
         "netops_core/plugins/ar/adapter/family_eos_recover.py", "netops_core/plugins/ar/adapter/family_eos_undo.py",
@@ -99,10 +101,10 @@ SECURITY_MODULES = {
         "netops_helper/proxy.py", "netops_helper/engine.py", "netops_helper/engine_config.py",
         "netops_helper/engine_locate.py", "netops_helper/engine_overview.py", "netops_helper/engine_page.py",
         "netops_helper/engine_probes.py", "netops_helper/engine_tables.py", "netops_helper/engine_triage.py",
-        "netops_helper/family_cisco_config.py", "netops_helper/family_cisco_engine.py",
-        "netops_helper/family_cisco_locate.py", "netops_helper/family_cisco_page.py",
-        "netops_helper/family_cisco_proxy.py", "netops_helper/family_cisco_tables.py",
-        "netops_helper/family_cisco_transport.py", "netops_helper/family_cisco_triage.py",
+        "netops_core/plugins/cs/read/family_cisco_config.py", "netops_core/plugins/cs/read/family_cisco_engine.py",
+        "netops_core/plugins/cs/read/family_cisco_locate.py", "netops_core/plugins/cs/read/family_cisco_page.py",
+        "netops_core/plugins/cs/read/family_cisco_proxy.py", "netops_core/plugins/cs/read/family_cisco_tables.py",
+        "netops_core/plugins/cs/read/family_cisco_transport.py", "netops_core/plugins/cs/read/family_cisco_triage.py",
         "netops_core/plugins/ar/read/family_eos_engine.py", "netops_core/plugins/ar/read/family_eos_page.py",
         "netops_core/plugins/ar/read/family_eos_proxy.py", "netops_core/plugins/ar/read/family_eos_tables.py",
         "netops_core/plugins/ar/read/family_eos_triage.py", "netops_helper/family_extreme_engine.py",
@@ -419,6 +421,8 @@ def judge(component: str, results: list[ModuleResult], baseline: dict, minimum: 
     errors = ["missing measurements for %s" % module for module in sorted(missing)]
     for result in results:
         entry = recorded["modules"].get(result.module, {})
+        if "branches_in_source" in entry and len(result.branches) != entry["branches_in_source"]:
+            errors.append("%s: number of branches in source differs from baseline" % result.module)
         if result.counted < entry.get("branches", 0):
             errors.append("%s: fewer measured branches than recorded" % result.module)
         floor = entry.get("min_percent")

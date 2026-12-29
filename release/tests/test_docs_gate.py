@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -468,12 +469,32 @@ class Repository(unittest.TestCase):
         self.assertIn("the CHANGELOG section of the released version 1.0.12 is missing", out)
 
     def test_approved_changelog_bases(self):
+        text = "\n".join((ROOT / path).read_text() for path in docs_gate.CHANGELOG_FILES)
+        link = re.search(r"Import maps every accepted platform alias .*?\[Transfer from ([\d.]+) to ([\d.]+)\]\(([^)]+)\)", text)
+        self.assertIsNotNone(link)
+        previous, version, destination = link.groups()
+        notes = f"release/notes-{version}.md"
+        self.assertEqual(destination, notes + "#upgrade")
+        self.assertIn("## Upgrade", (ROOT / notes).read_text().splitlines())
         self.assertEqual(sorted(docs_gate.RELEASED_CHANGELOG, key=docs_gate.version_key),
-                         ["1.0.%d" % n for n in range(0, 14)])
+                         ["1.0.%d" % n for n in range(0, 14)] + [version])
         self.pr17()
         sections = docs_gate.changelog_sections(docs_gate.Tree(self.repo))
-        for version in ("1.0.12", "1.0.13"):
-            self.assertEqual(sections[version], docs_gate.RELEASED_CHANGELOG[version][0], version)
+        for legacy in ("1.0.12", "1.0.13"):
+            self.assertEqual(sections[legacy], docs_gate.RELEASED_CHANGELOG[legacy][0], legacy)
+
+        # Restoring only the old destination must reproduce the published section byte for byte.
+        original = f"docs/transfer.md#transfer-from-{previous.replace('.', '')}-to-{version.replace('.', '')}"
+        tagged = text.replace(link[0], link[0].replace(destination, original))
+        tag = "v" + version
+        self.commit({"CHANGELOG.md": tagged}, tag=tag)
+        tree = docs_gate.Tree(self.repo)
+        self.assertEqual(docs_gate.changelog_sections(tree)[version],
+                         "89ed89552b39347ae111d72306a6a8d2f419f4903326449c5b9a01ea11bceba7")
+        for content, verdict in ((text, "PASS"), (tagged, "FAIL"), (text.replace(link[0], "Edited " + link[0]), "FAIL")):
+            (self.repo / "CHANGELOG.md").write_text(content)
+            rows = docs_gate.check_released_changelog(tree, self.repo, {version: tag})
+            self.assertEqual(rows[0][0], verdict, rows)
 
     def test_missing_previous_tag_is_an_error(self):
         self.git("tag", "-d", "v1.0.12")

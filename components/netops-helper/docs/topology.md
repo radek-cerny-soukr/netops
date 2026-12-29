@@ -3,23 +3,55 @@
 `topology` builds a graph for up to 64 enrolled targets, with the same `targets`, `groups`, and `inventory_groups`
 selection used by `network_overview`. It defaults to `source: snapshot` and `max_age_seconds: 3600`. A graph
 covers the selected set in one response. If the target limit omits any matches, the response is partial
-with `selection_limit`.
+with `selection_limit`. A `complete` graph covers the requested evidence for the selected targets.
+It cannot establish that every physical link has been discovered. An empty neighbor table alone
+does not establish whether LLDP is disabled. Check the device settings and the peer before
+concluding that a link is absent.
 
 ```json
 {"targets": ["switch-a", "switch-b"], "source": "live", "timeout_seconds": 45}
 ```
 
-Live mode reserves up to ten catalogue commands per target, including identity and scope checks.
-Extreme Switch Engine (EXOS) reserves up to 27 to cover LLDP, interfaces, EDP, VLANs, LAG and redundancy with their identity
-checks. Junos ELS reserves up to 15 and other Junos systems up to 11, which cover their full plans including redundancy.
-Set the target's `rate_limit.requests` to at least the number of its platform for the full plan when the rate window is unused.
-Where the full plan is longer than ten commands (IOS, IOS XE, NX-OS, EOS, Fabric Engine and FortiOS), the omitted reads
-have the reason `read_limit` under `missing`.
-Each read has a ten-second budget, each target has up to thirty seconds, and up to four targets run concurrently.
-Fortinet reads for one target share a pinned SSH session. Each Switch Engine step checks identity and
-reads its sources over one pinned connection. The `commands_reserved`, `sessions` and
-`duration_ms` counters describe different aspects of each attempted read. A denied or omitted step appears
-under the node's `missing` field with its reason.
+Live mode reserves commands separately for each target. The proxy prices each authorized step, including
+identity checks, scope checks and companion reads. It reserves whole steps in plan order, starting with
+neighbor and port evidence. The following limits apply to one live call.
+
+| Platform | Maximum commands per target |
+| --- | ---: |
+| Cisco IOS | 21 |
+| Cisco IOS XE | 25 |
+| Cisco NX-OS | 21 |
+| Arista EOS | 17 |
+| Extreme Switch Engine (EXOS) | 27 |
+| Extreme Fabric Engine | 28 |
+| FortiOS | 17 |
+| Junos ELS | 15 |
+| Other Junos | 11 |
+| Other platforms | 10 |
+
+The target's `rate_limit.requests` sets a separate quota shared with other calls in the rate window.
+A full plan needs enough unused quota for all its steps. A restricted inventory can yield a smaller plan.
+The FortiOS limit covers the base FortiGate plan. FortiLink switches share that limit with the controller,
+and VDOM scope checks can also push the plan over it.
+
+For each attempted read, `commands_reserved` is the allowance charged to the quota before execution.
+The device may receive fewer commands, for example when a scope check makes an optional lookup unnecessary.
+`sessions` counts connections and `duration_ms` measures elapsed time. FortiOS reads on one target share
+a pinned SSH session. Each EXOS step uses one pinned connection. Fabric Engine reserves up to seven commands
+per table, including identity and software checks, `enable`, account and boot checks, and `logout`.
+
+Up to four targets run concurrently. Each read has up to 10 seconds and each target has up to 30 seconds,
+even when `timeout_seconds` allows more time for the whole call. A shorter call deadline still applies.
+If coverage is incomplete, the graph keeps the evidence already collected and reports `partial`.
+The node's `missing` entries explain the gaps.
+
+- `read_limit` means the next whole step would exceed the per-call limit or the configured quota even
+  with an unused window. Later steps in the authorized sequence are omitted too.
+- `rate_limited` means earlier calls used quota needed for the next step. See `retry_after_seconds`.
+- `source_limit` can mean that no suitable source exists, a single step cannot fit the limit, or the
+  reader exhausted its reservation.
+- `policy_scope` marks a read outside the enrolled policy. `timeout` marks a deadline reached during collection.
+
 A redundancy read that the device answers by stating that it has no such capability has the status `empty` and the
 reason `not_applicable` under `reads`, as recognized by `network_overview`, and leaves the result complete.
 Live topology also checks the reply to each Virtual Chassis port or vPC keepalive command it sends.

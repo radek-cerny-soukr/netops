@@ -1,4 +1,4 @@
-"""Adapted readers must work with a host that has no Fortinet operations."""
+"""Native readers must work with a host that has no Fortinet operations."""
 import asyncio
 from dataclasses import replace
 from threading import Event
@@ -7,7 +7,8 @@ import time
 import pytest
 
 from netops_core import config_compare, registry
-from netops_helper import engine, legacy, plugin_host, sanitize, sources
+from netops_core.api import Family
+from netops_helper import engine, plugin_host, sanitize, sources
 import test_config_diff_ios_family as family
 from test_config_diff_ios_family import env as family_env  # noqa: F401
 import test_config_junos_junos_config as junos
@@ -23,9 +24,9 @@ def clear_rules_after_registry_change():
 
 
 def without_fortinet(monkeypatch):
-    # Build the actual adapted-family registry, retaining the already validated static catalogues.
-    monkeypatch.setitem(vars(registry), "PLUGINS", ())
-    view = legacy.build_registry()
+    plugins = tuple(plugin for plugin in plugin_host.registry().plugins if plugin.id != Family.FORTINET)
+    monkeypatch.setitem(vars(registry), "PLUGINS", plugins)
+    view = plugin_host.registry.__wrapped__()
     assert "fortios" not in view.systems and "cisco_ios" in view.systems
     monkeypatch.setattr(plugin_host, "registry", lambda: view)
     engine._diff_platforms.cache_clear()

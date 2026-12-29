@@ -218,7 +218,7 @@ Verze schématu: `SECRET_CLASS_REDACTION_VERSION = 2` (`C/secret_classes.py:27`)
 | `NETOPS_REDACTED` | Linux auditor | `components/netops-auditor/src/netops_auditor/l1_linux.py:22` |
 | `[REDACTED]` v SNMP komunitě ZoneFlex | ZoneFlex SSH vrstva | `C/ruckus_zoneflex_ssh.py:190` |
 
-Since 1.0.25 the Cisco and Junos secret grammars are in Core: `components/netops-core/src/netops_core/disclosure/secret_syntax_cisco.py:48` and `secret_syntax_junos.py:36` (formerly `H/secret_syntax/cisco.py:48` and `junos.py:36`).
+The Cisco and Junos secret grammars live in the Core plugins at `components/netops-core/src/netops_core/plugins/cs/disclosure/secret_syntax_cisco.py` and `components/netops-core/src/netops_core/plugins/ju/disclosure/disclosure/secret_syntax_junos.py`.
 
 Placeholdery, které se nemají znovu maskovat (idempotence): `PLACEHOLDER_STARTS = ("[REDACTED]", "<REDACTED", "<redacted", "<vault-", "ENC <redacted")` (`C/secret_classes.py:1128`). Třída `own-mark` (:390) uvádí navíc `ENC <redacted-secret>` a `********`.
 

@@ -1,20 +1,20 @@
 {
   "source": "release/ft_replay.py --list --root . --family all counted by fixture_family; xt from --family xt",
   "commit": "c9c3724d55790f95df4d2224334c4cf3ec59e3d0",
-  "included": "Helper catalogues for arista_eos, juniper_junos and juniper_junos_els plus d8e13f6379f544e0af15f1a23f60b77d6c8af58c (rsyslog example added, two retired Helper parity lists removed) and the 1.0.28 transfer manifest with its provenance",
+  "included": "Helper catalogues for arista_eos, juniper_junos and juniper_junos_els plus d8e13f6379f544e0af15f1a23f60b77d6c8af58c (rsyslog example added, two retired Helper parity lists removed), the 1.0.28 transfer manifest with its provenance, the Helper catalogues for cisco_ios, cisco_xe and cisco_nxos, and the transfer manifest and provenance added by 736c108163b713de9bd3826fc42080047296acc8 (release-1.0.29/netops-1.0.29-manifest.json and release-1.0.29-PROVENANCE.md)",
   "paths_sha256": {
-    "all": "f1acd90988ab9c8c5d302d3440d3d6db2c731bf4bc6cd4a97a3a7eb7b97db962",
+    "all": "279fa3060e91faa1a7b656a9e86b386ffa9b14b038582cb8bd3f0def570a98f4",
     "xt": "988b13b80578b701b36e86cdf204adf993e5cd2d98a60a32c7dfaf8503edea82"
   },
   "families": {
     "ar": 711,
-    "cs": 2516,
+    "cs": 2519,
     "ft": 1999,
     "ju": 612,
     "lx": 215,
     "mixed:xt+cs": 4,
     "ru": 226,
-    "unclassified": 387,
+    "unclassified": 389,
     "xt": 1724
   },
   "xt": [

@@ -29,6 +29,7 @@ import random
 import pytest
 
 from netops.redaction import redact as product_redact
+from netops_core.plugins.cs.read import hcfg
 from netops_helper import sanitize as S
 from netops_helper import proxy_sanitize as P
 from netops_helper.proxy import Proxy
@@ -176,7 +177,7 @@ def test_an_anchor_word_in_the_value_does_not_keep_it(prefix):
 
 def test_helper_enable_rule_hides_a_second_token_that_only_holds_an_anchor_word():
     def sub(text):
-        return S.CISCO_ENABLE_ACCOUNT_SECRET.sub(S._replace_enable, text)
+        return S.CISCO_ENABLE_ACCOUNT_SECRET.sub(hcfg.sanitize___replace_enable, text)
 
     for value in VALUES:
         for continuation in ("", "\npasswd " + CANARY, "\n= " + CANARY):

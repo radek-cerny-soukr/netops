@@ -70,9 +70,23 @@ class SupportRecordsTest(unittest.TestCase):
                         self.assertTrue(target.is_file(), path)
 
     def test_auditor_catalogs_include_native_and_adapted_rules(self):
-        for name in ("fortios", "fortiadc", "fortiswitch", "exos", "arista-eos", "juniper-junos"):
+        for name in ("fortios", "fortiadc", "fortiswitch", "exos", "arista-eos", "juniper-junos",
+                     "cisco-ios", "cisco-nxos"):
             with self.subTest(catalog=name):
                 self.assertTrue(self.s.audit_rules(name))
+
+    def test_cisco_catalogs_without_auditor_files(self):
+        directory = Path("components/netops-core/src/netops_core/plugins/cs/audit/catalog")
+        (self.root / directory).mkdir(parents=True)
+        self.s.audit_rules.cache_clear()
+        self.addCleanup(self.s.audit_rules.cache_clear)
+        with patch.object(self.s, "ROOT", self.root):
+            for name in ("cisco-ios", "cisco-nxos"):
+                with self.subTest(catalog=name):
+                    path = directory / (name + ".json")
+                    shutil.copyfile(ROOT / path, self.root / path)
+                    expected = {(row["id"], row["check"]) for row in self.s.load(ROOT / path)["rules"]}
+                    self.assertEqual(self.s.audit_rules(name), expected)
 
     def setUp(self):
         from release import support_records

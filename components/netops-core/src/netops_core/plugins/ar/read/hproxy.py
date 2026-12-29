@@ -66,6 +66,11 @@ _TRIAGE_PORT = _proxy.TRIAGE_PORT
 check_triage_domain = _proxy.check_triage_domain
 
 
+def command_cap(tool: str, platform: str) -> int | None:
+    """Full EOS topology plan including identity checks."""
+    return 17 if tool == "topology" and platform == "arista_eos" else None
+
+
 def _validate_role_arguments(table, interface, normalized):
     from .eos_ports import FIELDS as EOS_TABLES
     # EOS tables, device-side EOS MAC selection and EOS IPv6 neighbors use the EOS rules; the engine

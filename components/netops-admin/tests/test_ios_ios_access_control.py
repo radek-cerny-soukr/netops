@@ -15,11 +15,15 @@ from enrollment_helpers import certify
 from fake_ios_acl import G64Ios, fixture
 from test_ios import make_runtime, steps
 
-from netops_admin import access, engine, exec_ios, execute, ios, ios_acl
+from netops_admin import access, engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile
 from netops_admin.request import parse_request
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
+ios_acl = plugin_host.cisco_layer("plan.ios_acl")
 
 NODES = ("iosv", "iolxe")
 FW = {"iosv": "15.9(3)M12", "iolxe": "17.18.2"}

@@ -44,7 +44,6 @@ def _read_snapshot_input(plan) -> None:
 
 
 def _optional_plan_fields():
-    from netops_admin import family_cisco_stored
     family_eos_stored = plugin_host.family_layer("eos", "adapter.family_eos_stored")
     family_junos_stored = plugin_host.family_layer("junos", "adapter.family_junos_stored")
     stored_extreme = plugin_host.xt_layer("plan.stored_extreme")
@@ -55,14 +54,16 @@ def _optional_plan_fields():
         "firmware_support", "endpoint_impact", "port_impact", "cycle_state", "state_schema", "batch_steps", "oneshot",
         "snapshot_input", "secret_digest", "host_key_fingerprint", EXOS_AAA_REST, EXOS_SAVE_MODE, SECURITY_MODES,
         plugin_host.family_layer("fortios", "plan.state_fortinet").REST_SCOPE, *SECRET_PLAN_FIELDS,
-        *family_cisco_stored.OPTIONAL_FIELDS, *family_eos_stored.OPTIONAL_FIELDS, *family_junos_stored.OPTIONAL_FIELDS,
+        *plugin_host.cisco_layer("plan.aread").engine_read___optional_plan_fields(),
+        *family_eos_stored.OPTIONAL_FIELDS, *family_junos_stored.OPTIONAL_FIELDS,
         *stored_extreme.OPTIONAL_FIELDS, *stored_fortinet.OPTIONAL_FIELDS, *stored_ruckus.OPTIONAL_FIELDS,
     }
 
 
 @plugin_host.converting()
 def _read_plan(plan) -> dict:
-    from netops_admin import family_cisco_stored, oneshot
+    checks = plugin_host.planning_steps(plugin_host.cisco_layer("plan.aread").engine_read___read_plan(plan))
+    from netops_admin import oneshot
     from netops_admin.config import PIN
     from netops_admin.profiles import RUNTIME_TABLES
     from netops_admin.request import BATCH, MAX_BATCH_STEPS, endpoint_impact_scope
@@ -91,9 +92,9 @@ def _read_plan(plan) -> dict:
         raise Rejected(["plan holds an invalid target model"], reason_codes=[STATE_UNREADABLE])
     if SECURITY_MODES in plan and not gate.valid_plan_field(plan[SECURITY_MODES]):
         raise Rejected(["plan holds invalid security modes"], reason_codes=[STATE_UNREADABLE])
-    family_cisco_stored.check_notify_binding(plan)
+    checks.check_notify_binding()
     stored_ruckus.check_fields(plan)
-    family_cisco_stored.check_link_state(plan)
+    checks.check_link_state()
     if plan["platform"] in stored_fortinet.PLATFORMS:
         netops_admin.engine._checks(plan["platform"]).check_admin_scope(plan)
     else:
@@ -106,7 +107,7 @@ def _read_plan(plan) -> dict:
     stored_fortinet.check_measurement_pin(plan)
     stored_extreme.check_bindings(plan, aaa_rest=EXOS_AAA_REST)
     stored_fortinet.check_batch_volatile(plan, texts=_texts)
-    family_cisco_stored.check_batch_step(plan)
+    checks.check_batch_step()
     stored_fortinet.check_adc_scope(plan, texts=_texts)
     # Each family is asked for every plan: the question also checks the fields that belong to the confirmation.
     family_impact = [stored_extreme.accepts_endpoint_impact(plan), stored_ruckus.accepts_endpoint_impact(plan),
@@ -115,20 +116,20 @@ def _read_plan(plan) -> dict:
     impact_scopes = (plan["key"], endpoint_impact_scope(plan["table"], plan["key"]))
     if "endpoint_impact" in plan and (
             (plan["platform"] not in IMPACT_PLATFORMS and not any(family_impact))
-            or family_cisco_stored.refuses_endpoint_impact(plan)
+            or checks.refuses_endpoint_impact()
             or plan["endpoint_impact"] not in impact_scopes):
         raise Rejected(["plan holds an invalid endpoint impact confirmation"], reason_codes=[STATE_UNREADABLE])
     if "port_impact" in plan:
         impact = plan["port_impact"]
-        discovery_action = any(family.discovers_neighbors(plan) for family in (
-            family_cisco_stored, family_eos_stored, family_junos_stored, stored_extreme))
-        fields = family_cisco_stored.port_impact_fields(plan) or stored_extreme.port_impact_fields(plan)
+        discovery_action = checks.discovers_neighbors() or any(family.discovers_neighbors(plan) for family in (
+            family_eos_stored, family_junos_stored, stored_extreme))
+        fields = checks.port_impact_fields() or stored_extreme.port_impact_fields(plan)
         if (not (fields or discovery_action) or "endpoint_impact" not in plan or not isinstance(impact, dict)
                 or set(impact) - {"neighbors", "discovery_tagged"} != fields
                 or not all(isinstance(impact[field], str) for field in fields)
                 or ("neighbors" in impact and (not discovery_action or not endpoint_neighbors.valid(
-                    impact["neighbors"], cdp=family_cisco_stored.reads_cdp(plan))))
-                or ("discovery_tagged" in impact and (not family_cisco_stored.reads_cdp(plan)
+                    impact["neighbors"], cdp=checks.reads_cdp())))
+                or ("discovery_tagged" in impact and (not checks.reads_cdp()
                     or type(impact["discovery_tagged"]) is not bool
                     or not endpoint_neighbors.approved_switch(plan)))
                 or not impact):
@@ -137,7 +138,7 @@ def _read_plan(plan) -> dict:
         raise Rejected(["plan holds an invalid Switch Engine cycle action"], reason_codes=[STATE_UNREADABLE])
     stored_fortinet.check_vdom_commands(plan)
     family_eos_stored.check_operations(plan)
-    family_cisco_stored.check_accounts(plan)
+    checks.check_accounts()
     stored_fortinet.check_wireless_impact(plan)
     family_junos_stored.check_batch_snapshots(plan)
     if "batch_steps" in plan:
@@ -151,7 +152,7 @@ def _read_plan(plan) -> dict:
             stored_fortinet.check_batch_snapshot(plan, step)
             if (step["format"] != PLAN_FORMAT or step["op"] not in ("create", "update", "delete")
                     or not step["commands"] or not step["inverse"] or step["safeguard_id"] is not None
-                    or family_cisco_stored.lacks_batch_mark(plan, step)
+                    or checks.lacks_batch_mark(step)
                     or any(step[field] != plan[field] for field in ("device", "platform", "firmware"))):
                 raise Rejected(["plan holds an invalid profile batch step"], reason_codes=[STATE_UNREADABLE])
         if (plan["commands"] != netops_admin.engine._batch_commands(plan["platform"], steps, "commands")
@@ -167,18 +168,18 @@ def _read_plan(plan) -> dict:
         raise Rejected(["plan holds an invalid clear operation"], reason_codes=[STATE_UNREADABLE])
     family_junos_stored.check_operations(plan)
     stored_fortinet.check_adc_actions(plan)
-    family_cisco_stored.check_exec_actions(plan)
+    checks.check_exec_actions()
     stored_fortinet.check_station_command(plan)
-    family_cisco_stored.check_wireless_clear(plan)
+    checks.check_wireless_clear()
     invalid_startup_save, needs_switch_save_check, check_acl_attachment = plugin_host.family_layer(
         "eos", "plan.aread").engine_read__read_plan(plan)
-    if invalid_startup_save() or family_cisco_stored.invalid_startup_save(plan):
+    if invalid_startup_save() or checks.invalid_startup_save():
         raise Rejected(["plan holds an invalid save operation"], reason_codes=[STATE_UNREADABLE])
-    family_cisco_stored.check_maintenance(plan)
+    checks.check_maintenance()
     stored_extreme.check_save(plan)
-    if needs_switch_save_check(family_cisco_stored.SAVE_PLATFORMS) and not stored_extreme.valid_save(plan):
+    if needs_switch_save_check(checks.save_platforms) and not stored_extreme.valid_save(plan):
         raise Rejected(["plan holds an invalid Switch Engine save operation"], reason_codes=[STATE_UNREADABLE])
-    family_cisco_stored.check_clear_entries(plan)
+    checks.check_clear_entries()
     state_schemas = {**family_eos_stored.state_schemas(), **stored_extreme.state_schemas(),
                      **family_junos_stored.state_schemas(), **stored_fortinet.state_schemas(plan)}
     if "state_schema" in plan and (type(plan["state_schema"]) not in (int, str)
@@ -213,18 +214,18 @@ def _read_plan(plan) -> dict:
         if not switch_cycle:
             fields = {"link", "lldp", "learned_macs"}
         poe_tables = (*family_eos_stored.POE_CYCLE_TABLES, *family_junos_stored.POE_CYCLE_TABLES,
-                      *family_cisco_stored.POE_CYCLE_TABLES)
-        if (family_cisco_stored.cycles_inline_power(plan) or stored_extreme.cycles_poe(plan)
+                      *checks.poe_cycle_tables)
+        if (checks.cycles_inline_power() or stored_extreme.cycles_poe(plan)
                 or (not stored_extreme.is_family_plan(plan) and plan["table"] in poe_tables)):
             fields.add("poe")
         if (not (any(family.accepts_cycle_state(plan) for family in (
-                    family_eos_stored, family_junos_stored, stored_extreme, family_cisco_stored)) or switch_cycle)
+                    family_eos_stored, family_junos_stored, stored_extreme)) or checks.accepts_cycle_state() or switch_cycle)
                 or not isinstance(state, dict) or set(state) != fields
                 or not all(isinstance(value, str) for value in state.values())):
             raise Rejected(["plan holds invalid cycle state"], reason_codes=[STATE_UNREADABLE])
     check_acl_attachment()
     family_junos_stored.check_layout(plan)
-    family_cisco_stored.check_member_state(plan)
+    checks.check_member_state()
     _read_secret_fields(plan)
     legacy_adc_tls = (stored_fortinet.check_adc_credentials(plan)
                       and plan["plan_sha256"] == netops_admin.engine.plan_digest(plan, legacy_adc_tls=True))
@@ -235,7 +236,6 @@ def _read_plan(plan) -> dict:
 
 
 def _read_secret_fields(plan) -> None:
-    from netops_admin import family_cisco_stored
     stored_fortinet = plugin_host.family_layer("fortios", "plan.stored_fortinet")
 
     present = [name for name in SECRET_PLAN_FIELDS if name in plan]
@@ -244,11 +244,12 @@ def _read_secret_fields(plan) -> None:
     kind = plan.get("secret_operation")
     if stored_fortinet.read_secret_fields(plan, present=present, hex64=_HEX64):
         return
-    if not family_cisco_stored.has_secret_object(plan):
+    checks = plugin_host.planning_steps(plugin_host.cisco_layer("plan.aread").engine_read___read_secret_fields(plan))
+    if not checks.has_secret_object():
         raise Rejected(["plan holds an invalid operation of an object with a secret"],
                        reason_codes=[STATE_UNREADABLE])
     refs, tags = plan.get("secret_refs"), plan.get("secret_tags")
-    names = family_cisco_stored.secret_names()
+    names = checks.secret_names()
     valid = names and plan["inverse"] == [] and plan["safeguard_id"] is None
     if kind == SECRET_CREATE:
         valid = valid and plan["op"] == "create" and set(present) <= {"secret_operation", "secret_refs", "secret_tags"}
@@ -257,11 +258,11 @@ def _read_secret_fields(plan) -> None:
         valid = valid and (tags is None or (isinstance(tags, dict) and set(tags) == set(names) and all(
             isinstance(value, str) and _HEX64.fullmatch(value) for value in tags.values())))
         if valid:
-            valid = family_cisco_stored.valid_secret_create(plan, refs, tags)
+            valid = checks.valid_create(refs, tags)
     elif kind == SECRET_REMOVE:
         valid = valid and plan["op"] == "delete"
         valid = (valid and set(present) == {"secret_operation"}
-                 and family_cisco_stored.valid_secret_remove(plan))
+                 and checks.valid_remove())
     else:
         valid = False
     if not valid:

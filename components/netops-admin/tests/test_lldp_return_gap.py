@@ -8,8 +8,11 @@ retryable read error, and an unreadable reading sets no gap (legatus-21 finding 
 
 import pytest
 
-from netops_admin import endpoint_neighbors, exec_ios, exec_nxos
+from netops_admin import endpoint_neighbors, plugin_host
 from oneshot_endpoint_replay import capture
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
 
 SWITCH = {"protocol": "lldp", "chassis_id": "0000.5e00.53a1", "system_name": "lab-switch", "capabilities": ["bridge"],
           "neighbor_class": "downstream_switch"}

@@ -7,10 +7,10 @@ import re
 from netops_admin import plugin_host
 from netops_admin.errors import Rejected, STATE_UNREADABLE, VALUE_INVALID, shown
 from netops_admin.jsontext import loads
-from netops_admin.profiles import CISCO_EXEC_ACTIONS, LIST_TYPES, OPS, _eos, _junos, family_answer, family_rule
+from netops_admin.profiles import LIST_TYPES, OPS, _cs, _eos, _junos, family_answer, family_rule
 from netops_core.profile_request import ProfileBatch, Request
 
-REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *CISCO_EXEC_ACTIONS)
+REQUEST_OPS = (*OPS, "clear", "save", "failover", "reboot", "execute", *_cs.request__REQUEST_OPS)
 MAX_REQUEST_BYTES = 16384
 MAX_KEY_LENGTH = 128
 MAX_CHANGES = 16
@@ -192,17 +192,10 @@ def list_items(attribute, value: str, platform: str) -> list:
 
 def canonical_value(attribute, value, platform: str) -> str:
     name = attribute.name
-    if platform in ("ios", "iosxe") and name == "voice-vlan" and type(value) is int:
-        if not 1 <= value <= 4094:
-            raise Rejected(["voice-vlan must lie in 1..4094"], reason_codes=[VALUE_INVALID])
-        value = str(value)
-    if platform in ("ios", "iosxe") and name in ("next-hop", "ipv4-address", "ipv6-address"):
-        # 1.0.12 xe static routing (IOS XE) and ios static routing (IOS): addresses of a static route and an L3 interface in their canonical form
-        from netops_admin.ios import canonical_address
-        return canonical_address(name, value)
-    if platform == "nxos" and name in ("next-hop", "ipv4-address", "ipv6-address"):
-        from netops_admin.nxos import canonical_address
-        return canonical_address(name, value)
+    with plugin_host.converting():
+        value, address = _cs.request__canonical_value(attribute, value, platform)
+    if address is not None:
+        return address
     address = family_answer(platform, "canonical_address", platform, name, value)
     if address is not None:
         return address
@@ -210,11 +203,11 @@ def canonical_value(attribute, value, platform: str) -> str:
     if address is not None:
         return address
     if _eos.request__allowed_vlans(platform, name):
-        from netops_admin.ios import vlan_numbers, vlan_text
+        from netops_admin.switch_values import vlan_numbers, vlan_text
         return _eos.request__canonical_value(value, vlan_numbers, vlan_text)
-    if platform in ("ios", "iosxe", "nxos") and name == "allowed-vlans":
-        from netops_admin.ios import vlan_numbers, vlan_text
-        return vlan_text(vlan_numbers(value))
+    if _cs.request__allowed_vlans(platform, name):
+        from netops_admin.switch_values import vlan_numbers, vlan_text
+        return _cs.request__vlans(value, vlan_numbers, vlan_text)
     if attribute.type == "name-list":
         if _junos.request__canonical_value(platform, name, value):
             return " ".join(sorted(value))

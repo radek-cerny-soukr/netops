@@ -1,6 +1,8 @@
 """Profile plan comparisons and checks shared by platform adapters."""
 from __future__ import annotations
 
+import re
+
 from .api import ACTION_UNSUPPORTED, OBJECT_EXISTS, Rejected, SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID
 from .config.policy import policy_digest as _digest
 from .disclosure.public import public_value
@@ -11,6 +13,22 @@ MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024
 SECURITY_MODES = "security_modes"
 # Marker shared by adapters to identify their own temporary safeguards during audit.
 SAFEGUARD_PREFIX = "netops-sg-"
+CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _refuse_clear(why):
+    raise Rejected(["the selected clear scope includes a protected object: " + why],
+                   reason_codes=["clear_protected_target"])
+
+
+def checked_text(value: str) -> str:
+    if CONTROL.search(value) or value != value.strip():
+        raise Rejected(["the value cannot be written safely"], reason_codes=[VALUE_INVALID])
+    return value
+
+
+def port_usage_unreadable(what: str):
+    return Rejected(["the %s is not recognised" % what], reason_codes=["port_usage_unreadable"])
 
 
 def adapter_for(platform: str, *, adapters):

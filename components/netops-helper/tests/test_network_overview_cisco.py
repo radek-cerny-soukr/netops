@@ -16,7 +16,8 @@ import pytest
 from netops.worker import HelperBridge
 from netops_core import ssh
 from netops_core.audit import Recorder
-from netops_helper import audit, engine, port_errors, proxy, server
+from netops_core.plugins.cs.read import hport
+from netops_helper import audit, engine, proxy, server
 from netops_helper.overview import model
 from test_proxy_contracts import _device, _egress, _egress_policy, _inventory, _write
 
@@ -30,7 +31,7 @@ class _Adapter:
     """Imported on use, so a tree without the adapter fails each test instead of collection."""
 
     def __getattr__(self, name):
-        from netops_helper.overview import cisco as module
+        from netops_core.plugins.cs.read.overview import cisco as module
 
         return getattr(module, name)
 
@@ -414,7 +415,7 @@ def test_documented_tables_and_refusals():
     used = unused.replace("SECURITY_PKG                  No    0   Unused",
                                               "SECURITY_PKG                  Yes   1   In use")
     assert cisco.nxos_licenses(used) == ([{"name": "SECURITY_PKG", "state": "valid", "expires_on": None}], True)
-    assert "netops_helper.overview.cisco" in sys.modules
+    assert "netops_core.plugins.cs.read.overview.cisco" in sys.modules
 
 
 @pytest.mark.parametrize(("platform", "image", "deleted"), [
@@ -433,7 +434,7 @@ def test_live_deleted_subinterfaces_are_not_counted(lab, platform, image, delete
     assert not reasons(row, "interfaces.admin_up_down") and not reasons(row, "interfaces.with_errors")
     text = cisco.without_deleted(CAPTURES[f"{platform}/interfaces_details/{image}"])
     assert all(name not in text for name in deleted)
-    rows, unknown = port_errors.ios_details(CAPTURES[f"{platform}/interfaces_details/{image}"])
+    rows, unknown = hport.port_errors__ios_details(CAPTURES[f"{platform}/interfaces_details/{image}"])
     assert not unknown
     assert not set(deleted).intersection(row["port"] for row in rows)
 
@@ -616,7 +617,7 @@ def test_live_virtual_images_have_no_stackwise_even_with_privilege_15(lab, platf
 
 def test_nxos_vpc_member_down_after_mtu_mismatch_is_degraded(lab):
     """Adjacency, keep-alive and global consistency are fine, the local vPC 128 is down*/failed."""
-    from netops_helper import switch_vpc
+    from netops_core.plugins.cs.read import switch_vpc
 
     capture = text("cisco_nxos/nxos_ports_nexus9300v_9.3.12/peer-b-vpc-brief-mtu.out")
     summary = switch_vpc.summarize(capture)

@@ -1,5 +1,6 @@
 """FortiADC ADC-ROUTING Admin through the common execution engine and fortiadc-kvm captures."""
 
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,8 +8,10 @@ from types import SimpleNamespace
 import pytest
 
 from netops_admin import cli, execute, fortinet_execution, readiness
+from netops_core import api
 from netops_core.plugins.ft.plan import fortiadc
 from netops_admin.fortinet_execution import exec_fortiadc
+from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_core.plugins.ft.identity.fortiadc_https import RequestError
 from test_fortiadc_admin_runtime import make_runtime, request
@@ -74,6 +77,77 @@ def test_certificate_preflight_keeps_device_read_only(tmp_path, scenario):
                 "protected": "fortiadc_certificate_protected", "timeout": "fortiadc_certificate_read_timeout"}
     assert expected[scenario] in result["reason_codes"]
     assert not wire.writes
+
+
+def account_blocks(runtime):
+    events = [json.loads(line) for line in runtime.audit.path.read_text().splitlines()]
+    return [event["change_id"] for event in events if event.get("action") == "blocked: administrator table"]
+
+
+def refuse_accounts(monkeypatch, error):
+    def refuse(_access, _device, _text):
+        raise error
+
+    monkeypatch.setattr(exec_fortiadc, "accounts_check", refuse)
+
+
+@pytest.mark.parametrize("source", ["administrator table", "plugin refusal"])
+def test_certificate_change_blocks_on_an_administrator_mismatch_until_unblocked(tmp_path, monkeypatch, source):
+    wire, runtime = setup_runtime(tmp_path)
+    preview = execute.preview(runtime, "adc", change())
+    assert preview["result"] == "ready", preview
+    with monkeypatch.context() as patch:
+        if source == "administrator table":
+            listing = wire.answers["show system admin"]
+            patch.setitem(wire.answers, "show system admin",
+                          listing.replace("config system admin\n", 'config system admin\n  edit "intruder"\n  next\n', 1))
+            assert wire.answers["show system admin"] != listing
+        else:
+            # The class the plugin raises must block too when it reaches Admin without the adapter's conversion.
+            refuse_accounts(patch, api.Rejected(["other administrators"], reason_codes=["accounts_inventory_mismatch"]))
+        with pytest.raises(Rejected) as caught:
+            execute.apply(runtime, "adc", change(), expected_plan_sha256=preview["plan_sha256"])
+    assert caught.value.reason_codes == ["accounts_inventory_mismatch"]
+    assert runtime.store.blocked("adc") == {"device": "adc", "change_id": None, "reason": "administrator table"}
+    assert account_blocks(runtime) == [None] and not wire.writes
+    # the block stays after the table is right again, until a person lifts it
+    with pytest.raises(Rejected) as blocked:
+        execute.apply(runtime, "adc", change(), expected_plan_sha256=preview["plan_sha256"])
+    assert blocked.value.reason_codes == ["device_blocked"] and not wire.writes
+    assert execute.unblock(runtime, "adc", "administrators inspected") is True
+    assert runtime.store.blocked("adc") is None
+    applied = execute.apply(runtime, "adc", change(), expected_plan_sha256=preview["plan_sha256"])
+    assert applied["result"] == "confirmed" and account_blocks(runtime) == [None]
+
+
+@pytest.mark.parametrize("failure", ["connection", "truncated", "plugin connection", "plugin snapshot", "plugin state"])
+def test_certificate_change_does_not_block_when_administrators_cannot_be_read(tmp_path, monkeypatch, failure):
+    wire, runtime = setup_runtime(tmp_path)
+    preview = execute.preview(runtime, "adc", change())
+    assert preview["result"] == "ready", preview
+    errors = {"plugin connection": api.AccessError("connection lost"),
+              "plugin snapshot": api.SnapshotRejected(["unreadable"], "snapshot unreadable"),
+              "plugin state": api.StateUnreadable(["unreadable"])}
+    reached = []
+    if failure in errors:
+        refuse_accounts(monkeypatch, errors[failure])
+    else:
+        read = wire.query
+
+        def query(command):
+            if command != "show system admin":
+                return read(command)
+            reached.append(command)
+            if failure == "connection":
+                raise TimeoutError()
+            return read(command).rpartition("end")[0]
+
+        wire.query = query
+    with pytest.raises((Rejected, AccessError, TimeoutError)) as caught:
+        execute.apply(runtime, "adc", change(), expected_plan_sha256=preview["plan_sha256"])
+    assert "accounts_inventory_mismatch" not in getattr(caught.value, "reason_codes", ())
+    assert bool(reached) is (failure not in errors)
+    assert runtime.store.blocked("adc") is None and account_blocks(runtime) == [] and not wire.writes
 
 
 @pytest.mark.parametrize("scenario", ["confirmed", "not_enrolled", "export_blocked", "lost_readback",

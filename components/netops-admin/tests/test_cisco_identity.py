@@ -8,12 +8,18 @@ from types import SimpleNamespace
 import pytest
 
 from netops_admin import plugin_host
-from netops_admin import cisco_accounts, cisco_port_auth, cisco_snmp_profile as snmp, execute, exec_ios, exec_nxos
+from netops_admin import execute, switch_accounts
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from test_cisco_port_settings import SettingsIos, SettingsNxos, outcome, return_change
 from test_ios import make_runtime as ios_runtime, request as ios_request
 from test_nxos import make_runtime as nxos_runtime, request as nxos_request
+from netops_core.plugins.cs.adapter import exec_nxos
+
+cisco_accounts = plugin_host.cisco_layer("plan.cisco_accounts")
+cisco_port_auth = plugin_host.cisco_layer("plan.cisco_port_auth")
+snmp = plugin_host.cisco_layer("plan.cisco_snmp_profile")
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
 
 IOS_SNMP_USER = """User name: monitor
 Engine ID: 800000090300AABBCCDDEEFF
@@ -271,7 +277,7 @@ class IdentityIos(IdentityCLI, SettingsIos):
                        for name, group in self.snmp_users.items())
 
     def apply(self, steps, spec):
-        if isinstance(spec, snmp.UserSpec):
+        if isinstance(spec, switch_accounts.UserSpec):
             return self._apply_user(steps, spec, super().apply)
         if len(steps) != 3 or steps[0] != "show users":
             return super().apply(steps, spec)
@@ -335,7 +341,7 @@ class IdentityNxos(IdentityCLI, SettingsNxos):
                                     "".join(users))
 
     def apply(self, steps, spec):
-        if isinstance(spec, snmp.UserSpec):
+        if isinstance(spec, switch_accounts.UserSpec):
             return self._apply_user(steps, spec, super().apply)
         return super().apply(steps, spec)
 
@@ -1029,15 +1035,16 @@ def test_nxos_snmp_host_vrf_returns_without_short_no_form(tmp_path, monkeypatch)
 def test_cisco_account_baseline_advances_after_interrupted_finalization(tmp_path, monkeypatch):
     device, runtime, name, request = subject = ios_subject("iosvl2", tmp_path)
     req = account_request(subject)
-    finalize = cisco_accounts.finalize
+    accounts = plugin_host.host().admin_accounts
+    finalize = accounts.finalize
 
     def interrupted(*args):
         raise OSError("simulated interruption after the confirmed journal write")
 
-    monkeypatch.setattr(cisco_accounts, "finalize", interrupted)
+    monkeypatch.setattr(accounts, "finalize", interrupted)
     with pytest.raises(OSError, match="simulated interruption"):
         apply(subject, req)
-    monkeypatch.setattr(cisco_accounts, "finalize", finalize)
+    monkeypatch.setattr(accounts, "finalize", finalize)
     result = execute.preview(runtime, name, request(table="management-ssh", key="global",
                                                   changes={"login-attempts": "2"}))
     assert result["result"] == "ready", result
@@ -1106,6 +1113,31 @@ def test_nxos_synchronized_account_and_snmp_companion_return_together(tmp_path, 
     return_change(runtime, record)
     assert "operator-demo" not in device.check_query_status("show snmp user")[1]
     assert device._config() == before
+
+
+@pytest.mark.parametrize("failure,code", [
+    (AccessError("query failed: private"), "port_usage_unreadable"),
+    (AccessError("query timed out"), "nxos_l2_read_timeout"),
+])
+def test_nxos_companion_read_failure_keeps_its_refusal(tmp_path, monkeypatch, failure, code):
+    device = IdentityNxos()
+    monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
+    runtime = nxos_runtime(tmp_path, device)
+    req = account_request((device, runtime, "lab-nxos", nxos_request))
+    device.body.remove(snmp.NX_SYNC_OFF)
+    device.saved = device._config()
+    read = device.check_query_status
+
+    def unavailable(command):
+        if command == "show snmp user":
+            raise failure
+        return read(command)
+
+    monkeypatch.setattr(device, "check_query_status", unavailable)
+    refused = execute.preview(runtime, "lab-nxos", req)
+    assert refused["result"] == "rejected"
+    assert refused["reason_codes"] == [code], refused
+    assert "private" not in json.dumps(refused)
 
 
 def test_nxos_explicit_vty_default_predicts_reset_then_restores_override(tmp_path, monkeypatch):

@@ -8,12 +8,12 @@ from __future__ import annotations
 from netops_core.history_kinds import ssh_step, table_step  # noqa: F401  (the public names of this module)
 
 from .. import plugin_host, sources
-from ..cdp import PROFILES as CDP_PROFILES
 from ..overview import adapter
 from ..overview.model import ReadSpec
 
 LINK_KINDS = ("lldp", "interface", "lag", "port_vlan", "vlan")
 FORTINET = "fortinet"
+CDP_PROFILES = plugin_host.cs_layer("read.cdp").PROFILES
 
 
 def _fortinet():

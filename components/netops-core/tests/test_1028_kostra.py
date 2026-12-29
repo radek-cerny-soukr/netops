@@ -12,13 +12,13 @@ import pytest
 from netops_core import platforms, registry
 from netops_core.api import Family
 from netops_core.domain import Role
+from netops_core.plugins import cs
 
 CORE = Path(__file__).resolve().parents[1]
 REPO = CORE.parents[1]
 PLUGINS = CORE / "src/netops_core/plugins"
 CORE_SRC = "components/netops-core/src/netops_core/"
 FAMILIES = {"ft": Family.FORTINET, "xt": Family.EXTREME, "lx": Family.LINUX, "ru": Family.RUCKUS}
-ROLE_ONLY = {"cisco"}
 HOSTS = {Role.HELPER: "netops_helper", Role.AUDITOR: "netops_auditor", Role.ADMIN: "netops_admin"}
 OPERATOR = {
     "access": ("HOSTNAME", "LOGIN_TIMEOUT_SECONDS", "PASSWORD_PROMPT", "QUERY_TIMEOUT_SECONDS"),
@@ -93,16 +93,13 @@ def test_family_layer_takes_the_family_from_the_platform_table(role):
         if name is None:
             continue
         platforms_seen.add(spec.vendor)
-        layer = "audit.uaudit" if spec.vendor in {"arista", "juniper"} else "audit.cli_role"
+        layer = "audit.uaudit" if spec.vendor in {"arista", "juniper", "cisco"} else "audit.cli_role"
         found = host.family_layer(name, layer)
-        if spec.vendor in ROLE_ONLY:
-            assert found is None, name
-        else:
-            family = Family[spec.vendor.upper()]
-            assert found is registry.layer(family, layer), name
-            with pytest.raises(KeyError):
-                host.family_layer(name, "plan.missing")
-    assert platforms_seen >= ROLE_ONLY | {"fortinet", "extreme", "linux", "ruckus", "arista", "juniper"}
+        family = Family[spec.vendor.upper()]
+        assert found is registry.layer(family, layer), name
+        with pytest.raises(KeyError):
+            host.family_layer(name, "plan.missing")
+    assert platforms_seen >= {"fortinet", "extreme", "linux", "ruckus", "arista", "juniper", "cisco"}
     with pytest.raises(Exception, match="platform") as caught:
         host.family_layer("no-such-system", "audit.cli_role")
     assert not isinstance(caught.value, KeyError)
@@ -144,8 +141,13 @@ def test_the_admin_host_offers_the_members_that_the_plugins_will_take():
     for module, os in rows])
 def test_core_asks_the_plugin_for_its_rows(monkeypatch, lookup, table, module, os):
     ask = getattr(registry, lookup)
-    for other in ("linux", "cisco_ios", "no-such-system"):
+    for other in ("linux", "no-such-system"):
         assert ask(other) is None
+    identity = registry.layer(Family.CISCO, "identity.ksys")
+    for platform in cs.SYSTEMS:
+        expected = getattr(identity, table)[platform]
+        assert getattr(cs, lookup)()[platform] is expected
+        assert ask(platform) is expected
     for family, platform in (("ar", "arista_eos"), ("ju", "juniper_junos")):
         identity = importlib.import_module(f"netops_core.plugins.{family}.identity.ksys")
         assert ask(platform) is getattr(identity, table)[platform]
@@ -253,6 +255,8 @@ def test_the_parts_share_the_limit_of_the_divided_module(original, limit, divide
     point creates has that former limit."""
     limits, folder = gates.XT_ADAPTER_PLACES, original.rpartition("/")[0] + "/"
     moved = {
+        "family_cisco_engine.py": CORE_SRC + "plugins/cs/read/",
+        "family_cisco_page.py": CORE_SRC + "plugins/cs/read/",
         "family_eos_engine.py": CORE_SRC + "plugins/ar/read/",
         "family_junos_engine.py": CORE_SRC + "plugins/ju/read/",
         "family_eos_dispatch.py": CORE_SRC + "plugins/ar/adapter/",
@@ -282,8 +286,15 @@ def test_the_except_branch_gate_lists_every_part_of_a_measured_module(component)
     listed = next(ast.literal_eval(node.value) for node in tree.body
                   if isinstance(node, ast.Assign) and node.targets[0].id == "SECURITY_MODULES")[component]
     folder, patterns = MEASURED_PARTS[component]
-    parts = {path.relative_to(REPO / folder).as_posix() for pattern in patterns
-             for path in (REPO / folder).glob(pattern)}
+    layer = "read" if component == "netops-helper" else "adapter"
     package = Path(folder).name
-    assert parts and {f"{package}/{part}" for part in parts} <= set(listed), sorted(
-        {f"{package}/{part}" for part in parts} - set(listed))
+    moved = REPO / CORE_SRC / "plugins/cs" / layer
+    parts = {path.name for pattern in patterns for path in (REPO / folder).glob(pattern)}
+    cisco = {pattern.replace("*", "cisco") for pattern in patterns if pattern.startswith("family_*_")}
+    assert all((moved / name).is_file() for name in cisco)
+    parts.update(cisco)
+    expected = {f"netops_core/plugins/cs/{layer}/{name}" if name.startswith("family_cisco_")
+                else f"{package}/{name}" for name in parts}
+    assert expected and expected <= set(listed), sorted(expected - set(listed))
+    assert {path for path in listed if "/family_cisco_" in path} == {
+        f"netops_core/plugins/cs/{layer}/{name}" for name in cisco}

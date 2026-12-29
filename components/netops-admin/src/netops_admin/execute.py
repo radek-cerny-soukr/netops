@@ -6,7 +6,7 @@ import time
 from netops_core.target_lock import target_lock, TargetBusy, TargetLockError
 
 from netops_admin import engine, family_ruckus, plugin_host
-from netops_admin.plugin_host import as_api
+from netops_admin.plugin_host import as_api, wait_for_ios_enrollment_expiry as _wait_for_ios_enrollment_expiry
 from netops_admin.blocking import BLOCKING_REASONS, blocks
 from netops_admin.errors import BudgetExhausted, OPERATION_RUNNING, Rejected, STATE_UNREADABLE, shown
 from netops_admin.execute_values import (
@@ -33,7 +33,6 @@ from netops_admin.execute_wait import (
     _Deadline, _countdown, _firing_slack, _recovery_left, _restarted_end, _returned_snapshot, _returns_at_once,
     _sleep_to_end, _timer_end, _wait_for_expiry, _wait_for_proof, _watched,
 )
-from netops_admin.family_cisco_return import _wait_for_ios_enrollment_expiry
 from netops_admin.execute_return import (
     _adopt_change_head, _discard_installation, _keeps_safeguard, _persist, _return_extreme, _revert_now, _settle_after_expiry,
 )

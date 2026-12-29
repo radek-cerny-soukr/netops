@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 from test_family_recover import interrupted
 
-from netops_admin import errors, execute, legacy, plugin_host
+from netops_admin import errors, execute, operation_host, plugin_host
 from netops_core import api, host, registry
 from netops_core.domain import Operation, Role, RoleKeys
 from netops_core.platforms import MANIFEST
@@ -73,7 +73,7 @@ def refused(dispatch, operation, call, services):
 
 
 @pytest.mark.parametrize("os,name", PROFILES)
-@pytest.mark.parametrize("kind", [legacy.Preview, legacy.Apply])
+@pytest.mark.parametrize("kind", [api.Preview, api.Apply])
 def test_change(dispatch, services, os, name, kind):
     operation = Operation(Role.ADMIN, os, name)
     runtime = runtime_for(os)
@@ -84,7 +84,7 @@ def test_change(dispatch, services, os, name, kind):
                             item.reason, item.user_request, item.request_id)
     call = kind(item, runtime=runtime)
     dispatch(operation, call)
-    service = services.preview if kind is legacy.Preview else services.apply
+    service = services.preview if kind is api.Preview else services.apply
     service.assert_called_once()
     assert service.call_args.args == (runtime, TARGET, item)
     services.reset_mock()
@@ -102,30 +102,31 @@ def test_change(dispatch, services, os, name, kind):
 
 
 @pytest.mark.parametrize("os", ["cisco_ios", "cisco_xe", "cisco_nxos"])
-@pytest.mark.parametrize("kind", [legacy.Preview, legacy.Apply])
-def test_cisco_target(monkeypatch, os, kind):
+@pytest.mark.parametrize("kind", [api.Preview, api.Apply])
+def test_cisco_target(services, os, kind):
     runtime = runtime_for(os)
-    service = Mock()
-    monkeypatch.setattr(execute, "preview" if kind is legacy.Preview else "apply", service)
+    service = services.preview if kind is api.Preview else services.apply
     step = request("vlan", "create")
     batch = ProfileBatch(TARGET, "batch", "update", "batch", (step, replace(step, key="second")),
                          step.reason, step.user_request, step.request_id)
     for item in (step, batch):
         operation = Operation(Role.ADMIN, os, f"{item.table}:{item.op}")
-        resources = api.PluginResources(TARGET, services=runtime)
+        context = host.operation_context(operation, plugin_host.host())
+        resources = api.PluginResources(TARGET, services=context)
         with plugin_host.registry().pin(operation, nullcontext(resources)) as invoke:
-            invoke(kind(item))
+            invoke(kind(item, runtime=runtime))
             service.assert_called_once()
             assert service.call_args.args == (runtime, TARGET, item)
-            service.reset_mock()
+            services.reset_mock()
             with pytest.raises(api.MissingOperation) as error:
-                invoke(kind(replace(item, device="peer")))
+                invoke(kind(replace(item, device="peer"), runtime=runtime))
             assert error.value.operation == operation
             if isinstance(item, ProfileBatch):
                 with pytest.raises(api.MissingOperation) as error:
-                    invoke(kind(replace(item, changes=(step, replace(step, device="peer")))))
+                    wrong = replace(item, changes=(step, replace(step, device="peer")))
+                    invoke(kind(wrong, runtime=runtime))
                 assert error.value.operation == operation
-            service.assert_not_called()
+            assert not services.mock_calls
 
 
 @pytest.mark.parametrize("os,name", (*PROFILES, PAIR))
@@ -171,7 +172,7 @@ def test_pair(dispatch, services, apply):
     runtime = runtime_for(operation.os)
     first = request("virtual-ist", "create")
     second = replace(first, device="peer")
-    call = legacy.Pair((first, second), apply, runtime=runtime)
+    call = operation_host.Pair((first, second), apply, runtime=runtime)
     dispatch(operation, call)
     services.operate.assert_called_once_with(runtime, call.requests, apply=apply, expected=None)
     services.reset_mock()
@@ -212,8 +213,10 @@ def register(monkeypatch, operation, kind, handler):
     capability = api.Capability(Role.ADMIN, kind, operation.name, handler=handler)
     system = api.OperatingSystem(operation.os, RoleKeys(admin=MANIFEST[operation.os].admin), (capability,))
     plugin = api.PluginV1(api.Family[MANIFEST[operation.os].vendor.upper()], "1", "Example", (system,))
-    monkeypatch.setitem(vars(registry), "PLUGINS", (plugin,))
-    view = legacy.AdminRegistry(Role.ADMIN)
+    # Only this Admin view needs the test plugin. Host setup may still load the Helper catalogue.
+    with monkeypatch.context() as patch:
+        patch.setitem(vars(registry), "PLUGINS", (plugin,))
+        view = operation_host.AdminRegistry(Role.ADMIN)
     monkeypatch.setattr(plugin_host, "registry", lambda: view)
     return view
 

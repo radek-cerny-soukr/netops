@@ -149,7 +149,7 @@ def test_overview_tabular_keeps_its_signature_and_hides_a_conflict():
 def test_helper_keeps_no_copy_of_the_join(monkeypatch):
     # The join lives in Core (netops_core.read.counter_join); other functions named _merge elsewhere are unrelated.
     assert not hasattr(port_errors, '_merge')
-    source = inspect.getsource(port_errors)
+    source = inspect.getsource(port_errors) + inspect.getsource(plugin_host.cs_layer('read.hport'))
     assert 'def _merge' not in source and source.count('counter_join.merge(') == 2  # IOS/XE and EOS
 
     # Observe the actual EXOS read through the registry, including both tables and the Core join.

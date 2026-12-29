@@ -93,7 +93,8 @@ def routes(table, text, *, tables, lookup=False, route_lookup=None, Unparsed=Non
         except (Unparsed, ValueError):
             return [], [{'line': n, 'text': raw} for n, raw in numbered if raw.strip()]
         return ([tables.record('route', prefix=route['prefix'], next_hop=hop['gateway'],
-                               interface=hop['interface'], protocol=route['protocol'], vrf=vrf)
+                               interface=hop['interface'], protocol=route['protocol'], vrf=vrf,
+                               preference=route['distance'], metric=route['metric'], best=route['best'])
                  for hop in route['next_hops']] if route else []), []
 
     vrf = 'default'
@@ -128,12 +129,16 @@ def routes(table, text, *, tables, lookup=False, route_lookup=None, Unparsed=Non
             unknown.append({'line': number, 'text': raw})
             continue
         connected = re.fullmatch(r'is directly connected, ([^,\s]+)(?:, .*)?', rest)
-        hop = re.fullmatch(r'\[\d+/\d+\] via (\d+(?:\.\d+){3}), ([^,\s]+)(?:, .*)?', rest)
-        recursive = re.fullmatch(r'\[\d+/\d+\] via (\d+(?:\.\d+){3}) '
-                                 r'\(recursive is directly connected, ([^,\s()]+)\)(?:, .*)?', rest)
-        summary = re.fullmatch(r'\[\d+/\d+\] is a summary, (Null|blackhole)(?:, .*)?', rest)
-        tunnel = re.fullmatch(r'\[\d+/\d+\] via ([^,\s]+) tunnel (\d+(?:\.\d+){3})(?:, .*)?', rest)
+        # Only the leading pair describes distance and metric, even on a continuation.
+        pair = re.match(r'\[(\d+)/(\d+)\] ', rest)
+        path = rest[pair.end():] if pair else ''
+        hop = re.fullmatch(r'via (\d+(?:\.\d+){3}), ([^,\s]+)(?:, .*)?', path)
+        recursive = re.fullmatch(r'via (\d+(?:\.\d+){3}) '
+                                 r'\(recursive is directly connected, ([^,\s()]+)\)(?:, .*)?', path)
+        summary = re.fullmatch(r'is a summary, (Null|blackhole)(?:, .*)?', path)
+        tunnel = re.fullmatch(r'via ([^,\s]+) tunnel (\d+(?:\.\d+){3})(?:, .*)?', path)
         try:
+            preference, metric = (int(pair[1]), int(pair[2])) if pair else (None, None)
             gateway = str(ipaddress.IPv4Address(hop[1] if hop else recursive[1] if recursive else tunnel[2])) if hop or recursive or tunnel else None
             interface = (connected[1] if connected else hop[2] if hop else recursive[2] if recursive
                          else summary[1] if summary else tunnel[1] if tunnel else None)
@@ -143,5 +148,5 @@ def routes(table, text, *, tables, lookup=False, route_lookup=None, Unparsed=Non
             unknown.append({'line': number, 'text': raw})
         else:
             rows.append(tables.record('route', prefix=prefix, next_hop=gateway, interface=interface,
-                                      protocol=protocol, vrf=vrf))
+                                      protocol=protocol, vrf=vrf, preference=preference, metric=metric))
     return rows, unknown

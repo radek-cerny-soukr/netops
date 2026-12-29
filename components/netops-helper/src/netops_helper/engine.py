@@ -75,26 +75,11 @@ from .auth import (
     LEGACY_SSH_PROFILES, AuthenticationContextError, EgressScopeError,
     LegacySshProfileRequired, PolicyScopeError, TargetAuth,
 )
-from .family_cisco_transport import _CISCO_AUTOCOMMAND_REFUSAL
 from .inventory import unique_object
-from .query_catalog.cisco import (
-    IOS_SECURITY_QUERIES,
-    IOS_QOS_NAT_VPN_QUERIES,
-    IOS_MANAGEMENT_QUERIES,
-    XE_SECURITY_QUERIES,
-    IOS_XE_PORT_QUERIES, IOS_XE_PROBE_QUERIES, XE_LOG_HISTORY,
-    NXOS_OPERATIONAL_QUERIES,
-    NXOS_FORWARDING_QUERIES,
-    NXOS_MANAGEMENT_QUERIES,
-    NXOS_QOS_HARDWARE_QUERIES,
-    NXOS_OVERLAY_QUERIES,
-    NXOS_LOG_HISTORY,
-)
 from netops_core.read.policy import normalize_platform
 from .query_catalog import READ_QUERIES
 from . import login_pseudonyms, normalization
 from .device_logs import is_log_query, uses_scoped_ssh_redaction
-from .sanitize_cisco_mgmt import redact_access_session_redirect
 from .sanitize import (
     digest_text, nxos_management_output, redact,
     redact_cisco_sa_keys, redact_device_log, redact_ios_management,
@@ -107,7 +92,6 @@ from .triage_routing import bgp_neighbors as bgp_neighbors_summarize, route_data
 from . import triage_health as health_rules
 from .triage_health import crash_log as crash_log_summarize, \
     hardware_sensors as hardware_sensors_summarize
-from .switch_vpc import summarize as vpc_summarize
 
 
 if tuple(core_legacy_ssh.PROFILES) != LEGACY_SSH_PROFILES:
@@ -391,7 +375,7 @@ def _exec_command(
 ) -> core_ssh.Result:
     if platform in _IDENTITY_PLATFORMS:
         return _fortinet_exec(auth, platform, command, stdout_consumer)
-    from . import family_cisco_transport
+    page = plugin_host.cs_page()
 
     limits = auth.configuration_limits
     stream_options = ({"stdout_consumer": stdout_consumer, "idle_timeout_seconds": limits.idle_seconds, "capture_max_bytes": limits.all_bytes}
@@ -401,9 +385,10 @@ def _exec_command(
     if stdout_consumer is not None:
         timeout = limits.total_seconds
     else:
-        trace_output = family_cisco_transport.trace_output(platform, command, stream_options)
+        trace_output = page.engine___exec_command(
+            auth, address, known_hosts_line, credential, command, platform, stdout_consumer, stream_options=stream_options)
         timeout = plugin_host.ju_page()._exec_command(platform, command, stream_options, timeout)
-    family_cisco_transport.exec_options(platform, _READ_SCOPE.get() or {}, stream_options)
+    page.exec_options(platform, stream_options, _READ_SCOPE=_READ_SCOPE)
     if normalization.states_not_configured(platform, command):
         # The client prints a login banner to stderr, which must hold nothing but errors of this read.
         stream_options["suppress_login_banner"] = True
@@ -449,21 +434,13 @@ def _exec_command(
         raise
     except core_ssh.SshError as exc:
         _forget_host_key_line(address, auth.port)
-        if trace_output and _transport_status(exc) == "timeout":
-            raise _NxosTraceTimeout(bytes(trace_output)) from exc
+        page.trace_timeout(trace_output, exc, _transport_status=_transport_status, _engine=sys.modules[__name__])
         raise _exec_failure(auth, exc) from exc
 
 
 # FortiOS and the normalized switch/router profiles: known secret literals are replaced
 # before and after CRLF-to-LF normalization (switch_read and locate_endpoint read here too).
 _IDENTITY_PROBE = ContextVar("helper_identity_probe", default=False)
-_LINE_END_PLATFORMS = frozenset({"fortinet"}) | normalization.IDENTITY_PROFILES
-
-_IOSV_SSH_LICENSE = re.compile(
-    r"(?m)^\*{20,}[ \t]*\n\* IOSv is strictly limited to use for evaluation,[^\r\n]*\*[ \t]*\n"
-    r"(?:\* [^*\r\n]+\*[ \t]*\n){4}\* Cisco in writing\.[ \t]+\*[ \t]*\n"
-    r"\*{20,}[ \t]*(?:\n|$)"
-)
 
 
 def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=None) -> tuple[int | None, str]:
@@ -479,7 +456,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             except _ProductIdentityError:
                 firmware_warnings.observe(auth.alias, platform)
                 raise
-    from . import family_cisco_transport
+    page = plugin_host.cs_page()
 
     options = {'stdout_consumer': stdout_consumer} if stdout_consumer is not None else {}
     address, known_hosts_line = _read_endpoint(auth, platform)
@@ -492,23 +469,21 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             raise ValueError('streaming transport returned unexpected accumulated output')
         return result.rc, ''
     text = result.stdout.decode("utf-8", "replace")
-    unexpected_stderr = partial(
-        family_cisco_transport.unexpected_stderr, platform, command, result=result, text=text,
-        notices=_OPENSSH_STDERR_NOTICES, known_host_added=_OPENSSH_KNOWN_HOST_ADDED,
-        address=address, port=auth.port, license_text=_IOSV_SSH_LICENSE)
+    unexpected_stderr = page.engine___exec_read(
+        auth, platform, command, stdout_consumer, result=result, text=text, address=address)
     if (result.stderr and (scope := _READ_SCOPE.get()) is not None and not _IDENTITY_PROBE.get()
             and normalization.states_not_configured(platform, command)):
         scope["not_configured_stderr"] = unexpected_stderr(scope, not_configured=True)
     text = plugin_host.ju_page()._exec_read(platform, command, text, result.stderr)
     plugin_host.lx_layer("read.transport_linux").note_journal_denied(
         platform, command, result.stderr, _READ_SCOPE.get())
-    if result.stderr and (platform in family_cisco_transport.STDERR_PLATFORMS
+    if result.stderr and (page.stderr_platform(platform)
                           or platform in plugin_host.xt_layer("read.transport_exos").STDERR_PLATFORMS):
         # Keep recognized refusals for redaction and classification. Other stderr stays private.
         stderr = result.stderr.decode("utf-8", "replace").replace("\r\n", "\n")
         device_stderr = core_prompt.cleaned(stderr, platform)
         holder = _READ_SCOPE.get()
-        management_read = holder is not None and holder.get("ios_management") and not _IDENTITY_PROBE.get()
+        management_read = page.management_read(holder, _IDENTITY_PROBE)
         refusals = "\n".join(
             line for line in device_stderr.split("\n")
             if _cli_refused(platform, line, command=command)
@@ -517,13 +492,13 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             ) in {"permission_denied", "unsupported"}
         )
         if holder is not None and not _IDENTITY_PROBE.get():
-            unexpected = family_cisco_transport.banner_stderr(platform, refusals)
+            unexpected = page.banner_stderr(platform, refusals)
             if unexpected is None:
                 unexpected = unexpected_stderr(holder)
             holder["unexpected_stderr"] = unexpected
         if refusals:
             text = refusals + "\n" + text
-    if platform in _LINE_END_PLATFORMS:
+    if platform in sys.modules[__name__]._LINE_END_PLATFORMS:
         # schema_read and the table parsers read this text: pattern rules could destroy CLI syntax.
         secrets = () if _IDENTITY_PROBE.get() else _redaction_secret_forms(auth)
         for value in secrets:
@@ -634,23 +609,24 @@ def _optional_command() -> bool:
 def read_from_device(
     auth: TargetAuth, platform: str, command: str, *, stdout_consumer=None, prompt=False,
 ) -> tuple[int | None, str]:
-    from . import family_cisco_transport, family_fortinet_transport
+    from . import family_fortinet_transport
 
     normalized = normalize_platform(platform)
     extreme = plugin_host.xt_layer("read.transport_exos")
-    # The platforms with the fixed configuration capture; the adapter choice of `_ios_capture_consumer` covers EOS too.
-    captured = (normalized in family_cisco_transport.CAPTURE_PLATFORMS or plugin_host.ar_page().read_from_device(normalized)
-                or plugin_host.ju_page().read_from_device(normalized))
+    page = plugin_host.cs_page()
+    captured = (page.engine__read_from_device(auth, platform, command, stdout_consumer=stdout_consumer,
+                                             prompt=prompt, normalized=normalized)
+                or plugin_host.ar_page().read_from_device(normalized) or plugin_host.ju_page().read_from_device(normalized))
     if stdout_consumer is not None and (not (captured or normalized in _IDENTITY_PLATFORMS
                                              or normalized in extreme.STREAMING_PLATFORMS)
                                         or not callable(stdout_consumer)
-                                        or captured and not _ios_capture_consumer(command, stdout_consumer, normalized)):
+                                        or captured and not sys.modules[__name__]._ios_capture_consumer(command, stdout_consumer, normalized)):
         raise ValueError('streaming is supported only for FortiOS, FortiADC and Extreme Switch Engine (EXOS) exec reads '
                          'and the fixed Cisco IOS configuration capture')
     family_fortinet_transport.require_output_standard(auth, normalized, call=_ft_call)
     _mark_read_attempt()
     if prompt:
-        result = family_cisco_transport.prompt_read(auth, normalized, command, stdout_consumer, probe=_ios_probe_prompt)
+        result = page.prompt_read(auth, normalized, command, stdout_consumer, probe=sys.modules[__name__]._ios_probe_prompt)
         if result is None:
             result = family_fortinet_transport.prompt_read(
                 auth, normalized, command, stdout_consumer, platforms=_IDENTITY_PLATFORMS, call=_ft_call, read=_prompt_read)
@@ -672,9 +648,7 @@ def read_from_device(
 
 def _cli_refused(platform: str, output: str, *, command: str | None = None) -> bool:
     """Detect device refusal lines anywhere; command is compatibility metadata only."""
-    from . import family_cisco_transport
-
-    if (family_cisco_transport.cli_refused(platform, output, command)
+    if (plugin_host.cs_page().engine___cli_refused(platform, output, command=command)
             or plugin_host.ru_layer("read.transport_ruckus").cli_refused(platform, output)):
         return True
     pattern = sys.modules[__name__]._CLI_REFUSALS.get(platform)
@@ -713,7 +687,6 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
     `read` is read_from_device or a wrapper that counts the read against a budget.
     The live product is checked before each fresh read; a confirmed identity is never cached.
     """
-    from . import family_cisco_transport
     from .sources import identity_query
     if (query := identity_query(platform)) is not None:
         _check_planned_source(platform, query, {}, used=False)
@@ -739,7 +712,7 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
                 if holder is not None:
                     version = extreme.identity_version(platform, identity["os_version"], status)
                     holder["device_identity"] = core_platforms.device_identity(platform, version, identity.get("model"))
-                family_cisco_transport.keep_identity(platform, holder, identity)
+                plugin_host.cs_page().engine___check_identity(auth, platform, read, holder=holder, identity=identity)
                 extreme.keep_identity(platform, holder, identity, status, health=health_rules,
                                       warning_model=lambda: _exos_warning_model(auth, read))
             except normalization.IdentityError as exc:
@@ -770,13 +743,11 @@ def _scope_capture(extra: tuple[str, ...] = ()):
 
 def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool = False) -> tuple[int | None, str]:
     if platform in normalization.IDENTITY_PROFILES:
-        from . import family_cisco_transport
-
         identity_command, rc, status = _check_identity(auth, platform, read_from_device)
         holder = _READ_SCOPE.get()
         plugin_host.ju_page()._verified_read(platform, command, holder, rc, status, refusal=_ProductIdentityError,
                            clock=lambda: _triage_read(auth, platform, "uptime"), parse_identity=normalization.parse_identity)
-        family_cisco_transport.log_clock(holder, clock=lambda: _triage_read(auth, platform, "clock"))
+        plugin_host.cs_page().engine___verified_read(auth, platform, command, prompt, holder=holder, _triage_read=_triage_read)
         answered = plugin_host.xt_layer("read.transport_exos").log_history_read(
             auth, platform, command, holder, read=lambda command: read_from_device(auth, platform, command),
             refused=lambda output: _cli_refused(platform, output, command=command),
@@ -1053,7 +1024,6 @@ def _ssh_read_state(
     auth: TargetAuth, platform: str, query: str, parameters: dict[str, str] | None,
     inventory: Any = None,
 ) -> tuple[str, str, tuple[Any, ...]]:
-    from . import family_cisco_transport
     from .read_policy import is_read_sequence, render_read_query, render_read_sequence
 
     normalized = auth.require_ssh_query(platform, query)
@@ -1062,7 +1032,7 @@ def _ssh_read_state(
     plugin_host.xt_layer("read.transport_exos").require_snapshot_access(
         normalized, query, auth, refusal=PolicyScopeError)
     plugin_host.ju_page()._ssh_read_state(normalized, query, auth, refusal=PolicyScopeError)
-    family_cisco_transport.require_log_clock(normalized, query, auth)
+    plugin_host.cs_page().engine___ssh_read_state(auth, platform, query, parameters, inventory, normalized=normalized)
     if is_read_sequence(normalized, query):
         normalized, commands, _ = render_read_sequence(normalized, query, parameters, inventory)
         return normalized, "\n".join(commands), _ssh_cache_key(auth, normalized, query, parameters)
@@ -1309,9 +1279,7 @@ def __getattr__(name):
             "fortinet": _TRANSPORT_EXEC,
             "exos": _TRANSPORT_EXEC,
             "fabric_engine": _TRANSPORT_PTY,
-            "cisco_ios": _TRANSPORT_EXEC,
-            "cisco_xe": _TRANSPORT_EXEC,
-            "cisco_nxos": _TRANSPORT_EXEC,
+            **plugin_host.cs_page().engine____getattr__(name),
             **plugin_host.ar_page()._SSH_TRANSPORTS,
             **plugin_host.ju_page()._SSH_TRANSPORTS,
             "ruckus_unleashed": _TRANSPORT_PTY,
@@ -1337,14 +1305,10 @@ def __getattr__(name):
                 r"|Method is not implemented on this platform\."
                 r"|%%[ \t]+(?:Invalid input detected|Unrecognized command|Incomplete command|Ambiguous command)[^\r\n]*+)[ \t]*\r?$"
             ),
-            "cisco_ios": _CISCO_AUTOCOMMAND_REFUSAL,
-            "cisco_xe": _CISCO_AUTOCOMMAND_REFUSAL,
+            **plugin_host.cs_page().engine____getattr__(name),
             **plugin_host.ar_page()._CLI_REFUSALS(),
             **plugin_host.ju_page()._CLI_REFUSALS,
-            "cisco_nxos": re.compile(
-                r"(?m)^[ \t]*(?:Syntax error while parsing '[^'\r\n]*'"
-                r"|% Permission denied for the role)[ \t]*\r?$"
-            ),
+            **plugin_host.cs_page().remaining_refusals(),
         }
     if name in ("_OTHER_DIFF_PLATFORMS", "_MARKER_DIFF_PLATFORMS"):
         from . import engine_config
@@ -1360,6 +1324,13 @@ def __getattr__(name):
         return getattr(family_extreme_engine._PAGE(), name)
     if name in _FORTINET_VALUES:
         return getattr(plugin_host.family_layer("fortinet", _FORTINET_VALUES[name]), name)
+    if name == "_LINE_END_PLATFORMS":
+        return frozenset({"fortinet"}) | normalization.IDENTITY_PROFILES
+    if name == "_TRIAGE_VANTAGE":
+        from . import engine_triage
+        return engine_triage._TRIAGE_VANTAGE
+    if name == "_cs_services":
+        return plugin_host.cs_services
     return plugin_host.resolve_engine_name(name)
 
 
@@ -1368,15 +1339,6 @@ def __getattr__(name):
 from .family_extreme_engine import (
     _PLANNED_EXOS_EXEC, _exos_warning_model, _exos_log_evidence, _fabric_engine_capture, _fabric_engine_ssh_read,
     _fabric_engine_table, _exos_config_read, _exos_identity, _exos_dirty, _exos_live_diff, _exos_capture,
-)
-from .family_cisco_engine import (
-    _NxosTraceTimeout, _IOS_EXEC_PROMPT, _IOS_LOGIN_PROMPT_QUIET_SECONDS, _IOS_XE_INVALID_PROBE, _ios_probe_prompt,
-    _ios_family_adapter, _ios_family_redactor, _adapter_platform, _ios_capture_consumer, _NXOS_PROBES,
-    _nxos_probe_complete, _NXOS_LINK_READS, _nxos_firmware, _IOS_SECURITY_QUERIES, _ios_security_firmware,
-    _ios_xe_port_firmware, _nxos_ports_read, _ios_ports_read, _IOS_PROBES, _IOS_XE_TRACE_HOP, _IOS_XE_PING_SENT,
-    _IOS_XE_PING_TOTAL, _ios_probe_result, _ios_xe_ping, _ios_xe_trace, _ios_xe_probe_result, _ios_routing_read,
-    _c9800_triage_read, _cisco_runbook, triage_nxos_path, _ios_config_read, _ios_identity, _ios_capture,
-    _startup_live_diff, vpc_compare,
 )
 from .family_fortinet_engine import (
     _FORTINET_READER, _ft_call, _reader_services, _fortinet_operation, _fortinet_exec, _prompt_read,
@@ -1394,7 +1356,7 @@ from .engine_page import (
 )
 from .engine_triage import (
     triage_health_read, triage_flow_read, triage_wifi_read, _TRIAGE_SCOPE, _triage_read, _scoped_triage,
-    _triage_services, _TRIAGE_VANTAGE, _triage_vantage, _run_triage, triage_health, triage_routing, triage_flow,
+    _triage_services, _triage_vantage, _run_triage, triage_health, triage_routing, triage_flow,
     triage_wifi, _triage_now, _triage_failure, triage_port,
 )
 from .family_ruckus_engine import _redact_ruckus_read, _ruckus_ssh, _ruckus_parse, _RuckusServices, _RUCKUS

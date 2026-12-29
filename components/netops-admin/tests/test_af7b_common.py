@@ -35,7 +35,7 @@ def test_recover_blocks_unrestored_port_and_requires_readback(tmp_path, monkeypa
 def test_no_model_based_qualification_code_remains():
     """The model of the device no longer selects a qualification; the helpers that read it are gone."""
     import inspect
-    from netops_admin import exec_ios, exec_nxos
+    from netops_core.plugins.cs.adapter import exec_ios, exec_nxos
     exec_junos = plugin_host.family_layer("junos", "adapter.exec_junos")
     exec_exos = plugin_host.xt_layer("adapter.exec_exos")
     from netops_admin.fortinet_execution import exec_fortios

@@ -59,18 +59,10 @@ from . import deferred
 
 _URL_TOKEN_PREFIX = r"(?<=[?&])(?:api[_-]?|access[_-]?)?token="
 _URL_TOKEN_VALUE = r"""[^&#\s"']+"""
-CISCO_ENABLE_SECRET = re.compile(
-    r"(?im)(?<!\S)(enable[ \t]+(?:secret|password)(?:[ \t]+\d+)?[ \t]+)\S+"
-)
 # One credential value on its own line: quoted (escape-aware, an unclosed quote
 # runs to the end of the line) or bare with backslash-escaped characters.
 _LINE_CREDENTIAL = (r"(?:" + _DOUBLE_QUOTED + "|" + _SINGLE_QUOTED
                     + r"|(?:\\[^\r\n]?|[^\s\\])+)")
-# 1.0.8 rule, kept unchanged; it is used only by the 1.0.8 floor (_floor_1_0_8_ranges),
-# which matches any whitespace (also NBSP, Unicode spaces and a line break) between tokens.
-CISCO_USER_SECRET = re.compile(
-    r"(?im)^([^\S\n]*username\s+\S+\s+(?:password|secret)(?:\s+\d+)?\s+)\S+"
-)
 _ACCOUNT_VALUE = re.compile(_LINE_CREDENTIAL)
 # Type of a Cisco IOS/IOS XE, NX-OS or Arista EOS secret/password (verification): a numeric
 # type (IOS/XE 0/5/7/8/9, NX-OS 0/5, EOS 0/5/7), an algorithm name (EOS `sha512`, IOS XE
@@ -79,25 +71,6 @@ _ACCOUNT_VALUE = re.compile(_LINE_CREDENTIAL)
 _SECRET_WORD_TYPE = r"(?:sha512|sha256|sha1|scrypt|pbkdf2|md5)(?=[ \t]+\S)|[A-Za-z][\w-]*(?=[ \t]+\$)"
 _SECRET_TYPE = r"\d+(?=[ \t]+\S)|" + _SECRET_WORD_TYPE
 _WRAPPED_ACCOUNT_TYPE = re.compile(r"(?:" + _SECRET_TYPE + r")[ \t]+", re.I)
-# `username NAME [privilege N] [role ROLE] [algorithm-type ALG] password|secret [TYPE] VALUE`.
-# The type stays visible; the whole hash/value is the secret.
-# Everything the 1.0.8 rule hid stays hidden through the 1.0.8 floor in _redact_credentials.
-CISCO_USER_ACCOUNT_SECRET = re.compile(
-    r"(?im)^([ \t]*username[ \t]+\S+(?:[ \t]+(?:privilege[ \t]+\d+|role[ \t]+\S+|algorithm-type[ \t]+\S+))*"
-    r"[ \t]+(?:password|secret)(?:[ \t]+(?:" + _SECRET_TYPE + r"))?[ \t]+)" + _LINE_CREDENTIAL
-)
-# `enable [algorithm-type ALG] secret|password [level N] [TYPE] VALUE` (IOS/IOS XE, NX-OS, EOS),
-# also after a prompt (`R1(config)#enable...`) and inside JSON string tokens (verification).
-# A known type stays visible and the next token is the value. Without a known type, a first
-# token followed by another one may be an unknown type word or a value followed by a keyword
-# (ASA `enable password HASH encrypted`): both tokens are hidden. CISCO_ENABLE_SECRET (the
-# 1.0.8 rule) still runs afterwards; the floor of the 1.0.8 chain keeps everything it hid
-# hidden, also what a later rule of that chain took after an anchor in the value (verification).
-CISCO_ENABLE_ACCOUNT_SECRET = re.compile(
-    r"(?im)(?<![^\s#>])(enable[ \t]+(?:algorithm-type[ \t]+\S+[ \t]+)?(?:secret|password)"
-    r"(?:[ \t]+level[ \t]+\d+)?(?:[ \t]+(" + _SECRET_TYPE + r"))?[ \t]+)"
-    r"(?(2)|(?P<first>" + _LINE_CREDENTIAL + r"[ \t]+(?=\S))?)(?P<last>" + _LINE_CREDENTIAL + ")"
-)
 # Standalone global AAA shared keys only; host-scoped `key 7` stays with CISCO_TYPE7_SECRET.
 # The type 0, 6 or 7 stays visible (IOS and NX-OS `radius-server key 6 <value>`); the value is the next token.
 AAA_SERVER_KEY = re.compile(
@@ -108,30 +81,17 @@ EXOS_ACCOUNT_SECRET = re.compile(
     r"(?im)^([ \t]*(?:configure[ \t]+account|create[ \t]+account[ \t]+(?:admin|user))[ \t]+\S+"
     r"[ \t]+encrypted[ \t]+)" + _LINE_CREDENTIAL
 )
-# NX-OS show snmp includes community credentials in the first table column.
-NXOS_SNMP_COMMUNITY_TABLE = re.compile(
-    r"(?im)^([ \t]*Community[ \t]+(?:Group|<REDACTED>)[ \t]*/[ \t]*Access\b[^\r\n]*\r?\n)"
-    r"((?:[ \t]*[^ \t\r\n][^\r\n]*(?:\r?\n|$))+)"
-)
-_NXOS_SNMP_PAGER_SUFFIX = re.compile(r"(?i)--More--[ \t]*(?=\r?\n?\Z)")
 
 
-def _mask_community_rows(match):
-    return match[1] + "\n".join(_cisco_mgmt._mask_nxos_snmp_cell(line) for line in match[2].split("\n"))
+@deferred.once
+def _account_rules():
+    rules = _hcfg()
+    patterns = rules.sanitize___ACCOUNT_SECRETS(
+        AAA_SERVER_KEY, EXOS_ACCOUNT_SECRET, _SECRET_TYPE=_SECRET_TYPE, _LINE_CREDENTIAL=_LINE_CREDENTIAL)
+    return patterns, rules.sanitize___ACCOUNT_REPLACE(patterns[1])
 
 
-_ACCOUNT_SECRETS = (CISCO_USER_ACCOUNT_SECRET, CISCO_ENABLE_ACCOUNT_SECRET, AAA_SERVER_KEY, EXOS_ACCOUNT_SECRET, NXOS_SNMP_COMMUNITY_TABLE)
-_ACCOUNT_REPLACE = {NXOS_SNMP_COMMUNITY_TABLE: _mask_community_rows, CISCO_ENABLE_ACCOUNT_SECRET: lambda match: _replace_enable(match)}
 _ACCOUNT_HINT = re.compile(r"(?i)username|enable|(?:tacacs|radius)-server|account|community|\\u")
-
-
-# Labels occasionally returned by management diagnostics; mask their complete value
-# before the legacy community rule can consume just the word "name".
-CISCO_MANAGEMENT_SECRET = re.compile(
-    r"(?im)^([ \t]*(?:(?:SNMP[ \t]+)?community[ \t]+(?:name|string)|"
-    r"(?:shared|encryption)[ \t]+(?:key|secret))[ \t]*[:=][ \t]*)"
-    r"[^\r\n]*?\S(?=[ \t]*(?:--More--)?[ \t]*\r?$)"
-)
 
 
 @deferred.once
@@ -164,18 +124,15 @@ def redact_log_secrets(output: str, secrets: Iterable[str] = ()) -> str:
                           for match in pattern.finditer(output) if match["secret"]])
 
 
-def _mask_logged_command(command: str, platform: str) -> str:
-    prefix = _cisco._IOS_COMMAND_START.match(command)
-    start = prefix.end() if prefix else 0
-    body = command[start:]
+def _mask_other_commands(body, platform):
     body = layer(Family.JUNIPER, "read.hcfg")._mask_logged_command(body, platform, _mask_log_values=_mask_log_values)
     if step := _COMMAND_STEPS.get(platform):
         body = step(body, platform)
-    if user := _cisco._LOG_CISCO_SNMP_USER_START.match(body):
-        body = body[:user.end()] + _mask_log_values(body[user.end():], _cisco._LOG_CISCO_SNMP_USER)
-    return command[:start] + _mask_log_values(body, _cisco._LOG_COMMAND_TRAILING_CREDENTIAL,
-                                             _cisco._LOG_CISCO_KEY_WRAP, _cisco._LOG_CISCO_KEY_WRAP_MAC,
-                                             _cisco._LOG_CISCO_TRAILING_KEY, _cisco._LOG_COMMAND_CREDENTIAL)
+    return body
+
+
+def _mask_logged_command(command: str, platform: str) -> str:
+    return _hcfg().sanitize___mask_logged_command(command, platform)
 
 
 @functools.cache
@@ -225,13 +182,8 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
     # Every alternative contains a colon or an equals sign. Never use a partial grammar if loading fails.
     if ":" in output or "=" in output:
         output = _log_command().sub(logged_command, output)
-    if platform == "cisco_nxos":
-        def nxos_audit(match):
-            start = match.start("body") - match.start()
-            return match[0][:start] + _mask_log_values(_mask_logged_command(match["body"], platform),
-                                                        _cisco._LOG_NXOS_CREDENTIAL)
-
-        output = _cisco._LOG_NXOS_AUDIT.sub(nxos_audit, output)
+    output = _hcfg().sanitize__redact_device_log(
+        output, platform, _mask_logged_command=_mask_logged_command, _mask_log_values=_mask_log_values)
     if step := _LOG_STEPS.get(platform):
         output = step(output, platform, logged_command)
     output = _mask_log_values(output, _LOG_AUTHFAIL_COMMUNITY, _LOG_BAD_COMMUNITY,
@@ -252,7 +204,6 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
     return step(output) if (step := _LOG_LAST_STEPS.get(platform)) else output
 
 
-CISCO_TYPE7_SECRET = re.compile(r"(?im)(\b(?:key|key-string|md5|password)[ \t]+7[ \t]+)\S+")
 # The format words, the type and C9800 `set-key` after the label stay visible: Junos `pre-shared-key ascii-text|hexadecimal
 # <value>` and MACsec `pre-shared-key cak <value>`, IOS `pre-shared-key local|remote <value>`, `wpa-psk ascii 0 <value>`,
 # C9800 `security wpa psk set-key ascii|hex 0|8 <value>` and FortiOS `set psksecret ENC <value>`.
@@ -264,41 +215,8 @@ PRESHARED_SECRET = re.compile(
 )
 
 
-# SA status normally prints algorithms, lifetimes and identifiers. Keep any unexpected
-# labeled key material out of the raw output, hashes and subsequently derived records.
-_CISCO_SA_SECRET = re.compile(
-    r"(?i)(\b(?:(?:pre[- ]shared|auth(?:entication)?|enc(?:ryption)?|integrity|session|inbound|outbound)"
-    r"[ -]+)?(?:key(?:[ -]+(?:value|material))?|psk(?:secret)?|SK_[A-Za-z]{1,4})[ \t]*[:=][ \t]*)"
-    r"[^\r\n]*"
-)
-# A wrapped key can end immediately before a suffix, so consume the full hex run.
-_CISCO_SA_HEX = r"(?:0x)?[0-9a-f]{2,}+"
-_CISCO_SA_CONTINUATION = re.compile(rf"[ \t:\-]*+{_CISCO_SA_HEX}(?:[ \t:\-]++{_CISCO_SA_HEX})*+", re.I)
-
-
 def redact_cisco_sa_keys(text: str) -> str:
-    text = strip_terminal_controls(text.replace("\r\n", "\n"))
-
-    def mask(match):
-        pager = _NXOS_SNMP_PAGER_SUFFIX.search(match[0])
-        return match[1] + "<REDACTED>" + ("\n" + pager[0].strip() if pager else "")
-
-    lines = []
-    in_key = False
-    for line in text.split("\n"):
-        if in_key and _NXOS_SNMP_PAGER_SUFFIX.fullmatch(line.strip()):
-            lines.append(line)
-            continue
-        continuation = in_key and _CISCO_SA_CONTINUATION.match(line)
-        if continuation:
-            # Keep any public suffix on its own line so a terminal pager still counts after an LF.
-            line = line[continuation.end():].lstrip(" \t")
-            if not line:
-                continue
-        cleaned, labels = _CISCO_SA_SECRET.subn(mask, line)
-        in_key = bool(labels or continuation)
-        lines.append(cleaned)
-    return "\n".join(lines)
+    return _hcfg().sanitize__redact_cisco_sa_keys(text)
 
 
 DYNAMIC_PSK_STATE = re.compile(r"(?i)[ \t]*dynamic[ \t]+psk[ \t]*=[ \t]*(?:enabled|disabled)[ \t]*\r?")
@@ -325,24 +243,6 @@ def _forti_enc_pattern():
 
 def _replace_forti_enc(match):
     return _forti_rule("replace_forti_enc")(match)
-
-
-def _replace_enable(match):
-    """CISCO_ENABLE_ACCOUNT_SECRET: a marker taken as the first of two tokens stays (verification).
-
-    A later pass (the fixed point of the response chain) sees `enable secret <REDACTED>
-    <REDACTED>`; joining both markers would let the 1.0.8 rule take what follows the
-    last one (for example the closing quote of a JSON string). Otherwise the value is
-    hidden whole; what a later rule of the 1.0.8 chain hid after it stays hidden through
-    the floor of that chain (verification, _redact_credentials, redact_response).
-    """
-    value = match.group(0)[len(match.group(1)):]
-    if _MARKERS_ONLY.fullmatch(value):
-        return match.group(0)
-    first = _MARKER_FIRST.fullmatch(value)
-    if first:
-        return match.group(1) + first.group(1) + "<REDACTED>"
-    return _replace_credential(match)
 
 
 def _replace_preshared(match: re.Match[str]) -> str:
@@ -390,10 +290,7 @@ def _snmp_spans(value):
     contextual = [match.span("value") for match in SNMP_HOST_COMMUNITY.finditer(lines)]
     for match in SNMP_LABELED_COMMUNITY.finditer(lines):
         start, end = match.span("value")
-        if pager := _NXOS_SNMP_PAGER_SUFFIX.search(lines, start, end):
-            newline = lines.find("\n", end)
-            if not lines[end:len(lines) if newline == -1 else newline].strip():
-                end = pager.start()
+        end = _hcfg().sanitize___snmp_spans(lines, start, end)
         if start < end:
             contextual.append((start, end))
     contextual.extend((match.end(1), match.end()) for match in COMMUNITY_VALUE_SECRET.finditer(lines))
@@ -413,31 +310,15 @@ def _snmp_spans(value):
 
 def _line_account_edits(text: str) -> list:
     changes = []
+    _ACCOUNT_SECRETS, _ACCOUNT_REPLACE = _account_rules()
     for pattern in _ACCOUNT_SECRETS:
         replace = _ACCOUNT_REPLACE.get(pattern, _replace_credential)
         for match in pattern.finditer(text):
             replacement = replace(match)
             if replacement != match.group(0):
                 changes.append((match.start(), match.end(), replacement))
-    # A decoded string can hold a username command wrapped at any separator.
-    # The current line rules handle quoted values and types first.
-    if "username" not in text.lower():
-        return changes
-    occupied = sorted((start, end) for start, end, _ in changes)
-    window = 0
-    for match in CISCO_USER_SECRET.finditer(text):
-        start = match.end(1)
-        if type_field := _WRAPPED_ACCOUNT_TYPE.match(text, start):
-            start = type_field.end()
-        credential = _ACCOUNT_VALUE.match(text, start)
-        if not credential or _MARKERS_ONLY.fullmatch(credential[0]) or _quoted_marker(credential[0]):
-            continue
-        end = credential.end()
-        while window < len(occupied) and occupied[window][1] <= start:
-            window += 1
-        if window == len(occupied) or occupied[window][0] >= end:
-            changes.append((start, end, "<REDACTED>"))
-    return changes
+    return _hcfg().sanitize___line_account_edits(
+        text, changes, _WRAPPED_ACCOUNT_TYPE=_WRAPPED_ACCOUNT_TYPE, _ACCOUNT_VALUE=_ACCOUNT_VALUE)
 
 
 def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
@@ -457,13 +338,12 @@ def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
     value = _assigned(ASSIGNED_QUOTED_SECRET, _replace_quoted, value)
     value = sub(_forti_enc_pattern(), _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
-    value = sub(CISCO_ENABLE_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
-    value = sub(CISCO_USER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    value = _hcfg().sanitize___redact_1_0_8(value)
     value = sub(SNMP_CLI_SECRET, _replace_snmp_cli, value)
     # A status label can be followed by a pasted SNMP command. Keep its explicit value in the floor.
     value = sub(COMMUNITY_VALUE_SECRET, _replace_credential, value)
     value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
-    value = sub(CISCO_TYPE7_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    value = _hcfg().sanitize___redact_1_0_8(value, type7=True)
     value = sub(PRESHARED_SECRET, _replace_preshared, value)
     value = sub(RUCKUS_PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CLI_OPTION_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
@@ -481,7 +361,8 @@ def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(PRESHARED_SECRET, _quoted_only(_replace_preshared), value)
     value = sub(CLI_OPTION_SECRET, _quoted_only(lambda match: match.group(1) + "<REDACTED>"), value)
     # Before ENC/bearer/type-7 rules, which could split a quoted or escaped value.
-    value = sub(CISCO_MANAGEMENT_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    rules = _hcfg()
+    value = rules.sanitize___redact_current(value, rules.sanitize__CISCO_MANAGEMENT_SECRET)
     value = _account_credentials(value)
     value = _http_credentials(value)
     value = _linux()._linux_credentials(value)
@@ -489,13 +370,13 @@ def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
     value = _assigned(ASSIGNED_QUOTED_SECRET, _replace_quoted, value)
     value = sub(_forti_enc_pattern(), _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
-    value = sub(CISCO_ENABLE_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    value = rules.sanitize___redact_current(value, rules.sanitize__CISCO_ENABLE_SECRET)
     value = sub(SNMP_CLI_SECRET, _replace_snmp_cli, value)
     # Before the status rule, which could take the `snmp-server` of an SNMP command as its value.
     value = sub(COMMUNITY_VALUE_SECRET, _replace_credential, value)
     value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
     value = sub(PRESHARED_SECRET, _replace_preshared, value)
-    value = sub(CISCO_TYPE7_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
+    value = rules.sanitize___redact_current(value, rules.sanitize__CISCO_TYPE7_SECRET)
     value = sub(PASSPHRASE_ASSIGNMENT, _replace_value, value)
     value = sub(RUCKUS_PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CLI_OPTION_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
@@ -549,15 +430,47 @@ def _proxy_1_0_8(value, secrets):
     new proxy rule cannot weaken its own reference (verification).
     """
     from .proxy_sanitize import _sanitize_object
-    return _sanitize_object(value, secrets, typed=False)
+    return _hcfg().sanitize___proxy_1_0_8(value, secrets, _sanitize_object=_sanitize_object)
 
 
-# Platform parts of this module, each in its own file. They import the shared
-# primitives above, so they are bound here as modules (an import in either order works); the chain above
-# reads their rules as attributes when it runs. The moved names of these parts stay importable from this module.
-from . import (  # noqa: E402
-    plugin_host, sanitize_cisco as _cisco, sanitize_cisco_mgmt as _cisco_mgmt,
-)
+from . import plugin_host  # noqa: E402
+
+
+@deferred.once
+def _hcfg():
+    rules = layer(Family.CISCO, "read.hcfg")
+    rules.bind_log(commands=_cisco, management=_cisco_mgmt, mask_other=_mask_other_commands,
+                   _mask_log_values=_mask_log_values)
+    return rules
+
+
+@deferred.once
+def _cisco():
+    module = layer(Family.CISCO, "read.sanitize_cisco")
+    module.bind(_SECRET_TYPE=_SECRET_TYPE)
+    return module
+
+
+@deferred.once
+def _cisco_mgmt():
+    _hcfg()
+    module = layer(Family.CISCO, "read.sanitize_cisco_mgmt")
+    module.bind(_mask_log_values=_mask_log_values)
+    return module
+
+
+# The engine imports these services before the plugin host has been built.
+def nxos_management_output(query: str, output: str) -> tuple[str, bool]:
+    return _cisco_mgmt().nxos_management_output(query, output)
+
+
+def redact_ios_management(query: str, output: str, *, classic_ios=False) -> tuple[str, bool]:
+    return _cisco_mgmt().redact_ios_management(query, output, classic_ios=classic_ios)
+
+
+def redact_nxos_snmp_communities(text: str, *, community_secrets: set[str] | None = None) -> tuple[str, bool]:
+    return _cisco_mgmt().redact_nxos_snmp_communities(text, community_secrets=community_secrets)
+
 
 # The Switch Engine (EXOS) part is a layer of the Extreme plugin (through the registry); the chain above reads its
 # rules from the layer on the first device log, not at import (importing this module activates no plugin).
@@ -599,7 +512,7 @@ def _layers():
             proxy_released=lambda value, secrets: _proxy_1_0_8(value, secrets),
             contains_snmp=lambda value, **keywords: proxy_sanitize._contains_snmp(value, **keywords),
             snmp_spans=lambda value: _snmp_spans(value),
-            account=chain.AccountRules(_ACCOUNT_HINT, _ACCOUNT_SECRETS, _ACCOUNT_REPLACE,
+            account=chain.AccountRules(_ACCOUNT_HINT, *_account_rules(),
                                        lambda text: _line_account_edits(text)),
             product=lambda value, secrets: _product_redact(value, secrets),
             tracked_product=lambda: _tracked_product()))
@@ -690,33 +603,31 @@ def _eos(query, output):
         query, output, mask_log_values=_mask_log_values)
 
 
-_MOVED_PARTS = {
-    _cisco: (
-        '_IOS_COMMAND_START', '_LOG_CISCO_KEY_TYPE', '_LOG_CISCO_KEY_WRAP', '_LOG_CISCO_KEY_WRAP_MAC',
-        '_LOG_CISCO_SNMP_USER', '_LOG_CISCO_SNMP_USER_START', '_LOG_CISCO_TRAILING_KEY', '_LOG_COMMAND_CREDENTIAL',
-        '_LOG_COMMAND_TRAILING_CREDENTIAL', '_LOG_NXOS_AUDIT', '_LOG_NXOS_CREDENTIAL'
-    ),
-    _cisco_mgmt: (
-        'NXOS_SNMP_COMMUNITY_NOTE', '_IOS_MGMT_ADDR', '_IOS_MGMT_DNS', '_IOS_MGMT_HEX_ID',
-        '_IOS_MGMT_NAME', '_IOS_MGMT_PAGER', '_IOS_MGMT_PATTERNS', '_IOS_MGMT_REFUSAL', '_IOS_MGMT_REMOTE_HEADER',
-        '_IOS_MGMT_REMOTE_ROW', '_IOS_MGMT_REQUIRED', '_IOS_MGMT_ROWS', '_IOS_MGMT_TIME', '_IOS_RADIUS_COUNTER',
-        '_NXOS_SNMP_BLOCK_START', '_NXOS_SNMP_KNOWN_HEADER', '_NXOS_SNMP_LABELLED',
-        '_NXOS_SNMP_NAME', '_NXOS_SNMP_ROLE_NOTICE', '_NXOS_SNMP_SECTION_HEADING', '_NXOS_SNMP_SECTION_RULE',
-        '_NXOS_SNMP_STATUS_LINE', '_NXOS_SNMP_VALUE_LINE', '_NX_G95_AAA_COUNTER', '_NX_G95_AAA_GROUP',
-        '_NX_G95_AAA_STATS', '_NX_G95_DATE', '_NX_G95_DNS_HEADER', '_NX_G95_DNS_VRF_HEADER',
-        '_NX_G95_DNS_VRF_SERVER', '_NX_G95_HOST_ROW', '_NX_G95_IPS', '_NX_G95_LINE', '_NX_G95_LINES',
-        '_NX_G95_NAME', '_NX_G95_PAGER', '_NX_G95_REQUIRED', '_NX_G95_SESSION_COUNT', '_NX_G95_SESSION_HEADER',
-        '_NX_G95_SESSION_ROW', '_NX_G95_SNMP_COUNTER', '_NX_G95_SYNTAX',
-        '_NX_G95_USERS_HEADER', '_NX_G95_USER_DATE', '_nxos_community_block_known',
-        '_nxos_community_block_labelled', '_nxos_dns_addresses', 'nxos_management_output', 'redact_ios_management',
-        'redact_nxos_snmp_communities', 'redact_short_nxos_community_values'
-    ),
-    _ruckus: (
-        'RUCKUS_CONFIG_SECTIONS', 'RUCKUS_CONFIG_WITHHELD', 'RUCKUS_SECRET_LINE', '_RUCKUS_C1_CONTROL',
-        '_RUCKUS_SECRET_STATE', 'redact_ruckus_secrets'
-    ),
-}
-_MOVED = {name: module for module, names in _MOVED_PARTS.items() for name in names}
+@deferred.once
+def _moved_loaders():
+    return {
+        **_hcfg().sanitize___MOVED_PARTS(_cisco, _cisco_mgmt),
+        _ruckus: (
+            'RUCKUS_CONFIG_SECTIONS', 'RUCKUS_CONFIG_WITHHELD', 'RUCKUS_SECRET_LINE', '_RUCKUS_C1_CONTROL',
+            '_RUCKUS_SECRET_STATE', 'redact_ruckus_secrets'
+        ),
+    }
+
+
+@deferred.once
+def _moved_parts():
+    # Keep module objects as keys for callers inspecting the original table.
+    return {(load if load is _ruckus else load()): names for load, names in _moved_loaders().items()}
+
+
+@deferred.once
+def _moved():
+    return _hcfg().sanitize___MOVED(_moved_parts())
+
+
+@deferred.once
+def _loaders():
+    return _hcfg().sanitize___MOVED(_moved_loaders())
 
 
 def __getattr__(name):
@@ -726,7 +637,25 @@ def __getattr__(name):
         return _log_command()
     if name == "eos_management_status":
         return _eos
-    module = _MOVED.get(name)
-    if module is None:
+    if name.startswith("__"):
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-    return getattr(module() if module is _ruckus else module, name)
+    if name == "_MOVED_PARTS":
+        return _moved_parts()
+    if name == "_MOVED":
+        return _moved()
+    if name == "_ACCOUNT_SECRETS":
+        return _account_rules()[0]
+    if name == "_ACCOUNT_REPLACE":
+        return _account_rules()[1]
+    if name == "CISCO_USER_ACCOUNT_SECRET":
+        return _account_rules()[0][0]
+    if name == "CISCO_ENABLE_ACCOUNT_SECRET":
+        return _account_rules()[0][1]
+    module = _loaders().get(name)
+    if module is _ruckus:
+        return getattr(module(), name)
+    if module is not None:
+        return _hcfg().sanitize____getattr__(name, module)
+    if hasattr(_hcfg(), "sanitize__" + name):
+        return getattr(_hcfg(), "sanitize__" + name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

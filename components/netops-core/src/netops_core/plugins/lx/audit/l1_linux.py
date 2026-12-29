@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from urllib.parse import quote
 
 from netops_core.formats import ParseError
 
@@ -55,7 +56,7 @@ SOURCES = {
     "chrony": ("sh -c 'out=$(chronyc -n sources </dev/null 2>/dev/null); rc=$?; "
                """printf "%s\\n" "$out"; exit $rc'""", (0,)),
     # Each line carries its file name: only files that an include of rsyslog.conf names are loaded.
-    "rsyslog": ("grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d", (0, 1)),
+    "rsyslog": ("grep -rsHZ -e '' /etc/rsyslog.conf /etc/rsyslog.d", (0, 1)),
     "journald": ("systemd-analyze cat-config systemd/journald.conf", (0,)),
     "journal-dir": ("stat -c %F /var/log/journal", (0,)),
     "nft": ("sudo -n /usr/sbin/nft list ruleset", (0,)),
@@ -244,6 +245,8 @@ _SNMP_COMMAND_ARGS = frozenset({"trapsess", "proxy"})
 _SNMP_SECRET_OPTIONS = ("-c", "-A", "-X", "-3m", "-3M", "-3k", "-3K")
 _SNMP_PROTOCOLS = frozenset({"md5", "sha", "sha-1", "sha-224", "sha-256", "sha-384", "sha-512",
                              "des", "aes", "aes128", "aes-128", "aes192", "aes256"})
+RSYSLOG_FILE = re.compile(r"(/etc/rsyslog\.conf|//?etc/rsyslog\.d/[^:]+):(.*)")
+_RSYSLOG_SPACE = " \t\r\f\v"  # isspace() of rsyslogd within a line
 _RSYSLOG_SECRET = re.compile(r'(?i)\b(pwd|pass|password|passphrase|secret|token|apikey|api_key|key)(\s*=\s*)"[^"]*"')
 _RSYSLOG_DATABASE = re.compile(r"(?i)(:om(?:my|pg)sql:[^,\s]*,[^,\s]*,[^,\s]*,)([^;\s]*)")
 _APT_PROXY = re.compile(r'(?i)^Acquire::(?:http|https|ftp)::Proxy(?:::.*?)?[ \t]+"')
@@ -330,9 +333,59 @@ def _redact_account_field(text):
     return "\n".join(lines)
 
 
+def _rsyslog_snapshot_lines(text):
+    """Convert grep -Z records to file:line before redaction. A file name can itself contain LF."""
+    records = iter(text.split("\0"))
+    path = next(records)
+    for record in records:
+        body, _, following = record.partition("\n")
+        # grep always starts paths with a single slash. Reserve // for escaped names only,
+        # so literal percent escapes in ordinary paths (including old snapshots) stay literal.
+        if any(c in path for c in ":\r\n"):
+            path = "/" + quote(path)
+        yield path + ":" + body.removesuffix("\r")
+        path = following
+    if path:
+        # Preserve unexpected trailing bytes for validation.
+        yield path
+
+
 def _redact_rsyslog(text):
-    return _RSYSLOG_DATABASE.sub(lambda match: match[1] + REDACTED,
-                                 _RSYSLOG_SECRET.sub(lambda match: '%s%s"%s"' % (match[1], match[2], REDACTED), text))
+    """Mask secrets and keep only the structure of commented lines.
+
+    A line starting with "#" and the lines that continue it with a backslash become "#" and the backslash. Inside a
+    block comment "#" has no meaning and "*/" ends the block, so the first "*/" of a comment stays. Text after it is
+    REDACTED: it is active only if a block was open.
+    """
+    lines, comments = [], {}
+    for line in text.split("\n"):
+        match = RSYSLOG_FILE.fullmatch(line)
+        path, body = match.groups() if match else ("", line)
+        body = body.strip(_RSYSLOG_SPACE)
+        ended, star = comments.pop(path, (None, ""))
+        if body and (ended is not None or body.startswith("#")):
+            continued = body.endswith("\\")
+            body = star + (body[:-1] if continued else body)
+            marker = "#"
+            if ended == 1:
+                marker = REDACTED if body else ""
+                ended = 2 if body else 1
+            elif not ended:
+                _, end, rest = body.partition("*/")
+                rest = rest.strip(_RSYSLOG_SPACE)
+                ended = 0 if not end else 2 if rest else 1
+                marker += end + (" " + REDACTED if rest else "")
+            if continued:
+                comments[path] = ended, "*" if body.endswith("*") else ""
+                marker += "\\"
+            line = (path + ":" if path else "") + marker
+        lines.append(line)
+    # Only discarded comment bytes may be non-UTF-8. Validate before even a password or URL can hide a bad byte.
+    text = "\n".join(lines)
+    text.encode("utf-8")
+    text = _RSYSLOG_SECRET.sub(lambda match: '%s%s"%s"' % (match[1], match[2], REDACTED), text)
+    text = _RSYSLOG_DATABASE.sub(lambda match: match[1] + REDACTED, text)
+    return mask_url_userinfo(text)
 
 
 def mask_url_userinfo(text):
@@ -376,6 +429,15 @@ def block(name, rc, stderr, text):
     if body and not body.endswith("\n"):
         body += "\n"
     return header(name, rc, stderr) + "\n" + body
+
+
+def collected_block(name, rc, stderr, output):
+    """Keep undecodable rsyslog bytes only until comment redaction. Check headers against the original answer."""
+    errors = "surrogateescape" if name == "rsyslog" else "strict"
+    text = output.decode("utf-8", errors)
+    normalized = text.replace("\r\n", "\n")
+    body = "\n".join(_rsyslog_snapshot_lines(text)) if name == "rsyslog" and "\0" in text else normalized
+    return block(name, rc, stderr, body), has_marker(normalized)
 
 
 def compose(blocks):

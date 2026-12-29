@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 import json
 import re
+import sys
 from typing import Any
 from netops.redaction import ENABLE_CRYPT_VALUE, PASSPHRASE_ASSIGNMENT, distinct_dict, json_envelope
 from netops.redaction_spans import Marked
@@ -14,6 +15,8 @@ from netops_core.secret_classes import SNMP_HOST_START, SNMP_LABELED_COMMUNITY_P
 
 # The Helper's span operations: the same results as netops.redaction_spans for
 # credential ranges, linear in the number of ranges, and they carry tracked ranges.
+from . import deferred
+from .plugin_host import cs_proxy as _cs
 from .sanitize import edits, sub, replace, loads, dumps
 from .sanitize import _wtp_128_length_password_capability, redact_snmp_credentials, _replace_credential, _SNMP_PREFIX
 from .sanitize import _LINE_CREDENTIAL, _SECRET_WORD_TYPE, _replace_forti_enc, _replace_value, SHADOW_HASH
@@ -21,9 +24,25 @@ from .sanitize import _URL_TOKEN_PREFIX, _URL_TOKEN_VALUE, PRIVATE_PEM  # PRIVAT
 
 
 FORTI_ENC = re.compile(r"\bENC\s+[^\s\\]+")
-_CISCO_SECRET_SUFFIX = r"(?:enable\s+)?(?:secret|password)(?:\s+\d+)?\s+)\S+"
-CISCO_SECRET = re.compile(r"(?im)^([^\S\n]*" + _CISCO_SECRET_SUFFIX)
-_CISCO_SECRET_AFTER_CR = re.compile(r"(?i)(?<=\r)([^\S\r\n]*" + _CISCO_SECRET_SUFFIX)
+
+
+@deferred.once
+def _inline_enable():
+    return _cs().proxy_sanitize___INLINE_CISCO_ENABLE_SECRET(_LINE_CREDENTIAL)
+
+
+@deferred.once
+def _typed_secret():
+    return _cs().proxy_sanitize__CISCO_TYPED_SECRET(_SECRET_WORD_TYPE)
+
+
+__getattr__ = deferred.attributes(
+    __name__, _CISCO_SECRET_SUFFIX=lambda: _cs().proxy_sanitize___CISCO_SECRET_SUFFIX,
+    CISCO_SECRET=lambda: _cs().proxy_sanitize__CISCO_SECRET,
+    _CISCO_SECRET_AFTER_CR=lambda: _cs().proxy_sanitize___CISCO_SECRET_AFTER_CR,
+    _INLINE_CISCO_ENABLE_SECRET=_inline_enable, CISCO_TYPED_SECRET=_typed_secret)
+
+
 _SECRET_AFTER_EMPTY_ACCOUNT_LABEL = re.compile(
     r"(?im)((?:^|(?<=\r))[ \t]*(?:secret|password)(?:[ \t]+\d+)?[ \t]*[\r\n]+[ \t]*"
     r"(?:secret|password)(?:[ \t]+(?:\d+|" + _SECRET_WORD_TYPE + r")(?=[ \t]+\S))?[ \t]+)"
@@ -38,25 +57,6 @@ _WRAPPED_ENCRYPTED_PASSWORD = re.compile(
 _TYPED_WRAPPED_ENCRYPTED_PASSWORD = re.compile(
     r"(?i)((?<![\w-])(?:secret|password)[ \t]+(?:\d+|" + _SECRET_WORD_TYPE + r")[ \t]+"
     r"encrypted(?=[^\S\r\n]*[\r\n])\s+(?:password|passwd)[^\S\r\n]+)" + _LINE_CREDENTIAL
-)
-_INLINE_CISCO_ENABLE_SECRET = re.compile(
-    r"(?i)(?<=[\t#>])(enable[ \t]+(?:secret|password)(?:[ \t]+\d+(?=[ \t]+\S))?[ \t]+)"
-    + _LINE_CREDENTIAL
-)
-# The value after a secret/password type word, a level or an algorithm (verification): EOS
-# `enable password sha512 $6$...`, IOS `enable secret level 15 5 $1$...`, IOS XE
-# `enable algorithm-type scrypt secret ...`. It hides only the value token (the hash or
-# password after the type), like CISCO_SECRET: what follows on the line stays (verification).
-# A later rule of the 1.0.8 chain that took text after an anchor inside the value keeps what
-# it hid hidden through the floor of the 1.0.8 proxy and the product (_sanitize_text, see the
-# review). A numeric type alone is left to CISCO_SECRET, which is kept verbatim (1.0.6
-# floor), runs afterwards and still hides its first token. The response chain computes its
-# 1.0.8 floor without this rule (typed=False, sanitize._proxy_1_0_8).
-CISCO_TYPED_SECRET = re.compile(
-    r"(?im)((?:^|(?<=\r)|(?<![^\s#>])(?=enable[ \t]))[^\S\n]*"
-    r"(?:enable[ \t]+(?P<algorithm>algorithm-type[ \t]+\S+[ \t]+)?)?(?:secret|password)"
-    r"(?:[ \t]+(?P<level>level)[ \t]+\d+)?(?:[ \t]+(?:(?P<word>" + _SECRET_WORD_TYPE + r")|\d+(?=[ \t]+\S)))?[ \t]+)"
-    r"(?(word)|(?(level)|(?(algorithm)|(?!))))\S+"
 )
 # SHADOW_HASH is the Helper rule (sanitize.SHADOW_HASH): an account line, only the hash value.
 # An SNMP community only in SNMP syntax (`snmp community X`, `snmp-server community X`, `SNMP community string is: X`,
@@ -130,16 +130,8 @@ _WRAPPED_COMMAND_AT_FIELD_END = re.compile(r"(?i)(?<![ \t])[ \t]+(?:set|unset|en
 
 
 def _replace_cisco_secret(match):
-    prefix = match.group(1)
-    value = match[0][len(prefix):].lower()
-    if value in {":", "="}:
-        return match[0]
-    if value == "set" and _PASSWORD_AFTER_SET.match(match.string, match.end()):
-        return match[0]
-    if (("\n" in prefix or "\r" in prefix) and value in {"snmp", "snmp-server"}
-            and _COMMUNITY_AFTER_SNMP.match(match.string, match.end())):
-        return match[0]
-    return prefix + "<REDACTED>"
+    return _cs().proxy_sanitize___replace_cisco_secret(
+        match, _PASSWORD_AFTER_SET=_PASSWORD_AFTER_SET, _COMMUNITY_AFTER_SNMP=_COMMUNITY_AFTER_SNMP)
 
 
 def _replace_sensitive_text_field(match):
@@ -177,7 +169,8 @@ def _sanitize_text(value: str, secrets: Iterable[object] = (), *, typed=True, ty
     """
     from .sanitize import _origin
     changed, plain, output = [], str.__str__(value), None
-    if typed and not isinstance(value, Marked) and CISCO_TYPED_SECRET.search(plain):
+    if typed and not isinstance(value, Marked) and _cs().proxy_sanitize___sanitize_text(
+            plain, sys.modules[__name__].CISCO_TYPED_SECRET):
         # One pass with origin ranges gives the text and, if needed, the floor check.
         output = _proxy_rules(_origin(plain), secrets, True, changed)
         result = str.__str__(output)
@@ -219,15 +212,11 @@ def _proxy_rules(value, secrets, typed: bool, changed=None):
     value = sub(_WRAPPED_ENCRYPTED_PASSWORD, _replace_credential, value)
     value = sub(_TYPED_WRAPPED_ENCRYPTED_PASSWORD, _replace_credential, value)
     value = sub(_SECRET_AFTER_EMPTY_ACCOUNT_LABEL, _replace_credential, value)
-    if typed:
-        typed_value = sub(ENABLE_CRYPT_VALUE, _replace_value, value)
-        typed_value = sub(CISCO_TYPED_SECRET, _replace_typed, typed_value)
-        typed_value = sub(_INLINE_CISCO_ENABLE_SECRET, _replace_credential, typed_value)
-        if changed is not None and str.__str__(typed_value) != str.__str__(value):
-            changed.append(True)
-        value = typed_value
-    value = sub(CISCO_SECRET, _replace_cisco_secret, value)
-    value = sub(_CISCO_SECRET_AFTER_CR, _replace_cisco_secret, value)
+    value = _cs().proxy_sanitize___proxy_rules(
+        value, typed, changed, sub=sub, ENABLE_CRYPT_VALUE=ENABLE_CRYPT_VALUE, _replace_value=_replace_value,
+        CISCO_TYPED_SECRET=sys.modules[__name__].CISCO_TYPED_SECRET, _replace_typed=_replace_typed,
+        _INLINE_CISCO_ENABLE_SECRET=_inline_enable(), _replace_credential=_replace_credential,
+        _replace_cisco_secret=_replace_cisco_secret)
     return sub(SENSITIVE_TEXT_FIELD, _replace_sensitive_text_field, value)
 
 

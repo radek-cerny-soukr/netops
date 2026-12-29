@@ -57,6 +57,7 @@ def test_role_registry_matches_the_union(role_lists, monkeypatch, role):
     full = Registry(role)
     assert full.plugins == plugins.union()
     assert own.plugins == plugins.declarations(role)
+    assert tuple(own.operations) == tuple(full.operations)
     assert _shape(own) == original == _shape(full)
     assert own.systems.keys() == full.systems.keys() and dict(own.aliases) == dict(full.aliases)
     for name, system in own.systems.items():
@@ -71,7 +72,8 @@ IDENTITY = {"has_hostname", "dialog", "https.management", "https.login", "certif
 
 # The families whose declaration keeps one disclosure entry per other role, with their systems.
 SYSTEMS = {Family.EXTREME: ["exos", "fabric_engine"], Family.LINUX: ["linux"],
-           Family.RUCKUS: ["ruckus_unleashed", "ruckus_zoneflex"]}
+           Family.RUCKUS: ["ruckus_unleashed", "ruckus_zoneflex"],
+           Family.CISCO: ["cisco_ios", "cisco_xe", "cisco_nxos"]}
 
 
 def test_role_declaration_holds_only_identity_entries_of_other_roles():
@@ -99,7 +101,7 @@ def test_role_declaration_holds_only_identity_entries_of_other_roles():
 
 @pytest.mark.parametrize("family", SYSTEMS)
 def test_declaration_gives_other_roles_exactly_their_disclosure(family):
-    # netops_core.plugins.{xt,lx,ru}.declaration: a role not asked for keeps only its disclosure entry.
+    # netops_core.plugins.{xt,lx,ru,cs}.declaration: a role not asked for keeps only its disclosure entry.
     for role in Role:
         (plugin,) = [plugin for plugin in plugins.declarations(role) if plugin.id is family]
         assert [system.name for system in plugin.systems] == SYSTEMS[family]

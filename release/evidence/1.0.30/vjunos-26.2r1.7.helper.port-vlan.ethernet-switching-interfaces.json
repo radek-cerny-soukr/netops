@@ -1,0 +1,33 @@
+{
+  "architecture": "amd64",
+  "cause": null,
+  "commit": "736c108163b713de9bd3826fc42080047296acc8",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": null,
+    "model": "ex9214",
+    "os": "juniper_junos_els",
+    "version": "26.2R1.7"
+  },
+  "digest": "sha256:a828d3c262122067095a3b079b64d79dbf0a63b9747eb48f353203a7acad8417",
+  "digest_kind": "config",
+  "function": "port_vlan",
+  "id": "vjunos-26.2r1.7.helper.port-vlan.ethernet-switching-interfaces",
+  "index_digest": null,
+  "kind": "read",
+  "limits": "Virtual device. No independent field by field comparison of the complete result.",
+  "operation": "ethernet_switching_interfaces",
+  "origin": "device",
+  "os": "linux",
+  "release": "1.0.30",
+  "result": "limited",
+  "role": "Helper",
+  "run": "routing-topology-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": "none",
+    "permissions": "read-only",
+    "vdom": "none"
+  }
+}

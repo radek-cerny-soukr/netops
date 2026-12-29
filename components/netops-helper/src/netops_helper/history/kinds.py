@@ -31,6 +31,7 @@ from netops_core.history_kinds import (  # noqa: F401  (the public names of this
     OVERVIEW_FACTS, SPEED_FIELD, UNITS, Kind, comparable, compared, explicit, keyed, parse_step_id, public_key,
     redacted_keys, requested, required, sort_key as _sort_key, step_id,
 )
+from netops_core.platforms import MANIFEST
 from netops_core.tools import PlanArgumentError
 
 # registry, tables and plugin_host are imported when a call runs: the registry imports this package.
@@ -43,9 +44,16 @@ _SCOPE_FIELDS = ("vrf", "vdom")
 # Only the Linux IPv4 table reports these attributes for every path.
 ROUTE_FIELDS = ("metric", "linkdown", "dead")
 LINUX_ROUTE4 = replace(KINDS["route4"], multi=(*KINDS["route4"].multi, *ROUTE_FIELDS))
+# FortiOS alone among the Fortinet profiles uses the extended paths.
+ROUTE_PATH_PLATFORMS = frozenset(
+    spec.helper for spec in MANIFEST.values()
+    if spec.helper and (spec.vendor in {"cisco", "extreme", "arista", "juniper"} or spec.helper == FORTINET)
+)
 
 
 def for_platform(name: str, platform: str) -> Kind:
+    if name in core.ROUTE_PATH_KINDS and platform in ROUTE_PATH_PLATFORMS:
+        return core.ROUTE_PATH_KINDS[name]
     return LINUX_ROUTE4 if platform == "linux" and name == "route4" else KINDS[name]
 
 
@@ -204,9 +212,6 @@ def project(kind: Kind, records: Any) -> list[dict[str, Any]]:
 # sources of the other families.
 OTHER_SOURCE_UNMEASURED: dict[tuple[str, str], frozenset[str]] = {
     ("exos", "dhcp_server"): frozenset({"vlan_id", "hostname", "expiry"}),
-    # Cisco DHCP snooping gives remaining seconds, with no host name or absolute expiry.
-    **{(profile, "dhcp_snooping_binding"): frozenset({"hostname", "expiry"})
-       for profile in ("cisco_ios", "cisco_xe", "cisco_nxos")},
 }
 
 
@@ -214,7 +219,10 @@ OTHER_SOURCE_UNMEASURED: dict[tuple[str, str], frozenset[str]] = {
 def source_unmeasured() -> dict[tuple[str, str], frozenset[str]]:
     """The unmeasured values of every source: the plugin's table and the other families'."""
     from .. import plugin_host
-    return {**plugin_host.capability("history.SOURCE_UNMEASURED", FORTINET), **OTHER_SOURCE_UNMEASURED}
+    from netops_core.api import Family
+    from netops_core.registry import layer
+    return {**plugin_host.capability("history.SOURCE_UNMEASURED", FORTINET), **OTHER_SOURCE_UNMEASURED,
+            **layer(Family.CISCO, "read.hcfg").history_kinds__source_unmeasured()}
 
 
 def unmeasured_by_source(result: dict[str, Any]) -> frozenset[str]:

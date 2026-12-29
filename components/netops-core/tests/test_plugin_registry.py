@@ -7,12 +7,13 @@ from pathlib import Path
 
 import pytest
 
-from netops_core import legacy, plugins, registry
+from netops_core import plugins, registry
 from netops_core.api import (
     AmbiguousOperation, Capability, CapabilityKind, Family, MissingOperation,
     OperatingSystem, PluginResources, PluginV1,
 )
 from netops_core.domain import Operation, Role, RoleKeys, Variant
+from netops_core.plugins import cs
 from netops_core.registry import Registry
 
 
@@ -36,6 +37,13 @@ def package(monkeypatch):
 
 def capabilities(*items):
     return replace(PLUGIN, systems=(replace(OS, capabilities=items),))
+
+
+def unbound_plugin(system):
+    """Inject incomplete input into Registry independently of PluginV1 constructor checks."""
+    plugin = replace(PLUGIN)
+    object.__setattr__(plugin, "systems", (system,))
+    return plugin
 
 
 def test_startup_uses_packaged_list():
@@ -114,22 +122,24 @@ def test_fixed_list_checks_all_manifest_keys_by_os(monkeypatch, field):
     assert view.systems["juniper_junos"].role_keys.auditor == view.systems["juniper_junos_els"].role_keys.auditor
 
 
-def test_manifest_also_checks_adapted_declarations(monkeypatch):
+def test_manifest_also_checks_cisco_declarations(monkeypatch):
     monkeypatch.delitem(vars(registry), "PLUGINS", raising=False)
     role = Role.AUDITOR
-    rule = Capability(role, CapabilityKind.RULE, "check")
-    catalogs = {"cisco-ios": (rule,), "cisco-nxos": (rule,)}
-    plugin, = legacy.declarations(role, catalogs)
-    bindings = {(Operation(role, system.name, cap.operation), cap.variant.name): echo
-                for system in plugin.systems for cap in system.capabilities if cap.role is role}
-    view = Registry(role, bindings, catalogs=catalogs)
+    fixed = tuple(p for p in plugins.declarations(role) if p.id is not Family.CISCO)
+    rule = Capability(role, CapabilityKind.RULE, "check", handler=echo)
+    plugin = cs.declaration(role)
+    systems = tuple(replace(system, capabilities=(*(cap for cap in system.capabilities if cap.role is not role), rule))
+                    for system in plugin.systems)
+    plugin = replace(plugin, systems=systems)
+    monkeypatch.setitem(plugins._ROLES, role, (*fixed, plugin))
+    view = Registry(role)
     for name in ("cisco_ios", "cisco_xe"):
         assert view.select(Operation(role, name, "check")).handler is echo
     first, *others = plugin.systems
     bad = replace(first, role_keys=replace(first.role_keys, auditor="cisco-nxos"))
-    monkeypatch.setattr(legacy, "declarations", lambda role, catalogs: (replace(plugin, systems=(bad, *others)),))
+    monkeypatch.setitem(plugins._ROLES, role, (*fixed, replace(plugin, systems=(bad, *others))))
     with pytest.raises(ValueError, match="manifest"):
-        Registry(role, bindings, catalogs=catalogs)
+        Registry(role)
 
 
 class OpaqueHandler:
@@ -144,7 +154,7 @@ class OpaqueHandler:
 def test_handler_must_accept_two_positional_arguments(package, handler, source):
     if source == "binding":
         system = replace(OS, capabilities=(replace(BASE, handler=None),))
-        package(PluginV1(Family.CISCO, "1", "Example", (system,)))
+        package(unbound_plugin(system))
         bindings = {(READ, "default"): handler}
     else:
         package(capabilities(replace(BASE, handler=handler)))
@@ -223,7 +233,7 @@ def test_bindings_are_exact_complete_and_copied_at_startup(package):
     unbound = replace(BASE, handler=None)
     other = replace(unbound, variant=Variant("special", model="M"))
     system = replace(OS, capabilities=(unbound, other))
-    package(PluginV1(Family.CISCO, "1", "Example", (system,)))
+    package(unbound_plugin(system))
     bindings = {(READ, "default"): echo}
     with pytest.raises(ValueError):
         Registry(READ.role, bindings)
@@ -251,27 +261,25 @@ def test_fixed_handler_cannot_be_replaced(package):
         Registry(READ.role, {(READ, "default"): echo})
 
 
-def test_shared_auditor_catalog_does_not_grant_admin_profile(package, monkeypatch):
-    # The synthetic declaration takes its handlers from role bindings.
-    monkeypatch.setattr(plugins, "PACKAGES", ())
-    rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "inspect")
-    profile = Capability(Role.ADMIN, CapabilityKind.PROFILE, "inspect")
+def test_shared_auditor_catalog_does_not_grant_admin_profile(package):
+    rule = Capability(Role.AUDITOR, CapabilityKind.RULE, "inspect", handler=echo)
+    profile = Capability(Role.ADMIN, CapabilityKind.PROFILE, "inspect", handler=echo)
     junos = OperatingSystem("juniper_junos", RoleKeys(auditor="shared", admin="junos"), (rule, profile))
     els = OperatingSystem("juniper_junos_els", RoleKeys(auditor="shared"), (rule,))
     package(PluginV1(Family.JUNIPER, "1", "Example", (junos, els)))
     admin = Operation(Role.ADMIN, junos.name, "inspect")
     auditor = replace(admin, role=Role.AUDITOR)
     check_els = replace(auditor, os=els.name)
-    audit = Registry(Role.AUDITOR, {(auditor, "default"): echo, (check_els, "default"): echo})
+    audit = Registry(Role.AUDITOR)
     assert audit.select(check_els).kind is CapabilityKind.RULE
-    write = Registry(Role.ADMIN, {(admin, "default"): echo})
+    write = Registry(Role.ADMIN)
     assert write.select(admin).kind is CapabilityKind.PROFILE
     for op in (replace(admin, os=els.name), replace(admin, os="shared"), auditor):
         with pytest.raises(MissingOperation) as error:
             write.select(op)
         assert error.value.operation == op
     with pytest.raises(ValueError):
-        Registry(Role.ADMIN, {(admin, "default"): echo, (replace(admin, os=els.name), "default"): echo})
+        Registry(Role.ADMIN, {(replace(admin, os=els.name), "default"): echo})
 
 
 def test_restrictions_are_exact_and_take_precedence_over_general_case(package):
@@ -428,6 +436,100 @@ def _definition_owners(root, package):
     return duplicates, distinct
 
 
+def test_shared_audit_handler_passes_only_the_requested_argument():
+    from netops_core.api import RuleRequest
+    from netops_core.plugins.ar.audit import bindings as arista
+    from netops_core.plugins.cs.audit import bindings as cisco
+    from netops_core.rules import Check
+
+    assert arista._rule is cisco._rule
+    tree, argument = object(), object()
+    request = RuleRequest(tree, argument)
+    check = Check("probe", lambda *args: args)
+    assert arista._rule(check, None, request) == (tree,)
+    for contextual in (replace(check, contextual=True), replace(check, audit_context=True)):
+        assert cisco._rule(contextual, None, request) == (tree, argument)
+    with pytest.raises(TypeError, match="^invalid Auditor rule request$"):
+        cisco._rule(check, None, None)
+
+
+def test_shared_trunk_addition_preserves_the_early_return():
+    from netops_core.plugins.ar.adapter import acli as eos
+    from netops_core.plugins.cs.adapter import acli as cisco
+
+    check = eos.changeset_model__check_trunk_addition
+    assert check is cisco.changeset_model__check_trunk_addition
+    seen = []
+
+    def numbers(value):
+        seen.append(value)
+        return {int(value)} if value.isdecimal() else set()
+
+    assert check(["7"], {"mode": "trunk"}, {}, vlan_numbers=numbers, unrelated=set.isdisjoint) is None
+    assert seen == ["all"]
+    assert check(["7"], {"allowed-vlans": "7"}, {"allowed-vlans": "5"},
+                 vlan_numbers=numbers, unrelated=set.isdisjoint) == ({7}, {7}, {5}, True)
+    assert seen == ["all", "7", "5"]
+
+
+def test_shared_plan_checks_preserve_refusals():
+    from netops_core.api import Rejected, VALUE_INVALID
+    from netops_core.plugins.ar.adapter import exec_eos
+    from netops_core.plugins.ar.plan import eos
+    from netops_core.plugins.cs.adapter import exec_nxos
+    from netops_core.plugins.cs.plan import ios, nxos
+
+    assert exec_eos._refuse_clear is exec_nxos._refuse_clear
+    with pytest.raises(Rejected) as clear:
+        exec_nxos._refuse_clear("uplink")
+    assert clear.value.reasons == ["the selected clear scope includes a protected object: uplink"]
+    assert clear.value.reason_codes == ["clear_protected_target"]
+    assert eos._text is ios._text is nxos._text
+    assert eos.CONTROL.pattern == ios.CONTROL.pattern == nxos.CONTROL.pattern == r"[\x00-\x1f\x7f]"
+    assert ios._text("a b") == "a b"
+    for value in (" a", "a ", "a\x00b", "a\x1fb", "a\x7fb"):
+        with pytest.raises(Rejected) as invalid:
+            ios._text(value)
+        assert invalid.value.reasons == ["the value cannot be written safely"]
+        assert invalid.value.reason_codes == [VALUE_INVALID]
+    assert eos.unreadable is ios.unreadable is nxos.unreadable
+    error = eos.unreadable("port")
+    assert type(error) is Rejected
+    assert error.reasons == ["the port is not recognised"]
+    assert error.reason_codes == ["port_usage_unreadable"]
+
+
+def test_shared_query_handler_returns_only_the_requested_contract():
+    from netops_core.api import Slots
+    from netops_core.plugins.ar.read import bindings as arista
+    from netops_core.plugins.cs.read import bindings as cisco
+    from netops_core.read.query import Query, Slot
+
+    assert arista._query is cisco._query
+    entry = Query("show", {"port": Slot("ports", "interface")}, "probe", optional_slots={"port"})
+    assert arista._query(entry, None, None) is entry
+    assert cisco._query(entry, None, Slots()) == {
+        "port": {"inventory": "ports", "kind": "interface", "optional": True}}
+    with pytest.raises(TypeError, match="^invalid Helper query request$"):
+        cisco._query(entry, None, object())
+
+
+def test_cisco_parsers_follow_table_registration(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from netops_core.plugins.cs.read import cisco_monitoring, cisco_multicast, cisco_system_state, ios_ports
+
+    monkeypatch.setattr(ios_ports, "_tables", None, raising=False)
+    parsers = (cisco_monitoring.span_sessions, cisco_multicast.eigrp_neighbors, cisco_system_state.boot)
+    for _ in range(2):
+        tables = SimpleNamespace(FIELDS={}, BINDINGS={key: {} for key in ios_ports.PROFILES},
+                                 QUERY_PARSERS={}, PROFILE_OPTIONAL_FIELDS={}, scan=Mock(return_value=([], [])))
+        ios_ports.register(tables)
+        for parse in parsers:
+            parse("table", "")
+        assert tables.scan.call_count == len(parsers)
+
+
 def test_core_definitions_have_one_owner():
     """A top-level class/function of the Core package has one owner.
 
@@ -438,21 +540,42 @@ def test_core_definitions_have_one_owner():
     globals with other values (for example a module-specific reason code) behaves differently and is not a copy.
     """
     duplicates, _ = _definition_owners(Path(registry.__file__).parent, registry.__package__)
-    # Identical definitions in 1.0.28, now both visible to the Core scan after their move.
+    # Released definitions across Core, Admin and Helper, now visible in the same scan.
+    # Each group has one pair per copy after the first path.
     released = {
-        ("_utf8_size", "nxos_config.py", "plugins/ar/read/config_arista_eos_adapter.py"),
-        ("_utf8_size", "nxos_config.py", "plugins/ju/read/config_junos_adapter.py"),
         ("persist", "plan_state.py", "plugins/ju/adapter/exec_junos.py"),
+        ("_sha", "plugins/ar/adapter/eos_save.py", "plugins/cs/adapter/ios_save.py"),
+        ("_refuse_clear", "plan_state.py", "plugins/ju/adapter/exec_junos.py"),
+        ("_refuse_clear", "plan_state.py", "plugins/xt/adapter/exec_exos.py"),
+        ("ports", "plugins/ar/adapter/exec_eos.py", "plugins/cs/adapter/exec_ios.py"),
+        ("ports", "plugins/ar/adapter/exec_eos.py", "plugins/cs/adapter/exec_nxos.py"),
         ("ports", "plugins/ar/adapter/exec_eos.py", "plugins/ft/adapter/exec_fortios.py"),
         ("ports", "plugins/ar/adapter/exec_eos.py", "plugins/ju/adapter/exec_junos.py"),
-        ("_refuse_clear", "plugins/ar/adapter/exec_eos.py", "plugins/ju/adapter/exec_junos.py"),
-        ("_refuse_clear", "plugins/ar/adapter/exec_eos.py", "plugins/xt/adapter/exec_exos.py"),
-        ("unreadable", "plugins/ar/plan/eos.py", "plugins/ju/plan/junos.py"),
+        ("Block", "plugins/ar/plan/eos.py", "plugins/cs/plan/ios.py"),
+        ("Block", "plugins/ar/plan/eos.py", "plugins/cs/plan/nxos.py"),
+        ("_once", "plugins/ar/plan/eos.py", "plugins/cs/plan/ios.py"),
+        ("_once", "plugins/ar/plan/eos.py", "plugins/cs/plan/nxos.py"),
+        ("_vlan_list", "plugins/ar/plan/eos.py", "plugins/cs/plan/nxos.py"),
         ("_Entry", "plugins/ar/plan/eos_access_profiles.py", "plugins/ar/plan/eos_management_profiles.py"),
+        ("_Entry", "plugins/ar/plan/eos_access_profiles.py", "plugins/cs/plan/ios_acl.py"),
         ("address", "plugins/ar/plan/eos_management_profiles.py", "plugins/ar/plan/eos_services.py"),
         ("key_parts", "plugins/ar/plan/eos_management_profiles.py", "plugins/ar/plan/eos_services.py"),
+        ("_utf8_size", "plugins/ar/read/config_arista_eos_adapter.py", "plugins/cs/identity/nxos_config.py"),
+        ("_utf8_size", "plugins/ar/read/config_arista_eos_adapter.py", "plugins/cs/read/config_cisco_ios_adapter.py"),
+        ("_utf8_size", "plugins/ar/read/config_arista_eos_adapter.py", "plugins/cs/read/config_cisco_xe_adapter.py"),
+        ("_utf8_size", "plugins/ar/read/config_arista_eos_adapter.py", "plugins/ju/read/config_junos_adapter.py"),
         ("_interface_slot", "plugins/ar/read/query_catalog/arista.py", "plugins/ju/read/query_catalog/junos.py"),
-        ("Entry", "plugins/ft/plan/fortiadc_plan.py", "plugins/ju/plan/junos.py"),
+        ("affected", "plugins/cs/adapter/cisco_maintenance.py", "plugins/cs/plan/cisco_bfd_profiles.py"),
+        ("affected", "plugins/cs/adapter/cisco_maintenance.py", "plugins/cs/plan/cisco_qos_profiles.py"),
+        ("affected", "plugins/cs/adapter/cisco_maintenance.py", "plugins/cs/plan/cisco_vrf_profiles.py"),
+        ("affected", "plugins/cs/adapter/cisco_maintenance.py", "plugins/cs/plan/ios_ap_profile.py"),
+        ("affected", "plugins/cs/adapter/cisco_maintenance.py", "plugins/cs/plan/iosxe_wlc_profiles.py"),
+        ("refuse", "plugins/cs/plan/cisco_management_auth.py", "plugins/cs/plan/cisco_snmp_profile.py"),
+        ("Entry", "plugins/cs/plan/ios.py", "plugins/cs/plan/nxos.py"),
+        ("Entry", "plugins/cs/plan/ios.py", "plugins/ft/plan/fortiadc_plan.py"),
+        ("Entry", "plugins/cs/plan/ios.py", "plugins/ju/plan/junos.py"),
+        ("_is_header", "plugins/cs/read/config_cisco_ios_adapter.py", "plugins/cs/read/config_cisco_xe_adapter.py"),
+        ("_text", "plugins/cs/read/config_cisco_ios_adapter.py", "plugins/cs/read/config_cisco_xe_adapter.py"),
         ("Result", "plugins/ju/audit/checks_juniper_junos.py", "plugins/lx/audit/checks_linux.py"),
     }
     # Reviewed plugin bindings introduced by the move. Each pair is tied to its exact

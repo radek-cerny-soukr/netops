@@ -15,7 +15,8 @@ def read_input(p):
 
     The steps of one vendor are in its plugin or in its family_* file. Each is called for every platform and decides by
     itself; the order of the calls is the order of the refusals."""
-    from netops_admin import family_cisco_build_input as cisco, oneshot
+    inputs = plugin_host.planning_steps(plugin_host.cisco_layer("plan.aplan").engine_build_input__read_input(p))
+    from netops_admin import oneshot
     eos = plugin_host.family_layer("eos", "adapter.family_eos_build_input")
     junos = plugin_host.family_layer("junos", "adapter.family_junos_build_input")
     from netops_admin.profiles import profile_operation
@@ -36,7 +37,7 @@ def read_input(p):
         return plan, None
     if not isinstance(p.request.key, str):
         raise Rejected(["key must be a string"], reason_codes=[VALUE_INVALID])
-    if p.request.op in ("clear", "save", "failover", "reboot", "execute", *cisco.EXEC_ACTIONS):
+    if inputs.needs_preview():
         raise Rejected([f"{p.request.op} needs a live preview of the operational state"],
                        reason_codes=[ACTION_UNSUPPORTED])
     fortinet.public_snapshot(p, plan_input=netops_admin.engine._fortios_plan_input)
@@ -44,7 +45,7 @@ def read_input(p):
     p.snapshot = (fortios.load(netops_admin.engine.decode_snapshot(p.snapshot_raw), p.firmware, vdom=p.vdom) if p.vdom is not None
                 else p.adapter.load(netops_admin.engine.decode_snapshot(p.snapshot_raw), p.firmware))
     fortinet.check_vdom(p, fortios=fortios)
-    cisco.mark_snapshot(p)
+    inputs.mark_snapshot()
     if p.ports is not None:
         if p.platform not in extreme.PLATFORMS:
             raise Rejected(["a port list applies only to Extreme Switch Engine (EXOS)"],
@@ -58,9 +59,9 @@ def read_input(p):
     fortinet.check_model(p)
     p.profile = p.selected.profile
     junos.check_operation(p)
-    cisco.check_operation(p)
+    inputs.check_operation()
     eos.check_operation(p)
-    cisco.check_identity(p)
+    inputs.check_identity()
     fortinet.check_operation(p, rule_7=plugin_host.family_layer("fortios", "plan.state_fortinet")._fortios_rule_7)
     p.action = oneshot.kind(p.profile, p.platform)
     action_changes = oneshot.action_adapter(p.platform).ACTION_CHANGES[p.action] if p.action else None
@@ -78,8 +79,8 @@ def read_input(p):
     eos.table_state(p)
     junos.table_state(p)
     extreme.table_state(p)
-    cisco.table_state(p)
-    p.scoped_state = eos.scoped(p) or junos.scoped(p) or extreme.scoped(p) or cisco.scoped(p)
+    inputs.table_state()
+    p.scoped_state = eos.scoped(p) or junos.scoped(p) or extreme.scoped(p) or inputs.scoped()
     p.checks = []
     if p.op not in p.profile.ops and not (p.undo and p.op in p.profile.undo_ops):
         raise Rejected(["operation %s is not enabled in the profile" % p.op], reason_codes=[ACTION_UNSUPPORTED])
@@ -92,10 +93,10 @@ def read_input(p):
     guarded |= {name.casefold() for name in (p.protected or {}).get(p.profile.table, ())}
     guarded |= fortinet.guarded(p)
     junos.check_interface(p)
-    cisco.check_interface(p)
+    inputs.check_interface()
     eos.check_interface(p)
-    port_action = eos.port_action(p) or junos.port_action(p) or cisco.port_action(p)
-    if cisco.interface_table(p) or port_action:
+    port_action = eos.port_action(p) or junos.port_action(p) or inputs.port_action()
+    if inputs.guard_interface(port_action):
         guarded |= {name.casefold() for name in (p.protected or {}).get("interface", ())}
     if p.profile.table == "inline-power" or extreme.port_table(p):
         guarded |= {name.casefold() for name in (p.protected or {}).get("ports", ())}
@@ -110,26 +111,26 @@ def read_input(p):
         raise Rejected(["object %r is protected" % p.key],
                        reason_codes=["port_protected"] if
                        (p.profile.table in (*p.PORT_TABLES, extreme.STP_BINDING)
-                        or port_action or cisco.port_object(p) or eos.port_object(p))
-                       else cisco.protected_codes(p))
+                        or port_action or inputs.port_object() or eos.port_object(p))
+                       else inputs.protected_codes())
     extreme.check_object(p)
     p.checks.append("key is valid and not protected")
-    cisco.check_name(p)
-    p.entries = cisco.entries(p) if cisco.own_entries(p) else p.snapshot.entries(p.profile.table)
+    inputs.check_name()
+    p.entries = inputs.entries()
     if p.entries is None:
         fortinet.check_entries(p)
         raise Rejected(["snapshot holds no %s section; it cannot be evaluated" % p.profile.table],
                        reason_codes=[ANSWER_UNREADABLE])
     p.entry = netops_admin.engine._find_entry(p.entries, p.key)
-    cisco.plan_notify(p, requested_changes)
+    inputs.plan_notify(requested_changes)
     requested_changes = fortinet.check_object(p, requested_changes, fortios=fortios)
     supplied, p.position = fortios.policy_position(p.op, requested_changes) if p.policy else (requested_changes, None)
     p.restore_defaults = netops_admin.engine.default_restorations(p.profile, supplied, op=p.op, undo=p.undo)
     p.changes = netops_admin.engine.canonical_changes(p.profile, supplied, p.restore_defaults, undo=p.undo)
     fortinet.convert(p, fortios=fortios)
-    cisco.convert_shared(p)
+    inputs.convert_shared()
     ruckus.convert(p)
     junos.convert(p)
     extreme.convert(p)
     eos.convert(p)
-    cisco.convert(p)
+    inputs.convert()

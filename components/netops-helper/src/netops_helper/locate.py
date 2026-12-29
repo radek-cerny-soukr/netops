@@ -8,6 +8,8 @@ import threading
 from types import SimpleNamespace
 from concurrent.futures import ThreadPoolExecutor
 
+from netops_core import registry
+from netops_core.api import Family
 from netops_core.read import locate as correlation
 from netops_core.firmware_warnings import firmware_context
 
@@ -19,9 +21,6 @@ MAX_TARGETS = 64
 MAX_PARALLEL = 8
 MAX_READS = 40
 MAX_SECONDS = 59.5
-# IOS and IOS XE list their own interface addresses in the ARP cache (age "-"); a complete ARP
-# read of these profiles without such an entry rules the target out as the owner.
-ARP_LISTS_OWN = ('cisco_ios', 'cisco_xe')
 
 
 # Readers are chosen by the inventory device type, never by the SSH profile:
@@ -38,6 +37,12 @@ _PLUGIN_STEPS = {'exos': 'read.locate_exos', 'linux': 'read.locate_linux', 'ruck
 
 class LimitReached(Exception):
     pass
+
+
+def __getattr__(name):
+    if name == "ARP_LISTS_OWN":
+        return registry.layer(Family.CISCO, "read.hwifi").locate__ARP_LISTS_OWN
+    raise AttributeError(name)
 
 
 def family(platform):
@@ -277,7 +282,7 @@ def resolve_name(auths, name, budget, read, progress):
 
 
 def c9800_reader(target):
-    return profile_of(target) == 'cisco_xe' and 'c9800_clients' in target.enabled_queries
+    return registry.layer(Family.CISCO, "read.hwifi").locate__c9800_reader(target)
 
 
 class Budget:
@@ -412,16 +417,16 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         query = ip_interfaces.QUERIES.get(profile_of(auth))
         if auth.alias in unavailable or not is_reader(auth) or query not in auth.enabled_queries:
             return False
-        # A complete ARP cache that lists the endpoint learned it from the wire, and IOS would
-        # have listed its own address: neither target can own it.
         return auth.alias not in arp_complete or (
-            profile_of(auth) not in ARP_LISTS_OWN and all(o['vantage'] != auth.alias for o in observations))
+            registry.layer(Family.CISCO, "read.hwifi").locate__run__may_own(auth)
+            and all(o['vantage'] != auth.alias for o in observations))
 
     def enrolled_peer(neighbor, reader):
         """Match a different enrolled target by alias, enrolled address or verified host name."""
         name = system_name(neighbor.get('neighbor'))
         for other in auths:
-            if other.alias == reader.alias or (own_controller(other) or c9800_reader(other)):
+            if other.alias == reader.alias or (own_controller(other) or
+                                               registry.layer(Family.CISCO, "read.hwifi").locate__run__enrolled_peer(other)):
                 continue
             if (name and name in (system_name(other.alias), system_name(other.host))
                     or other.host in _peer_addresses(neighbor)
@@ -517,7 +522,8 @@ def run(auths, endpoint, read, budget=None, progress=lambda result: None, identi
         for auth in auths:
             # Untyped wireless controllers participate through locate_wifi.
             if (not is_reader(auth) and auth.enabled_queries and not auth.device_types
-                    and not own_controller(auth) and not c9800_reader(auth)):
+                    and not own_controller(auth)
+                    and registry.layer(Family.CISCO, "read.hwifi").locate__run(auth)):
                 miss(auth.alias, 'device_type', 'device_type_not_declared')
             query = getattr(family_of(auth), 'L3_QUERY', None) or ('ipv6_neighbors' if ':' in value else 'arp_table')
             if kind == 'ip' and query in l3_queries(auth):

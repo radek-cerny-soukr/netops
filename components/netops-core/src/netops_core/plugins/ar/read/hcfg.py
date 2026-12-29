@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 
-from netops_core.disclosure import secret_syntax_cisco as cisco
+from netops_core.disclosure import secret_syntax_indented
 
 from .query_catalog.arista import LOG_WINDOW_QUERIES as EOS_LOG_WINDOW_QUERIES
 
@@ -28,7 +28,7 @@ _UNPARSED_LINES_COVERAGE = {
 _MOVED_PARTS = ('eos_management_status',)
 
 
-EOS_MARKER = cisco.REDACTED
+EOS_MARKER = secret_syntax_indented.REDACTED
 _END = re.compile(r'end[ ]*')
 _EOS_BANNER = re.compile(r'banner (?:login|motd)[ ]*')
 _HEREDOC = re.compile(r'(?:action bash|comment)[ ]*')

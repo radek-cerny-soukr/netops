@@ -7,10 +7,12 @@ from dataclasses import dataclass
 from types import MappingProxyType
 
 from netops_core.api import Family
+from netops_core.platforms import MANIFEST
 from netops_core.registry import layer
 
-from ..plugin_host import lx_layer, read_catalogue, ru_layer, xt_layer
-from .cisco import IOS_QUERIES, IOS_XE_QUERIES, NXOS_QUERIES
+from .. import deferred
+from ..plugin_host import cs_page as _page, lx_layer, read_catalogue, ru_layer, xt_layer
+from . import model
 from .model import Query, slot_contract
 
 
@@ -39,10 +41,15 @@ class _Catalogue(Mapping[str, Mapping[str, Query]]):
     """The platform map; the Extreme, Linux and Ruckus catalogues are the plugins' own QUERIES objects (through the registry),
     looked up when a caller reads that platform, so importing the catalogue activates no plugin."""
 
-    platforms: Mapping[str, object]
+    @property
+    def platforms(self):
+        return _platforms()
 
     def __getitem__(self, platform):
         queries = self.platforms[platform]
+        if queries is Family.CISCO:
+            return _page().query_catalog___Catalogue____getitem__(
+                self, platform, IPV4_ADDRESS=model.IPV4_ADDRESS, IPV6_ADDRESS=model.IPV6_ADDRESS)
         if isinstance(queries, Family):
             return layer(queries, "read.htab").READ_QUERIES[platform]
         if isinstance(queries, _LinuxCatalogue):
@@ -76,30 +83,37 @@ class _RuckusCatalogue:
     layer: str
 
 
-READ_QUERIES: Mapping[str, Mapping[str, Query]] = _Catalogue(MappingProxyType({
-    "linux": _LinuxCatalogue("read.query_catalog.catalog_linux"),
-    "fortinet": FORTINET_QUERIES,
-    "exos": _ExtremeCatalogue("read.query_catalog.extreme"),
-    "fabric_engine": _ExtremeCatalogue("read.query_catalog.catalog_fabric_engine"),
-    "cisco_ios": IOS_QUERIES,
-    "cisco_xe": IOS_XE_QUERIES,
-    "cisco_nxos": NXOS_QUERIES,
-    "arista_eos": Family.ARISTA,
-    "juniper_junos": Family.JUNIPER,
-    "juniper_junos_els": Family.JUNIPER,
-    "ruckus_unleashed": _RuckusCatalogue("read.query_catalog.catalog_ruckus"),
-    "ruckus_zoneflex": _RuckusCatalogue("read.query_catalog.catalog_ruckus_zoneflex"),
-    "fortiadc": FORTIADC_QUERIES,
-}))
+@deferred.once
+def _platforms():
+    return MappingProxyType({
+        "linux": _LinuxCatalogue("read.query_catalog.catalog_linux"),
+        "fortinet": FORTINET_QUERIES,
+        "exos": _ExtremeCatalogue("read.query_catalog.extreme"),
+        "fabric_engine": _ExtremeCatalogue("read.query_catalog.catalog_fabric_engine"),
+        **{spec.helper: Family.CISCO for spec in MANIFEST.values() if spec.helper and spec.vendor == "cisco"},
+        "arista_eos": Family.ARISTA,
+        "juniper_junos": Family.JUNIPER,
+        "juniper_junos_els": Family.JUNIPER,
+        "ruckus_unleashed": _RuckusCatalogue("read.query_catalog.catalog_ruckus"),
+        "ruckus_zoneflex": _RuckusCatalogue("read.query_catalog.catalog_ruckus_zoneflex"),
+        "fortiadc": FORTIADC_QUERIES,
+    })
+
+
+READ_QUERIES: Mapping[str, Mapping[str, Query]] = _Catalogue()
 
 
 def __getattr__(name):
+    if name == "OVERVIEW_QUERY_MODULES":
+        return _overview_query_modules()
     profiles = {
         "ARISTA_EOS_QUERIES": "arista_eos",
         "JUNIPER_JUNOS_QUERIES": "juniper_junos",
         "JUNIPER_JUNOS_ELS_QUERIES": "juniper_junos_els",
     }
     if name not in profiles:
+        if name.endswith("_QUERIES") and (profile := _page().query_catalog____getattr__(name)) is not None:
+            return READ_QUERIES[profile]
         raise AttributeError(name)
     return READ_QUERIES[profiles[name]]
 
@@ -122,18 +136,20 @@ def proxy_read_tables(
 
 # Declarations are independent of the overview adapters. The base catalogue stays
 # public until the integration step explicitly activates reviewed fragments.
-OVERVIEW_QUERY_MODULES = MappingProxyType({
-    "cisco_ios": "overview_cisco", "cisco_xe": "overview_cisco", "cisco_nxos": "overview_cisco",
-    "juniper_junos": "overview_junos", "juniper_junos_els": "overview_junos",
-    "linux": "overview_linux",
-})
+@deferred.once
+def _overview_query_modules():
+    return MappingProxyType({
+        **_page().query_catalog__OVERVIEW_QUERY_MODULES,
+        "juniper_junos": "overview_junos", "juniper_junos_els": "overview_junos",
+        "linux": "overview_linux",
+    })
 
 
 def compose(fragments: Mapping[str, Mapping[str, Query]]) -> Mapping[str, Mapping[str, Query]]:
     """Compose already imported declarations with the base catalogue for verification."""
     _LinuxQueries = lx_layer("read.query_catalog.catalog_linux")._LinuxQueries
 
-    if unknown := fragments.keys() - OVERVIEW_QUERY_MODULES.keys():
+    if unknown := fragments.keys() - _overview_query_modules().keys():
         raise ValueError(f"unapproved overview query platform: {sorted(unknown)}")
     catalog = dict(READ_QUERIES)
     for platform, additions in fragments.items():

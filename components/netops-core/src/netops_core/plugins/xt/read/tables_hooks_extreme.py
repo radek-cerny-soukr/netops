@@ -94,7 +94,11 @@ def vr_query(s, ask, query, parameters):
 def parse_state(ctx):
     profile, query, facts = ctx.profile, ctx.query, ctx.facts
     facts['exos_dhcp'] = exos_dhcp = (profile, ctx.table, query) == ('exos', 'dhcp_binding', 'dhcp_server')
-    if exos_dhcp and ctx.state == 'empty':
+    exos_routes = profile == 'exos' and ctx.table == 'route' and query in (
+        'route_table', 'route_table_vr', 'ipv6_route_table', 'ipv6_route_table_vr')
+    if ctx.state == 'empty' and (exos_dhcp or exos_routes):
+        if exos_routes and query.startswith('ipv6_'):
+            facts['exos_blank_ipv6_route'] = True
         ctx.state = 'unparsed'
     facts['exos_routing'] = exos_routing = profile == 'exos' and query in EXOS_ROUTING_QUERIES.values()
     if exos_routing and ctx.state in ('empty', 'not_applicable'):
@@ -144,6 +148,9 @@ def optional(ctx, fields):
 
 
 def result_early(ctx, result):
+    # The Helper checks for blank lookups after parse_state, when this reply is already unparsed.
+    if ctx.facts.get('exos_blank_ipv6_route'):
+        ctx.facts['blank_lookup'] = True
     if ctx.facts['exos_routing'] and ctx.query == 'bgp_summary':
         result['coverage']['address_family'] = 'ipv4'
         if ctx.facts.get('excluded_ipv6_peers'):

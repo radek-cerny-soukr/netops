@@ -69,6 +69,14 @@ def slot_contract(query: Query) -> dict[str, dict[str, object]]:
             for name, slot in query.slots.items()}
 
 
+def handle_query(entry, resources, request):
+    if request is None:
+        return entry
+    if isinstance(request, api.Slots):
+        return slot_contract(entry)
+    raise TypeError("invalid Helper query request")
+
+
 @dataclass(frozen=True, slots=True)
 class SequenceQuery(Query):
     """Fixed command sequence; `command` is only its display form."""

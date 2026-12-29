@@ -19,6 +19,8 @@ FAMILIES = {"exos": "xt", "fabric-engine": "xt", "fortiadc": "ft", "fortios": "f
 DISCLOSURE_MODULES = {name: f"netops_core.plugins.{family}.{DISCLOSURE}" for name, family in FAMILIES.items()}
 DISCLOSURE_MODULES.update({
     "arista-eos": "netops_core.plugins.ar.audit.uaudit",
+    "cisco-ios": "netops_core.plugins.cs.audit.uaudit",
+    "cisco-nxos": "netops_core.plugins.cs.audit.uaudit",
     "juniper-junos": "netops_core.plugins.ju.audit.uaudit",
 })
 MOVED = {

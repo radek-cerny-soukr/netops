@@ -42,6 +42,10 @@ _FOOTERS = (
 )
 _SCOPE = re.compile(r"(?:IP Arp|IP Interface|IP Route|IPv6 Routing Table Information|Interface Information|"
                     r"BGP (?:Summary|Networks)|OSPF Neighbors?|OSPF Virtual Neighbor|OSPF NBMA Neighbor) - (?:VRF )?(\S+)", re.I)
+_ROUTE_COLUMNS = {
+    "route_table": "DST MASK NEXT VRF/ISID COST FACE PROT AGE TYPE PRF",
+    "ipv6_routes": "Destination Address/PrefixLen NEXT HOP NH VRF/ISID VID/BID/TID PROTO COST AGE TYPE PREF",
+}
 _FIB_TOTALS = {
     "isis_spbm_fib": re.compile(r"(Home|Remote):\s*Total number of SPBM UNICAST FIB entries\s+(\d+)", re.I),
     "isis_spbm_multicast_fib": re.compile(
@@ -338,7 +342,12 @@ def _mlt_members(value):
     return ports
 
 
-def _row(query, line, vrf, *, normalize_mac, added=frozenset()):
+def route_best(kind):
+    """Best or equal-cost routes are usable unless the next hop is unresolved."""
+    return ("B" in kind or "E" in kind) and "U" not in kind
+
+
+def _row(query, line, vrf, *, normalize_mac, added=frozenset(), route_columns=False):
     cells = line.split()
     if query == "ports":
         port, index, *description, trap, locked, mtu, mac, admin, oper = cells
@@ -399,13 +408,21 @@ def _row(query, line, vrf, *, normalize_mac, added=frozenset()):
                 "vlan_id": None if vlan == "--" else int(vlan), "vrf": vrf}  # a loopback has no VLAN
     if query in {"route_table", "ipv6_routes"}:
         if query == "route_table":
-            destination, mask, hop, next_vrf, cost, interface, protocol, *_ = cells
+            destination, mask, hop, next_vrf, cost, interface, protocol, *tail = cells
             network = ipaddress.IPv4Network(f"{destination}/{mask}", strict=False)
         else:
-            destination, hop, next_vrf, interface, protocol, cost, *_ = cells
+            destination, hop, next_vrf, interface, protocol, cost, *tail = cells
             network = ipaddress.IPv6Network(destination, strict=False)
-        return {"prefix": str(network), "next_hop": hop, "interface": interface, "protocol": protocol,
-                "cost": int(cost), "vrf": vrf, "next_hop_context": None if next_vrf == "-" else next_vrf}
+        row = {"prefix": str(network), "next_hop": hop, "interface": interface, "protocol": protocol,
+               "cost": int(cost), "vrf": vrf, "next_hop_context": None if next_vrf == "-" else next_vrf}
+        if row["cost"] >= 0:
+            row["metric"] = row["cost"]
+        if route_columns and len(tail) in (2, 3) and tail[0].isdecimal():
+            if re.fullmatch(r"[IDABEUNFVSR]+", tail[1]):
+                row["best"] = route_best(tail[1])
+            if len(tail) == 3 and tail[2].isdecimal():
+                row["preference"] = int(tail[2])
+        return row
     if query == "bgp_summary":
         neighbor, remote_as, state, *_ = cells
         return {"neighbor": str(ipaddress.IPv4Address(neighbor)), "remote_as": int(remote_as),
@@ -826,6 +843,7 @@ def parse(query, text, parameters, *, normalize_mac):
     multicast_columns = ()
     isid_columns = ()
     access_columns = ()
+    route_columns = False
     added = frozenset()
     fdb_extension = False
     bgp_network_section = False
@@ -838,6 +856,7 @@ def parse(query, text, parameters, *, normalize_mac):
             continue
         if scope := _SCOPE.fullmatch(value):
             scopes.add(scope[1].casefold())
+            route_columns = False
             seen = True
             continue
         if base in {"isid_config", "isid_discovery"} and (header := _ISID_SOURCE_HEADER.fullmatch(line)):
@@ -850,6 +869,8 @@ def parse(query, text, parameters, *, normalize_mac):
             continue
         if any(heading.fullmatch(value) for heading in headings):
             seen = True
+            if base in _ROUTE_COLUMNS and value.upper().startswith(("DST ", "DESTINATION ")):
+                route_columns = " ".join(value.split()).upper() == _ROUTE_COLUMNS[base].upper()
             added |= _ADDED_COLUMNS.intersection(value.split())
             if base == "vrfs" and value[0].isdecimal() and len(value.split()) != (12 if "ALLOCATED" in added else 11):
                 unknown.append({"line": number})
@@ -912,7 +933,7 @@ def parse(query, text, parameters, *, normalize_mac):
                 row = _isid_source_row(line, isid_columns, normalize_mac=normalize_mac)
             else:
                 cells = _without_access(line, access_columns) if access_columns else value
-                row = _row(base, cells, vrf, normalize_mac=normalize_mac, added=added)
+                row = _row(base, cells, vrf, normalize_mac=normalize_mac, added=added, route_columns=route_columns)
             if row is not None:
                 if requested_vlan is not None and str(row["vlan_id"]) != requested_vlan:
                     raise ValueError

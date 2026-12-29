@@ -8,7 +8,7 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from netops_helper.query_catalog.cisco import (  # noqa: E402
+from netops_core.plugins.cs.read.query_catalog.cisco import (  # noqa: E402
     IOS_QUERIES,
     IOS_XE_QUERIES,
     NXOS_QUERIES,

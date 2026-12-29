@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_cisco_build_state, plugin_host
+from netops_admin import plugin_host
 from netops_admin.errors import (
     ACTION_UNSUPPORTED, ATTRIBUTE_UNSUPPORTED, OBJECT_EXISTS, OBJECT_IN_USE, OBJECT_MISSING, OUTSIDE_PROFILE, Rejected,
     VALUE_INVALID,
@@ -17,6 +17,7 @@ def plan_state(p):
     from netops_admin.profiles import LIST_TYPES
     from netops_admin.request import list_items
     # The steps of the plugin families, asked at the place where each applies.
+    state = plugin_host.planning_steps(plugin_host.cisco_layer("plan.aplan").engine_build_state__plan_state(p))
     family_eos_build_state = plugin_host.family_layer("eos", "adapter.family_eos_build_state")
     family_junos_build_state = plugin_host.family_layer("junos", "adapter.family_junos_build_state")
     ft = plugin_host.family_layer("fortios", "plan.build_state_fortinet")
@@ -79,13 +80,13 @@ def plan_state(p):
             p.before, unsupported = ({}, []) if p.entry is None else netops_admin.engine._entry_state(p.snapshot, p.profile, p.entry)
         unsupported = xt.current_state(p, exos_factory, unsupported)
         if unsupported:
-            family_cisco_build_state.refuse_unsupported(p)
+            state.refuse_unsupported()
             raise Rejected(["object %r holds configuration outside the profile: %s"
                             % (p.key, ", ".join(sorted(unsupported)))], reason_codes=[OUTSIDE_PROFILE])
         p.checks.append("object exists and holds only profile attributes")
         references = [] if p.profile.table_scoped_key else p.snapshot.references(p.profile.table, p.key)
         references = xt.references(p, references)
-        family_cisco_build_state.effective_before(p)
+        state.effective_before()
         if p.op == "update":
             codes = []
             for name in p.changes:
@@ -111,12 +112,11 @@ def plan_state(p):
                     p.after[name] = value
             ft.update_after(p)
             family_junos_build_state.update_after(p)
-            family_cisco_build_state.update_after(p)
+            state.update_after()
             write_only = ru.writes_only(p)
             ru.settle_after(p)
             if p.after == p.before and not write_only and not p.exos_refs:
-                if (p.profile.table == "inline-power" and not family_cisco_build_state.keeps_poe_state(p)
-                        or xt.cycles_poe(p)):
+                if state.cycles_poe() or xt.cycles_poe(p):
                     if p.before.get("admin-state") == "disabled":
                         raise Rejected(["inline power of port %s is already configured disabled" % p.key],
                                        reason_codes=["poe_disabled"])
@@ -155,7 +155,7 @@ def plan_state(p):
                 ft.explicit_returns(p, clear)
                 p.inverse = p.adapter.render_update(p.profile, p.key, p.restore, sorted(clear),
                                                 **({"source": p.after} if radio_update else {}))
-                family_cisco_build_state.render_poe(p)
+                state.render_poe()
                 ft.render_phase2(p)
         elif p.op == "move":
             p.after = dict(p.before)
@@ -171,7 +171,7 @@ def plan_state(p):
             if missing and not ru.recreates_without(p, missing):
                 raise Rejected(["object %r cannot be recreated by the inverse: it has no %s"
                                 % (p.key, ", ".join(missing))], reason_codes=[OUTSIDE_PROFILE])
-            family_cisco_build_state.check_recreation(p)
+            state.check_recreation()
             p.checks.append("object is not referenced and can be recreated")
             p.after = None
             if not p.scoped_state and not p.policy:

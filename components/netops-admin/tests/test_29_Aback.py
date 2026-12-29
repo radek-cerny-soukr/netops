@@ -50,8 +50,9 @@ def test_inactive_families_in_clean_process():
     script = """
 from netops_core import plugins
 from netops_core.api import Family
-assert tuple(package.FAMILY.value for package in plugins.PACKAGES) == ("ft", "xt", "lx", "ru", "ar", "ju")
-assert not Family.ARISTA.adapted and not Family.JUNIPER.adapted
+assert tuple(package.FAMILY.value for package in plugins.PACKAGES) == ("ft", "xt", "lx", "ru", "ar", "ju", "cs")
+from netops_core import registry
+assert registry.native_families() == set(Family)
 """
     subprocess.run([sys.executable, "-B", "-c", script], check=True, timeout=120)
 

@@ -57,7 +57,7 @@ def test_unlisted_modules_are_rejected(family):
 def test_an_imported_package_outside_the_fixed_list_stays_adapted(monkeypatch, family, helper, auditor, admin):
     importlib.import_module(f"netops_core.plugins.{family.value}")
     monkeypatch.setitem(vars(plugins), "PACKAGES", ())
-    assert family.adapted
+    assert family not in registry.native_families()
     assert registry.role_family(helper, Role.HELPER) is None
     assert registry.role_family(auditor, Role.AUDITOR) is None
     if admin is not None:

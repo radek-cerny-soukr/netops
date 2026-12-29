@@ -143,8 +143,8 @@ if __name__ == "__main__":
 
     case = sys.argv[1]
     if case == "registry":
-        assert tuple(package.FAMILY.value for package in plugins.PACKAGES) == ("ft", "xt", "lx", "ru", "ar", "ju")
-        assert not Family.ARISTA.adapted and not Family.JUNIPER.adapted
+        assert tuple(package.FAMILY.value for package in plugins.PACKAGES) == ("ft", "xt", "lx", "ru", "ar", "ju", "cs")
+        assert {package.FAMILY for package in plugins.PACKAGES} == set(Family)
     elif case == "host":
         check_host()
     else:

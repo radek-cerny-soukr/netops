@@ -1,18 +1,8 @@
 """EOS decisions for changesets and the Admin command line."""
 
+from netops_core.changeset import check_trunk_addition as changeset_model__check_trunk_addition
+
 TRUNK_PLATFORM = "eos"
-
-
-def changeset_model__check_trunk_addition(new_ids, after, before, *, vlan_numbers, unrelated):
-    new = {int(vid) for vid in new_ids}
-    requested = after.get("allowed-vlans", "all" if after.get("mode") == "trunk" else "none")
-    desired = vlan_numbers(requested)
-    if unrelated(new, desired):
-        return
-    allowed = before.get("allowed-vlans", "all")
-    explicit = allowed not in ("all", "none") and requested != "all"
-    previous = vlan_numbers(allowed)
-    return new, desired, previous, explicit
 
 
 def cli__operate():

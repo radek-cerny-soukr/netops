@@ -18,10 +18,13 @@ from conftest import request_bytes
 from fake_ios import FakeIos
 from test_ios import make_runtime, steps
 
-from netops_admin import engine, exec_ios, execute, ios
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
 from approved_apply import approved_apply
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
 
 F = Path(__file__).parent / "fixtures" / "ios_xe_static_routing"
 FW = "17.18.2"
@@ -258,7 +261,7 @@ def test_create_ipv4_route_renders_the_measured_line_and_its_inverse():
 
 
 def test_routes_of_the_measured_configuration_with_vrf_ipv6_capitals_and_distance():
-    entries = ios.load(OBJECTS, FW).entries("static-route")
+    entries = engine.adapter_for("iosxe").load(OBJECTS, FW).entries("static-route")
     assert entries["198.51.100.128/27"].attributes == {"next-hop": "198.51.100.2", "distance": "50"}
     assert entries["vrf:netops-xe-static-routing:198.51.100.160/27"].attributes == {"next-hop": "198.51.100.66"}
     assert entries["2001:db8:80:10::/64"].attributes == {"next-hop": "2001:db8:80::2"}
@@ -325,6 +328,9 @@ def test_a_second_next_hop_of_one_destination_is_outside_the_profile():
 
 
 def test_check_account_route_answers_of_the_device():
+    # Select the planner as the product does: engine.adapter_for supplies the host's route conversions first, while
+    # cisco_layer alone only loads the module.
+    ios = plugin_host.planning_steps(engine.adapter_for("iosxe"))
     objects = ios.static_route_state(fixture("ro-show-ip-static-route__objects.txt"), "198.51.100.128/27")
     assert objects == {"next-hop": "198.51.100.2", "distance": "50"}
     assert ios.static_route_state(fixture("ro-show-ip-static-route__baseline.txt"), "198.51.100.128/27") is None

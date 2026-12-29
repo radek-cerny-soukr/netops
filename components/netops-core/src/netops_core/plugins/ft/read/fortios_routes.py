@@ -42,9 +42,9 @@ def fortinet(table, text, *, tables):
 
 
 NO_ROUTE = '% Network not in table'
-_VRF = re.compile(r'Routing table for VRF=0')
+_VRF = re.compile(r'Routing table for VRF=(?:0|default\(0\))')
 _ENTRY = re.compile(r'Routing entry for ([0-9A-Fa-f:]+/[0-9]{1,3})')
-_KNOWN = re.compile(r'Known via "connected", distance [0-9]+, metric [0-9]+, best')
+_KNOWN = re.compile(r'Known via "connected", distance ([0-9]+), metric ([0-9]+), best')
 _UPDATE = re.compile(r'Last update [0-9A-Za-z:]+ ago')
 _CONNECTED = re.compile(r'\* directly connected, ([A-Za-z0-9_][A-Za-z0-9_.-]{0,14})')
 
@@ -65,7 +65,10 @@ def routes(table, text, *, tables):
         return [], []
     if body[:1] and _VRF.fullmatch(body[0]):
         body = body[1:]
-    if len(body) < 3 or not _ENTRY.fullmatch(body[0]) or not _KNOWN.fullmatch(body[1]):
+    if len(body) < 3:
+        return [], unknown
+    entry, known = _ENTRY.fullmatch(body[0]), _KNOWN.fullmatch(body[1])
+    if not entry or not known:
         return [], unknown
     rest = body[2:]
     if rest and _UPDATE.fullmatch(rest[0]):
@@ -74,11 +77,13 @@ def routes(table, text, *, tables):
     if hop is None:
         return [], unknown
     try:
-        prefix = canonical_ipv6_prefix(_ENTRY.fullmatch(body[0])[1])
+        prefix = canonical_ipv6_prefix(entry[1])
+        preference, metric = int(known[1]), int(known[2])
     except ValueError:
         return [], unknown
     # VRF 0 is "default", as in the IPv4 route records; a connected route has no gateway.
-    return [tables.record(table, prefix=prefix, next_hop=None, interface=hop[1], protocol='connected', vrf='default')], []
+    return [tables.record(table, prefix=prefix, next_hop=None, interface=hop[1], protocol='connected', vrf='default',
+                          preference=preference, metric=metric, best=True)], []
 
 
 FORTIOS_CODES = {'K': 'kernel', 'C': 'connected', 'S': 'static', 'R': 'rip', 'O': 'ospf', 'B': 'bgp', 'i': 'isis',
@@ -87,7 +92,7 @@ _FORTIOS_LEGEND_ITEM = re.compile(r'(?:[A-Za-z][A-Za-z0-9]*|\*|>) - [A-Za-z][A-Z
 _FORTIOS_HEADINGS = re.compile(r'IPv6 Routing Table|Timers: Uptime')
 _FORTIOS_ROW = re.compile(
     r'(?:(?P<code>[KCSROBiVLD])\*?(?: (?:IA|N1|N2|E1|E2|L1|L2|ia))?\s+(?P<prefix>[0-9A-Fa-f:]+/\d{1,3})\s+)?'
-    r'(?:\[\d+/\d+\] )?via (?P<via>[0-9A-Fa-f:]+)'
+    r'(?:\[(?P<distance>\d+)/(?P<metric>\d+)\] )?via (?P<via>[0-9A-Fa-f:]+)'
     r'(?:, (?P<interface>[A-Za-z0-9_][A-Za-z0-9_.-]{0,15})'
     r'| +\(recursive via (?P<resolved>[0-9A-Fa-f:]+), (?P<egress>[A-Za-z0-9_][A-Za-z0-9_.-]{0,15})\)), [^,\s]+'
     r'(?:, \[\d+/\d+\])?')
@@ -122,6 +127,8 @@ def fortios_table(table, text, *, tables):
                     raise ValueError('not an IPv6 prefix')
                 prefix, protocol = str(ipaddress.IPv6Network(row['prefix'], strict=True)), FORTIOS_CODES[row['code']]
             gateway = ipaddress.IPv6Address(row['via'])
+            preference = int(row['distance']) if row['distance'] else None
+            metric = int(row['metric']) if row['metric'] else None
             if row['resolved']:
                 ipaddress.IPv6Address(row['resolved'])
         except ValueError:
@@ -130,5 +137,6 @@ def fortios_table(table, text, *, tables):
             continue
         connected = gateway == ipaddress.IPv6Address('::')
         rows.append(tables.record(table, prefix=prefix, next_hop=None if connected else str(gateway),
-                                  interface=row['interface'] or row['egress'], protocol=protocol, vrf=vrf))
+                                  interface=row['interface'] or row['egress'], protocol=protocol, vrf=vrf,
+                                  preference=preference, metric=metric))
     return rows, unknown

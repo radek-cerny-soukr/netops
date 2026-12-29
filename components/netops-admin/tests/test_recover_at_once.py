@@ -12,7 +12,8 @@ from test_execute_exos import make_runtime as exos_runtime, request as exos_requ
 from test_ios import make_runtime as ios_runtime, request as ios_request
 from test_nxos import make_runtime as nxos_runtime, request as nxos_request
 
-from netops_admin import audit, enrollment, exec_ios, exec_nxos, execute, plugin_host
+from netops_admin import audit, enrollment, execute, plugin_host
+from netops_core.plugins.cs.adapter import exec_ios, exec_nxos
 
 exec_exos = plugin_host.xt_layer("adapter.exec_exos")
 SECONDS = 180
@@ -46,7 +47,8 @@ class Lab:
             if (block[0] == "configure terminal" or platform == "exos" and block[0][:6] == "create") and any(
                     "description" in str(line) for line in block):
                 fake.on_apply = None
-                fake.apply(block, self.adapter.prompt_spec(fake.hostname))
+                with plugin_host.converting():
+                    fake.apply(block, self.adapter.prompt_spec(fake.hostname))
                 raise Killed()
 
         self.device.on_apply = kill

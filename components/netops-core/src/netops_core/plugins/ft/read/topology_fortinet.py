@@ -11,6 +11,11 @@ FORTINET = "fortinet"
 PLATFORMS = frozenset({FORTINET})
 
 
+def command_cap(tool: str, platform: str) -> int | None:
+    """Base FortiGate plan. FortiLink and VDOM reads share the same limit."""
+    return 17 if tool == "topology" and platform == FORTINET else None
+
+
 def history_availability(kind, scope, managed_switch, *, call):
     return call("availability", FORTINET, dict(kind=kind, scope=scope, managed_switch=managed_switch))
 

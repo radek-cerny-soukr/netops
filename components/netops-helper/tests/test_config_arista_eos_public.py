@@ -36,12 +36,13 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_cisco_ios, configuration, engine, server
+from netops_core.plugins.cs.read import config_cisco_ios
+from netops_helper import audit as helper_audit, configuration, engine, server
 from netops_core.plugins.ar.read import config_arista_eos_adapter as adapter
 from netops_core.plugins.ar.read.hcfg import EOS_MARKER, EosStreamRedactor
-from netops_helper import config_cisco_ios_adapter
+from netops_core.plugins.cs.read import config_cisco_ios_adapter
 from netops_core.plugins.xt.disclosure import config_exos_adapter
-from netops_helper import config_cisco_xe_adapter
+from netops_core.plugins.cs.read import config_cisco_xe_adapter
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import TargetAuth
 from netops_helper.config_indented import bind_redactor

@@ -63,6 +63,9 @@ def replay(directory):
 
 
 if __name__ == "__main__":
+    from exos_reference import pin_admin_version
+
+    pin_admin_version()
     print(json.dumps(replay(Path(sys.argv[1]))))
     sys.exit()
 

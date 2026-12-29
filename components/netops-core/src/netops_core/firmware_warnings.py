@@ -3,7 +3,8 @@
 import re
 from typing import Callable, Collection, NamedTuple
 
-from . import cisco_identity, nxos_config, platforms, support, tested
+from . import platforms, registry, support, tested
+from .api import Family
 from .support import (  # noqa: F401
     DOCS, firmware_context, firmware_result, observed_identity, observed_model, observed_version,
     with_firmware_warnings,
@@ -30,14 +31,12 @@ def _records(platform):
 _VERSION_TOKEN = r"[0-9][A-Za-z0-9_.()+:-]{0,95}"
 _VERSION = "(" + _VERSION_TOKEN + ")"
 _MODEL = r"([A-Za-z0-9][A-Za-z0-9_.()+:-]{0,95})"
-_MODEL_RECORDS = {
-    "cisco_ios": r"^cisco[ \t]+" + _MODEL + r"[ \t]+\(",
-    "cisco_xe": r"^cisco[ \t]+" + _MODEL + r"[ \t]+\(",
-}
-_IDENTITY_COMMANDS = {
-    "cisco_ios": {"show version"}, "cisco_xe": {"show version"},
-    "cisco_nxos": {"show version"},
-}
+
+
+def __getattr__(name):
+    if name in {"_MODEL_RECORDS", "_IDENTITY_COMMANDS"}:
+        return getattr(registry.layer(Family.CISCO, "identity.ksys"), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def catalog_platform(profile):
@@ -90,7 +89,9 @@ def observe_cli(target, profile, command, status, output):
             if model is not None:
                 support.observe_model(target, platform, model)
         return
-    commands = _IDENTITY_COMMANDS.get(platform, ()) if records is None else records.commands
+    if records is None and platform in platforms.MANIFEST and platforms.MANIFEST[platform].vendor == "cisco":
+        records = registry.layer(Family.CISCO, "identity.ksys").FIRMWARE_RECORDS.get(platform)
+    commands = () if records is None else records.commands
     if platform not in tested.VERIFIED_FIRMWARE or command not in commands:
         return
     version = model = None
@@ -100,12 +101,4 @@ def observe_cli(target, profile, command, status, output):
         output = output.replace("\r", "")
         if records is not None:
             version, model = records.read(output)
-        elif platform == "cisco_nxos":
-            try:
-                model, version = nxos_config.version_identity(output, require_model=False)
-            except ValueError:
-                pass
-        elif platform in {"cisco_ios", "cisco_xe"}:
-            version = cisco_identity.release(output, xe=platform == "cisco_xe")
-            model = _one(_MODEL_RECORDS[platform], output)
     observe(target, platform, version, model)

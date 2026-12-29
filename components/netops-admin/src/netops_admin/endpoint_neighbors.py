@@ -2,7 +2,7 @@
 
 import re
 
-from netops_admin import port_guard
+from netops_admin import plugin_host, port_guard
 from netops_admin.errors import Rejected
 
 
@@ -27,7 +27,8 @@ SWITCH_RETURN_SECONDS = 180
 def retryable_read_errors():
     from netops_admin.access import AccessError
 
-    return AccessError, OSError, EOFError, Rejected, ValueError, LookupError, TypeError, StopIteration
+    return (AccessError, OSError, EOFError, Rejected, *plugin_host.PLUGIN_READ_ERRORS,
+            ValueError, LookupError, TypeError, StopIteration)
 
 
 def _lldp_capabilities(value, *, codes=False):
@@ -140,7 +141,8 @@ def switch_returned(read_neighbors, query, plan, **context):
     if not approved:
         return True
     try:
-        count, observed = read_neighbors(query, plan["key"], **context)
+        with plugin_host.converting():
+            count, observed = read_neighbors(query, plan["key"], **context)
     except retryable_read_errors():
         return False
     return _approved_only(approved, count, observed)
@@ -159,8 +161,7 @@ class ReturnWatch:
       reading (gap); after a PoE cycle a reading of this wait must show it.
     An unreadable link, neighbor list or age confirms nothing; the wait continues until its time limit. The chassis
     counts as absent (a gap) only when read_neighbors returned: the summary parsers refuse an unrecognized or cut-off
-    neighbor list (IOS and IOS XE against their total line with require_complete, NX-OS against its Total line,
-    ExtremeXOS against its closing NOTE line), and such a refusal is an unreadable reading, never a gap."""
+    neighbor list by checking the total or closing line. A refusal counts as an unreadable reading, never a gap."""
 
     def __init__(self, read_neighbors, plan, started, *, ages=None, gap=False, **context):
         self.read_neighbors, self.plan, self.started = read_neighbors, plan, started
@@ -188,7 +189,8 @@ class ReturnWatch:
             return answer
 
         try:
-            count, observed = self.read_neighbors(recorded, self.plan["key"], **self.context)
+            with plugin_host.converting():
+                count, observed = self.read_neighbors(recorded, self.plan["key"], **self.context)
         except retryable_read_errors():
             return False
         if not _pairs(self.approved) <= _pairs(observed):

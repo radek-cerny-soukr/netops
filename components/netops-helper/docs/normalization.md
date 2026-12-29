@@ -229,8 +229,9 @@ Unknown-value handling depends on the accepted command layout:
 - IOS/IOS XE populated IPv6 detail lookups (`Routing entry for`, `Known via`,
   `Routing paths`) support IPv6 next hops and interfaces, ECMP and directly
   connected paths. `Known via "ospf <process>"` becomes `ospf`, including
-  OSPFv3. This layout is tested with documentation fixtures only; all live
-  IOS/IOS XE IPv6 lookups in the repository report `% Route not found`.
+  OSPFv3. For `receive via` and direct paths through `Null0` or `SR0`, the
+  interface is retained with `next_hop: null`. Full IPv6 tables also support
+  direct and local paths through `SR0`.
 - EOS maps complete source codes: `C` → `connected`, `S` → `static`,
   `K` → `kernel`, `O`/`O3` (including `IA`, `E1`, `E2`, `N1`, `N2`) →
   `ospf`, `B`/`B I`/`B E` → `bgp`, `I`/`I L1`/`I L2` → `isis`,
@@ -286,6 +287,31 @@ and interface resets are not flap evidence. No port records means `ok: false`
 and incomplete coverage, including an empty local port filter. See the
 [table sources](tools.md#normalized-tables-switch_read).
 
+## Route attributes
+
+For IPv4 and IPv6, read each `switch_read` route path separately. `preference` and `metric`
+are non-negative integers. `best` and `selected` are booleans. On the platforms below, a
+record omits an attribute when the output does not establish it. An omitted attribute alone
+does not make the answer incomplete. Zero and `false` are measured values.
+
+| Platform | How to read the path |
+|---|---|
+| IOS, IOS XE and Arista EOS | The distance and metric belong to the path, including continuation lines. An IOS asterisk alone does not establish `best`. |
+| NX-OS | Each path keeps its distance and metric. With the unicast legend, `*` sets `best` to true, while `**` and an unmarked path give false. Without that legend the field is absent. |
+| Switch Engine | `Mtr` supplies `metric`. A unicast marker (`*` or `#`) sets `best`. The IPv6 gateway can follow on the next line. |
+| Fabric Engine | `PRF` or `PREF` gives `preference`. `COST` supplies `metric` and remains available as `cost`. A type containing B or E without U sets `best`. The next-hop context is preserved. |
+| FortiOS | Distance gives `preference`. The metric belongs to the route. An explicit `best` applies to the entry, independently of a next hop's forwarding flag. An asterisk by the route code marks a default candidate. |
+| Junos | Preference, metric and `best` (active route) apply to the entry. `selected` applies to each next hop. Two paths can both have `best: true` with only one selected. An entry without a hop omits `selected`. |
+
+FortiOS IPv6 connected-route lookups accept the `VRF=default(0)` heading and report the default VRF.
+
+On Switch Engine, `ssh_read` returns recognized routes for `route_table` and `ipv6_route_table`,
+including their virtual router variants `route_table_vr` and `ipv6_route_table_vr`.
+An IPv4 table needs exactly one route total matching the record count before filtering.
+Only an explicit zero confirms an empty table. A blank reply gives `unparsed` in `switch_read`.
+If the total is missing, repeated or wrong, `switch_read` keeps recognized routes with incomplete
+coverage and `ssh_read` omits normalized records. See [History](history.md) for comparisons with older snapshots.
+
 ## Managed FortiSwitch tables
 
 For the `fortinet` profile, `switch_read` binds `mac_entry` to `managed_switch_mac`
@@ -326,8 +352,8 @@ independently and labels its VLAN evidence `source: configuration`.
 
 FortiOS IPv4 `route` binds to the existing `route_lookup` with an enrolled `ip`,
 or `routing_table` without one. The lookup reuses `triage_routing.route_lookup`;
-the whole-table adapter preserves ECMP and VRF and maps to the same `prefix`,
-`next_hop`, `interface`, `protocol`, `vrf` fields. Connected routes have no gateway.
+the whole-table adapter preserves ECMP and VRF. Both return `prefix`,
+`next_hop`, `interface`, `protocol` and `vrf` with the available [route attributes](#route-attributes). Connected routes have no gateway.
 Unsupported FortiOS tables return `status: unsupported`, `data.field: table` and
 `data.supported_tables` before contacting a device.
 

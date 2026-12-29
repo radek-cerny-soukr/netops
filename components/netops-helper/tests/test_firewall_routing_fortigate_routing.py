@@ -99,7 +99,8 @@ def test_route_table_ipv6_reads_the_whole_table_of_the_80f(monkeypatch):
     assert sent[-1] == "get router info6 routing-table"
     assert result["ok"] is True and result["status"] == "ok" and result["unparsed"] == []
     assert result["records"] == [
-        {"prefix": "::/0", "next_hop": "fe80::10", "interface": "wan1", "protocol": "static", "vrf": "default"},
+        {"prefix": "::/0", "next_hop": "fe80::10", "interface": "wan1", "protocol": "static", "vrf": "default",
+         "preference": 5, "metric": 0},
         {"prefix": "::1/128", "next_hop": None, "interface": "root", "protocol": "connected", "vrf": "default"},
         {"prefix": "2001:db8:1::10/128", "next_hop": None, "interface": "wan1", "protocol": "connected", "vrf": "default"},
         {"prefix": "2001:db8:2::/64", "next_hop": None, "interface": "IPV6", "protocol": "connected", "vrf": "default"}]

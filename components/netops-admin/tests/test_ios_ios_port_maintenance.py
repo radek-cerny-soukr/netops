@@ -19,9 +19,13 @@ from legacy_cycle import legacy_cycle
 from fake_ios import FakeIos, ios_port_maintenance
 from test_ios import make_runtime, steps
 
-from netops_admin import engine, exec_ios, execute, ios, ios_cycle
+from netops_admin import engine, execute, plugin_host
 from netops_admin.errors import Rejected
 from netops_admin.profiles import find_profile, load_profiles
+from netops_core.plugins.cs.adapter import exec_ios
+
+ios = plugin_host.cisco_layer("plan.ios")
+ios_cycle = plugin_host.cisco_layer("adapter.ios_cycle")
 
 FW = "15.2(20200924:215240)"
 PORT = "GigabitEthernet1/3"
@@ -419,7 +423,7 @@ def test_failed_enable_blocks_the_device(tmp_path):
     def break_enable(target, step_lines):
         if "no shutdown" in step_lines:
             calls.append(step_lines)
-            raise ios_cycle.Rejected(["the device went away"])
+            raise Rejected(["the device went away"])
 
     device.on_apply = break_enable
     preview = ios_cycle.preview(runtime, "lab-ios", BOUNCE, cycle(BOUNCE, request_id="ios-port-maintenance-fail-0001", impact=PORT))
@@ -648,7 +652,7 @@ def test_poe_cycle_with_failed_enable_requires_recovery(tmp_path):
 
     def break_enable(target, step_lines):
         if any(line.startswith("power inline auto") for line in step_lines):
-            raise ios_cycle.Rejected(["the device went away"])
+            raise Rejected(["the device went away"])
 
     device.on_apply = break_enable
     preview = ios_cycle.preview(runtime, "lab-ios", POE, cycle(POE, request_id="ios-port-maintenance-fail-0002", impact=PORT))

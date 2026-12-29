@@ -62,11 +62,8 @@ class Layer(_engine.Layer):
         super().__init__(grammars, markers=markers.REGISTRY)
 
 
-# Platform grammars of the default layer (imported here: they build on the decisions above).
-from .grammars import cisco_ios, cisco_nxos, log_cisco_ios, log_cisco_nxos  # noqa: E402
-
-
 def default_grammars() -> tuple[Grammar, ...]:
+    from netops_core import registry
     from netops_core.api import Family
     from netops_core.registry import layer, strict_grammars
 
@@ -74,16 +71,17 @@ def default_grammars() -> tuple[Grammar, ...]:
         # The Switch Engine (EXOS) and Fabric Engine grammars of the Extreme plugin, at their place in the order.
         return layer(Family.EXTREME, "disclosure." + name).GRAMMAR
 
+    ios, nxos, log_ios, log_nxos = registry.layer(Family.CISCO, "disclosure.kmask").grammars()
     return (
-        cisco_ios.GRAMMAR,
-        cisco_nxos.GRAMMAR,
+        ios,
+        nxos,
         layer(Family.ARISTA, "disclosure.disclosure_strict.grammars.arista_eos").GRAMMAR,
         extreme("grammar_exos"),
         layer(Family.JUNIPER, "disclosure.disclosure_strict.grammars.junos").JUNOS,
         layer(Family.RUCKUS, "disclosure.grammar_ruckus").GRAMMAR,
         extreme("grammar_fabric_engine"),
-        log_cisco_ios.GRAMMAR,
-        log_cisco_nxos.GRAMMAR,
+        log_ios,
+        log_nxos,
         layer(Family.ARISTA, "disclosure.disclosure_strict.grammars.log_arista_eos").GRAMMAR,
         layer(Family.JUNIPER, "disclosure.disclosure_strict.grammars.log_junos").GRAMMAR,
         extreme("grammar_log_exos"),

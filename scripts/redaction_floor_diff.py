@@ -240,7 +240,7 @@ def _platform_layers(platform: str, stem: str, relative: str, text: str):
         if _LOG_READ.search(stem):
             layers.append(("redact_device_log", lambda value: sanitize.redact_device_log(value, platform="cisco_ios")))
         if query(FHRP):
-            from netops_helper.triage_health import xe_redact_fhrp
+            from netops_core.plugins.cs.read.fhrp import xe_redact_fhrp
             layers.append(("xe_redact_fhrp", xe_redact_fhrp))
     elif platform == "nxos":
         name = query(NXOS_MANAGEMENT)
@@ -250,7 +250,7 @@ def _platform_layers(platform: str, stem: str, relative: str, text: str):
         if _LOG_READ.search(stem):
             layers.append(("redact_device_log", lambda value: sanitize.redact_device_log(value, platform="cisco_nxos")))
         if query(FHRP):
-            from netops_helper.triage_health import xe_redact_fhrp
+            from netops_core.plugins.cs.read.fhrp import xe_redact_fhrp
             layers.append(("xe_redact_fhrp", xe_redact_fhrp))
     elif platform == "eos":
         name = query(EOS_MANAGEMENT)
@@ -749,11 +749,15 @@ def config_kind(platform, relative, text):
     from netops_helper import sanitize
     stem = Path(relative).stem.lower()
     if platform in ("cisco_ios", "cisco_xe") and _IOS_CONFIG.search(text):
-        from netops_helper import config_cisco_ios
+        from netops_helper import plugin_host
+        plugin_host.host()
+        config_cisco_ios = plugin_host.cs_layer("read.config_cisco_ios")
         return "config", lambda value: _stream(config_cisco_ios.StreamRedactor((), "all"), value)
     if platform == "cisco_nxos" and _NXOS_CONFIG.search(text):
         from netops_helper import config_indented
-        return "config", lambda value: _stream(config_indented.NxosStreamRedactor((), "all"), value)
+        config_indented.bind_adapter()
+        from netops_core.plugins.cs.read.hcfg import NxosStreamRedactor
+        return "config", lambda value: _stream(NxosStreamRedactor((), "all"), value)
     if platform == "arista_eos" and _EOS_CONFIG.search(text):
         from netops_helper import config_indented, plugin_host
         grammar = plugin_host.family_layer(platform, "read.hcfg").EosStreamRedactor

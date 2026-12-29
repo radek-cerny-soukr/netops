@@ -9,13 +9,17 @@ import pytest
 from enrollment_helpers import certify
 from fake_ios import short
 from fake_iosxe_acl import G82Ios
-from netops_admin import exec_ios, execute, ios, ios_acl, mcp_server
+from netops_admin import execute, mcp_server, plugin_host
 from netops_admin.access import AccessError
 from test_ios import make_runtime
 from test_ios_ios_port_ownership import acl, baseline, batch, description
 from test_ios_xe_access_control import ACCOUNTS, BASELINE
 from test_ios_xe_system_services import XEServiceTransport
 from test_mcp_server import call
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
+ios_acl = plugin_host.cisco_layer("plan.ios_acl")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "ios_xe_port_ownership"
 TARGET = "lab-ios"

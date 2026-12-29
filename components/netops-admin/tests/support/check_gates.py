@@ -26,6 +26,13 @@ def _family_gates(name):
     return module
 
 
+_CS_SPEC = importlib.util.spec_from_file_location(
+    "cs_odkazy", Path(__file__).resolve().parents[3] / "netops-core/tests/support/cs_odkazy.py",
+)
+CS_SOURCES = importlib.util.module_from_spec(_CS_SPEC)
+_CS_SPEC.loader.exec_module(CS_SOURCES)
+
+
 LINUX = _family_gates("gates_linux")
 RUCKUS = _family_gates("gates_ruckus")
 SWITCHES = _family_gates("gates_switches")
@@ -48,39 +55,32 @@ LX = "netops_core.plugins.lx"
 RU = "netops_core.plugins.ru"
 # The accessors of plugin_host: name -> (plugin package, member of Family). lx_layer and ru_layer are checked like
 # xt_layer; their allowances are in gates_linux.py and gates_ruckus.py.
-ACCESSORS = {"xt_layer": (XT, "EXTREME"), "lx_layer": (LX, "LINUX"), "ru_layer": (RU, "RUCKUS")}
+ACCESSORS = {"cisco_layer": ("netops_core.plugins.cs", "CISCO"),
+             "xt_layer": (XT, "EXTREME"), "lx_layer": (LX, "LINUX"), "ru_layer": (RU, "RUCKUS")}
 XT_MANAGEMENT_EXOS = {XT + ".audit": frozenset(("management_exos",))}
 XT_FABRIC_ENGINE = {XT + ".identity": frozenset(("fabric_engine",))}
 XT_FABRIC_PLANNERS = {XT + ".plan": frozenset(("fabric_engine_l2", "fabric_engine_l3"))}
 # The write layers that a module or one of its parts takes, by name.
 XT_WRITE_IMPORTS = (
     ("cli.py", "plan", ("exos_poe",)),
-    ("ios_cycle.py", "plan", ("exos_poe",)),
     ("engine.py", "plan", ("exos", "fabric_engine_admin")),
-    ("legacy.py", "plan", ("fabric_engine_fabric",)),
+    ("operation_host.py", "plan", ("fabric_engine_fabric",)),
     ("mcp_server.py", "plan", ("exos_poe", "fabric_engine_pair")),
     ("execute.py", "adapter", ("exec_exos", "exec_exos_acl")),
 )
 # Files that the division of a shared module or a later plan point creates: (originals, files). Each new file has the
 # import rules of the files it comes from, also before it exists.
 PARTS = (
-    (("access.py",), ("family_cisco_device_access.py",)),
-    (("cli.py", "mcp_server.py"), ("family_cisco_cli.py",)),
-    (("config.py", "profiles.py", "request.py"), ("family_cisco_profile_rules.py",)),
     (("engine.py",), (
         "engine_build.py", "engine_build_commands.py", "engine_build_document.py", "engine_build_input.py",
         "engine_build_state.py", "engine_digest.py", "engine_operations.py", "engine_read.py", "engine_state.py",
-        "engine_values.py", "engine_verify.py", "family_cisco_build_commands.py", "family_cisco_build_document.py",
-        "family_cisco_build_input.py", "family_cisco_build_state.py", "family_cisco_operations.py",
-        "family_cisco_state.py", "family_cisco_stored.py", "family_cisco_verify.py",
+        "engine_values.py", "engine_verify.py",
     )),
     (("execute.py",), (
         "execute_adapters.py", "execute_apply.py", "execute_change.py", "execute_clear.py",
         "execute_compensating.py", "execute_fabric_engine.py", "execute_fabric_engine_ops.py",
         "execute_journal.py", "execute_prepare.py", "execute_preview.py", "execute_recover.py",
         "execute_return.py", "execute_unblock.py", "execute_undo.py", "execute_values.py", "execute_wait.py",
-        "family_cisco_apply.py", "family_cisco_change.py", "family_cisco_clear.py", "family_cisco_dispatch.py",
-        "family_cisco_prepare.py", "family_cisco_recover.py", "family_cisco_return.py", "family_cisco_undo.py",
     )),
 )
 ORIGINS = {part: originals for originals, files in PARTS for part in files}
@@ -219,13 +219,6 @@ FILE_RULES = {
                                              "_without_defaults", "is_isolated_plan", "tracks_policy_uuid")),
     }),
     "enrollment.py": (EXECUTION_MODULES | {"copy"}, {}),
-    "exec_ios.py": (EXECUTION_MODULES, {}),
-    # The NX-OS save diff masks secret values with the shared Cisco dialect rules (pure text rules).
-    # firmware_warnings: the release that the snapshot of the same call names (no I/O)
-    "exec_nxos.py": (EXECUTION_MODULES, {"netops_core": frozenset(("firmware_warnings",)),
-                                         "netops_core.disclosure": frozenset(("secret_syntax_cisco",))}),
-    # These helpers normalize local selector text for policy checks.
-    "ios.py": (PLANNING_MODULES, {"netops_core.port_protection": frozenset(("IOS_PORT_NAMES",))}),
     "oneshot.py": (PLANNING_MODULES, {
         "netops_core.host": frozenset(("role_callback",)),
         "netops_core.port_protection": frozenset(("port_name", "port_protected")),
@@ -282,15 +275,13 @@ FILE_RULES = {
     }),
 }
 PATH_RULES = {
-    # The adapter of the Admin role to the Core registry (1.0.24): the role imports Core, never the reverse; no I/O.
-    "src/netops_admin/legacy.py": (PLANNING_MODULES, {
-        "collections.abc": frozenset(("Callable", "Mapping")),
-        "types": frozenset(("MappingProxyType",)),
-        "netops_core": frozenset(("legacy",)),
+    # The host validates requests and pins native operations without I/O.
+    "src/netops_admin/operation_host.py": (PLANNING_MODULES, {
+        "collections.abc": frozenset(("Mapping",)),
         "netops_core.profile_request": frozenset(("BATCH", "ProfileBatch", "Request")),
         "contextlib": frozenset(("contextmanager", "nullcontext")),
         "netops_core.api": frozenset(("AdminDisclosure", "Apply", "CapabilityKind", "MissingOperation", "Plan",
-                                      "PluginResources", "Preview", "Undo")),
+                                      "Preview", "Undo")),
         "netops_core.host": frozenset(("operation_context",)),
         "netops_core.platforms": frozenset(("MANIFEST",)),
         "netops_core.domain": frozenset(("Operation", "Role")),
@@ -323,11 +314,15 @@ PATH_RULES = {
         "collections.abc": frozenset(("MutableMapping",)),
         "contextlib": frozenset(("nullcontext", "contextmanager")),
         "types": frozenset(("ModuleType", "SimpleNamespace")),
-        "typing": frozenset(("TYPE_CHECKING", "get_type_hints")),
+        "typing": frozenset(("TYPE_CHECKING", "get_protocol_members", "get_type_hints")),
         "netops_core": frozenset(("api", "rules")),
         "netops_core.api": frozenset(("PluginResources",)),
         "netops_core.domain": frozenset(("Operation", "Role")),
+        "netops_core.disclosure": frozenset(("secret_syntax_indented",)),
         "netops_core.host": frozenset(("AdminHost", "ConvertingObject", *SWITCHES.HOST_SERVICES,
+                                      "CiscoAccess", "CiscoAccounts", "CiscoConfig", "CiscoEndpointNeighbors",
+                                      "CiscoEngine", "CiscoExecution", "CiscoOneshot", "CiscoPoe", "CiscoProfiles",
+                                      "CiscoSave", "CiscoSecrets", "CiscoSlots",
                                       "bind_group", "converting_errors",
                                       "operation_context", "role_service")),
         "netops_core.registry": frozenset(("Registry", "layer", "role_family")),
@@ -339,19 +334,10 @@ PATH_RULES = {
                                            "MIN_STEPS", "step_request_id")),
     }),
     "src/netops_admin/changeset/model.py": (PLANNING_MODULES, {
-        "netops_core": frozenset(("changeset",)),
+        "netops_core": frozenset(("changeset", "registry")),
+        "netops_core.api": frozenset(("Family",)),
         "netops_core.changeset": frozenset(("difference", "input_metadata", "matches", "preview_digest",
                                            "sha", "step_request_id", "text", "undo_digest")),
-    }),
-    # Cisco planners parse exact thresholds, cache profile dispatch and check protected selectors.
-    "src/netops_admin/cisco_l2_guard.py": (PLANNING_MODULES, {"decimal": frozenset(("Decimal",))}),
-    "src/netops_admin/cisco_routing.py": (PLANNING_MODULES, {"functools": frozenset(("lru_cache",))}),
-    "src/netops_admin/cisco_snmp_vacm.py": (PLANNING_MODULES, {"collections": frozenset(("Counter",))}),
-    "src/netops_admin/cisco_port_settings.py": (PLANNING_MODULES, {
-        "netops_core.port_protection": frozenset(("port_protected",)),
-    }),
-    "src/netops_admin/cisco_forwarding_guard.py": (PLANNING_MODULES, {
-        "netops_core.port_protection": frozenset(("port_protected",)),
     }),
     # Only the registered execution adapters use the ADC probe and certificate libraries.
     "src/netops_admin/fortinet_execution.py": (PLANNING_MODULES, {
@@ -387,33 +373,640 @@ PATH_RULES = {
         "netops_core": frozenset(("api", "readiness")),
         "netops_core.disclosure_strict.reporting": frozenset(("disclosure_report",)),
     }),
-    # IOS save computes a configuration diff in memory, masks secret values and names its redaction version.
-    "src/netops_admin/ios_save.py": (PLANNING_MODULES, {
-        "difflib": frozenset(("SequenceMatcher",)),
-        "netops_core.secret_classes": frozenset(("ADMIN_SNAPSHOT_INPUTS", "SECRET_CLASS_REDACTION_VERSION")),
-        "netops_core.disclosure": frozenset(("secret_syntax_cisco",)),
-    }),
-    # Operator-only IOS export uses the pinned SSH client and the shared private archive helpers.
-    "src/netops_admin/backup_ios.py": (PLANNING_MODULES | {"fcntl", "os"}, {
-        "hmac": frozenset(("compare_digest",)),
-        "netops_core": frozenset(("hostkey", "legacy_ssh", "ssh", "tested", "vault")),
-        "netops.files": frozenset(("write_private",)),
-    }),
-    # Operator-only NX-OS export uses pinned SSH and shared private file helpers.
-    "src/netops_admin/backup_nxos.py": (PLANNING_MODULES | {"fcntl", "os"}, {
-        "hmac": frozenset(("compare_digest",)),
-        "netops_core": frozenset(("hostkey", "nxos_config", "ssh")),
-        "netops_core.vault": frozenset(("Credential", "VaultError")),
-        "netops.files": frozenset(("read_private", "write_private")),
-    }),
-    # Operator-only IOS XE export uses fixed SSH reads and the shared private archive helpers.
-    "src/netops_admin/backup_xe.py": (PLANNING_MODULES | {"fcntl", "os"}, {
-        "hmac": frozenset(("compare_digest",)),
-        "netops_core": frozenset(("hostkey", "legacy_ssh", "ssh", "vault")),
-        "netops.files": frozenset(("write_private",)),
-    }),
 }
 PATH_RULES.update(SWITCHES.path_rules(PLANNING_MODULES))
+# The ten connectors have a separate, reviewed host API. Sibling imports remain path-specific.
+CS = "netops_core/plugins/cs/"
+CS_HOST = {"netops_core.host": frozenset(("Role", "current_host"))}
+CS_ROLE = {"netops_core.domain": frozenset(("Role",))}
+CS_PARTIAL = {"functools": frozenset(("partial",))}
+CS_PLAN = {**CS_PARTIAL, "types": frozenset(("SimpleNamespace",))}
+CS_CONNECTORS = {
+    "adapter/aacct.py": CS_PARTIAL,
+    "adapter/aapply.py": {},
+    "adapter/aback.py": {**CS_ROLE, **CS_PARTIAL, "netops_core.api": frozenset(("Rejected",))},
+    "adapter/acli.py": {"netops_core.changeset": frozenset(("check_trunk_addition", "refuse"))},
+    "adapter/aprep.py": {**CS_ROLE, "types": frozenset(("ModuleType",))},
+    "adapter/bindings.py": {
+        "collections.abc": frozenset(("Iterable",)),
+        "netops_core": frozenset(("api",)),
+        "netops_core.domain": frozenset(("Operation", "Role")),
+        "netops_core.platforms": frozenset(("MANIFEST",)),
+        "netops_core.profile_request": frozenset(("BATCH", "ProfileBatch", "Request")),
+    },
+    "plan/aplan.py": CS_PLAN,
+    "plan/aread.py": {**CS_ROLE, **CS_PLAN, "netops_core.api": frozenset(("Rejected", "STATE_UNREADABLE"))},
+    "plan/areq.py": {**CS_ROLE, "netops_core.api": frozenset(("Rejected", "VALUE_INVALID")),
+                     "netops_core.admin_gate": frozenset(("NOT_GATED",))},
+    "plan/bindings.py": {"collections.abc": frozenset(("Iterable",))},
+}
+
+
+# Each entry lists the exact plain imports and the members allowed in from-imports.
+# Keep relative names verbatim. A change of depth or a different sibling requires a review.
+def _cs_rule(plain, members):
+    return frozenset(plain.split()), {key: frozenset(names.split()) for key, names in members.items()}
+
+
+CS_IMPORTS = {
+    "adapter/aacct.py": _cs_rule("re", {
+        ".": "family_cisco_device_access",
+        "..plan": "cisco_accounts",
+        "__future__": "annotations",
+    }),
+    "adapter/aapply.py": _cs_rule("", {
+        ".": "family_cisco_apply family_cisco_change family_cisco_clear family_cisco_dispatch",
+    }),
+    "adapter/aback.py": _cs_rule("", {
+        ".": (
+            "backup_xe family_cisco_dispatch family_cisco_recover family_cisco_return family_cisco_undo "
+             "ios_cycle"),
+        "..plan.cisco_accounts": "FIELD",
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+    }),
+    "adapter/acli.py": _cs_rule("", {
+        ".": "backup_ios backup_nxos backup_xe exec_nxos family_cisco_cli ios_cycle",
+        "..plan": "ios ios_services",
+    }),
+    "adapter/aprep.py": _cs_rule("", {
+        ".": "cisco_identity family_cisco_apply family_cisco_prepare",
+        "..plan": "cisco_port_settings cisco_snmp_profile ios iosxe_wlc_profiles nxos",
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+    }),
+    "adapter/backup_ios.py": _cs_rule("fcntl hashlib json os re", {
+        "..plan": "ios",
+        "hmac": "compare_digest",
+        "netops_core": "hostkey legacy_ssh ssh tested vault",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.files": "write_private",
+        "netops_core.host": "current_host",
+        "pathlib": "Path",
+    }),
+    "adapter/backup_nxos.py": _cs_rule("fcntl hashlib json os re", {
+        "..identity": "nxos_config",
+        "hmac": "compare_digest",
+        "netops_core": "hostkey ssh tested",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.files": "read_private write_private",
+        "netops_core.host": "current_host",
+        "netops_core.vault": "Credential VaultError",
+        "pathlib": "Path",
+    }),
+    "adapter/backup_xe.py": _cs_rule("fcntl hashlib json os re", {
+        "..plan": "ios",
+        "hmac": "compare_digest",
+        "netops_core": "hostkey legacy_ssh ssh tested vault",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.files": "write_private",
+        "netops_core.host": "current_host",
+        "pathlib": "Path",
+    }),
+    "adapter/bindings.py": _cs_rule("json", {
+        ".": "exec_nxos",
+        "..plan.bindings": "profile_files",
+        "dataclasses": "dataclass",
+    }),
+    "adapter/cisco_endpoint_neighbors.py": _cs_rule("ipaddress re", {
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/cisco_forwarding_guard.py": _cs_rule("ipaddress re", {
+        ".": "exec_ios exec_nxos",
+        "..plan": "cisco_port_settings cisco_routing ios nxos",
+        "netops_core.api": "Rejected without_own_code",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.port_protection": "port_protected",
+    }),
+    "adapter/cisco_identity.py": _cs_rule("hashlib re", {
+        ".": "exec_ios exec_nxos",
+        "..plan": "cisco_accounts cisco_management_auth cisco_port_settings cisco_snmp_profile ios nxos",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/cisco_maintenance.py": _cs_rule("hashlib re", {
+        ".": "cisco_restore",
+        "..plan": "ios nxos",
+        "..plan.cisco_routing": "Row Scope flag paths row",
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+    }),
+    "adapter/cisco_restore.py": _cs_rule("hashlib re", {
+        ".": "exec_nxos ios_save",
+        "..plan": "cisco_routing ios nxos",
+        "__future__": "annotations",
+        "dataclasses": "dataclass replace",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/exec_ios.py": _cs_rule("datetime hashlib ipaddress re", {
+        ".": (
+            "cisco_endpoint_neighbors cisco_forwarding_guard cisco_identity exec_ios_vlan ios_port_guard "
+             "ios_save"),
+        "..plan": (
+            "cisco_acl_objects cisco_edge_gateway cisco_ios_rib cisco_management_auth cisco_port_auth "
+             "cisco_port_settings cisco_routing cisco_tracking_profiles cisco_vrf_profiles ios ios_acl"),
+        "__future__": "annotations",
+        "netops_core.api": (
+            "ADMIN_CONFIGURATION_INVALID ANSWER_UNREADABLE DEVICE_STATE_CHANGED OBJECT_MISSING "
+             "OPERATION_UNFINISHED PRECONDITION_FAILED Rejected VALUE_INVALID without_own_code"),
+        "netops_core.domain": "Role",
+        "netops_core.host": "CiscoExecution current_host",
+        "time": "monotonic",
+    }),
+    "adapter/exec_ios_vlan.py": _cs_rule("re", {
+        ".": "exec_ios",
+        "..plan": "ios",
+        "netops_core.api": "OBJECT_IN_USE OUTSIDE_PROFILE Rejected",
+    }),
+    "adapter/exec_nxos.py": _cs_rule(
+        "datetime hashlib ipaddress json netops_core.plugins.cs.adapter.cisco_endpoint_neighbors "
+         "netops_core.plugins.cs.adapter.cisco_forwarding_guard "
+         "netops_core.plugins.cs.adapter.cisco_identity netops_core.plugins.cs.adapter.nxos_clear "
+         "netops_core.plugins.cs.plan.cisco_acl_objects netops_core.plugins.cs.plan.cisco_port_settings "
+         "netops_core.plugins.cs.plan.cisco_routing netops_core.plugins.cs.plan.cisco_vrf_profiles "
+         "netops_core.plugins.cs.plan.nxos netops_core.plugins.cs.plan.nxos_overlay_profiles re time", {
+        "..disclosure": "secret_syntax_cisco",
+        "__future__": "annotations",
+        "netops_core": "firmware_warnings jsontext",
+        "netops_core.api": (
+            "ANSWER_UNREADABLE DEVICE_STATE_CHANGED PRECONDITION_FAILED Rejected SnapshotRejected"),
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.plan_state": "_refuse_clear",
+    }),
+    "adapter/family_cisco_apply.py": _cs_rule("", {
+        ".": "cisco_maintenance cisco_restore exec_ios",
+        "..plan": (
+            "cisco_bgp_profiles cisco_capture_profiles cisco_port_settings cisco_routing "
+             "cisco_snmp_profile ios"),
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_build_commands.py": _cs_rule("", {
+        ".": "cisco_identity",
+        "..plan": "cisco_port_settings cisco_routing cisco_snmp_vacm ios nxos",
+        "__future__": "annotations",
+        "netops_core.api": "DEVICE_STATE_CHANGED Rejected STATE_UNREADABLE",
+    }),
+    "adapter/family_cisco_build_document.py": _cs_rule("", {
+        "..plan": "cisco_edge_gateway cisco_routing cisco_snmp_vacm ios nxos",
+        "__future__": "annotations",
+        "netops_core.api": "OUTSIDE_PROFILE Rejected",
+    }),
+    "adapter/family_cisco_build_input.py": _cs_rule("", {
+        ".": "cisco_identity",
+        "..plan": (
+            "cisco_management_auth cisco_port_auth cisco_port_settings cisco_routing cisco_snmp_profile "
+             "cisco_snmp_vacm ios nxos"),
+        "..plan.areq": "profiles__CISCO_EXEC_ACTIONS",
+        "__future__": "annotations",
+        "netops_core.api": "OBJECT_PROTECTED Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_build_state.py": _cs_rule("", {
+        "..plan": "cisco_tracking_profiles ios nxos",
+        "__future__": "annotations",
+        "netops_core.api": "ACTION_UNSUPPORTED OUTSIDE_PROFILE Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.plan_state": "_without_defaults",
+    }),
+    "adapter/family_cisco_change.py": _cs_rule("", {
+        ".": "exec_nxos ios_cycle",
+        "..plan": (
+            "cisco_accounts cisco_capture_profiles cisco_management_auth cisco_port_settings "
+             "cisco_snmp_profile ios"),
+        "__future__": "annotations",
+        "netops_core.api": "ANSWER_UNREADABLE DEVICE_STATE_CHANGED Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_clear.py": _cs_rule("", {
+        ".": "cisco_restore exec_ios exec_nxos family_cisco_dispatch family_cisco_prepare ios_save "
+             "nxos_clear",
+        "..plan": "cisco_bgp_profiles cisco_capture_profiles cisco_port_auth cisco_routing ios nxos",
+        "__future__": "annotations",
+        "netops_core.api": "AccessError Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host role_callback",
+    }),
+    "adapter/family_cisco_cli.py": _cs_rule("netops_core.plugins.cs.plan.ios", {
+        ".": "exec_nxos",
+        "..plan": "ios",
+        "__future__": "annotations",
+    }),
+    "adapter/family_cisco_device_access.py": _cs_rule("re", {
+        "..plan": "ios ios_acl",
+        "__future__": "annotations",
+        "netops_core": "vault",
+    }),
+    "adapter/family_cisco_dispatch.py": _cs_rule("netops_core.plugins.cs.plan.cisco_capture_profiles", {
+        ".": "cisco_restore exec_ios exec_ios_vlan exec_nxos ios_save nxos_clear",
+        "..plan": "cisco_accounts ios nxos",
+        "__future__": "annotations",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_operations.py": _cs_rule(
+        "netops_core.plugins.cs.plan.cisco_edge_gateway netops_core.plugins.cs.plan.cisco_routing "
+         "netops_core.plugins.cs.plan.ios", {
+        ".": "cisco_restore ios_save nxos_clear",
+        "..plan": (
+            "cisco_bgp_profiles cisco_capture_profiles cisco_management_auth cisco_port_auth "
+             "cisco_routing ios nxos"),
+        "__future__": "annotations",
+        "netops_core": "__version__ tested",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.plan_state": "PLAN_FORMAT",
+    }),
+    "adapter/family_cisco_prepare.py": _cs_rule("re", {
+        ".": "cisco_maintenance cisco_restore exec_ios exec_nxos family_cisco_operations ios_save "
+             "nxos_clear",
+        "..plan": (
+            "cisco_accounts cisco_bgp_profiles cisco_capture_profiles cisco_port_settings cisco_routing "
+             "cisco_snmp_profile cisco_snmp_vacm ios nxos"),
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+        "netops_core.api": "Rejected SNAPSHOT_FIRMWARE_MISMATCH",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_profile_rules.py": _cs_rule("", {
+        "..plan": "cisco_port_settings cisco_snmp_profile",
+        "__future__": "annotations",
+    }),
+    "adapter/family_cisco_recover.py": _cs_rule("", {
+        ".": "exec_nxos ios_cycle",
+        "..plan": (
+            "cisco_accounts cisco_bgp_profiles cisco_capture_profiles cisco_management_auth cisco_routing "
+             "cisco_snmp_profile iosxe_wlc_profiles"),
+        "__future__": "annotations",
+        "netops_core.api": "ADMIN_CONFIGURATION_INVALID AccessError Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_return.py": _cs_rule("", {
+        ".": "exec_ios",
+        "..plan": "cisco_snmp_vacm ios",
+        ".family_cisco_dispatch": (
+            "IOS_ENROLLMENT_EXPIRY_RESERVE_SECONDS IOS_ENROLLMENT_FINAL_READ_SECONDS "
+             "IOS_ENROLLMENT_RESERVE_BY_FIRMWARE IOS_ENROLLMENT_TIMER_WAITS"),
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_state.py": _cs_rule("", {
+        ".": "cisco_identity nxos_clear",
+        "..plan": (
+            "cisco_accounts cisco_bgp_profiles cisco_capture_profiles cisco_edge_gateway "
+             "cisco_management_auth cisco_port_settings cisco_routing cisco_snmp_profile cisco_snmp_vacm "
+             "cisco_tracking_profiles ios nxos"),
+        "__future__": "annotations",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_stored.py": _cs_rule(
+        "netops_core.plugins.cs.adapter.cisco_maintenance netops_core.plugins.cs.adapter.cisco_restore "
+         "netops_core.plugins.cs.adapter.ios_save netops_core.plugins.cs.plan.cisco_accounts "
+         "netops_core.plugins.cs.plan.cisco_bgp_profiles "
+         "netops_core.plugins.cs.plan.cisco_capture_profiles "
+         "netops_core.plugins.cs.plan.cisco_edge_gateway netops_core.plugins.cs.plan.cisco_port_settings "
+         "netops_core.plugins.cs.plan.cisco_routing netops_core.plugins.cs.plan.cisco_snmp_profile "
+         "netops_core.plugins.cs.plan.cisco_snmp_vacm netops_core.plugins.cs.plan.ios "
+         "netops_core.plugins.cs.plan.nxos re", {
+        "__future__": "annotations",
+        "netops_core.api": "Rejected STATE_UNREADABLE",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "adapter/family_cisco_undo.py": _cs_rule("", {
+        ".": "cisco_restore ios_save",
+        "..plan": (
+            "cisco_accounts cisco_capture_profiles cisco_snmp_profile cisco_snmp_vacm "
+             "cisco_tracking_profiles iosxe_wlc_profiles nxos"),
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+    }),
+    "adapter/family_cisco_verify.py": _cs_rule("", {
+        ".": "cisco_identity",
+        "..plan": (
+            "cisco_edge_gateway cisco_port_settings cisco_routing cisco_snmp_profile "
+             "cisco_tracking_profiles ios"),
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+    }),
+    "adapter/ios_cycle.py": _cs_rule("json", {
+        ".": "exec_ios",
+        "..plan": "ios",
+        "__future__": "annotations",
+        "netops_core.api": "ANSWER_UNREADABLE DEVICE_STATE_CHANGED Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host role_callback",
+    }),
+    "adapter/ios_port_guard.py": _cs_rule("ipaddress netops_core.plugins.cs.plan.ios re", {
+        "__future__": "annotations",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.plugins.cs.identity.ksys": "IOS_PORT_NAMES",
+    }),
+    "adapter/ios_save.py": _cs_rule("hashlib netops_core.disclosure.secret_syntax_indented re", {
+        "..plan": "ios ios_acl",
+        "__future__": "annotations",
+        "difflib": "SequenceMatcher",
+        "netops_core.api": "Rejected",
+        "netops_core.disclosure.secret_syntax_indented": "Masker",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.secret_classes": "ADMIN_SNAPSHOT_INPUTS SECRET_CLASS_REDACTION_VERSION",
+    }),
+    "adapter/nxos_clear.py": _cs_rule("hashlib ipaddress re", {
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+        "netops_core.api": "Rejected",
+    }),
+    "plan/aplan.py": _cs_rule("", {
+        "..adapter": (
+            "family_cisco_build_commands family_cisco_build_document family_cisco_build_input "
+             "family_cisco_build_state family_cisco_state"),
+    }),
+    "plan/aread.py": _cs_rule("re", {
+        ".": "cisco_routing ios nxos",
+        "..adapter": "family_cisco_operations family_cisco_state family_cisco_stored family_cisco_verify",
+        "__future__": "annotations",
+    }),
+    "plan/areq.py": _cs_rule("re", {
+        ".": "cisco_accounts cisco_port_settings cisco_routing cisco_snmp_profile ios nxos",
+        "..adapter": "cisco_identity family_cisco_profile_rules nxos_clear",
+        ".ios": "canonical_address",
+        ".nxos": "canonical_address",
+        "importlib": "resources",
+    }),
+    "plan/bindings.py": _cs_rule("", {
+        "..": "MANIFEST",
+        "pathlib": "Path",
+    }),
+    "plan/cisco_accounts.py": _cs_rule("re", {
+        ".": "cisco_management_auth cisco_port_settings cisco_snmp_profile ios nxos",
+        ".cisco_port_settings": "_check_query",
+        "dataclasses": "replace",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "plan/cisco_acl_objects.py": _cs_rule("ipaddress re", {
+        ".": "ios_acl",
+        ".cisco_routing": "IP NAME Row Scope paths prefix read_operational refuse render",
+        "__future__": "annotations",
+    }),
+    "plan/cisco_bfd_profiles.py": _cs_rule("re", {
+        ".": "cisco_routing",
+        "..adapter": "cisco_forwarding_guard",
+    }),
+    "plan/cisco_bgp_profiles.py": _cs_rule("ipaddress re", {
+        ".": "ios",
+        "..adapter": "nxos_clear",
+        ".cisco_route_policy": "route_map_clauses",
+        ".cisco_routing": (
+            "IP NAME NUMBER READ_ERROR Row Scope connected_interface flag ipv4 paths prefix refuse row"),
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "plan/cisco_capture_profiles.py": _cs_rule(
+        "hashlib ipaddress netops_core.plugins.cs.plan.cisco_routing re", {
+        ".": "cisco_port_settings ios nxos",
+        "..adapter": "cisco_forwarding_guard exec_ios",
+        "dataclasses": "dataclass",
+        "netops_core.profile_request": "Request",
+    }),
+    "plan/cisco_edge_gateway.py": _cs_rule("ipaddress re", {
+        ".": "cisco_acl_objects cisco_ios_rib cisco_vrf_profiles ios",
+        ".cisco_routing": (
+            "INTERFACE IP NAME Row Scope connected_interface flag interface_networks ipv4 paths prefix "
+             "protected_interfaces read_operational refuse render row"),
+        "__future__": "annotations",
+    }),
+    "plan/cisco_forwarding_profiles.py": _cs_rule("re", {
+        ".": "cisco_port_settings cisco_routing nxos nxos_vlan_usage",
+        "..adapter": "cisco_forwarding_guard",
+    }),
+    "plan/cisco_igp_profiles.py": _cs_rule("ipaddress re", {
+        ".cisco_routing": "IP NUMBER Scope flag interface_networks ipv4 paths refuse row",
+        "__future__": "annotations",
+    }),
+    "plan/cisco_ios_rib.py": _cs_rule("ipaddress re", {
+        ".": "ios",
+        ".cisco_routing": "INTERFACE IP read_operational refuse",
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+    }),
+    "plan/cisco_l2_access.py": _cs_rule("", {
+    }),
+    "plan/cisco_l2_guard.py": _cs_rule("re", {
+        "decimal": "Decimal",
+    }),
+    "plan/cisco_link_profile.py": _cs_rule("re", {
+        "netops_core.api": "Rejected",
+    }),
+    "plan/cisco_management_auth.py": _cs_rule("re", {
+        ".": "cisco_port_settings ios",
+        ".cisco_port_settings": "Setting",
+        "netops_core.api": "Rejected",
+    }),
+    "plan/cisco_port_auth.py": _cs_rule("re", {
+        ".": "cisco_port_settings ios",
+        ".cisco_port_settings": "Setting choices toggle",
+        "netops_core.api": "Rejected",
+    }),
+    "plan/cisco_port_settings.py": _cs_rule("hashlib netops_core.plugins.cs.plan.cisco_port_auth re", {
+        ".": "cisco_l2_access cisco_l2_guard cisco_link_profile ios nxos nxos_vlan_usage",
+        "..adapter": "cisco_forwarding_guard exec_ios exec_nxos",
+        ".ios": "vlan_numbers vlan_text",
+        "dataclasses": "dataclass",
+        "netops_core.api": "Rejected without_own_code",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+        "netops_core.port_protection": "port_protected",
+    }),
+    "plan/cisco_qos_profiles.py": _cs_rule("netops_core.plugins.cs.plan.cisco_routing re", {
+        "..adapter": "cisco_forwarding_guard",
+    }),
+    "plan/cisco_route_policy.py": _cs_rule("re", {
+        ".cisco_routing": (
+            "IP NAME Row Scope connected_interface interface_networks ipv4 paths prefix refuse row"),
+        "__future__": "annotations",
+    }),
+    "plan/cisco_routing.py": _cs_rule("hashlib ipaddress re", {
+        ".": (
+            "cisco_acl_objects cisco_bfd_profiles cisco_bgp_profiles cisco_capture_profiles "
+             "cisco_edge_gateway cisco_forwarding_profiles cisco_igp_profiles cisco_qos_profiles "
+             "cisco_route_policy cisco_tracking_profiles cisco_vrf_profiles ios_ap_profile "
+             "iosxe_wlc_profiles nxos_overlay_profiles"),
+        "..adapter": "cisco_maintenance",
+        ".cisco_edge_gateway": "NAT_VFR NAT_VFR_FIELD",
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+        "functools": "lru_cache",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "plan/cisco_snmp_profile.py": _cs_rule("hashlib re", {
+        ".": "cisco_port_settings cisco_snmp_vacm ios nxos",
+        "..adapter": "cisco_identity",
+        ".cisco_port_settings": "_check_query",
+        "ipaddress": "IPv4Address",
+        "netops_core": "__version__",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "plan/cisco_snmp_vacm.py": _cs_rule("re", {
+        ".": "cisco_port_settings ios",
+        "collections": "Counter",
+        "netops_core.api": "Rejected",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "plan/cisco_tracking_profiles.py": _cs_rule("re", {
+        ".cisco_routing": (
+            "INTERFACE IP NUMBER Row Scope connected_interface flag interface_networks ipv4 paths prefix "
+             "refuse row"),
+        "__future__": "annotations",
+    }),
+    "plan/cisco_vrf_profiles.py": _cs_rule("ipaddress re", {
+        ".": "ios",
+        ".cisco_routing": (
+            "IP NAME NUMBER Scope flag interface_networks paths read_operational refuse render row"),
+        "__future__": "annotations",
+    }),
+    "plan/ios.py": _cs_rule(
+        "hashlib ipaddress netops_core.plugins.cs.adapter.cisco_identity "
+         "netops_core.plugins.cs.plan.cisco_management_auth netops_core.plugins.cs.plan.cisco_port_auth "
+         "netops_core.plugins.cs.plan.cisco_port_settings netops_core.plugins.cs.plan.cisco_routing "
+         "netops_core.plugins.cs.plan.ios_acl netops_core.plugins.cs.plan.ios_services re", {
+        "__future__": "annotations",
+        "dataclasses": "dataclass",
+        "netops_core.api": (
+            "ACTION_UNSUPPORTED ADMIN_CONFIGURATION_INVALID ANSWER_UNREADABLE ATTRIBUTE_UNSUPPORTED "
+             "OBJECT_EXISTS OBJECT_MISSING OUTSIDE_PROFILE Rejected SNAPSHOT_FIRMWARE_MISMATCH "
+             "SNAPSHOT_INCOMPLETE SNAPSHOT_UNREADABLE SnapshotRejected VALUE_INVALID"),
+        "netops_core.host": "HostUnavailable role_callback",
+        "netops_core.plan_state": "CONTROL checked_text port_usage_unreadable",
+        "netops_core.port_protection": "IOS_PORT_NAMES",
+    }),
+    "plan/ios_acl.py": _cs_rule("ipaddress re", {
+        ".": "ios",
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+    }),
+    "plan/ios_ap_profile.py": _cs_rule("re", {
+        "..adapter.cisco_restore": "read",
+        ".cisco_routing": "NUMBER Row Scope flag paths row",
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+    }),
+    "plan/ios_services.py": _cs_rule("hashlib ipaddress re", {
+        ".": "ios",
+        "__future__": "annotations",
+        "netops_core.api": "Rejected VALUE_INVALID",
+        "netops_core.domain": "Role",
+        "netops_core.host": "current_host",
+    }),
+    "plan/iosxe_wlc_profiles.py": _cs_rule("re", {
+        ".": "ios",
+        "..adapter.cisco_restore": "read",
+        ".cisco_routing": "NUMBER Row Scope flag paths render row",
+        "__future__": "annotations",
+        "netops_core.api": "Rejected",
+        "netops_core.host": "deferred_context",
+    }),
+    "plan/nxos.py": _cs_rule("hashlib ipaddress re", {
+        ".": "cisco_port_settings cisco_routing",
+        "..adapter": "cisco_identity",
+        ".ios": "vlan_numbers vlan_text",
+        "__future__": "annotations",
+        "netops_core.api": (
+            "ACTION_UNSUPPORTED ANSWER_UNREADABLE ATTRIBUTE_UNSUPPORTED OBJECT_EXISTS OBJECT_MISSING "
+             "OUTSIDE_PROFILE Rejected SNAPSHOT_FIRMWARE_MISMATCH SNAPSHOT_INCOMPLETE SNAPSHOT_UNREADABLE "
+             "SnapshotRejected VALUE_INVALID"),
+        "netops_core.plan_state": "CONTROL checked_text port_usage_unreadable",
+    }),
+    "plan/nxos_overlay_profiles.py": _cs_rule("re", {
+        ".": "cisco_vrf_profiles nxos",
+        ".cisco_routing": "NUMBER Scope flag ipv4 paths read_operational refuse render row",
+        "__future__": "annotations",
+    }),
+    "plan/nxos_vlan_usage.py": _cs_rule("re", {
+        ".": "nxos",
+        ".cisco_port_settings": "reject",
+    }),
+}
+for _file, (_plain, _members) in CS_IMPORTS.items():
+    if _file in CS_CONNECTORS:
+        _members = _members | CS_HOST | CS_CONNECTORS[_file]
+    PATH_RULES[CS + _file] = _plain, _members
+
+
+# A cisco_layer call is an indirect import. The permission belongs to this caller only.
+CS_LAYERS = {
+    "src/netops_admin/access.py": ("adapter.aacct",),
+    "src/netops_admin/admin_accounts.py": ("adapter.aacct",),
+    "src/netops_admin/cli.py": ("adapter.acli",),
+    "src/netops_admin/engine.py": (
+        "plan.aread", "plan.cisco_management_auth", "plan.cisco_port_auth", "plan.cisco_port_settings",
+        "plan.cisco_snmp_profile", "plan.cisco_snmp_vacm",
+    ),
+    "src/netops_admin/engine_build_commands.py": ("plan.aplan",),
+    "src/netops_admin/engine_build_document.py": ("plan.aplan",),
+    "src/netops_admin/engine_build_input.py": ("plan.aplan",),
+    "src/netops_admin/engine_build_state.py": ("plan.aplan",),
+    "src/netops_admin/engine_digest.py": ("plan.aplan",),
+    "src/netops_admin/engine_operations.py": ("plan.aread",),
+    "src/netops_admin/engine_read.py": ("plan.aread",),
+    "src/netops_admin/engine_state.py": ("plan.aread",),
+    "src/netops_admin/engine_values.py": ("plan.aread",),
+    "src/netops_admin/engine_verify.py": ("plan.aread",),
+    "src/netops_admin/enrollment.py": ("adapter.aacct",),
+    "src/netops_admin/execute_adapters.py": ("adapter.aapply",),
+    "src/netops_admin/execute_apply.py": ("adapter.aapply",),
+    "src/netops_admin/execute_change.py": ("adapter.aapply",),
+    "src/netops_admin/execute_clear.py": ("adapter.aapply",),
+    "src/netops_admin/execute_journal.py": ("adapter.aapply",),
+    "src/netops_admin/execute_prepare.py": ("adapter.aprep",),
+    "src/netops_admin/execute_preview.py": ("adapter.aprep",),
+    "src/netops_admin/execute_recover.py": ("adapter.aback",),
+    "src/netops_admin/execute_return.py": ("adapter.aback",),
+    "src/netops_admin/execute_unblock.py": ("adapter.aback",),
+    "src/netops_admin/execute_undo.py": ("adapter.aback",),
+    "src/netops_admin/execute_values.py": ("adapter.aapply",),
+    "src/netops_admin/gate.py": ("plan.areq",),
+    "src/netops_admin/live_admin_builds.py": ("adapter.acli",),
+    "src/netops_admin/mcp_server.py": ("adapter.acli",),
+    "src/netops_admin/oneshot.py": ("adapter.aback",),
+    "src/netops_admin/plugin_host.py": ("adapter.family_cisco_return", "plan.ios"),
+    "src/netops_admin/port_guard.py": ("adapter.aacct",),
+    "src/netops_admin/prediction.py": ("adapter.aprep",),
+    "src/netops_admin/profiles.py": ("plan.areq",),
+    "src/netops_admin/state.py": ("plan.aread",),
+    "src/netops_admin/switch_accounts.py": (
+        "plan.cisco_accounts", "plan.cisco_management_auth", "plan.cisco_snmp_profile",
+    ),
+}
+
 for _family in (LINUX, RUCKUS):
     FILE_RULES.update(_family.file_rules(PLANNING_MODULES, EXECUTION_MODULES, ACLI_ERROR))
     PATH_RULES.update(_family.path_rules(PLANNING_MODULES, EXECUTION_MODULES))
@@ -606,7 +1199,11 @@ def _own(module: str) -> bool:
 
 def _rules(relative: str):
     name = relative.rsplit("/", 1)[-1]
-    modules, extra = PATH_RULES.get(relative, FILE_RULES.get(name, (PLANNING_MODULES, {})))
+    # A new Cisco module gets no role permissions by its basename.
+    by_name = {} if relative.startswith(CS) else FILE_RULES
+    modules, extra = PATH_RULES.get(relative, by_name.get(name, (PLANNING_MODULES, {})))
+    if relative.startswith(CS):
+        return modules, extra
     allowed_from = {key: set(value) for key, value in PLANNING_FROM.items()}
     for key, value in extra.items():
         allowed_from.setdefault(key, set()).update(value)
@@ -768,6 +1365,10 @@ def _layer_errors(relative: str, tree: ast.AST, allowed_from: dict, accessor: st
         if not (isinstance(argument, ast.Constant) and isinstance(argument.value, str) and argument.value):
             errors.append("%s:%d calls %s without one literal layer name" % (relative, node.lineno, accessor))
             continue
+        if accessor == "cisco_layer":
+            if argument.value not in CS_LAYERS.get(relative, ()):
+                errors.append(f"{relative}:{node.lineno} unreviewed Cisco layer {argument.value!r}")
+            continue
         layer = ACCESSORS[accessor][0] + "." + argument.value
         module, name = (layer, taken[id(node)]) if id(node) in taken else layer.rsplit(".", 1)
         if name not in allowed_from.get(module, set()):
@@ -777,25 +1378,36 @@ def _layer_errors(relative: str, tree: ast.AST, allowed_from: dict, accessor: st
 
 
 def _registry_layer_errors(relative: str, tree: ast.Module) -> list:
-    """Only the reviewed module-level host lookups may use the registry layer function."""
+    """Bind the registry function to the reviewed caller, family and argument."""
     errors = []
-    body = {statement for node in tree.body if isinstance(node, ast.FunctionDef)
-            and node.name in (*ACCESSORS, "family_layer", "_error_class")
-            for statement in node.body}
+    calls = {}
+    if relative == "src/netops_admin/plugin_host.py":
+        calls = {name: f"layer(api.Family.{family}, name)" for name, (_, family) in ACCESSORS.items()}
+        calls.update(_error_class="layer(api.Family.EXTREME, layer_name)", family_layer="layer(family, name)")
+    elif relative == "src/netops_admin/changeset/model.py":
+        calls = dict.fromkeys(("eligibility", "check_trunk_addition"), "registry.layer(Family.CISCO, 'adapter.acli')")
 
-    def visit(node, inside=False):
+    direct_calls = {node.func for node in ast.walk(tree) if isinstance(node, ast.Call)}
+
+    def visit(node, allowed=None):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
-            inside = False
-        if not inside:
-            if isinstance(node, ast.ImportFrom) and node.module == "netops_core.registry":
-                if any(alias.name == "layer" for alias in node.names):
-                    errors.append("%s:%d imports layer outside xt_layer or _error_class" % (relative, node.lineno))
-            if isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "layer"
-                                               or getattr(node.func, "attr", None) == "layer"):
-                errors.append("%s:%d calls layer outside xt_layer or _error_class" % (relative, node.lineno))
+            allowed = None
+        if isinstance(node, ast.ImportFrom) and node.module == "netops_core.registry":
+            if any(a.name == "layer" and (not allowed or a.asname) for a in node.names):
+                errors.append(f"{relative}:{node.lineno} imports layer outside xt_layer or reviewed host lookup")
+        if (isinstance(node, ast.Attribute) and node.attr == "layer" and node not in direct_calls
+                or relative == "src/netops_admin/plugin_host.py" and isinstance(node, ast.Name)
+                and node.id == "layer" and isinstance(node.ctx, ast.Load) and node not in direct_calls):
+            errors.append(f"{relative}:{node.lineno} uses layer outside a call")
+        if isinstance(node, ast.Call) and (getattr(node.func, "id", None) == "layer"
+                                          or getattr(node.func, "attr", None) == "layer"):
+            if ast.unparse(node) != allowed:
+                errors.append(f"{relative}:{node.lineno} calls layer outside xt_layer or reviewed registry lookup")
         for child in ast.iter_child_nodes(node):
-            visit(child, inside or child in body)
+            visit(child, bodies.get(child, allowed))
 
+    bodies = {statement: calls[node.name] for node in tree.body if isinstance(node, ast.FunctionDef)
+              and node.name in calls for statement in node.body}
     visit(tree)
     return errors
 
@@ -806,6 +1418,10 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
     modules, allowed_from = _rules(relative)
     tree = ast.parse(source, filename=relative)
     plugin = relative.startswith("netops_core/plugins/")
+    cisco = relative.startswith(CS)
+    if not plugin or cisco:
+        # The exact per-path imports below also cover every plugin dependency.
+        CS_SOURCES.check(tree, Path(relative), errors)
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -813,7 +1429,9 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
                     errors.append("%s:%d imports %s" % (relative, node.lineno, alias.name))
         elif isinstance(node, ast.ImportFrom):
             module = node.module or ""
-            accessor = None if node.level else _accessor(module)
+            if cisco:
+                module = "." * node.level + module
+            accessor = None if node.level or cisco else _accessor(module)
             if accessor:
                 # The allowances admit calls of the accessor only; the role never imports the plugin.
                 errors.extend("%s:%d imports %s from %s (%s only through plugin_host.%s)"
@@ -823,7 +1441,7 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
                 continue
             if plugin and node.level > 2:
                 errors.append(f"{relative}:{node.lineno} imports outside its plugin")
-            if node.level or (not plugin and _own(module)) or module in modules:
+            if not cisco and (node.level or (not plugin and _own(module)) or module in modules):
                 continue
             allowed = allowed_from.get(module, set())
             for alias in node.names:
@@ -833,8 +1451,7 @@ def _file_import_errors(relative: str, source: str, pairs: frozenset) -> tuple[s
             errors.append("%s:%d uses %s" % (relative, node.lineno, node.id))
         elif isinstance(node, ast.Attribute) and node.attr in FORBIDDEN_ATTRIBUTES:
             errors.append("%s:%d calls %s" % (relative, node.lineno, node.attr))
-    if relative == "src/netops_admin/plugin_host.py":
-        errors.extend(_registry_layer_errors(relative, tree))
+    errors.extend(_registry_layer_errors(relative, tree))
     for accessor in ACCESSORS:
         errors.extend(_layer_errors(relative, tree, allowed_from, accessor))
     errors.extend(_xt_handler_errors(relative, tree, pairs))
@@ -847,11 +1464,18 @@ def import_errors(root: Path = ROOT) -> list:
     # and relative paths, which also determine the import rules.
     package = root / "src" / PACKAGE
     host = package / "plugin_host.py"
-    pairs, errors = _error_pairs(host.read_text(encoding="utf-8")) if host.exists() else (frozenset(), ())
-    result = role_rule_errors() + list(errors)
-    for path in sorted(package.rglob("*.py")):
-        result.extend(_file_import_errors(path.relative_to(root).as_posix(), path.read_text(encoding="utf-8"), pairs))
+    result = role_rule_errors()
+    role_paths = list(CS_SOURCES.sources(root, sorted(package.rglob("*.py")), result))
+    pairs, errors = _error_pairs(host.read_text(encoding="utf-8")) if host in role_paths else (frozenset(), ())
+    result.extend(errors)
     core = root.parent / "netops-core/src"
+    targets = CS_SOURCES.plugin_sources(core.parent, ("adapter", "plan"), result)
+    for path in (*role_paths, *targets):
+        relative = path.relative_to(root if path.is_relative_to(root) else core).as_posix()
+        try:
+            result.extend(_file_import_errors(relative, path.read_text(encoding="utf-8"), pairs))
+        except (OSError, UnicodeError, SyntaxError) as error:
+            result.append(f"{relative} is unreadable or not valid Python: {error}")
     for relative in sorted(SWITCHES.PATHS.values()):
         path = core / relative
         if not path.is_file():

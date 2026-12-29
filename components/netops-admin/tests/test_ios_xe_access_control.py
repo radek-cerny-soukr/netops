@@ -18,10 +18,14 @@ from fake_ios import FakeIos
 from fake_iosxe_acl import G82Ios, answer, body, fixture
 from test_ios import make_runtime
 
-from netops_admin import engine, exec_ios, execute, ios, ios_acl
+from netops_admin import engine, execute, plugin_host
 from netops_admin.access import AccessError
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+ios = plugin_host.cisco_layer("plan.ios")
+ios_acl = plugin_host.cisco_layer("plan.ios_acl")
 
 FW = "17.18.2"
 ACCOUNTS = ("user01", "user02")

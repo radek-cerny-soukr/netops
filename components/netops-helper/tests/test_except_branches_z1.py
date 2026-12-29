@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 
 from netops_core import ssh as core_ssh
-from netops_helper import configuration, engine
+from netops_helper import configuration, engine, plugin_host
 import test_config_exos_public as exos
 import test_config_cisco_ios_public as ios
 from test_config_exos_public import env as exos_env
@@ -68,7 +68,8 @@ def test_out_of_memory_while_storing_capture_withholds_it(request, family):
         attempts.append(options['platform'])
         raise MemoryError('snapshot store allocation failed')
 
-    env['monkeypatch'].setattr(configuration, 'store', out_of_memory)
+    store = plugin_host.host().configuration if family == 'ios' else configuration
+    env['monkeypatch'].setattr(store, 'store', out_of_memory)
     _failure('capture-failed', lambda: module._read(auth))
     assert attempts == ['exos' if family == 'exos' else 'cisco_ios']
 

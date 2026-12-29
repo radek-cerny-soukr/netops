@@ -13,7 +13,7 @@ import types
 
 import pytest
 
-from netops_core import rules
+from netops_core import api, rules
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.host import operation_context
@@ -68,16 +68,16 @@ def legacy_catalogue():
 
 @pytest.fixture(scope="module")
 def helper_view():
-    from netops_helper import legacy
+    from netops_helper import plugin_host
 
-    return legacy.build_registry()
+    return plugin_host.registry()
 
 
 @pytest.fixture(scope="module")
 def auditor_view():
-    from netops_auditor import legacy
+    from netops_auditor import plugin_host
 
-    return legacy.start()
+    return plugin_host.registry()
 
 
 @pytest.mark.parametrize("os", SYSTEMS)
@@ -108,7 +108,6 @@ def test_auditor_declaration_equals_legacy_without_engine_entries(legacy_catalog
 @pytest.mark.parametrize("os", SYSTEMS)
 def test_query_handlers_return_the_catalogue_entry_of_the_legacy_binding(helper_view, os):
     from netops_core.read.query import slot_contract
-    from netops_helper import legacy
     from netops_helper.query_catalog import READ_QUERIES
 
     queries = READ_QUERIES[MANIFEST[os].helper]
@@ -118,7 +117,7 @@ def test_query_handlers_return_the_catalogue_entry_of_the_legacy_binding(helper_
         entry = cap.handler(RESOURCES, None)
         assert entry is queries[cap.operation]
         bound = helper_view.select(Operation(Role.HELPER, os, cap.operation)).handler
-        assert slot_contract(entry) == bound(RESOURCES, legacy.Slots())
+        assert slot_contract(entry) == bound(RESOURCES, api.Slots())
 
 
 def outcome(call):
@@ -133,7 +132,7 @@ def outcome(call):
 
 @pytest.mark.parametrize("os", SYSTEMS)
 def test_rule_handlers_give_the_auditor_result_on_a_real_snapshot(auditor_view, os):
-    from netops_auditor import engine, legacy, platforms
+    from netops_auditor import engine, platforms
 
     key = MANIFEST[os].auditor
     tree = platforms.PLATFORMS[key].parser.parse(SNAPSHOTS[os].read_text(encoding="utf-8"))
@@ -146,7 +145,7 @@ def test_rule_handlers_give_the_auditor_result_on_a_real_snapshot(auditor_view, 
         for policy in POLICIES:
             argument = (rules.AuditContext(management_policy=policy) if check.audit_context
                         else policy if check.contextual else None)
-            request = legacy.RuleRequest(tree, argument)
+            request = api.RuleRequest(tree, argument)
             bound = auditor_view.select(Operation(Role.AUDITOR, os, rule.id)).handler
             expected = outcome(lambda: bound(RESOURCES, request))
             assert outcome(lambda: declared[rule.id].handler(RESOURCES, request)) == expected, rule.id
@@ -175,7 +174,7 @@ HELPER_TEXT = {
 
 @pytest.mark.parametrize("os", SYSTEMS)
 def test_helper_disclosure_projects_like_legacy(helper_view, os):
-    from netops_helper import legacy, plugin_host
+    from netops_helper import plugin_host
 
     value = secret()
     operation = Operation(Role.HELPER, os, "disclosure")
@@ -183,7 +182,7 @@ def test_helper_disclosure_projects_like_legacy(helper_view, os):
     declared = next(cap for cap in read_bindings.helper(os) if cap.operation == "disclosure")
     bound = helper_view.select(operation).handler
     for query in list(read_bindings._catalogue(os)) + ["unknown"]:
-        request = legacy.Disclosure(query, HELPER_TEXT[os].format(value))
+        request = api.ReadDisclosure(query, HELPER_TEXT[os].format(value))
         projected = declared.handler(resources, request)
         assert projected == bound(RESOURCES, request), query
         assert value not in projected.text, query
@@ -191,7 +190,7 @@ def test_helper_disclosure_projects_like_legacy(helper_view, os):
 
 @pytest.mark.parametrize("os", SYSTEMS)
 def test_auditor_disclosure_projects_like_legacy(auditor_view, os):
-    from netops_auditor import collect, engine, legacy, plugin_host
+    from netops_auditor import collect, engine, plugin_host
 
     assert collect.bind_collection  # the collection binds the Auditor host
     value = secret()
@@ -202,7 +201,7 @@ def test_auditor_disclosure_projects_like_legacy(auditor_view, os):
     bound = auditor_view.select(operation).handler
     for rule in engine.load_catalog(key):
         for field in (*rule.evidence_fields, "unknown-field"):
-            request = legacy.DisclosureRequest({"rule_id": rule.id}, field, f"password {value} community {value}")
+            request = api.AuditDisclosure({"rule_id": rule.id}, field, f"password {value} community {value}")
             projected = declared.handler(resources, request)
             assert projected == bound(RESOURCES, request), (rule.id, field)
             # A field the catalogue does not classify is hidden (facts fields keep their value on both sides).

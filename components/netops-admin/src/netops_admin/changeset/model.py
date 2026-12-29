@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 
-from netops_admin import engine, execute, family_ruckus, ios, plugin_host, prediction
+from netops_admin import engine, execute, family_ruckus, plugin_host, prediction
+from netops_core import registry
+from netops_core.api import Family
 from netops_core import changeset as core
 from netops_core.changeset import difference, input_metadata, matches, preview_digest, sha, step_request_id, text, undo_digest
 from netops_admin.changeset import STEP_SHARED_FIELDS, STEP_UNSUPPORTED_KINDS, STEP_UNSUPPORTED_OPS
@@ -87,7 +89,7 @@ def eligibility(runtime, device, request, index):
         if device.platform in ("fortios", "fortiadc"):
             plugin_host.exports("changeset", device.platform).eligibility(device.platform, item.table, item.op, at)
         running_only = ((device.platform == "exos" and item.table in execute._adapters()[device.platform].RUNNING_ONLY)
-                        or (device.platform == "iosxe" and item.table in ios.ios_services.TABLES))
+                        or registry.layer(Family.CISCO, "adapter.acli").changeset_model__eligibility(device, item))
         if running_only:
             raise refuse("changeset_step_not_returnable", "This table has no supported persistent return", index=at)
 
@@ -133,7 +135,8 @@ def check_trunk_addition(plan, snapshot_text):
     platform = plan["platform"]
     eos = plugin_host.family_layer("eos", "adapter.acli")
     junos = plugin_host.family_layer("junos", "adapter.acli")
-    if platform not in (*ios.PLATFORMS, eos.TRUNK_PLATFORM, junos.TRUNK_PLATFORM) or len(steps) < 2:
+    cs = registry.layer(Family.CISCO, "adapter.acli")
+    if platform not in (*cs.trunk_platforms(), eos.TRUNK_PLATFORM, junos.TRUNK_PLATFORM) or len(steps) < 2:
         return
     *vlans, port = steps
     if ((port["table"], port["op"]) != ("vlan-membership", "update")
@@ -146,25 +149,23 @@ def check_trunk_addition(plan, snapshot_text):
     def unrelated(new, desired):
         return new.isdisjoint(desired) and str(after_native) not in new_ids
 
-    if platform in ios.PLATFORMS:
-        new = {int(vid) for vid in new_ids}
-        requested = after.get("allowed-vlans", "all" if after.get("mode") == "trunk" else "none")
-        desired = ios.vlan_numbers(requested)
-        if unrelated(new, desired):
-            return
-        allowed = before.get("allowed-vlans", "all")
-        explicit = allowed not in ("all", "none") and requested != "all"
-        previous = ios.vlan_numbers(allowed)
+    if cs.handles_trunk(platform):
+        from netops_admin.switch_values import vlan_numbers
+
+        with plugin_host.converting():
+            baseline = cs.changeset_model__check_trunk_addition(
+                new_ids, after, before, vlan_numbers=plugin_host._service(vlan_numbers), unrelated=unrelated)
+    elif platform == junos.TRUNK_PLATFORM:
+        baseline = junos.changeset_model__check_trunk_addition(
+            vlans, after, before, plan, port, snapshot_text, unrelated=unrelated)
     else:
-        if platform == junos.TRUNK_PLATFORM:
-            baseline = junos.changeset_model__check_trunk_addition(
-                vlans, after, before, plan, port, snapshot_text, unrelated=unrelated)
-        else:
-            baseline = eos.changeset_model__check_trunk_addition(
-                new_ids, after, before, vlan_numbers=plugin_host._service(ios.vlan_numbers), unrelated=unrelated)
-        if baseline is None:
-            return
-        new, desired, previous, explicit = baseline
+        from netops_admin.switch_values import vlan_numbers
+
+        baseline = eos.changeset_model__check_trunk_addition(
+            new_ids, after, before, vlan_numbers=plugin_host._service(vlan_numbers), unrelated=unrelated)
+    if baseline is None:
+        return
+    new, desired, previous, explicit = baseline
     if (before.get("mode") != "trunk" or not explicit or not previous or previous != desired - new
             or before_native != after_native):
         raise refuse("action_unsupported", "The trunk addition must preserve the explicit VLAN list baseline and native VLAN",

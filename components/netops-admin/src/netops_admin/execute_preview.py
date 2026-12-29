@@ -9,7 +9,7 @@ from contextlib import ExitStack
 from netops_core import firmware_warnings
 
 import netops_admin
-from netops_admin import family_cisco_apply, family_ruckus, plugin_host
+from netops_admin import family_ruckus, plugin_host
 from netops_admin import gate
 from netops_admin.errors import BudgetExhausted, Rejected, StateUnreadable
 from netops_admin.execute_values import (
@@ -171,7 +171,11 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
             else:
                 plan_out.append(prepared[4])
     plan, audit_before, coverage = prepared[4], prepared[5], prepared[7]
-    manual_return = family_cisco_apply.is_exec_action(plan["op"])
+    steps = plugin_host.cisco_layer("adapter.aprep").execute_preview___preview(
+        runtime, device_name, request, expected_before, undo, action, undo_plan, ticket, plan_out,
+        changeset=changeset, allow_lab=allow_lab)
+    cs = plugin_host.cisco_steps(steps)
+    manual_return = cs.is_exec_action(plan["op"])
     irreversible = plan["op"] in ("clear", "save", "failover", "reboot", "execute") or manual_return
     scoped = ft.is_runtime_action(plan["platform"], plan["table"])
     family_eos_apply = plugin_host.family_layer("arista_eos", "adapter.family_eos_apply")
@@ -180,7 +184,7 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
     action = plan.get("oneshot")
     warnings = ft.preview_warnings(plan, prepared[1]) + extreme.preview_warnings(prepared[0])
     return {
-        "result": "rejected" if missing else ("preflight-only" if family_cisco_apply.previews_only(plan["op"]) else "ready"),
+        "result": "rejected" if missing else cs.result(plan["op"]),
         "reasons": [reason for exc in missing for reason in exc.reasons],
         "reason_codes": [code for exc in missing for code in exc.reason_codes],
         "reason_details": [detail for exc in missing for detail in exc.reason_details],
@@ -207,7 +211,7 @@ def _preview(runtime, device_name: str, request, expected_before=ANY_STATE, undo
            if "wireless_impact" in plan else {}),
         **({"endpoint_impact": plan["endpoint_impact"]} if "endpoint_impact" in plan
            and (action or scoped or any(family.shows_impact(plan) for family in (
-               family_cisco_apply, family_junos_apply, ft, ruckus))) else {}),
+               cs, family_junos_apply, ft, ruckus))) else {}),
         **({"operations": [
             {field: step[field] for field in ("table", "op", "key", "predicted", "commands", "inverse",
                                             "prechecks", "firmware_support", "endpoint_impact", "port_impact")

@@ -23,7 +23,8 @@ from netops_core import disclosure_strict, security_modes
 from netops_core.disclosure_strict import markers
 from netops_core.platforms import normalize as core_platform
 from support.history_patch import patch_clock, patch_history_count, patch_utc_now  # noqa: F401
-from netops_helper import config_cisco_projection, config_visibility, configuration, disclosure
+from netops_core.plugins.cs.read import config_cisco_projection
+from netops_helper import config_visibility, configuration, disclosure
 import test_config_diff_ios_family as family
 from test_config_backup import CAPTURES, archive_paths, backup, call, capture_specs, restart, small_store  # noqa: F401
 from test_config_backup import env  # noqa: F401
@@ -472,12 +473,15 @@ def _config_exos_adapter_1_0_19():
 
 def assert_readable_by_1_0_19(auth, path, platform, *, history=True):
     """The record file is read by the 1.0.19 decoder, and the 1.0.19 encoder writes the same bytes for it."""
+    from netops_core.plugins.cs.read import config_cisco_ios_adapter, config_cisco_xe_adapter
     from netops_core.plugins.ju.read import config_junos_adapter
 
     encode, decode = _codec_1_0_19()
     raw = path.read_bytes()
     target = path.parent.name if history else path.stem
     with mock.patch.dict(sys.modules, {"netops_helper.config_fortios": _config_fortios_1_0_19(),
+                                       "netops_helper.config_cisco_ios_adapter": config_cisco_ios_adapter,
+                                       "netops_helper.config_cisco_xe_adapter": config_cisco_xe_adapter,
                                        "netops_helper.config_junos_adapter": config_junos_adapter,
                                        # The 1.0.19 module path of the EXOS adapter, which V3 point 1025-p-xt-d1 moved
                                        # into P/xt (emulation of the 1.0.19 environment for its verbatim decoder).

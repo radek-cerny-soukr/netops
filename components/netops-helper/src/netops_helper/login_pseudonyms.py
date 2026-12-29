@@ -23,13 +23,24 @@ from collections import OrderedDict
 from pathlib import Path
 
 from netops_core import failed_login, pseudonym
+from netops_core.api import Family
+from netops_core.registry import layer
 
-# Helper SSH profile -> configuration platform of the saved snapshots (configuration.require).
-_CONFIG_PLATFORMS = {
-    "fortinet": "fortios", "exos": "exos", "cisco_ios": "cisco_ios", "cisco_xe": "cisco_xe",
-    "cisco_nxos": "cisco_nxos", "arista_eos": "arista_eos", "juniper_junos": "juniper_junos",
-    "juniper_junos_els": "juniper_junos_els",
-}
+from . import deferred
+
+
+@deferred.once
+def _config_platforms():
+    # Helper SSH profile -> configuration platform of the saved snapshots.
+    return {
+        "fortinet": "fortios", "exos": "exos",
+        **layer(Family.CISCO, "read.hcfg").login_pseudonyms__snapshot_accounts(),
+        "arista_eos": "arista_eos", "juniper_junos": "juniper_junos",
+        "juniper_junos_els": "juniper_junos_els",
+    }
+
+
+__getattr__ = deferred.attributes(__name__, _CONFIG_PLATFORMS=_config_platforms)
 _CACHE_ENTRIES = 256
 _ACCOUNTS: OrderedDict = OrderedDict()
 _LOCK = threading.Lock()
@@ -62,7 +73,7 @@ def snapshot_accounts(auth, profile) -> frozenset:
     """Casefolded local accounts of the newest saved full configuration of the target; empty without one."""
     from . import configuration
 
-    platform = _CONFIG_PLATFORMS.get(profile)
+    platform = _config_platforms().get(profile)
     if platform is None:
         return frozenset()
     try:

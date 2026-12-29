@@ -10,6 +10,7 @@ import io
 import json
 import os
 import re
+import shlex
 import shutil
 import sqlite3
 import subprocess
@@ -41,6 +42,11 @@ CANARY = "LinuxCanary7Q"
 LOCALE = "env LC_ALL=C "
 
 
+def _grep_answer(text):
+    """The synthetic snapshots use ordinary paths without colons."""
+    return re.sub(r"(?m)^(/etc/rsyslog[^:\n]*):", lambda m: m[1] + "\0", text)
+
+
 class LinuxHost:
     """Answers each fixed Linux command with (exit status, stdout, stderr) from the fixtures.
 
@@ -53,7 +59,8 @@ class LinuxHost:
         self.answers = {}
         for name, (command, _) in l1_linux.SOURCES.items():
             item = items.get(name, {"rc": 1, "stderr": "other", "text": ""})
-            self.answers[command] = (item["rc"], item["text"].encode(), fx.STDERR_TEXT[item["stderr"]].encode())
+            text = _grep_answer(item["text"]) if name == "rsyslog" else item["text"]
+            self.answers[command] = (item["rc"], text.encode(), fx.STDERR_TEXT[item["stderr"]].encode())
         self.translated = {}
         self.commands = []
         self.c_locale = []
@@ -336,9 +343,10 @@ def test_answer_with_a_section_header_is_refused():
         LinuxHost(items).collect()
 
 
-def test_invalid_utf8_does_not_fingerprint_unredacted_output():
+@pytest.mark.parametrize("source", ["snmpd", "rsyslog"])
+def test_invalid_utf8_does_not_fingerprint_unredacted_output(source):
     host = LinuxHost(_canary_sources())
-    command = l1_linux.SOURCES["snmpd"][0]
+    command = l1_linux.SOURCES[source][0]
     rc, stdout, stderr = host.answers[command]
     host.answers[command] = (rc, stdout + b"\xff", stderr)
 
@@ -350,6 +358,59 @@ def test_invalid_utf8_does_not_fingerprint_unredacted_output():
     assert (event.outcome, event.response_bytes, event.response_sha256) == (
         collect.OUTCOME_FAILED, 0, collect.EMPTY_SHA256,
     )
+
+
+@pytest.mark.parametrize("encoding", ["iso-8859-2", "cp1250"])
+def test_rsyslog_comment_in_another_encoding_keeps_the_audit(tmp_path, encoding):
+    (tmp_path / "etc/rsyslog.d").mkdir(parents=True)
+    text = "\u017elu\u0165 " + CANARY
+    # Not loaded, but read by the collector.
+    (tmp_path / "etc/rsyslog.d/old.disabled").write_bytes(("  # %s \\\n%s\n" % (text, text)).encode(encoding))
+    main = tmp_path / "etc/rsyslog.conf"
+    main.write_bytes(("# %s\n*.* @@192.0.2.50:514\n" % text).encode(encoding))
+    command = l1_linux.SOURCES["rsyslog"][0]
+    host = LinuxHost(fx.sources())
+    host.answers[command] = fx.run_rsyslog(tmp_path, command)
+    snapshot, _ = host.collect()
+    assert snapshot.metadata.complete and CANARY not in snapshot.text
+    assert "/etc/rsyslog.conf:#\n/etc/rsyslog.conf:*.* @@192.0.2.50:514\n" in snapshot.text
+    assert "/etc/rsyslog.d/old.disabled:#\\\n/etc/rsyslog.d/old.disabled:#\n" in snapshot.text
+    assert _evaluate(snapshot.metadata.tree, "logging.no-remote", {}) == ((), (engine.EVALUATED, ""))
+
+    # The same bytes in an active line are still refused.
+    main.write_bytes(("*.* /var/log/%s\n" % text).encode(encoding))
+    host.answers[command] = fx.run_rsyslog(tmp_path, command)
+    snapshot, _ = host.collect()
+    assert (snapshot.metadata.integrity_reason, snapshot.text) == ("invalid-utf8", "")
+
+
+@pytest.mark.parametrize("line", [b'password="\xff"', b'https://user:\xff@example.org/', b'*.* /tmp/log # \xff',
+                                  b'/* \xff */', b'\xff'])
+def test_invalid_active_bytes_are_refused_before_secret_masking(line, capsys, caplog):
+    host = LinuxHost(fx.sources())
+    command = l1_linux.SOURCES["rsyslog"][0]
+    raw = b"/etc/rsyslog.conf\0# " + CANARY.encode() + b"\xff\n/etc/rsyslog.conf\0" + line + b"\n"
+    host.answers[command] = (2, raw, CANARY.encode())
+    snapshot, events = host.collect()
+    assert (snapshot.metadata.integrity_reason, snapshot.text) == ("invalid-utf8", "")
+    assert (events[-1].response_bytes, events[-1].response_sha256) == (0, collect.EMPTY_SHA256)
+    assert CANARY not in repr(events) + caplog.text + str(capsys.readouterr())
+
+
+def test_failed_rsyslog_read_records_only_redacted_output(capsys, caplog):
+    host = LinuxHost(fx.sources())
+    command = l1_linux.SOURCES["rsyslog"][0]
+    backup = "/etc/rsyslog.d/50-remote.conf.1234.2026-12-28@10:15:30~"
+    raw = f"{backup}\0# {CANARY} \\\r\n{backup}\0{CANARY}".encode() + b"\xff\r\n"
+    host.answers[command] = (2, raw, CANARY.encode())
+    snapshot, events = host.collect()
+    event = next(item for item in events if item.request.endswith(command))
+    path = b"//etc/rsyslog.d/50-remote.conf.1234.2026-12-28%4010%3A15%3A30~:"
+    body = path + b"#\\\n" + path + b"#\n"
+    assert body.decode() in snapshot.text
+    assert (event.outcome, event.response_bytes, event.response_sha256) == (
+        collect.OUTCOME_FAILED, len(body), hashlib.sha256(body).hexdigest())
+    assert CANARY not in snapshot.text + repr(events) + caplog.text + str(capsys.readouterr())
 
 
 def test_offline_file_run_and_refused_required_source(tmp_path, capsys):
@@ -411,6 +472,13 @@ def _canary_sources():
                                          'db="log" uid="writer" pwd="%s7")\n'
                                          '/etc/rsyslog.d/60-remote.conf:*.* :ommysql:192.0.2.8,log,writer,%s8'
                                          % (CANARY, CANARY)))
+    path = "/etc/rsyslog.d/60-remote.conf:"
+    fields = f'password="{CANARY}" token="{CANARY}" url="https://user:{CANARY}@example.org/"'
+    items["rsyslog"]["text"] += (
+        f"{path}  # {CANARY} {fields} \\  \n"
+        f"{path}{CANARY} {fields} \\\n"
+        f"{path}{CANARY}\n"
+        f'{path}action(type="omhttp" {fields})\n')
     items = _changed(items, "apt-config", ('APT::Periodic::Update', 'Acquire::http::Proxy "http://audit:pa?ss#1%s9@'
                                            'proxy.example.org:3128";\nAPT::Periodic::Update' % CANARY))
     return items
@@ -427,6 +495,10 @@ def test_redaction_keeps_secrets_out_of_snapshot_store_report_and_mcp(tmp_path, 
     assert "trapsess -v 2c -c NETOPS_REDACTED 192.0.2.9:162" in snapshot.text
     assert "-a SHA -A NETOPS_REDACTED 192.0.2.9" in snapshot.text
     assert "netops-audit:NETOPS_REDACTED:1001" in snapshot.text
+    path = "/etc/rsyslog.d/60-remote.conf:"
+    assert f"{path}#\\\n{path}#\\\n{path}#\n" in snapshot.text
+    assert ('password="NETOPS_REDACTED" token="NETOPS_REDACTED" '
+            'url="https://NETOPS_REDACTED@example.org/"') in snapshot.text
     assert "auth,authpriv.* /var/log/auth.log" in snapshot.text
     assert 'APT::Periodic::Unattended-Upgrade "1";' in snapshot.text
     assert 'Acquire::http::Proxy "http://NETOPS_REDACTED@proxy.example.org:3128";' in snapshot.text
@@ -1159,7 +1231,7 @@ if os.environ.get("LC_ALL") != "C" and key in translated:
     answers = translated
 if key in answers:
     rc, stdout, stderr = answers[key]
-    sys.stdout.write(stdout)
+    sys.stdout.buffer.write(stdout.encode("utf-8", "surrogateescape"))
     sys.stderr.write(stderr)
     sys.exit(rc)
 if name == "sudo" and sys.argv[1:2] == ["-n"]:
@@ -1170,7 +1242,7 @@ os.execv(os.environ["LINUX_REAL_" + name.upper().replace("-", "_")], sys.argv)
 
 def _stub_key(command):
     """The key the stub sees: a program named by its path is run as its base name from the stub directory."""
-    words = fx.command_key(command).split()
+    words = shlex.split(command)
     return " ".join([os.path.basename(words[0])] + words[1:])
 
 
@@ -1182,12 +1254,18 @@ def test_documented_import_recipe_builds_a_redacted_snapshot(tmp_path):
             assert script.count("|" + command + "\n") == 1, command
             script = script.replace("|" + command + "\n", "|" + _stub_key(command) + "\n")
     items = _canary_sources()
+    path = "/etc/rsyslog.conf:"
+    items["rsyslog"]["text"] += f"{path}# {CANARY} *\\\n{path}/ {CANARY}\n"
     items["chrony"] = {"rc": 1, "stderr": "denied", "text": ""}
     items["apt-upgradable"] = _source(_tool("debian-13-apt-upgradable-c.txt"))
     translated = {_stub_key(l1_linux.SOURCES["apt-upgradable"][0]): [0, _tool("debian-13-apt-upgradable-cs.txt"), ""]}
     (tmp_path / "translated.json").write_text(json.dumps(translated))
     answers = {_stub_key(command): [items[name]["rc"], items[name]["text"], fx.STDERR_TEXT[items[name]["stderr"]]]
                for name, (command, _) in l1_linux.SOURCES.items() if name in items}
+    backup = "/etc/rsyslog.d/50-remote.conf.1234.2026-12-28@10:15:30~"
+    wire = _grep_answer(items["rsyslog"]["text"]) + f"{backup}\0# {CANARY}\udcff\n"
+    answers[_stub_key(l1_linux.SOURCES["rsyslog"][0])][1] = wire
+    items["rsyslog"]["text"] += "//etc/rsyslog.d/50-remote.conf.1234.2026-12-28%4010%3A15%3A30~:#\n"
     # sudo-rs refuses with its own text (live answer, see the stderr cases); the recipe classes it as denied.
     answers[_stub_key(l1_linux.SOURCES["chrony"][0])][2] = "sudo: I'm sorry netops-audit. I'm afraid I can't do that\n"
     (tmp_path / "answers.json").write_text(json.dumps(answers))
@@ -1219,6 +1297,8 @@ def test_documented_import_recipe_builds_a_redacted_snapshot(tmp_path):
     # proxy userinfo the same way
     assert 'Acquire::http::Proxy "http://NETOPS_REDACTED@proxy.example.org:3128";' in text
     # (the raw block the recipe prints; parse() would mask it again)
+    rsyslog = "\n".join(next(body for name, *_, body in l1_linux._sections(text) if name == "rsyslog"))
+    assert rsyslog == l1_linux.redact("rsyslog", items["rsyslog"]["text"]).rstrip("\n")
     recipe_apt = "\n".join(next(body for name, *_, body in l1_linux._sections(text) if name == "apt-config"))
     assert recipe_apt.strip("\n") == l1_linux.redact("apt-config", items["apt-config"]["text"]).strip("\n")
     parsed = l1_linux.parse(text)

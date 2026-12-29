@@ -7,15 +7,17 @@ from types import SimpleNamespace
 
 import pytest
 
-from netops_admin import (
-    cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_maintenance, cisco_routing, engine, errors,
-    exec_ios, exec_nxos, execute, execute_prepare, family_cisco_prepare as cisco, ios, ios_save, nxos, nxos_clear,
-    plugin_host,
-)
+from netops_admin import engine, errors, execute, execute_prepare, plugin_host
 from netops_admin.access import AccessError
 from netops_core.host import role_callback
 from netops_core.plugins.ar.adapter import eos_maintenance, eos_save
+from netops_core.plugins.cs.adapter import aprep, cisco_maintenance, cisco_restore, exec_ios, exec_nxos
+from netops_core.plugins.cs.adapter import family_cisco_operations, ios_save, nxos_clear
+from netops_core.plugins.cs.plan import cisco_accounts, cisco_bgp_profiles, cisco_capture_profiles, cisco_routing
+from netops_core.plugins.cs.plan import cisco_snmp_vacm, ios, nxos
 from netops_core.plugins.ju.plan import junos_aaa
+
+cisco = plugin_host.cisco_layer("adapter.family_cisco_prepare")
 
 eos_clear = plugin_host.family_layer("eos", "adapter.eos_clear")
 exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
@@ -47,8 +49,23 @@ def code(refused):
 
 def test_the_shared_steps_name_no_adapter_or_module_of_these_families():
     tree = ast.parse(SOURCE.read_text(encoding="utf-8"))
-    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names}
-    # the 9800 access of a wireless table and the common SNMP user check stay calls of the shared step
+    imported = {alias.name for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) for alias in node.names
+                if (node.module, alias.name, alias.asname) != ("netops_admin.plugin_host", "cisco_steps", "_steps")}
+    # Follow the wireless table lookup through the preparation layer.
+    assignment, = [node for node in ast.walk(tree) if isinstance(node, ast.Assign)
+                   and ast.unparse(node.targets[0]) == "cs"]
+    assert ast.unparse(assignment.value.func) == "_steps"
+    assert ast.unparse(assignment.value.args[0].func) == (
+        "plugin_host.cisco_layer('adapter.aprep').execute_prepare___prepared")
+    assert any(isinstance(node, ast.Call) and ast.unparse(node) == "cs.channel_access(access)"
+               for node in ast.walk(tree))
+    layer = ast.parse(Path(aprep.__file__).read_text(encoding="utf-8"))
+    hook = next(node for node in layer.body if getattr(node, "name", None) == "execute_prepare___prepared")
+    owner = hook.body[-1].value.func.id
+    steps = next(node for node in layer.body if getattr(node, "name", None) == owner)
+    channel = next(node for node in steps.body if getattr(node, "name", None) == "channel_access")
+    assert ast.unparse(channel.body[-1].value.func) == "iosxe_wlc_profiles.channel_access"
+    imported.update(alias.name for node in ast.walk(channel) if isinstance(node, ast.ImportFrom) for alias in node.names)
     assert {name for name in imported if name.startswith(("cisco", "eos", "exec_", "ios", "junos", "nxos"))} == {
         "exec_fortios", "exec_fortiadc", "iosxe_wlc_profiles"}
     literals = {node.value for node in ast.walk(tree) if isinstance(node, ast.Constant)}
@@ -198,7 +215,7 @@ def test_the_options_of_the_prechecks(monkeypatch):
     user = request(engine.cisco_snmp_profile.USER)
     for adapter, platform in ((exec_ios, "ios"), (exec_ios, "iosxe"), (exec_nxos, "nxos")):
         assert options(facts(adapter, platform, user), adapter, device(platform), user, None) == {"untimed": True}
-    monkeypatch.setattr("netops_admin.oneshot.kind", lambda profile, platform: "oneshot")
+    monkeypatch.setattr(plugin_host.host().oneshot, "kind", lambda profile, platform: "oneshot")
     port, action = request(), sorted(execute.CYCLE_KINDS)[0]
     plain = facts(exec_ios, "ios", port)
     assert options(plain, exec_ios, device("ios"), port, action) == {"port_action": True}
@@ -260,8 +277,8 @@ def test_a_failed_read_of_a_junos_administrative_profile():
 def test_an_upgrade_predicts_no_configuration(monkeypatch):
     monkeypatch.setattr(cisco_maintenance, "upgrade_plan",
                         lambda *arguments: ("before", "after", ["note"], ["command"]))
-    monkeypatch.setattr("netops_admin.cisco_restore.configuration_digest", lambda *arguments: "digest")
-    monkeypatch.setattr("netops_admin.family_cisco_operations.build_cisco_action_plan", lambda *arguments, **more: (arguments[1:], more))
+    monkeypatch.setattr(cisco_restore, "configuration_digest", lambda *arguments: "digest")
+    monkeypatch.setattr(family_cisco_operations, "build_cisco_action_plan", lambda *arguments, **more: (arguments[1:], more))
     target = SimpleNamespace(platform="ios", firmware="15.9")
     plan, text = cisco.action_plan(None, target, request(op="upgrade"), "running")
     assert text is None
@@ -278,7 +295,7 @@ def test_an_upgrade_predicts_no_configuration(monkeypatch):
 ])
 def test_a_bgp_refresh_needs_an_established_idle_session(monkeypatch, platform, adapter, state, passes):
     checked = []
-    monkeypatch.setattr(engine, "adapter_for",
+    monkeypatch.setattr(plugin_host.host().engine, "adapter_for",
                         lambda name: SimpleNamespace(load=lambda text, firmware: text, short_name=str))
     monkeypatch.setattr(cisco_bgp_profiles, "refresh_before", lambda *arguments: "port")
     monkeypatch.setattr(cisco_routing, "protected_interfaces", lambda *arguments: None)
@@ -328,7 +345,7 @@ def test_only_a_complete_restore_predicts_the_eos_configuration(monkeypatch):
 
 
 def test_the_undo_of_an_account_finds_the_account_of_the_original(monkeypatch):
-    monkeypatch.setattr(cisco_accounts, "target_tag", lambda *arguments: "tag")
+    monkeypatch.setattr(plugin_host.host().admin_accounts, "target_tag", lambda *arguments: "tag")
     assert cisco.undoes_account({"table": cisco_accounts.USER})
     assert not cisco.undoes_account(None) and not cisco.undoes_account({"table": cisco_accounts.AAA})
     cisco.require_same_account(None, {"cisco_after": {"target": "tag"}}, {}, "text")
@@ -349,7 +366,7 @@ def test_the_batch_of_ios_xe_services_and_the_options_of_a_junos_step():
 
 
 def test_the_generated_notify_view_belongs_to_an_ios_xe_group(monkeypatch):
-    vacm = engine.cisco_snmp_vacm
+    vacm = cisco_snmp_vacm
     monkeypatch.setattr(vacm, "read", lambda access, command, check: (command, check))
     monkeypatch.setattr(vacm, "groups", lambda rows: rows)
     monkeypatch.setattr(vacm, "generated_notify", lambda rows, key: (rows, key))
@@ -407,7 +424,7 @@ def test_an_undo_of_an_earlier_eos_plan_compares_the_earlier_state(monkeypatch):
 
 
 def test_an_snmp_access_change_asks_for_its_own_preview():
-    vacm = engine.cisco_snmp_vacm
+    vacm = cisco_snmp_vacm
     assert cisco.preview_reason("iosxe", vacm.GROUP) == "snmp_vacm_preview_required"
     assert cisco.preview_reason("iosxe", "interface") is None
     for table, expected in ((vacm.GROUP, "snmp_vacm_preview_required"), ("interface", "plan_changed")):

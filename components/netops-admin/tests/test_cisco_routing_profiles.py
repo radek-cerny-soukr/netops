@@ -10,9 +10,15 @@ from fake_cisco_routing import FakeCiscoRouting
 from fake_ios import FakeIos
 from fake_nxos import FakeNxos
 from test_ios import make_runtime
-from netops_admin import cisco_bgp_profiles, cisco_routing, engine, exec_ios, exec_nxos, execute, prediction, profiles
+from netops_admin import engine, execute, plugin_host, prediction, profiles
 from netops_admin.errors import Rejected
 from netops_admin.request import parse_request
+from netops_core.plugins.cs.adapter import exec_ios as ios_adapter, exec_nxos as nxos_adapter
+
+cisco_bgp_profiles = plugin_host.cisco_layer("plan.cisco_bgp_profiles")
+cisco_routing = plugin_host.cisco_layer("plan.cisco_routing")
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
 
 HERE = Path(__file__).parent
 HELPER_FIXTURES = HERE.parents[1] / "netops-helper/tests/fixtures/real"
@@ -173,7 +179,7 @@ def test_e10_preview_prechecks_and_operational_readback(platform_config, monkeyp
     access = SimpleNamespace(snapshot=transport.snapshot, check_query_status=check_query_status)
     device = SimpleNamespace(platform=platform)
     adapter = exec_nxos if is_nxos else exec_ios
-    monkeypatch.setattr(adapter, "routing_management", lambda *args: None)
+    monkeypatch.setattr(nxos_adapter if is_nxos else ios_adapter, "routing_management", lambda *args: None)
     assert adapter.plan_prechecks(access, device, plan, text) == []
     assert adapter.observe(access, plan) == plan["predicted"]["before"]
     transport.apply(plan["commands"])
@@ -200,7 +206,7 @@ def test_iosxe_ip_sla_statistics_preflight(role, monkeypatch):
         return 0, fixture.read_text(encoding="utf-8")
 
     access = SimpleNamespace(check_query_status=check_query_status)
-    monkeypatch.setattr(exec_ios, "routing_management", lambda *args: None)
+    monkeypatch.setattr(ios_adapter, "routing_management", lambda *args: None)
     assert exec_ios.plan_prechecks(access, SimpleNamespace(platform="iosxe"), plan, text) == []
     assert queries == ["show ip sla statistics"]
 
@@ -698,8 +704,8 @@ def test_dispatch_and_profile_count():
     loaded = profiles.load_profiles()
     keys = {(platform, table) for platform, table in cisco_routing.profile_keys()
             if cisco_routing.registry()[table].__name__ in {
-                "netops_admin.cisco_bgp_profiles", "netops_admin.cisco_igp_profiles",
-                "netops_admin.cisco_route_policy", "netops_admin.cisco_tracking_profiles"}}
+                "netops_core.plugins.cs.plan.cisco_bgp_profiles", "netops_core.plugins.cs.plan.cisco_igp_profiles",
+                "netops_core.plugins.cs.plan.cisco_route_policy", "netops_core.plugins.cs.plan.cisco_tracking_profiles"}}
     assert len(keys) == 42
     forwarding = cisco_routing.forwarding_keys()
     assert len(forwarding) == 26

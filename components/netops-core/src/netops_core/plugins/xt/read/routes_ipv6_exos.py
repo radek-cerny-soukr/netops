@@ -27,11 +27,11 @@ def exos_routes(table, text, *, tables):
         if total:
             count = int(total[1])
             continue
-        head = re.fullmatch(r'[#*@]?([a-z0-9]{1,3})\s+(\S+/\d+)\s+\d+\s+\S+\s+\S+', value)
+        head = re.fullmatch(r'[#*@]?([a-z0-9]{1,3})\s+(\S+/\d+)\s+(\d+)\s+\S+\s+\S+', value)
         if head and header:
             if pending is not None:
                 unknown.append({'line': pending[0], 'text': pending[1]})
-            pending = (number, raw, head[1], head[2])
+            pending = (number, raw, head[1], head[2], head[3], value.startswith(('*', '#')))
             continue
         hop = re.fullmatch(r'([0-9a-fA-F:]+(?:%[A-Za-z0-9_.:-]+)?)\s+(\S+)', value)
         if hop and pending is not None:
@@ -43,13 +43,17 @@ def exos_routes(table, text, *, tables):
                 protocol = {'d': 'connected', 's': 'static', 'or': 'ospfv3', 'oa': 'ospfv3', 'o': 'ospfv3',
                             'o1': 'ospfv3', 'o2': 'ospfv3', 'oe': 'ospfv3', 'be': 'bgp', 'bi': 'bgp', 'bg': 'bgp'}.get(origin, origin)
                 rows.append(tables.record('route', prefix=prefix, next_hop=None if origin == 'd' else gateway,
-                                          interface=hop[2], protocol=protocol, vrf='VR-Default'))
+                                          interface=hop[2], protocol=protocol, vrf='VR-Default',
+                                          metric=int(pending[4]), best=pending[5]))
             except ValueError:
                 unknown.extend([{'line': pending[0], 'text': pending[1]}, {'line': number, 'text': raw}])
             pending = None
             continue
         if tables.matches(value, tables.EXOS_HEADINGS['route']):
             continue
+        if pending is not None:
+            unknown.append({'line': pending[0], 'text': pending[1]})
+            pending = None
         unknown.append({'line': number, 'text': raw})
     if pending is not None:
         unknown.append({'line': pending[0], 'text': pending[1]})

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import importlib.util
 import io
 import json
 import os
@@ -12,6 +13,13 @@ import re
 import stat
 import tokenize
 from typing import Any
+
+
+_CS_SPEC = importlib.util.spec_from_file_location(
+    "cs_odkazy", Path(__file__).resolve().parents[3] / "netops-core/tests/support/cs_odkazy.py",
+)
+CS_SOURCES = importlib.util.module_from_spec(_CS_SPEC)
+_CS_SPEC.loader.exec_module(CS_SOURCES)
 
 
 TEXT_SUFFIXES = {
@@ -219,10 +227,27 @@ def _catalog_code_text(source: str, tree: ast.Module) -> str:
     return tokenize.untokenize(tokens).lower()
 
 
+def _nxos_header_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
+    """The NX-OS grammar matches a capture header. Only mask that exact pattern in its table."""
+    if relative != "netops-core/src/netops_core/plugins/cs/disclosure/disclosure_strict/grammars/cisco_nxos.py":
+        return []
+    headers = []
+    for statement in tree.body:
+        match statement:
+            case ast.Assign(targets=[ast.Name(id="_NXOS_PATTERNS")], value=ast.Dict(keys=keys, values=values)):
+                for key, entry in zip(keys, values):
+                    match key, entry:
+                        case ast.Constant(value="header"), ast.Tuple(elts=[
+                            ast.Constant(value="!Command: show running-config[ ]*") as literal, ast.Constant(value=0)
+                        ]):
+                            headers.append(literal)
+    return headers if len(headers) == 1 else []
+
+
 def _nxos_session_summary_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
     """Exact NX-M008 literals in the NX-OS catalogue and its platform guard only."""
     command = "show configuration session summary"
-    if relative == "src/netops_helper/query_catalog/cisco.py":
+    if relative == "netops-core/src/netops_core/plugins/cs/read/query_catalog/cisco.py":
         for assignment in tree.body:
             if (isinstance(assignment, ast.AnnAssign)
                     and isinstance(assignment.target, ast.Name)
@@ -234,7 +259,7 @@ def _nxos_session_summary_nodes(tree: ast.Module, relative: str) -> list[ast.Con
                         and isinstance(value, ast.Call) and isinstance(value.func, ast.Name)
                         and value.func.id == "Query" and value.args
                         and isinstance(value.args[0], ast.Constant) and value.args[0].value == command]
-    if relative == "src/netops_helper/family_cisco_policy.py":
+    if relative == "netops-core/src/netops_core/plugins/cs/read/family_cisco_policy.py":
         expected = ast.parse(
             'platform == "cisco_nxos" and inspected == "show configuration session summary"',
             mode="eval",
@@ -286,10 +311,10 @@ def _junos_management_nodes(tree: ast.Module, relative: str) -> list[ast.Constan
 def _startup_diff_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
     diffs = {
         "netops-core/src/netops_core/plugins/ar/read/config_arista_eos_adapter.py": "show running-config diffs",
-        "src/netops_helper/config_cisco_nxos_adapter.py": "show running-config diff",
-        "src/netops_helper/config_cisco_ios_adapter.py":
+        "netops-core/src/netops_core/plugins/cs/read/config_cisco_nxos_adapter.py": "show running-config diff",
+        "netops-core/src/netops_core/plugins/cs/read/config_cisco_ios_adapter.py":
             "show archive config differences nvram:startup-config system:running-config",
-        "src/netops_helper/config_cisco_xe_adapter.py":
+        "netops-core/src/netops_core/plugins/cs/read/config_cisco_xe_adapter.py":
             "show archive config differences nvram:startup-config system:running-config",
     }
     if relative not in diffs:
@@ -310,7 +335,7 @@ def _startup_diff_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
 
 
 def _cisco_projection_nodes(tree: ast.Module, relative: str) -> list[ast.Constant]:
-    if relative != "src/netops_helper/config_cisco_projection.py":
+    if relative != "netops-core/src/netops_core/plugins/cs/read/config_cisco_projection.py":
         return []
     expected_default = ast.parse("_NXOS_DEFAULTS_COMMAND = 'show running-config interface {} all'").body[0]
     expected_branch = ast.parse("if include_defaults is False: return 'show running-config'").body[0]
@@ -407,10 +432,12 @@ def _phase1_surface_errors(root: Path) -> list[str]:
                 source_paths.append(candidate)
     except OSError:
         return ["phase-1 surface sources are unavailable or invalid"]
-    if walk_errors or server_path not in source_paths:
+    if walk_errors:
         return ["phase-1 surface sources are unavailable or invalid"]
     if contains_symlink:
         errors.append("phase-1 source tree contains a symlink")
+
+    role_sources = set(CS_SOURCES.sources(root, source_paths, errors))
 
     adc_plugin = root.parent / "netops-core/src/netops_core/plugins/ft/read/adc_monitoring.py"
     diagnostics = adc_plugin.with_name("fortios_diagnostics.py")
@@ -439,6 +466,8 @@ def _phase1_surface_errors(root: Path) -> list[str]:
     # The Helper read modules of Arista EOS and Junos now live in their respective plugins.
     for family in ("ar", "ju"):
         plugins.update((ruckus.parent / family / "read").rglob("*.py"))
+    cisco = set(CS_SOURCES.plugin_sources(root.parent / "netops-core", ("read", "disclosure"), errors))
+    plugins.update(cisco)
     source_paths.extend(sorted(path for path in plugins - {adc_plugin} if path.is_file()))
     if adc_plugin.is_file():
         source_paths.append(adc_plugin)
@@ -453,9 +482,16 @@ def _phase1_surface_errors(root: Path) -> list[str]:
             source_text = source_path.read_text(encoding="utf-8")
             source_texts[source_path] = source_text.lower()
             source_trees[source_path] = ast.parse(source_text)
+            if source_path in role_sources or source_path in cisco:
+                base = root if source_path in role_sources else root.parent
+                CS_SOURCES.check(source_trees[source_path], source_path.relative_to(base), errors,
+                                 plugin=source_path in cisco, role=source_path in role_sources)
             catalog_texts[source_path] = _catalog_code_text(source_text, source_trees[source_path])
     except (OSError, UnicodeError, SyntaxError):
-        return ["phase-1 surface sources are unavailable or invalid"]
+        return errors + ["phase-1 surface sources are unavailable or invalid",
+                         f"invalid source: {source_path.relative_to(root.parent)}"]
+    if server_path not in source_trees:
+        return errors + ["phase-1 surface sources are unavailable or invalid"]
 
     forbidden_tool_names = {
         "route_trace",
@@ -580,10 +616,10 @@ def _phase1_surface_errors(root: Path) -> list[str]:
     )
     config_read_allowances = {
         ("netops-core/src/netops_core/plugins/ar/read/config_arista_eos_adapter.py", "show running-config"): 1,
-        ("src/netops_helper/config_cisco_nxos_adapter.py", "show running-config"): 1,
-        ("src/netops_helper/config_cisco_xe_adapter.py", "show running-config"): 1,
-        ("src/netops_helper/config_indented.py", "show running-config"): 1,
-        ("src/netops_helper/config_cisco_ios_adapter.py", "show running-config"): 1,
+        ("netops-core/src/netops_core/plugins/cs/read/config_cisco_nxos_adapter.py", "show running-config"): 1,
+        ("netops-core/src/netops_core/plugins/cs/read/config_cisco_xe_adapter.py", "show running-config"): 1,
+        ("netops-core/src/netops_core/plugins/cs/read/hcfg.py", "show running-config"): 1,
+        ("netops-core/src/netops_core/plugins/cs/read/config_cisco_ios_adapter.py", "show running-config"): 1,
         ("netops-core/src/netops_core/plugins/xt/disclosure/config_exos_adapter.py", "show configuration"): 1,
         # JUNOS-CONFIG: Junos display-set capture, the ACCESS-DENIED visibility probe and compare rollback <n>
         ("netops-core/src/netops_core/plugins/ju/read/config_junos_adapter.py", "show configuration"): 3,
@@ -632,6 +668,7 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         tree = source_trees[source_path]
         legacy_nodes = _nxos_session_summary_nodes(tree, relative) + _junos_filter_binding_nodes(tree, relative)
         bounded_nodes = ((legacy_nodes if len(legacy_nodes) == 1 else []) + _junos_management_nodes(tree, relative)
+                         + _nxos_header_nodes(tree, relative)
                          + _startup_diff_nodes(tree, relative) + _cisco_projection_nodes(tree, relative)
                          + _adc_ntp_nodes(tree, relative) + _fabric_projection_nodes(tree, relative))
         lines = catalog_text.splitlines(keepends=True)

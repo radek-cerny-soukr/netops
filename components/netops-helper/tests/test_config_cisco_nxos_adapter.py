@@ -15,10 +15,11 @@ import pathlib
 import pytest
 
 from netops_core.plugins.ar.read import config_arista_eos_adapter as eos_ad
-from netops_helper import config_cisco_ios_adapter as ios_ad
-from netops_helper import config_cisco_nxos_adapter as ad
-from netops_helper import config_cisco_xe_adapter as xe_ad
-from netops_helper.config_indented import NXOS_MARKER, NxosStreamRedactor
+from netops_core.plugins.cs.read import config_cisco_ios_adapter as ios_ad
+from netops_core.plugins.cs.read import config_cisco_nxos_adapter as ad
+from netops_core.plugins.cs.read import config_cisco_xe_adapter as xe_ad
+from netops_core.plugins.cs.read.hcfg import config_indented__NXOS_MARKER as NXOS_MARKER, NxosStreamRedactor
+from netops_helper import engine
 
 FIXTURES = pathlib.Path(__file__).parent / 'fixtures' / 'real'
 NXOS = (FIXTURES / 'cisco_nxos' / 'nexus9300v_9.3.12' / 'version.txt').read_text()
@@ -191,7 +192,9 @@ def test_assess_does_not_mutate_and_keeps_honesty():
 
 def test_real_consumer_summary_feeds_assess():
     # SYNTHETIC NX-OS style running-config through the NX-OS indentation consumer of the profile.
-    redactor = NxosStreamRedactor((), 'all')
+    consumer = engine._ios_family_redactor(ad.PLATFORM)
+    assert consumer is NxosStreamRedactor
+    redactor = consumer((), 'all')
     try:
         redactor.feed(b'!Command: show running-config\n!Time: Sat Nov 14 10:05:31 2026\n\nhostname host01\n'
                       b'interface Ethernet1/1\n  description uplink\n  ip ospf authentication-key 3 0x0FAKE\n')

@@ -16,11 +16,13 @@ import pytest
 from fake_fortios import FakeFortiOS
 from test_execute import make_runtime
 
-from netops_admin import changeset, cisco_routing, cli, plugin_host, profiles, slots
+from netops_admin import changeset, cli, plugin_host, profiles, slots
 from netops_admin.profiles import check_secret_profiles
 from netops_core.plugins.ft.plan import fortios_tables
 from netops_core.plugins.ft.plan.fortios_tables import RegistryError, TableHooks
 from netops_core.plugins.ft.identity import fortios as l1_fortios
+
+cisco_routing = plugin_host.cisco_layer("plan.cisco_routing")
 
 junos = plugin_host.family_layer("junos", "plan.junos")
 

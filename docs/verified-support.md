@@ -4,13 +4,57 @@ Use this guide to check which hosts, device models, firmware builds and operatio
 
 [Roles by platform](#roles-by-platform) · [Host qualification](#installation-and-qualification-by-host) · [Helper coverage](#helper-coverage-by-os-normalized-tables-and-endpoint-location) · [Admin rollback measurements](#rollback-measurements-of-admin-profiles) · [Compatibility boundaries](compatibility-boundaries.md)
 
-Connection warnings compare a device with the tested identities declared by the Fortinet, Extreme, Ruckus, Arista and Juniper plugins or by Core for Cisco. See [support-evidence.json](../release/support-evidence.json) for the recorded builds and operations.
+Connection warnings compare a device with the tested identities declared by the Fortinet, Extreme, Ruckus, Arista, Juniper and Cisco plugins. See [support-evidence.json](../release/support-evidence.json) for the recorded builds and operations.
 
 On Ruckus ZoneFlex 7055 Solo 104.0.0.0.1347, [live checks](#role-evidence-by-build) included eight Helper catalogue reads, Auditor collection and review of findings, and an Admin SSID change on a disabled WLAN with independent readback, undo and recovery after interruption. These checks cover only the recorded operations on this model and build. The SSID test did not measure the impact on active clients.
 
 NetOps 1.0.29 was verified live only on three virtual platforms and only in the scope of its [dated entry](#helper-coverage-by-os-normalized-tables-and-endpoint-location): Debian 12.15, cEOSLab 4.36.1F and vJunos-switch 26.2R1.7. Results of earlier releases apply to those releases and to the documented firmware builds and operations.
 
-For host qualification and the reports required for NetOps 1.0.29, see [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
+## Device checks in NetOps 1.0.30
+
+Live verification of NetOps 1.0.30 on 2026-12-29: the checks on December 28–29 used a development build on ten virtual platforms. They covered only the operations below. The historical role tables and host qualification have their own dates.
+
+### Cisco changes and recovery
+
+On IOSv 15.9(3)M12, IOL XE 17.18.2 and Nexus 9000v 9.3(12), the checks covered Helper reads,
+Auditor collection and an Admin interface description change. Each Admin series included enrollment,
+preview, apply, independent readback, undo, rejection of a fresh request with a wrong plan hash and
+recovery after interruption. The configuration returned to its original state. Reusing the completed
+request ID on IOL XE returned the stored confirmation without another write. The refusal was measured
+with a new ID.
+
+| Virtual device | Auditor rules evaluated | Live topology |
+|---|---:|---|
+| IOSv | 11 of 22 | Partial. Missing switch sources or timed-out reads. |
+| IOL XE | 10 of 22 | Partial. Unresolved neighbors, no switch or redundancy tables. |
+| Nexus 9000v | 8 of 19 | Partial. The target deadline expired and links were one-sided. |
+
+Eleven rules per device lacked configured policy. IOL XE also lacked evidence tying an SNMPv3 user
+to its group, so collection exited with status 3. There was no independent rule-by-rule comparison.
+On the Nexus the description change on a disabled access port took 57.42 s for apply and 51.66 s
+for undo, excluding the previews. These are single measurements. This release includes no NX-OS timing optimization or latency guarantee.
+
+### Helper reads only
+
+| Virtual device | Scope and limits of the live reads |
+|---|---|
+| IOSvL2 15.2(20200924:215240) | IPv4 table and lookup, switch reads and partial topology. Discovery timed out. |
+| IOL-L2 XE 17.18.2 | IPv4 table and lookup, switch reads and partial topology. Neighbors remained unresolved and redundancy coverage was partial. |
+| cEOSLab 4.36.1F | IPv4 table and lookup. Topology timed out on port VLANs, VLANs and MLAG. |
+| EXOS-VM 33.6.1.14 | IPv4 table and lookup, one IPv6 prefix match. SSH returned the IPv6 table without normalized rows. Stacking replies left topology partial. |
+| Fabric Engine 9.3.1.0 | Empty IPv4 and IPv6 tables. No populated lookup verified. Port VLAN and redundancy evidence was missing. The active image build was not retained. |
+| vJunos-switch 26.2R1.7 | Route table with both families and IPv4 lookup. The separate IPv6 lookup was opaque. Topology completed in 15 commands with no LLDP neighbors and no applicable LACP or Virtual Chassis. |
+| FortiGate-VM 8.0.3 build0253 | IPv4 table and lookup and IPv6 table. The connected IPv6 detail was unrecognized. Topology lacked complete LLDP, VLAN, aggregate and HA evidence. VDOMs were disabled and FortiLink was outside the measurement. |
+
+The release records 155 measurements. Of these, 111 have limited support, 44 are not yet verified and none are fully verified. Auditor and Admin were measured only on Cisco IOS, IOS XE and NX-OS. All nine Fabric Engine measurements remain not yet verified. FortiADC, FortiSwitch, managed FortiExtender, Linux, Junos without ELS, Ruckus Unleashed and Ruckus ZoneFlex were not measured for this release. See [measurements by exact scope](../release/support-details.md#measurements-by-exact-scope).
+
+Only the Junos topology was complete. No graph received an independent field-by-field comparison.
+The live checks preceded the IPv6 parser fixes for IOS, IOS XE and FortiOS and the Switch Engine changes to IPv4 table completeness and IPv6 SSH normalization.
+Detection of disabled LLDP remains unverified. Catalyst 9800 coverage consists of 24
+replayed responses only. Physical Catalyst and Nexus switches, optics, power supplies and PoE,
+stack operation, an active vPC pair and supervisor failure were outside the live checks.
+
+For host qualification and the reports required for NetOps 1.0.30, see [Release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
 
 ## Roles by platform
 

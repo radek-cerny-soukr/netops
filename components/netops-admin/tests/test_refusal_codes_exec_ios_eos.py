@@ -2,11 +2,15 @@
 from types import SimpleNamespace
 
 import pytest
-from netops_admin import exec_ios, ios, ios_save, plugin_host
+from netops_admin import plugin_host
 from netops_admin.errors import SHARED_CODES, Rejected
 from netops_core.host import role_callback
 from netops_core.plugins.ar.adapter import exec_eos as exec_eos_module
 from netops_core.plugins.ar.plan import eos, eos_acl
+from netops_core.plugins.cs.adapter import exec_ios as exec_ios_module, ios_save
+from netops_core.plugins.cs.plan import ios
+
+exec_ios = plugin_host.cisco_layer("adapter.exec_ios")
 
 exec_eos = plugin_host.family_layer("eos", "adapter.exec_eos")
 
@@ -27,19 +31,19 @@ def codes_of(call):
 
 
 def ios_prechecks(monkeypatch, codes, **options):
-    monkeypatch.setattr(exec_ios, "_identity_prechecks", raising(codes))
+    monkeypatch.setattr(exec_ios_module, "_identity_prechecks", role_callback(raising(codes)))
     return codes_of(lambda: exec_ios.prechecks(None, None, "", None, **options))
 
 
 def ios_management(monkeypatch, codes, table, state):
     monkeypatch.setattr(ios, "load", lambda *_arguments: None)
-    monkeypatch.setattr(exec_ios, "_management", raising(codes))
+    monkeypatch.setattr(exec_ios_module, "_management", role_callback(raising(codes)))
     plan = {"table": table, "key": "x", "predicted": {"before": {}, "after": state}}
     return codes_of(lambda: exec_ios.plan_prechecks(None, SimpleNamespace(firmware=None, platform="ios"), plan))
 
 
 def ios_batch(monkeypatch, codes):
-    monkeypatch.setattr(ios, "load", raising(codes))
+    monkeypatch.setattr(ios, "load", role_callback(raising(codes)))
     plan = {"table": "interface", "key": "GigabitEthernet0/1", "predicted": {"before": {}, "after": {}}}
     return codes_of(lambda: exec_ios.batch_prechecks(None, SimpleNamespace(firmware=None, platform="ios"), plan, "", ()))
 

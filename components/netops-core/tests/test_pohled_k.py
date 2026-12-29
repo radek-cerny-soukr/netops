@@ -11,6 +11,7 @@ import ast
 import json
 from pathlib import Path
 import sys
+from unittest.mock import Mock
 
 import pytest
 
@@ -182,6 +183,33 @@ def test_the_pins_cover_the_success_and_the_refusal_branches(key):
 
 def test_the_pinned_coverage_values_show_a_log_only_replacement():
     assert "log" in {value[1] for value in PINS["outputs"]["project"].values()}
+
+
+def test_failed_log_read_hides_both_the_quote_and_the_derived_message(monkeypatch):
+    query = TABLE["cisco_ios"]["log"]
+    line = cases.LOG_TEXT.splitlines()[0]
+
+    fail_projection = Mock(side_effect=ValueError("log grammar unavailable"))
+    monkeypatch.setattr(derived_strict, "project_log", fail_projection)
+    source = Core.read_source("cisco_ios", query, line, "")
+    fail_projection.assert_called_once_with("cisco_ios", line)
+    assert source == derived_strict.Source("cisco_ios", None, line, "", query=query)
+    result = {"query": query, "untrusted_device_output": line, "message": "Observed: " + line}
+    assert derived_strict.project(result, [source]) == (
+        {"query": query, "untrusted_device_output": markers.OPAQUE_LINE, "message": markers.OPAQUE_LINE}, "opaque")
+
+
+def test_failed_projection_of_an_unseen_log_line_preserves_the_visible_line(monkeypatch):
+    query = TABLE["cisco_ios"]["log"]
+    visible = cases.LOG_TEXT.splitlines()[0]
+    source = Core.read_source("cisco_ios", query, visible, "")
+    unseen = "Dec 15 10:00:09: %LINK-3-UPDOWN: unseen device text"
+    fail_projection = Mock(side_effect=ValueError("log grammar unavailable"))
+    monkeypatch.setattr(derived_strict, "project_log", fail_projection)
+    result = {"query": query, "untrusted_device_output": visible + "\n" + unseen + "\n"}
+    assert derived_strict.project(result, [source]) == (
+        {"query": query, "untrusted_device_output": visible + "\n" + markers.OPAQUE_LINE + "\n"}, "opaque")
+    fail_projection.assert_called_once_with("cisco_ios", unseen)
 
 
 def test_the_new_modules_import_only_the_standard_library_and_core():

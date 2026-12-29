@@ -1,7 +1,6 @@
 """The plan verification asks each family for its own steps; the shared part names no vendor object."""
 
 import ast
-import importlib
 from pathlib import Path
 
 import pytest
@@ -50,7 +49,7 @@ def test_a_moved_function_is_only_in_the_plugin(platform, layer, name):
 def test_a_family_without_a_plugin_has_its_steps_in_the_role(module):
     platform = module.split("_")[1]
     found = (plugin_host.family_layer(platform, "adapter." + module) if platform in ("eos", "junos")
-             else importlib.import_module("netops_admin." + module))
+             else plugin_host.cisco_layer("adapter." + module))
     assert all(callable(getattr(found, name)) for name in ROLE_STEPS[module])
 
 
@@ -87,7 +86,7 @@ def _current(plan):
     ({"platform": "ios", "table": "snmp-user"}, "cisco"),
     ({"platform": "nxos", "table": "snmp-user"}, "cisco")])
 def test_a_plan_that_a_configuration_cannot_show_is_refused(plan, code):
-    from netops_admin import cisco_snmp_profile
+    from netops_core.plugins.cs.plan import cisco_snmp_profile
     eos_snmp_user = plugin_host.family_layer("eos", "plan.eos_snmp_user")
 
     table, expected = ((eos_snmp_user.TABLE, eos_snmp_user.UNVERIFIED) if code == "eos"

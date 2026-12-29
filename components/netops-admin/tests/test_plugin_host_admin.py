@@ -316,7 +316,7 @@ def test_preview_kinds_and_fortinet_profile_manifest():
     manifest = enrollment.profile_manifest()
     files = list(plugin_host.profile_files())
     assert {platform for _, platform, _, _ in files} == {"fortios", "fortiadc", None}
-    assert sum(platform is None for _, platform, _, _ in files) == 48 + 53
+    assert sum(platform is None for _, platform, _, _ in files) == 48 + 53 + 209
     assert sum(platform is not None for _, platform, _, _ in files) == 54
     for name, platform, table, entry in files:
         raw = entry.read_bytes()

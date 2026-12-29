@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from netops_admin import family_cisco_state as cisco, plugin_host
+from netops_admin import plugin_host
 from netops_admin.engine_values import EXOS_AAA_REST, EXOS_SAVE_MODE
 from netops_admin.slots import SECRET_REMOVE
 from netops_core import tested
@@ -26,7 +26,9 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                                        dict(plan=plan, legacy_adc_tls=legacy_adc_tls))
     if "batch_steps" in plan:
         return _digest({
-            "device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
+            "device": plan["device"],
+            "platform": plan["platform"],
+            "firmware": plan["firmware"],
             "request": plan["request_sha256"],
             **({"snapshots": plan["batch_snapshots"]} if "batch_snapshots" in plan else {}),
             **({"snapshot_input": plan["snapshot_input"], "secret_digest": plan.get("secret_digest")}
@@ -36,34 +38,35 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
             # Effective security modes and the gate basis, when present in the stored plan.
             **({SECURITY_MODES: plan[SECURITY_MODES]} if SECURITY_MODES in plan else {}),
         })
-    bound = {"device": plan["device"], "platform": plan["platform"], "firmware": plan["firmware"],
-             "commands": plan["commands"], "inverse": plan["inverse"],
-             "before": plan["predicted"]["before"], "after": plan["predicted"]["after"]}
+    bound = {
+        "device": plan["device"],
+        "platform": plan["platform"],
+        "firmware": plan["firmware"],
+        "commands": plan["commands"],
+        "inverse": plan["inverse"],
+        "before": plan["predicted"]["before"],
+        "after": plan["predicted"]["after"],
+    }
     eos = plugin_host.family_layer("eos", "adapter.family_eos_state")
     junos = plugin_host.family_layer("junos", "adapter.family_junos_state")
     junos.bind_profile(plan, bound)
-    cisco.bind_members(plan, bound)
+    bindings = plugin_host.cisco_layer("plan.aplan").engine_digest__plan_digest(
+        plan, legacy_adc_tls=legacy_adc_tls)
+    bindings = plugin_host.planning_steps(bindings)
+    bindings.bind_members(bound)
     ruckus.bind_digest(plan, bound)
-    cisco.bind_batch_step(plan, bound)
-    if cisco.binds_object(plan) or extreme.binds_object(plan) or eos.binds_object(plan):
+    bindings.bind_batch_step(bound)
+    if bindings.binds_object() or extreme.binds_object(plan) or eos.binds_object(plan):
         bound.update(table=plan["table"], key=plan["key"], rest_sha256=plan["rest_sha256"])
-    cisco.bind_profile(plan, bound)
+    bindings.bind_profile(bound)
     eos.bind_maintenance(plan, bound)
     if plan["op"] in ("clear", "save", "failover", "reboot", "execute"):
         bound.update(table=plan["table"], op=plan["op"], snapshot_sha256=plan["snapshot_sha256"])
         if junos.is_reboot(plan):
             junos.bind_reboot(plan, bound)
-        elif cisco.is_refresh(plan):
-            cisco.bind_refresh(plan, bound)
-        elif cisco.is_capture(plan):
-            cisco.bind_capture(plan, bound)
-        elif plan["table"] == "port-counters" and not junos.is_own(plan):
-            # Active counters can advance between preview and apply. The target, link state and configuration bind.
-            volatile = cisco.volatile_counters(plan)
-            bound["before"] = {key: value for key, value in bound["before"].items() if key not in volatile}
-        elif cisco.is_ios_clear(plan):
-            cisco.bind_ios_clear(plan, bound)
-        stabilize = cisco.stable_rows(plan) or eos.stable_rows(plan)
+        else:
+            bindings.bind_operation(bound, lambda: junos.is_own(plan))
+        stabilize = bindings.stable_rows() or eos.stable_rows(plan)
         if stabilize is not None:
             bound["before"], bound["after"] = stabilize(bound["before"]), stabilize(bound["after"])
         elif junos.is_own(plan):
@@ -71,7 +74,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
     if plan["op"] == "save":
         bound["request_sha256"] = plan["request_sha256"]
         extreme.bind_save(plan, bound)
-    cisco.bind_exec_action(plan, bound)
+    bindings.bind_exec_action(bound)
     extreme.bind_secrets(plan, bound, rest_field=EXOS_AAA_REST)
     if "oneshot" in plan:
         bound.update(oneshot=plan["oneshot"], table=plan["table"], key=plan["key"], op=plan["op"])
@@ -92,7 +95,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                 bound[name] = plan[name]
         if plan["secret_operation"] == SECRET_REMOVE:
             bound["request_id"] = plan["request_id"]
-            cisco.bind_removal(plan, bound)
+            bindings.bind_removal(bound)
     if "snapshot_input" in plan:
         bound["snapshot_input"] = plan["snapshot_input"]
         # The Ruckus listing has no secret tags. Other marked plans bind even a missing digest as None.

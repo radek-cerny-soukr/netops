@@ -1,7 +1,7 @@
 """Cisco IOS / IOS XE, NX-OS and Arista EOS configuration captures of the Helper over real fixtures.
 
 The configuration consumers (config_cisco_ios, config_indented) run over the anonymised running configurations of
-the repository with the shared dialect rules (netops_core.disclosure.secret_syntax_cisco): every line comes back and
+the repository with the shared dialect rules (netops_core.plugins.cs.disclosure.secret_syntax_cisco): every line comes back and
 only secret values change.  The rules themselves are tested in the Core suite (test_secret_syntax_cisco.py).
 """
 from __future__ import annotations
@@ -11,9 +11,10 @@ import re
 
 import pytest
 
-from netops_core.disclosure import secret_syntax_cisco as cisco
+from netops_core.plugins.cs.disclosure import secret_syntax_cisco as cisco
 from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
-from netops_helper import config_cisco_ios, config_indented
+from netops_core.plugins.cs.read import config_cisco_ios, hcfg
+from netops_helper import config_indented, engine
 
 R = cisco.REDACTED
 COMPONENTS = Path(__file__).resolve().parents[2]
@@ -39,9 +40,13 @@ SECRET_LINE = re.compile(r"^(?:enable secret|username \S+ .*(?:secret|password)|
 
 
 def _capture(dialect, data):
-    redactor = (config_cisco_ios.StreamRedactor if dialect == "ios" else
-                config_indented.NxosStreamRedactor if dialect == "nxos" else
-                config_indented.bind_redactor(EosStreamRedactor))((), "all")
+    platform = {"ios": "cisco_ios", "nxos": "cisco_nxos", "eos": "arista_eos"}[dialect]
+    consumer = engine._ios_family_redactor(platform)
+    expected = (config_cisco_ios.StreamRedactor if dialect == "ios" else
+                hcfg.NxosStreamRedactor if dialect == "nxos" else
+                config_indented.bind_redactor(EosStreamRedactor))
+    assert consumer is expected
+    redactor = consumer((), "all")
     try:
         redactor.feed(data)
         content, hidden, count = redactor.finish()

@@ -195,13 +195,17 @@ assert triage_health.STEPS
 
 # The FortiGate VPN triage left the Helper for the Fortinet plugin (reached through plugin_host); triage_port takes its
 # place as the remaining Helper triage module.
-@pytest.mark.parametrize("first", ["triage_health", "wifi_parse", "engine", "legacy", "proxy", "triage_flow",
+@pytest.mark.parametrize("first", ["triage_health", "wifi_parse", "engine", "query_catalog", "proxy", "triage_flow",
                                    "triage_wifi", "triage_routing", "triage_port", "plugin_host"])
 def test_import_order_and_first_use(first):
     import subprocess
     import sys
     subprocess.run([sys.executable, "-B", "-c", f"""
 import netops_helper.{first}
+if {first!r} == "query_catalog":
+    # The host now binds the catalogue that the legacy adapter used to import.
+    from netops_helper import plugin_host
+    assert plugin_host.registry()
 from netops_helper import plugin_host, triage_health, wifi_parse
 assert plugin_host.host().triage_health.firmware_fields.__wrapped__ is triage_health.firmware_fields
 assert triage_health.CRASH_LOG_QUERY == "crash_log"

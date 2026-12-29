@@ -23,14 +23,21 @@ from netops_core.disclosure_strict import Layer
 from netops_core.plugins.ju.disclosure.disclosure import secret_syntax_junos as syntax
 from netops_core.plugins.ju.disclosure.disclosure_strict.grammars import junos, log_junos
 
+def other_plugins():
+    return {name for name in sys.modules if name.startswith("netops_core.plugins.") and name.split(".")[2] != "ju"}
+
+assert not other_plugins()
 layer = Layer((junos.JUNOS, log_junos.GRAMMAR))
+# Computing the shared strict-layer fingerprint enumerates every family's markers.
+markers = {"netops_core.plugins.cs", "netops_core.plugins.cs.disclosure", "netops_core.plugins.cs.disclosure.kmask"}
+assert other_plugins() == markers
 assert layer.project("juniper_junos", "config", "set version 1").text == "set version 1"
 assert layer.project("juniper_junos_els", "log", "unknown").text == log_junos.OPAQUE_LINE
 assert syntax.mask_line("set system host-name edge") == ("set system host-name edge", 0)
 assert "PACKAGES" not in vars(plugins) and "PLUGINS" not in vars(plugins)
 assert not plugins._ROLES
 assert not {"netops_helper", "netops_auditor", "netops_admin"}.intersection(sys.modules)
-assert all(name.split(".")[2] == "ju" for name in sys.modules if name.startswith("netops_core.plugins."))
+assert other_plugins() == markers
 """
     subprocess.run([sys.executable, "-B", "-c", script], check=True, timeout=120)
 

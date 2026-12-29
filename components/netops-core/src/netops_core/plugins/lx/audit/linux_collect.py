@@ -59,16 +59,15 @@ def _collect_linux(device, inventory_platform, steps, source, login, clock, exec
                 return incomplete_ssh(device, platform, inventory_platform, source, login, reason,
                                        event), tuple(events)
             raise CollectError("%s: %s" % (request, reason), event, events) from None
+        stderr = l1_linux.classify_stderr(result.rc, getattr(result, "stderr", b""))
         try:
-            text = result.stdout.decode("utf-8").replace("\r\n", "\n")
-        except UnicodeDecodeError:
+            block, marker = l1_linux.collected_block(step.section, result.rc, stderr, result.stdout)
+        except (UnicodeDecodeError, UnicodeEncodeError):
             event = finished(device, request, started, clock, EMPTY_SHA256, 0, OUTCOME_FAILED, CHANNEL_SSH)
             events.append(event)
             return incomplete_ssh(device, platform, inventory_platform, source, login, "invalid-utf8",
                                    event), tuple(events)
         accepted = result.rc in l1_linux.SOURCES[step.section][1]
-        stderr = l1_linux.classify_stderr(result.rc, getattr(result, "stderr", b""))
-        block = l1_linux.block(step.section, result.rc, stderr, text)
         body = block.partition("\n")[2].encode("utf-8")
         event = finished(device, request, started, clock, hashlib.sha256(body).hexdigest(), len(body),
                           OUTCOME_OK if accepted else OUTCOME_FAILED, CHANNEL_SSH)
@@ -76,12 +75,12 @@ def _collect_linux(device, inventory_platform, steps, source, login, clock, exec
         if step.section in l1_linux.REQUIRED and not accepted:
             raise CollectError("%s: the host refused a required read (exit status %s, %s); no audit was recorded"
                                % (request, result.rc, stderr), event, events)
-        if l1_linux.has_marker(text):
+        if marker:
             raise CollectError("%s: the answer holds a line that reads like a snapshot section header" % request,
                                event, events)
         blocks[step.section] = block
         if step.section == "os-release":
-            fedora = l1_linux.os_release(text).get("ID") == "fedora"
+            fedora = l1_linux.os_release(block.partition("\n")[2]).get("ID") == "fedora"
     text = l1_linux.compose(blocks[step.section] for step in steps if step.section in blocks)
     try:
         tree = l1_linux.parse(text)

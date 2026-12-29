@@ -1,4 +1,4 @@
-"""Bind the Auditor's adapted checks and the native plugins' catalogs to the shared rule engine."""
+"""Bind plugin checks and catalogs to the shared rule engine."""
 from __future__ import annotations
 
 from functools import cache
@@ -13,9 +13,8 @@ from netops_core.rules import (
 )
 
 from .platforms import PLATFORMS, eos_audit, junos_audit
-from .plugin_host import capability, converting, lx_layer, native_registry, ru_layer, xt_layer
+from .plugin_host import capability, cisco_audit, converting, lx_layer, native_registry, ru_layer, xt_layer
 
-CATALOG_DIR = Path(__file__).parent / "catalog"
 # The catalogues in the audit layer of the Extreme plugin, by the layer module next to them (through the registry).
 XT_CATALOGS = {"exos": "audit.checks_exos", "fabric-engine": "audit.checks_fabric_engine"}
 # The catalogue in the audit layer of the Linux plugin, the same way.
@@ -24,37 +23,29 @@ LX_CATALOGS = {"linux": "audit.checks_linux"}
 RU_CATALOGS = {"ruckus": "audit.checks_ruckus"}
 LEGACY_CATALOGS = frozenset({"exos", "fortiadc", "fortios"})
 UNTERMINATED_UPM = "unterminated-upm-profile"
-_ADAPTED = {}
 
 
-def check(name, contextual=False, status=None, **options):
-    """Record a declaration from a fixed, adapted platform module."""
-    def register(function):
-        if rule_engine.cache_info().currsize:
-            raise CheckError("rule engine already assembled, cannot register check %s" % name)
-        if name in _ADAPTED:
-            raise CheckError("duplicate check %s" % name)
-        _ADAPTED[name] = rules.Check(name, function, contextual, status, **options)
-        return function
-
-    return register
+def __getattr__(name):
+    # Existing callers use the names of the Cisco declarations through the role.
+    if name in ("check", "_ADAPTED", "CATALOG_DIR"):
+        return getattr(cisco_audit(), name)
+    raise AttributeError(name)
 
 
 @cache
 def rule_engine():
-    # The adapted modules declare checks via @check. Import them only after the
-    # role's policy and check registration functions are available.
-    from . import checks_cisco_ios, checks_cisco_nxos, management  # noqa: F401
+    cisco_catalogs, cisco_checks = cisco_audit().catalog_checks()
+    from . import management  # noqa: F401
 
     registry = native_registry()
     catalogs = {}
     eos_catalog, eos_checks = eos_audit.catalog_checks()
     junos_catalog, junos_checks = junos_audit.catalog_checks()
-    family_catalogs = {"arista-eos": eos_catalog, "juniper-junos": junos_catalog}
+    family_catalogs = {"arista-eos": eos_catalog, **cisco_catalogs, "juniper-junos": junos_catalog}
     # The Switch Engine (EXOS) and Fabric Engine (VOSS) checks, the management_exos_* checks included, are declared
     # by the audit layer of the Extreme plugin (through the registry), the Linux and Ruckus checks by the audit layers
     # of their plugins.
-    checks = [*xt_layer("audit.management_exos").declarations(), *eos_checks, *_ADAPTED.values(), *junos_checks,
+    checks = [*xt_layer("audit.management_exos").declarations(), *eos_checks, *cisco_checks, *junos_checks,
               *xt_layer("audit.checks_exos").checks(), *xt_layer("audit.checks_fabric_engine").checks(),
               *lx_layer("audit.checks_linux").checks(), *ru_layer("audit.checks_ruckus").checks()]
     for name in PLATFORMS:
@@ -68,8 +59,8 @@ def rule_engine():
         else:
             layer = (xt_layer(XT_CATALOGS[name]) if name in XT_CATALOGS
                      else lx_layer(LX_CATALOGS[name]) if name in LX_CATALOGS
-                     else ru_layer(RU_CATALOGS[name]) if name in RU_CATALOGS else None)
-            directory = CATALOG_DIR if layer is None else Path(layer.__file__).parent / "catalog"
+                     else ru_layer(RU_CATALOGS[name]))
+            directory = Path(layer.__file__).parent / "catalog"
             catalogs[name] = rules.Catalog(directory / f"{name}.json", legacy=name in LEGACY_CATALOGS)
     return rules.RuleEngine(catalogs, checks, domain_schema)
 

@@ -10,6 +10,7 @@ from netops_auditor.plugin_host import lx_layer
 from netops_auditor.store import Store
 from support import linux_fixtures as fx
 
+LAYER = lx_layer("audit.l1_linux")
 RULE = "linux.logging.no-remote"
 MAIN = "/etc/rsyslog.conf"
 DROP = "/etc/rsyslog.d/remote.conf"
@@ -519,11 +520,53 @@ def _generated_cases():
             yield files
 
 
+def _continuation_cases():
+    comment = "# disabled \\"
+    for prefix in (comment, comment + "\n" + comment, comment + "\n", comment + " ",
+                   "  " + comment, "*.* /tmp/log \\\n# local", "*.* /tmp/log \\\n"):
+        yield {MAIN: prefix + "\n" + FORWARD}
+    yield {MAIN: INCLUDE, "/etc/rsyslog.d/10.conf": comment, DROP: FORWARD}
+    yield {MAIN: FORWARD}
+    yield {MAIN: "# " + FORWARD}
+    yield {MAIN: comment + "\ncontinued \\\n" + FORWARD}
+    yield {MAIN: comment + "\n  \t\n" + FORWARD}
+
+
+def _block_comment_cases():
+    """Commented lines around the delimiters of block comments."""
+    for text in ("/*\n# text \\\n*/\n" + FORWARD, "/*\n# text */\n" + FORWARD,
+                 "/* one */\n/*\n# text \\\n*/\n" + FORWARD + "\n/* two\n*/",
+                 "/*\n# text \\\n" + FORWARD + "\n*/", "/*\n# text \\\n\n" + FORWARD + "\n*/",
+                 "# text /*\n" + FORWARD, "# text */\n" + FORWARD, "# text \\\n*/\n" + FORWARD,
+                 "# text */ \\\n" + FORWARD, "/*\n# text *\\\n/\n" + FORWARD,
+                 "/*\n# one \\\n# two \\\n  */ \\\n\n" + FORWARD, "/*\ntext \\\n# more */\n" + FORWARD,
+                 "*.* /tmp/log \\\n# text */\n" + FORWARD, ACTION.replace(" target", "\n/*\n# text */\ntarget")):
+        yield {MAIN: text}
+
+
+def _text_after_block_cases():
+    """The end of a block comment and further text on one commented line. Only the daemon sees that text."""
+    for text in ("/*\n# text */ " + ACTION, "/*\n# text */ \\\n" + ACTION, "/*\n# text */ /* more\n" + FORWARD + "\n*/",
+                 "/*\n# text */ stop\n" + FORWARD, "/*\n# text */ # more\n" + FORWARD):
+        yield {MAIN: text}
+
+
+# rsyslogd reads the bytes of these comments and does not validate them.
+ENCODED = "# P\u0159\u00edklad \u017elu\u0165 heslo"
+
+
+def _encoded_cases():
+    for encoding in ("iso-8859-2", "cp1250"):
+        for tail in ("", " \\", " \\\n" + ENCODED, "\n  " + ENCODED + " \\ \t\n"):
+            yield encoding, {MAIN: ENCODED + tail + "\n" + FORWARD}
+
+
 def _capture(files):
     return "".join(_file(text, path) for path, text in files.items())
 
 
-DELIVERY_CASES = (list(_manual_cases()), list(_generated_cases()))
+DELIVERY_CASES = (list(_manual_cases()), list(_generated_cases()), list(_continuation_cases()),
+                  list(_block_comment_cases()))
 
 
 @pytest.fixture(scope="module")
@@ -537,9 +580,159 @@ def recorded_delivery():
 
 @pytest.mark.parametrize("group,index", [(g, i) for g, cases in enumerate(DELIVERY_CASES)
                                           for i in range(len(cases))])
-def test_recorded_delivery(group, index, recorded_delivery):
+def test_recorded_delivery(group, index, recorded_delivery, tmp_path):
     files = DELIVERY_CASES[group][index]
-    _check(_capture(files), "remote" if recorded_delivery[group][index] == "1" else "local")
+    expected = "remote" if recorded_delivery[group][index] == "1" else "local"
+    _check(_capture(files), expected)
+    if group in (2, 3):
+        _store(tmp_path, files)
+        _check(_collect(tmp_path, LAYER.SOURCES["rsyslog"][0]), expected)
+
+
+def _store(root, files, encoding="utf-8"):
+    (root / "etc/rsyslog.d").mkdir(parents=True)
+    for path, text in files.items():
+        (root / path[1:]).write_bytes((text + "\n").encode(encoding))
+
+
+def _collect(root, command=None):
+    rc, stdout, stderr = fx.run_rsyslog(root, command)
+    assert (rc, stderr) == (0, b"")
+    block, marker = LAYER.collected_block("rsyslog", rc, "none", stdout)
+    assert not marker
+    return block.partition("\n")[2]
+
+
+def test_continued_comment_in_new_and_legacy_collection(tmp_path):
+    _store(tmp_path, {MAIN: "# disabled \\\n" + FORWARD})
+    legacy = _collect(tmp_path, "grep -rsHv -e '^[[:space:]]*#' -e '^[[:space:]]*$' /etc/rsyslog.conf /etc/rsyslog.d")
+    assert legacy == _file(FORWARD)
+    _check(legacy, "remote")
+    current = _collect(tmp_path, LAYER.SOURCES["rsyslog"][0])
+    _check(current, "local")
+    assert current == _file("#\\\n#")
+
+
+@pytest.mark.parametrize("files", DELIVERY_CASES[2] + DELIVERY_CASES[3] + list(_text_after_block_cases()))
+def test_command_and_import_keep_the_same_lines(tmp_path, files):
+    _store(tmp_path, files)
+    collected = _collect(tmp_path, LAYER.SOURCES["rsyslog"][0])
+    imported = LAYER.redact("rsyslog", _capture(files))
+    # grep reads a directory in its stored order.
+    by_file = [sorted(text.splitlines(), key=lambda line: line.partition(":")[0]) for text in (collected, imported)]
+    assert by_file[0] == by_file[1]
+    assert LAYER.redact("rsyslog", collected) == collected
+    assert not any(word in collected for word in ("disabled", "continued", "# text", "# one", "# two", "# more"))
+
+
+def test_command_and_import_agree_on_generated_comments(tmp_path):
+    pick = random.Random(1030)
+    parts = ["#", "*", "/", "*/", "/*", "\\", " ", "\t", "x", "", "\u017e", '"', "'", ":"]
+    text = "\n".join("".join(pick.choices(parts, k=pick.randrange(7))) + pick.choice(["", "\\", "\\ "])
+                     for _ in range(4000))
+    _store(tmp_path, {MAIN: text})
+    collected = _collect(tmp_path, LAYER.SOURCES["rsyslog"][0])
+    assert collected == LAYER.redact("rsyslog", _file(text)) == LAYER.redact("rsyslog", collected)
+
+
+@pytest.mark.parametrize("files", list(_text_after_block_cases()))
+def test_text_after_a_block_comment_on_a_commented_line(files, tmp_path):
+    # rsyslogd runs that text, but it may as well belong to a line comment: it is not kept and gives no verdict.
+    _store(tmp_path, files)
+    _check(_collect(tmp_path, LAYER.SOURCES["rsyslog"][0]), "unknown")
+    _check(_capture(files), "unknown")
+    _check(_file(FORWARD) + _capture(files), "remote")
+
+
+@pytest.mark.parametrize("index,encoding,files", [(i, *case) for i, case in enumerate(_encoded_cases())])
+def test_comment_in_another_encoding(tmp_path, index, encoding, files):
+    _store(tmp_path, files, encoding)
+    collected = _collect(tmp_path, LAYER.SOURCES["rsyslog"][0])
+    assert "heslo" not in collected
+    # Delivery by rsyslogd 8.2504 in the order of _encoded_cases().
+    _check(collected, "remote" if "10111011"[index] == "1" else "local")
+
+
+def test_exit_statuses_of_the_command(tmp_path):
+    command = LAYER.SOURCES["rsyslog"][0]
+    assert fx.run_rsyslog(tmp_path, command)[:2] == (2, b"")
+    (tmp_path / "etc/rsyslog.d").mkdir(parents=True)
+    (tmp_path / "etc/rsyslog.conf").write_text("")
+    assert fx.run_rsyslog(tmp_path, command)[:2] == (1, b"")
+    (tmp_path / "etc/rsyslog.conf").write_text("# local\n")
+    assert fx.run_rsyslog(tmp_path, command)[:2] == (0, b"/etc/rsyslog.conf\0# local\n")
+
+
+@pytest.mark.parametrize("line", [
+    ACTION.replace("(", "(\\\n "),
+    ACTION.replace(" target", " \\\n target"),
+    ACTION.replace("omfwd", "omf\\\n wd"),
+    ACTION.replace(" target", "\n target").replace(")", "\\\n)"),
+    ACTION.replace(" target", " \\\n /* \n */ target"),
+    ACTION.replace(" target", "\n/* \\\nabc\n*/ target"),
+    ACTION.replace(" target", "\n# comment\n target"),
+    'template(name="example" type="string" string="start\\\nmore\nend")\n' + FORWARD,
+])
+def test_valid_object_continuations(tmp_path, line):
+    _store(tmp_path, {MAIN: line})
+    _check(_collect(tmp_path), "remote")
+
+
+@pytest.mark.parametrize("line", [
+    ACTION.replace("(", "(\\\n ").replace(" target", "\n target"),
+    ACTION.replace("omfwd", "omf\\\nwd").replace(" target", "\n target"),
+    ACTION.replace(" target", " \\\n target").replace(")", "\n)"),
+    ACTION.replace(" target", " \\\n\n target"),
+    ACTION.replace(" target", "\n# comment \\\n\n target"),
+    ACTION.replace(" target", "\n# disabled \\\n config.enabled=\"off\"\n target"),
+    ACTION.replace(" target", "\n/*\n# text \\\n*/\n target"),
+    ACTION.replace(" target", " \\\n# comment\n target"),
+    "*.* \\\n " + ACTION.replace(" target", "\n target"),
+    "action\\\n\n" + ACTION[6:],
+    'if (\\\n 1 == 1\n) then ' + ACTION,
+    'action(\\\n type="omfile"\n file="/tmp/local")\n' + FORWARD,
+    'template(name="example" type="string" string="start\\\nmore"\n)\n' + FORWARD,
+])
+def test_continued_line_ends_inside_object(tmp_path, line):
+    # The daemon rejected these files and did not forward even to a subsequent remote action.
+    _store(tmp_path, {MAIN: line})
+    _check(_collect(tmp_path), "unknown")
+
+
+TEMPLATE_START = 'template(name="example" type="string" string="start'
+
+
+@pytest.mark.parametrize("line", [
+    TEMPLATE_START + '\n# part\nend")\n' + FORWARD,
+    TEMPLATE_START + '\n# part")\n' + FORWARD,
+    TEMPLATE_START + '\n# part") stop\n' + FORWARD,
+    TEMPLATE_START + '\n# part") ' + ACTION,
+    TEMPLATE_START + '\n# part\n' + FORWARD + '\nend")',
+    TEMPLATE_START + '\\\n# part")\n' + FORWARD,
+    TEMPLATE_START + '\n# part \\\nend")\n' + FORWARD,
+    TEMPLATE_START.replace('"', "'") + "\n  # part')\n" + FORWARD,
+    ACTION[:-1] + ' name="start\n# part")',
+    ACTION[:-1] + ' name="start\n# part\nend")',
+    ACTION[:-1] + ' name="start\\\n# part\nend")',
+])
+def test_hash_in_multiline_string_can_hide_a_closing_quote(tmp_path, line):
+    _store(tmp_path, {MAIN: line})
+    collected = _collect(tmp_path)
+    assert "part" not in collected
+    _check(collected, "unknown")
+    _check(_capture({MAIN: line}), "unknown")
+
+
+@pytest.mark.parametrize("drop", [
+    'action(\\\n type="omfile"\n file="/tmp/local")',
+    '*.* {\naction(\\\n type="omfile"\n file="/tmp/local")\n}',
+    TEMPLATE_START + '\n# text") stop',
+    TEMPLATE_START + '\n# part\nend")',
+])
+def test_interrupted_include_can_prevent_later_forwarding(tmp_path, drop):
+    _store(tmp_path, {MAIN: INCLUDE + "\n" + FORWARD, DROP: drop})
+    _check(_collect(tmp_path), "unknown")
+    _check(_file(FORWARD + "\n" + INCLUDE) + _file(drop, DROP), "remote")
 
 
 def test_unresolved_enablement_and_conflicting_file_names():
@@ -552,3 +745,54 @@ def test_excessive_include_expansion():
     # A small capture with a much larger expanded script must not yield a verdict.
     config = _file((INCLUDE + "\n") * 40) + _file("continue\n" * 300, DROP)
     _check(config, "unknown")
+
+
+@pytest.mark.parametrize("start,middle,end,body", [
+    ("if $programname == 'x' ", "or $programname == 'test'", " then", " " + ACTION),
+    ("set $.x = ", "1 + 2", ";", "\n" + FORWARD),
+    ("unset ", "$.x", ";", "\n" + FORWARD),
+    ("foreach ($.x in ", "$!items)", " do", " { continue }\n" + FORWARD),
+    ('ruleset(name="relay") { continue }\ncall_indirect ', '"relay"', ";", "\n" + FORWARD),
+])
+def test_expression_continuation(tmp_path, start, middle, end, body):
+    # The preprocessor inserts a line number after the join. It cannot interrupt the expression.
+    joined = start + "\\\n  " + middle
+    broken = joined + "\n" + end + body
+    _store(tmp_path, {MAIN: broken})
+    _check(_collect(tmp_path), "unknown")
+    _check(_file(broken), "unknown")
+    _check(_file(INCLUDE + "\n" + FORWARD) + _file(broken, DROP), "unknown")
+    _check(_file(joined + end + body), "remote")
+    _check(_file(start + middle + "\\\n" + end + body), "remote")
+    if end == ";":
+        _check(_file(start + middle + end + "\\\n continue" + body), "remote")
+    else:
+        _check(_file(joined + end + "\n" + body), "remote")
+        _check(_file(start + middle + end + " \\\n" + body), "remote")
+
+
+def test_foreach_requires_parentheses():
+    _check(_file("foreach $.x in \\\n $!items do { continue }\n" + FORWARD), "unknown")
+
+
+@pytest.mark.parametrize("encoding", ["utf-8", "cp1250"])
+def test_ansible_backup_comment(tmp_path, encoding):
+    backup = "/etc/rsyslog.d/50-remote.conf.1234.2026-12-28@10:15:30~"
+    _store(tmp_path, {MAIN: INCLUDE, DROP: LOCAL, backup: " # discarded \u017e \\\nmore\n" + FORWARD}, encoding)
+    collected = _collect(tmp_path)
+    assert "discarded" not in collected and "more" not in collected
+    assert "\0" not in collected
+    assert LAYER.redact("rsyslog", collected) == collected
+    _check(collected, "local")
+    _check(collected.replace("*.conf", "*"), "remote")
+
+
+@pytest.mark.parametrize("name", ["a:b.conf", "a%3A:b.conf", "a\nb.conf"])
+def test_unambiguous_include_names(tmp_path, name):
+    path = "/etc/rsyslog.d/" + name
+    # The literal percent escape is a different file and must not be loaded.
+    _store(tmp_path, {MAIN: INCLUDE, path: "# discarded\n" + FORWARD, "/etc/rsyslog.d/a%3Ab.conf": "stop"})
+    collected = _collect(tmp_path)
+    assert "discarded" not in collected and "\0" not in collected
+    _check(collected.replace("*.conf", "a%3Ab.conf"), "local")
+    _check(collected.replace("*.conf", name.replace("\n", "?")), "remote")

@@ -27,11 +27,7 @@ import traceback
 import pytest
 
 from netops_helper import configuration
-
-
-def ios():
-    from netops_helper import config_cisco_ios
-    return config_cisco_ios
+from test_config_cisco_ios import ios
 
 
 def at(data, *cuts):

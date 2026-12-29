@@ -25,8 +25,12 @@ import test_fortiadc_admin_runtime as adc
 import test_ios
 import test_junos
 import test_nxos
-from netops_admin import exec_nxos, execute
+from netops_admin import execute
 from netops_admin.errors import Rejected
+from netops_core import registry
+from netops_core.api import Family
+
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 
 def eos_interface(tmp_path, _monkeypatch):
@@ -49,7 +53,7 @@ def ios_node(node):
 
 def nxos_interface(tmp_path, monkeypatch):
     device = FakeNxos()
-    monkeypatch.setattr(exec_nxos, "PAUSE", device.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", device.advance)
     return device, test_nxos.make_runtime(tmp_path, device), "lab-nxos", test_nxos.request()
 
 

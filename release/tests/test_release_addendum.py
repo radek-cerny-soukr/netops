@@ -16,7 +16,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (BUNDLE, DELETE, INDEX, SUMS, AcceptanceDir, blind_install,  # noqa: E402
-                                COMMIT, LOCAL_ENGINE_ROWS, NEXT_VERSION, PLATFORMS, probe, scoped_sample)
+                                COMMIT, LOCAL_ENGINE_ROWS, PLATFORMS, probe, scoped_sample)
 from test_acceptance_set import set_candidate_version  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -302,22 +302,26 @@ class CompleteSet(Case):
         self.assertEqual((documented[1] + "@refs/tags/v" + version, documented[3]), (identity, issuer))
 
     def minor_set(self):
+        with mock.patch.object(sys, "path", [os.path.dirname(TOOL), *sys.path]):
+            import report_gate
+        pair = report_gate.transfer_pair()
         self.set.use_local_engine_rows()
         clients = ("codex-cli-e2e", "claude-code-e2e")
         for row in ("blind-upgrade-amd64", "probe-amd64", "probe-arm64", "blind-install-fedora-amd64",
                     *LOCAL_ENGINE_ROWS, *clients):
             self.set.drop_report(row)
-        fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], NEXT_VERSION)
+        fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], pair.target, source=pair.source)
         for row, report in reports.items():
             if row not in clients:
                 self.set.set_report(row, report)
         self.set.write(MANIFEST, dict(self.set.load(MANIFEST), **fields))
         release = "netops-1.0.13-manifest.json"
         self.set.write(release, dict(self.set.load(release), release_type="minor"))
+        return pair.target
 
     def test_minor_release_without_client_reports(self):
-        self.minor_set()
-        set_candidate_version(self.set, NEXT_VERSION, update_installs=False)
+        target = self.minor_set()
+        set_candidate_version(self.set, target, update_installs=False)
         rc, out, err = run(self.set.path)
         self.assertEqual(rc, 0, err)
         self.assertIn("Overall result: PASS. All 15 reports passed.", out)
@@ -331,16 +335,24 @@ class CompleteSet(Case):
         self.assertIn("is not verified", err)
 
     def test_minor_release_still_requires_transfer(self):
-        self.minor_set()
+        target = self.minor_set()
         self.set.drop_report("transfer-amd64")
-        set_candidate_version(self.set, NEXT_VERSION, update_installs=False)
+        set_candidate_version(self.set, target, update_installs=False)
         self.gate_refuses("required scope report missing: transfer-amd64")
 
+    def test_minor_release_refuses_foreign_transfer(self):
+        target = self.minor_set()
+        report = self.set.load("acceptance-transfer-amd64.json")
+        report["from_commit"] = "f" * 40
+        self.set.set_report("transfer-amd64", report)
+        set_candidate_version(self.set, target, update_installs=False)
+        self.gate_refuses("invalid transfer origin, schema, version or result")
+
     def test_invalid_release_type_is_refused(self):
-        self.minor_set()
+        target = self.minor_set()
         release = "netops-1.0.13-manifest.json"
         self.set.write(release, dict(self.set.load(release), release_type="patch"))
-        set_candidate_version(self.set, NEXT_VERSION, update_installs=False)
+        set_candidate_version(self.set, target, update_installs=False)
         self.gate_refuses("invalid release_type")
 
     def test_signer_follows_the_version(self):

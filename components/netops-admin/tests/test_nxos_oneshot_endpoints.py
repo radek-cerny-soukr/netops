@@ -7,11 +7,13 @@ from dataclasses import replace
 import pytest
 
 from enrollment_helpers import certify
-from netops_admin import engine, exec_nxos
+from netops_admin import engine, plugin_host
 from netops_admin.errors import Rejected, SnapshotRejected
 from netops_auditor.management import load_policy
 from oneshot_endpoint_replay import capture, identity, refused, replay, replay_check, safety_answers
 from test_nxos_nxos_channel_admin import BOUNCE, KEY, G101Device, capture as port_capture, configured
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
 
 
 def endpoint_switch(tagged):

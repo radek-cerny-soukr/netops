@@ -35,6 +35,7 @@ from netops_core.plugins.ju.read.hcfg import redact_junos_sa_keys
 from netops_core.plugins.lx.disclosure import sanitize_linux
 from netops_core.plugins.ru.disclosure import sanitize_ruckus
 import netops_helper.audit as audit
+from netops_core.plugins.cs.read import hcfg
 from netops_helper import configuration, engine, plugin_host, sanitize
 from test_config_diff_ios_family import _call, env  # noqa: F401 (pytest fixture)
 from test_config_history_fortios import fortios_spec  # noqa: F401 (pytest fixture)
@@ -104,17 +105,22 @@ def _stream(redactor, text: str, *, normalizer=None):
 
 def config_capture(platform: str, text: str):
     """Capture with the platform adapter. A refusal propagates as a typed error."""
-    from netops_helper import config_cisco_ios, config_indented
+    from netops_core.plugins.cs.read import config_cisco_ios
+    from netops_helper import config_indented
     from netops_core.plugins.xt.disclosure import config_exos, config_fabric_engine_adapter
     from netops_core.plugins.ft.disclosure import config_fortiadc
     from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
     from netops_core.plugins.ju.read.config_junos_adapter import JunosSetRedactor
     if platform == "ios":
-        return _stream(config_cisco_ios.StreamRedactor((), "all"),
+        redactor = engine._ios_family_redactor(HELPER_PLATFORM[platform])
+        assert redactor is config_cisco_ios.StreamRedactor
+        return _stream(redactor((), "all"),
                        "Building configuration...\n\nCurrent configuration : 512 bytes\n!\nversion 15.9\n!\n"
                        + text + "!\nend\n")
     if platform == "nxos":
-        return _stream(config_indented.NxosStreamRedactor((), "all"),
+        redactor = engine._ios_family_redactor(HELPER_PLATFORM[platform])
+        assert redactor is hcfg.NxosStreamRedactor
+        return _stream(redactor((), "all"),
                        "\n!Command: show running-config\n!Time: Sat Nov 14 18:01:46 2026\n\nversion 9.3(12)\n"
                        + text)
     if platform == "eos":
@@ -179,10 +185,10 @@ def _junos_diff(text):
 # (platform, pattern of the form) -> the read steps of engine._ssh_read for the query that prints it.
 READ_STEPS = (
     ("ios", r"^Community (?:name|Index|SecurityName):|security model",
-     lambda text: sanitize.redact_ios_management("snmp_statistics", text, classic_ios=True)[0]),
-    ("ios", r"esp sas", sanitize.redact_cisco_sa_keys),
+     lambda text: sanitize._cisco_mgmt().redact_ios_management("snmp_statistics", text, classic_ios=True)[0]),
+    ("ios", r"esp sas", hcfg.sanitize__redact_cisco_sa_keys),
     ("nxos", r"network-operator$",
-     lambda text: sanitize.nxos_management_output("snmp_statistics", text)[0]),
+     lambda text: sanitize._cisco_mgmt().nxos_management_output("snmp_statistics", text)[0]),
     ("eos", r"^Community name:", lambda text: sanitize.eos_management_status("snmp_status", text)),
     ("exos", r"<Warn:SNMP", lambda text: plugin_host.xt_layer("disclosure.sanitize_exos").redact_exos_log_commands(
         "12/05/2026 10:00:00.00 " + text, sanitize.redact_device_log)),

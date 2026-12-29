@@ -7,6 +7,17 @@ from netops_core.platforms import HELPER_CATALOGS
 from netops_helper import tables as t
 
 FIXTURES = Path(__file__).parent / 'fixtures/tables'
+ROUTE_FIELDS = {'prefix', 'next_hop', 'interface', 'protocol', 'vrf'}
+DOCUMENTED_ROUTE_FIELDS = {
+    'arista_eos': ROUTE_FIELDS | {'preference', 'metric'},
+    'cisco_ios': ROUTE_FIELDS | {'preference', 'metric'},
+    'cisco_nxos': ROUTE_FIELDS | {'preference', 'metric', 'best'},
+    'cisco_xe': ROUTE_FIELDS | {'preference', 'metric'},
+    'exos': ROUTE_FIELDS | {'metric', 'best'},
+    'juniper_junos': ROUTE_FIELDS | {'preference', 'best', 'selected'},
+    'juniper_junos_els': ROUTE_FIELDS | {'preference', 'best', 'selected'},
+    'linux': ROUTE_FIELDS | {'metric', 'linkdown', 'dead'},
+}
 
 
 @pytest.mark.parametrize('profile,label', [('cisco_ios', 'IOS / IOS XE'), ('cisco_xe', 'IOS / IOS XE'),
@@ -71,9 +82,11 @@ def test_documented_tables_and_unknown_line(fixture):
         fields = set(t.FIELDS[table])
         if table == 'lldp_neighbor' and profile != 'exos':
             fields.remove('neighbor_port_subtype')
-        if table == 'route' and profile == 'linux':
-            fields |= {'metric', 'linkdown', 'dead'}
-        assert set(result['records'][0]) == fields
+        if table == 'route':
+            for row in result['records']:
+                assert set(row) == DOCUMENTED_ROUTE_FIELDS[profile]
+        else:
+            assert set(result['records'][0]) == fields
         assert len(result['sources'][0]['content_sha256']) == 64
         unknown = t.parse(profile, table, 'fixture', output.rstrip('\n') + '\nNEW UNRECOGNIZED OUTPUT\n')   # live captures end without a newline
         assert unknown['status'] == 'unparsed'
@@ -348,14 +361,15 @@ def test_the_proxy_refuses_malformed_switch_read_arguments_before_any_target_is_
 ])
 def test_an_ios_refusal_stays_permission_denied_and_says_the_command_may_not_exist_on_the_image(monkeypatch, profile, text):
     # Live 1.0.7 check: IOSv and IOL XE router images answer switching commands with "Line has invalid autocommand".
-    from netops_helper import engine, normalization
+    from netops_core.plugins.cs.read import hfam
+    from netops_helper import engine
     from conftest import _target
     monkeypatch.setattr(engine, 'record', lambda *a, **kw: None)
     version = (FIXTURES.parent / ('identity/%s.txt' % profile)).read_text()
     monkeypatch.setattr(engine, 'read_from_device', lambda auth, profile, command: (0, version if command == 'show version' else text))
     r = engine.switch_read(_target(profile, 'mac_table'), 'mac_entry')
     assert r['status'] == 'permission_denied' and not r['ok'] and not r['records']
-    assert r['hint'] == normalization.IOS_REFUSAL_HINT
+    assert r['hint'] == hfam.normalization__IOS_REFUSAL_HINT
     assert 'refused by the account or does not exist on this image' in r['hint']
 
 

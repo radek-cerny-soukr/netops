@@ -21,7 +21,8 @@ from netops_core import disclosure_strict
 from netops_core.platforms import normalize as core_platform
 from netops_helper import config_visibility, configuration
 from netops_core.plugins.ar.read.hcfg import EosStreamRedactor
-from netops_helper.config_indented import NxosStreamRedactor, bind_redactor
+from netops_core.plugins.cs.read.hcfg import NxosStreamRedactor
+from netops_helper.config_indented import bind_redactor
 from strict_diff_support import (HEADER, HIDDEN_LINES, assert_diff_subset, edited, edits, replaced, side,
                                  with_hidden_line)
 from test_config_backup import (CAPTURES, archive_paths, backup, call, capture_specs, drift, restart,  # noqa: F401

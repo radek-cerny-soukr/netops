@@ -119,7 +119,8 @@ REPLACED = frozenset("""
 
 
 def _part(part):
-    packages = {"family_eos_engine": "netops_core.plugins.ar.read",
+    packages = {"family_cisco_engine": "netops_core.plugins.cs.read",
+                "family_eos_engine": "netops_core.plugins.ar.read",
                 "family_junos_engine": "netops_core.plugins.ju.read"}
     return importlib.import_module(packages.get(part, "netops_helper") + "." + part)
 
@@ -160,8 +161,17 @@ def test_a_part_owns_its_functions_and_the_engine_only_hands_them_out(part):
         # The private step dispatcher was a lambda before it needed to bind services.
         own.remove("_table_step")
         assert not hasattr(engine, "_table_step")
+    if part == "family_cisco_engine":
+        # The plugin resolves its own lazy constants. The engine has a separate resolver.
+        own.remove("__getattr__")
+        assert engine.__getattr__ is not module.__getattr__
     assert own and own <= NAMES
-    assert [name for name in sorted(own) if getattr(engine, name) is not getattr(module, name)] == []
+    for name in sorted(own):
+        exported = getattr(engine, name)
+        if part == "family_cisco_engine":
+            # The host binds services with functools.wraps at the engine boundary.
+            exported = getattr(exported, "__wrapped__", exported)
+        assert exported is getattr(module, name), name
     kept = {node.name for node in _tree("engine").body
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))}
     assert own & kept == set()
@@ -175,17 +185,28 @@ def test_a_part_reads_replaceable_names_through_the_engine(part):
     assert direct & REPLACED == set()
 
 
-def test_only_the_engine_imports_the_parts():
+def _users(root, *, loaded=False):
+    """The files under `root` that import a part. `loaded` also counts a part named for the layer loader."""
     users = set()
-    for path in SOURCE.rglob("*.py"):
+    for path in root.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            named = set()
             if isinstance(node, (ast.Import, ast.ImportFrom)):
                 named = {alias.name.rpartition(".")[2] for alias in node.names}
                 if isinstance(node, ast.ImportFrom):
                     named.add((node.module or "").rpartition(".")[2])
-                if named & set(PARTS):
-                    users.add(path.relative_to(SOURCE).as_posix())
-    assert users == {"engine.py"}
+            elif loaded and isinstance(node, ast.Constant) and isinstance(node.value, str):
+                named = {node.value.removeprefix("read.")}
+            if named & set(PARTS):
+                users.add(path.relative_to(root).as_posix())
+    return users
+
+
+def test_only_the_engine_imports_the_parts():
+    assert _users(SOURCE) == {"engine.py"}
+    # In the Cisco layer the part is shared by its configuration and page steps and by the names of the engine.
+    layer = Path(_part("family_cisco_engine").__file__).parent
+    assert _users(layer, loaded=True) == {"family_cisco_config.py", "family_cisco_page.py", "hcfg.py", "hpage.py"}
 
 
 def test_a_replaced_engine_name_reaches_the_parts(monkeypatch):

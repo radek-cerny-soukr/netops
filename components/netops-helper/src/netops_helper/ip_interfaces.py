@@ -33,15 +33,18 @@ def _ju():
     return layer(Family.JUNIPER, "read.hport")
 
 
+@deferred.once
+def _cs():
+    from . import port_errors  # noqa: F401  (binds the shared parsers of the role to the layer)
+    return layer(Family.CISCO, "read.hport")
+
+
 # The catalogue output each profile reads for the table.
 @deferred.once
 def _queries():
-    return {'cisco_ios': 'ip_interfaces', 'cisco_xe': 'ip_interfaces', 'cisco_nxos': 'ip_interfaces',
-            **_ar().QUERIES, 'exos': 'ipconfig', **_ju().QUERIES, 'fortinet': 'system_interfaces'}
+    return {**_cs().ip_interfaces___queries(), **_ar().QUERIES, 'exos': 'ipconfig', **_ju().QUERIES, 'fortinet': 'system_interfaces'}
 
 
-# Profiles whose `interface` table comes from `ip_interfaces` on a target declared as router (not switch).
-ROUTER_INTERFACES = ('cisco_ios', 'cisco_xe')
 SVI = re.compile(r'(?:Vlan|Vl|vlan|irb\.)([0-9]+)')
 NAME = re.compile(r'[A-Za-z0-9_][A-Za-z0-9_.:/-]{0,63}')
 
@@ -63,46 +66,6 @@ def address(row, ip, vrf=None):
     from . import tables as t
 
     return _address(row, ip, vrf, tables=t)
-
-
-def ios(table, text):
-    """IOS / IOS XE `show ip interface brief`: Status is the administrative and link state, Protocol the line protocol."""
-    from . import tables as t
-
-    def handle(raw, value):
-        if re.fullmatch(r'Interface\s+IP-Address\s+OK\?\s+Method\s+Status\s+Protocol', value):
-            return []
-        m = re.fullmatch(r'(\S+)\s+(\S+)\s+(?:YES|NO)\s+\S+\s+(up|down|administratively down|deleted)\s+(up|down)', value)
-        if not m:
-            return None
-        if m[3] == 'deleted':
-            return []
-        row = {'interface': name(m[1]), 'admin_status': 'down' if m[3].startswith('admin') else 'up',
-               'oper_status': m[4]}
-        if table == 'interface':
-            return t.record('interface', name=row['interface'], admin_status=row['admin_status'], oper_status=row['oper_status'])
-        return [] if m[2] == 'unassigned' else address(row, m[2])
-    return t.scan(text, handle)
-
-
-def nxos(table, text):
-    """NX-OS `show ip interface brief`: one section per VRF, state as protocol-/link-/admin-."""
-    from . import tables as t
-
-    state = {'vrf': None}
-
-    def handle(raw, value):
-        m = re.fullmatch(r'IP Interface Status for VRF "([^"]+)"(?:\(\d+\))?', value)
-        if m:
-            state['vrf'] = m[1]
-            return []
-        if re.fullmatch(r'Interface\s+IP Address\s+Interface Status', value):
-            return []
-        m = re.fullmatch(r'(\S+)\s+(\d+\.\d+\.\d+\.\d+)\s+protocol-(up|down)/link-(?:up|down)/admin-(up|down)', value)
-        if not m or state['vrf'] is None:
-            return None
-        return address({'interface': name(m[1]), 'admin_status': m[4], 'oper_status': m[3]}, m[2], vrf=state['vrf'])
-    return t.scan(text, handle)
 
 
 def _ip_parsers(parsers, *, logical=False):
@@ -133,7 +96,7 @@ def fortinet(table, text):
 
 @deferred.once
 def _parsers():
-    return {'cisco_ios': ios, 'cisco_xe': ios, 'cisco_nxos': nxos, **_ip_parsers(_ar().PARSERS), 'exos': exos,
+    return {**_cs().ip_interfaces___parsers(), **_ip_parsers(_ar().PARSERS), 'exos': exos,
             **_ip_parsers(_ju().PARSERS, logical=True), 'fortinet': fortinet}
 
 
@@ -146,8 +109,9 @@ def tags(rows, vlans):
 
 
 # The second read that supplies what the main output lacks: (query, table, fill).
-JOINS = {'linux': ('routes', 'route', gateways), 'cisco_ios': ('route_table', 'route', masks), 'cisco_xe': ('route_table', 'route', masks),
-         'cisco_nxos': ('route_table', 'route', masks), 'exos': ('vlan_summary', 'vlan', tags)}
+@deferred.once
+def _joins():
+    return {'linux': ('routes', 'route', gateways), **_cs().ip_interfaces__JOINS, 'exos': ('vlan_summary', 'vlan', tags)}
 
 
 # Platforms with additional reads that a layer of their plugin names.
@@ -160,7 +124,7 @@ def _family(profile):
 
 def join_query(profile, enabled_queries):
     """The query of the second read when it will run (for the rate cost), else None."""
-    query = JOINS.get(profile, (None,))[0]
+    query = _joins().get(profile, (None,))[0]
     return query if query in enabled_queries else None
 
 
@@ -185,10 +149,10 @@ def join(profile, result, enabled_queries, read):
     """Complete addresses within this read, using only enrolled catalogue queries."""
     from . import tables as t
 
-    if profile not in JOINS or not result['records']:
+    if profile not in _joins() or not result['records']:
         return result
     family = _family(profile)
-    joins = [(*family.LINKS, link_addresses), JOINS[profile]] if family is not None else [JOINS[profile]]
+    joins = [(*family.LINKS, link_addresses), _joins()[profile]] if family is not None else [_joins()[profile]]
     for query, table, fill in joins:
         if query not in enabled_queries:
             result['warnings'].append(query + '_join_not_enabled')
@@ -236,116 +200,12 @@ def join(profile, result, enabled_queries, read):
     return result
 
 
-def ios_addresses(table, text):
-    """Addresses actually printed by IOS IPv4/IPv6 interface detail, including secondary/link-local."""
-    from . import tables as t
-
-    rows, unknown = [], []
-    current = None
-    for number, raw in enumerate(text.splitlines(), 1):
-        value = raw.strip()
-        if not value:
-            continue
-        header = re.fullmatch(r'(\S+) is (up|down|administratively down), line protocol is (up|down)', value)
-        if header:
-            current = {'interface': name(header[1]), 'admin_status': 'down' if header[2].startswith('admin') else 'up',
-                       'oper_status': header[3]}
-            continue
-        candidates = []
-        v4 = re.fullmatch(r'(?:Internet address is|Secondary address) (\S+)', value)
-        link = re.search(r'link-local address is ([0-9A-Fa-f:]+)', value)
-        v6 = re.fullmatch(r'([0-9A-Fa-f:]+), subnet is ([0-9A-Fa-f:]+/\d+)(?: \[\w+(?:/\w+)*\])?', value)
-        if v4:
-            candidates = [v4[1]]
-        elif link:
-            candidates = [link[1]]
-        elif v6:
-            candidates = [v6[1] + '/' + v6[2].rsplit('/', 1)[1]]
-        for candidate in candidates:
-            try:
-                if current is None:
-                    raise ValueError
-                ip = ipaddress.ip_interface(candidate)
-                svi = SVI.fullmatch(current['interface'])
-                # The link-local line supplies no prefix length; do not infer /64 or /128.
-                rows.append(t.record(TABLE, **current, ip=str(ip.ip),
-                                     prefix_length=ip.network.prefixlen if '/' in candidate else None,
-                                     vlan_id=int(svi[1]) if svi else None))
-            except ValueError:
-                unknown.append({'line': number, 'text': raw})
-        if not candidates:
-            metadata = re.match(r'(?:Broadcast address|Address determined|MTU is|Helper address|Directed broadcast|'
-                                r'Multicast reserved|Outgoing access|Inbound +access|Proxy ARP|Local Proxy ARP|'
-                                r'Security level|Split horizon|ICMP |IP |TCP/IP |RTP/IP |Router Discovery|'
-                                r'Policy routing|Network address|BGP Policy|Input features|IPv4 WCCP|'
-                                r'Outgoing Common access list|Inbound Common access list|'
-                                r'Associated unicast routing topologies:|Topology "base", operation state is (?:UP|DOWN)$|'
-                                r'Probe proxy name replies are disabled$|'
-                                r'IPv6 is disabled|No [Vv]irtual|Virtual link-local|Global unicast|'
-                                r'No global unicast|Joined group|ND |Hosts |Description:|Internet protocol processing disabled)', value)
-            group = False
-            try:
-                group = ipaddress.IPv6Address(value).is_multicast
-            except ValueError:
-                pass
-            if current is None or not (metadata or group):
-                unknown.append({'line': number, 'text': raw})
-    if current is not None and not rows and not unknown and not re.search(r'IPv6 is disabled|Internet protocol processing disabled', text):
-        unknown = [{'line': n, 'text': raw} for n, raw in enumerate(text.splitlines(), 1) if raw.strip()]
-    return rows, unknown
+def _moved(name):
+    """The loader of a name whose code is in the plugin, for the modules that read it here."""
+    return lambda: getattr(_cs(), "ip_interfaces__" + name)
 
 
-NXOS_ADDRESS_TABLES = {'ip_interface_addresses': 'ip_address_inventory',
-                       'ip_interface_v6_addresses': 'ipv6_address_inventory'}
-NXOS_ADDRESS_HEADING = re.compile(r'(IP|IPv6) Interface Status for VRF "([^"]+)"(?:\(\d+\))?')
-
-
-def nxos_address_inventory(table, text):
-    """Preserve each address in the NX-OS include-secondary inventory and its reported VRF."""
-    from . import tables as t
-
-    family = 4 if table == 'ip_interface_addresses' else 6
-    vrf = None
-    current = None
-    header = False
-
-    def address_record(candidate):
-        if candidate in ('unassigned', 'unnumbered', '--', 'none'):
-            return []
-        parsed = ipaddress.ip_interface(candidate)
-        if parsed.version != family:
-            raise ValueError('unexpected address family')
-        return t.record(table, **current, address_family=f'ipv{family}', ip=str(parsed.ip), vrf=vrf,
-                        prefix_length=parsed.network.prefixlen if '/' in candidate else None)
-
-    def handle(raw, value):
-        nonlocal vrf, current, header
-        match = NXOS_ADDRESS_HEADING.fullmatch(value)
-        if match and (match[1] == 'IPv6') == (family == 6):
-            vrf, current, header = match[2], None, False
-            return []
-        if vrf and re.fullmatch(r'Interface\s+(?:(?:IP )?Address|IPv6 Address/Link-local Address)\s+Interface Status', value):
-            header = True
-            return []
-        if header and family == 4 and current and re.fullmatch(r'\(\S+\)', value):
-            return []
-        if header and value == 'prot/link/admin' and family == 6:
-            return []
-        match = re.fullmatch(r'(\S+)\s+(\S+)\s+(?:protocol-)?(up|down)/(?:link-)?(?:up|down)/(?:admin-)?(up|down)', value)
-        if match and header:
-            current = None
-            current = {'interface': name(match[1]), 'admin_status': match[4], 'oper_status': match[3]}
-            return address_record(match[2])
-        # Include-secondary and IPv6 link-local continuations have no interface or status columns.
-        match = re.fullmatch(r'([\da-fA-F.:]+(?:/\d+)?)(?:\s+\(secondary\))?', value)
-        if match and current and raw[0].isspace():
-            return address_record(match[1])
-        return None
-
-    rows, unknown = t.scan(text, handle)
-    if not header:
-        unknown.append({'line': 1, 'text': 'NX-OS interface address heading is missing'})
-    return rows, unknown
-
-
-__getattr__ = deferred.attributes(__name__, QUERIES=_queries, PARSERS=_parsers)
+__getattr__ = deferred.attributes(
+    __name__, QUERIES=_queries, PARSERS=_parsers, JOINS=_joins,
+    **{name: _moved(name) for name in ("ROUTER_INTERFACES", "ios", "nxos", "ios_addresses", "NXOS_ADDRESS_TABLES",
+                                       "NXOS_ADDRESS_HEADING", "nxos_address_inventory")})

@@ -20,7 +20,7 @@ import json
 import re
 
 from netops_core import tested
-from netops_core.disclosure.secret_syntax_cisco import REDACTED as EOS_MARKER
+from netops_core.disclosure.secret_syntax_indented import REDACTED as EOS_MARKER
 from netops_core.secret_classes import SECRET_CLASS_REDACTION_VERSION as REDACTION_VERSION
 
 PLATFORM = 'arista_eos'

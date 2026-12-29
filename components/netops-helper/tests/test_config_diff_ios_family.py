@@ -28,12 +28,13 @@ from netops import worker
 from netops.files import write_private
 from netops_core import ssh as core_ssh
 from netops_core.audit import Recorder
-from netops_helper import audit as helper_audit, config_cisco_ios, configuration, engine, sanitize, server
+from netops_core.plugins.cs.read import config_cisco_ios
+from netops_helper import audit as helper_audit, configuration, engine, sanitize, server
 from netops_core.plugins.xt.disclosure import config_exos
 from netops_helper import proxy as proxy_module
 from netops_helper.auth import EgressPolicy, TargetAuth
 from netops_core.plugins.ar.read.hcfg import EOS_MARKER
-from netops_helper.config_indented import NXOS_MARKER
+from netops_core.plugins.cs.read.hcfg import config_indented__NXOS_MARKER as NXOS_MARKER
 from conftest import HOST_KEY_BLOB, HOST_KEY_PIN
 from support import result_schema
 from test_proxy import DEVICE_PIN, _section

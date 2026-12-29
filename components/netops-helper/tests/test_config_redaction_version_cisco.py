@@ -25,7 +25,7 @@ PLATFORMS = ("cisco_ios", "cisco_xe", "cisco_nxos", "arista_eos")
 
 def _adapter(platform):
     import importlib
-    package = "netops_core.plugins.ar.read" if platform == "arista_eos" else "netops_helper"
+    package = "netops_core.plugins.ar.read" if platform == "arista_eos" else "netops_core.plugins.cs.read"
     return importlib.import_module(f"{package}.config_{platform}_adapter")
 
 

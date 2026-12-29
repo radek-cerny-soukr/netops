@@ -1,26 +1,26 @@
 """The intent check of a planned read: declared checks against normalized switch table results.
 
-Pure function. The family decisions are parameters of the caller: which selector a LAG read of a platform carries
-(`lag_selector`), whether that read lists LACP alone (`lacp_only`) and when a VLAN read counts as complete although its
-coverage is not (`complete_vlan`)."""
+Pure function. The caller supplies the LAG and VLAN selectors, whether a LAG read lists LACP alone
+and when a VLAN read counts as complete despite incomplete coverage."""
 from __future__ import annotations
 
 import math
 
 
 def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, membership, lag_flags, max_bytes, max_limit,
-                 lag_selector, lacp_only, complete_vlan):
+                 lag_selector, port_selector, lacp_only, complete_vlan):
     """Compare declared checks against normalized switch_read results for one invocation.
 
     steps(total) returns the progress reporter, normalize_port(value) the port record (ValueError for a name it
     refuses), membership(record, vlan_id) the VLAN membership of a port record and lag_flags the (letter, state)
-    pairs of the aggregate member states. lag_selector(platform, name) is the interface a LAG read of the platform
-    names (None for the whole table), lacp_only(platform) whether its LAG table omits static aggregates and
+    pairs of the aggregate member states. lag_selector(platform, name) and port_selector(platform, name) select
+    the interface for LAG and VLAN reads (None for the whole table). A whole VLAN table must have exactly one
+    row for the physical port. lacp_only(platform) says whether the LAG table omits static aggregates and
     complete_vlan(payload, coverage, complete) the completeness of a VLAN read.
     """
-    def port_key(value):
+    def port_key(value, field="name"):
         try:
-            return normalize_port(value)["name"]
+            return normalize_port(value)[field]
         except ValueError:
             # an enrolled aggregate name may carry characters that the port grammar refuses
             return value
@@ -33,7 +33,11 @@ def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, member
             for expected in rows:
                 selector = expected["name"] if kind == "lag" else expected["port"]
                 table = {"lag": "lag", "vlan": "port_vlan", "poe": "poe_port"}[kind]
-                interface = selector if kind != "lag" else lag_selector(platform, selector)
+                interface = selector
+                if kind == "lag":
+                    interface = lag_selector(platform, selector)
+                elif kind == "vlan":
+                    interface = port_selector(platform, selector)
                 serial = expected.get("managed_switch")
                 key = (target, table, interface, serial)
                 if key not in reads:
@@ -61,8 +65,10 @@ def check_intent(plan_name, plans, read_switch, *, steps, normalize_port, member
                     continue
 
                 column = "name" if kind == "lag" else "port"
+                field = "physical" if kind == "vlan" and interface is None else "name"
+                wanted = port_key(selector, field)
                 matches = [record for record in payload.get("records", ())
-                           if port_key(record.get(column)) == port_key(selector)]
+                           if port_key(record.get(column), field) == wanted]
                 if kind == "lag" and len(matches) == 1:
                     members = matches[0].get("members")
                     if members is not None and all(

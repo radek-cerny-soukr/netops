@@ -42,7 +42,8 @@ LOOPBACK = "::1"
 NO_ROUTE_ADDRESS = "2001:db8:ffff:ffff::dead"
 ENROLLED_PREFIX = "2001:db8:ffff:ffff::/64"
 COMMAND = "get router info6 routing-table {}"
-CONNECTED = {"prefix": "::1/128", "next_hop": None, "interface": "root", "protocol": "connected", "vrf": "default"}
+CONNECTED = {"prefix": "::1/128", "next_hop": None, "interface": "root", "protocol": "connected", "vrf": "default",
+             "preference": 0, "metric": 0, "best": True}
 PORT = 2222
 
 
@@ -131,7 +132,7 @@ def test_real_connected_loopback_is_one_route_record():
     assert result["unparsed"] == [] and result["coverage"]["complete"] is True
     assert result["sources"][0]["query"] == "ipv6_route_lookup"
     assert result["sources"][0]["content_sha256"] == hashlib.sha256(LOOKUP_03.encode()).hexdigest()
-    assert set(result["records"][0]) == set(tables.FIELDS["route"])
+    assert set(result["records"][0]) == set(CONNECTED)
 
 
 def test_real_network_not_in_table_is_recognized_no_route():

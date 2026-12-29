@@ -23,7 +23,7 @@ COMPONENT = Path(__file__).resolve().parents[1]
 
 SCRIPT = COMPONENT / "tests" / "support" / "check_gates.py"
 
-from support.check_gates import _catalog_paths, fixture_names
+from support.check_gates import FINAL_COUNTS, _catalog_paths, fixture_names
 
 AUDIT = Path("netops-core/src/netops_core/plugins/ft/audit")
 CATALOG = COMPONENT.parent / AUDIT / "fortios.json"
@@ -144,7 +144,10 @@ def _only_gate_failed(result, *gates: str) -> None:
 
 def test_catalog_files_are_discovered():
     assert CATALOG in CATALOG_FILES
-    assert len(CATALOG_FILES) >= 7
+    assert len(CATALOG_FILES) == len(FINAL_COUNTS) == 11
+    assert {path.stem: len(json.loads(path.read_bytes())["rules"]) for path in CATALOG_FILES} == FINAL_COUNTS
+    cisco = COMPONENT.parent / "netops-core/src/netops_core/plugins/cs/audit/catalog"
+    assert {path.name for path in CATALOG_FILES if path.parent == cisco} == {"cisco-ios.json", "cisco-nxos.json"}
 
 
 @pytest.mark.parametrize("catalog", CATALOG_FILES, ids=lambda path: path.name)

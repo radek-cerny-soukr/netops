@@ -31,6 +31,27 @@ class StrictAllowlistTablesTest(unittest.TestCase):
         files = {name: path.read_bytes() for name, path in _MODULE.table_paths().items()}
         self.assertEqual(fingerprint(files), FROZEN_FINGERPRINT)
 
+    def test_single_generated_cisco_table(self):
+        relative = _MODULE.CORE / "plugins/cs/disclosure/disclosure_strict/tables/cisco_ios.py"
+        table = _MODULE.table_paths()["cisco_ios.py"]
+        self.assertEqual(table, ROOT / relative)
+        self.assertTrue(table.read_bytes().startswith(_MODULE.GENERATED.encode("ascii")))
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            target = root / relative
+            self.assertEqual(_MODULE.output_paths(root)["cisco_ios.py"], target)
+            target.parent.mkdir(parents=True)
+            shutil.copy(table, target)
+            self.assertEqual(_MODULE.table_paths(root), {"cisco_ios.py": target})
+            old = root / _MODULE.TABLES / table.name
+            old.parent.mkdir(parents=True)
+            shutil.copy(table, old)
+            with self.assertRaisesRegex(ValueError, "duplicate strict table cisco_ios"):
+                _MODULE.table_paths(root)
+            target.unlink()
+            with self.assertRaisesRegex(ValueError, "expected cisco_ios"):
+                _MODULE.table_paths(root)
+
     def test_the_tables_are_lf_files_and_a_changed_value_changes_the_fingerprint(self):
         files = {name: path.read_bytes() for name, path in _MODULE.table_paths().items()}
         self.assertTrue(files)
@@ -77,6 +98,8 @@ class StrictAllowlistTablesTest(unittest.TestCase):
             plugin = core / "plugins/example/disclosure"
             for name, path in _MODULE.table_paths().items():
                 directory = plugin / "tables" if name == "forti.py" else tables
+                if name == "cisco_ios.py":
+                    directory = root / _MODULE.CISCO_TABLE.parent
                 directory.mkdir(parents=True, exist_ok=True)
                 shutil.copy(path, directory / name)
             paths = _MODULE.table_paths(root)

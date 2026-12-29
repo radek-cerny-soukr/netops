@@ -1,17 +1,16 @@
 """Admin declaration of the Extreme plugin (Switch Engine and Fabric Engine).
 
-`admin(os)` gives the Admin capabilities of one OS as the role catalogue declares them (legacy.admin and the OS
-entry of legacy.declarations): the Admin `disclosure` entry, `secret_syntax`, then one PROFILE `table:op` per
+`admin(os)` gives the Admin capabilities of one OS in catalogue order:
+the Admin `disclosure` entry, `secret_syntax`, then one PROFILE `table:op` per
 operation of the plan layer's profiles (profiles by file name, operations in profile order). On Fabric Engine a
 profile of a pair table gives STEP_ADAPTER entries `pair:<table>:<op>` instead. The profiles of this plugin have no
 undo-only verbs and plan no batch, so neither `undo:...` nor `batch:update` is declared. The Helper and Auditor
 entries come from read/bindings.py and audit/bindings.py.
 
-A handler calls the Admin entry point that the legacy binding calls, through the Admin host
-(`resources.services.host`, the members in ADMIN_HOST_MEMBERS), or a module of this plugin. It tells the Admin
-request types apart by class name (REQUEST_KINDS) and takes the Admin runtime from the request where the legacy
-binding takes it from `resources.services`. The device and journal checks of the legacy binding stay in Admin and
-run before the handler. Each handler names its targets in `target`.
+A handler calls the Admin entry point through the Admin host (``resources.services.host``, the members in
+ADMIN_HOST_MEMBERS) or a module of this plugin. It tells request types apart by class name (REQUEST_KINDS)
+and takes the Admin runtime from the request. Admin checks the device and journal before the handler runs.
+Each handler names its targets in `target`.
 
 The plugin is in the fixed plugin list, and its declaration reads this module for the Admin role. Importing it or
 building the declaration loads no layer module and needs no host: the profiles are read as files of the plan layer,
@@ -42,8 +41,8 @@ ADMIN_HOST_MEMBERS = ("engine.build_plan_with_operation", "execute.preview", "ex
                       "execute.preview_undo", "public_output.response")
 PLAN, PREVIEW, APPLY, UNDO, PREVIEW_UNDO, RESPONSE = ADMIN_HOST_MEMBERS
 
-# The Admin request types a handler accepts (class names in netops_admin.legacy) and whether the handler reads the
-# Admin runtime from the request (the legacy binding takes it from resources.services for these).
+# The Admin request types a handler accepts (class names in netops_admin.operation_host) and whether the handler reads the
+# Admin runtime from the request.
 REQUEST_KINDS = MappingProxyType({
     "Plan": False,
     "Preview": True,

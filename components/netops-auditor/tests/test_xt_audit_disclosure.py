@@ -5,15 +5,15 @@ import secrets
 
 import pytest
 
-from netops_auditor import disclosure, engine, legacy
-from netops_core.api import PluginResources
+from netops_auditor import disclosure, engine, plugin_host
+from netops_core.api import AuditDisclosure, PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.platforms import MANIFEST
 
 
 @pytest.fixture(scope="module")
 def registry():
-    return legacy.start()
+    return plugin_host.registry()
 
 
 def evidence_cases():
@@ -43,6 +43,6 @@ def test_xt_audit_disclosure(registry, os, rule_id, field, sample):
     expected = disclosure.project_value(MANIFEST[os].auditor, finding, field, value)
     operation = Operation(Role.AUDITOR, os, "disclosure")
     with registry.pin(operation, nullcontext(PluginResources("device"))) as project:
-        actual = project(legacy.DisclosureRequest(finding, field, value))
+        actual = project(AuditDisclosure(finding, field, value))
     if actual != expected:
         pytest.fail("Extreme projection differs from the Auditor", pytrace=False)

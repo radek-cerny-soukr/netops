@@ -80,13 +80,38 @@ def _ju():
     return layer(api.Family.JUNIPER, "read.hcfg")
 
 
+_cs = plugin_host.cs_proxy
+
+
+def configuration_rules():
+    from .auth import TargetAuth
+
+    _bind_config_services()
+    rules = layer(api.Family.CISCO, "read.family_cisco_config_rules")
+
+    def version_module(name):
+        # Translate just the missing adapter to its logical name. A missing
+        # dependency of the adapter must still abort the profile lookup.
+        try:
+            return rules.version_module(name)
+        except ModuleNotFoundError as exc:
+            if not bound.missing_version_layer(name, exc.name):
+                raise
+            raise ModuleNotFoundError(name=__package__ + "." + name) from exc
+
+    bound = _cs().configuration___rule_modules(
+        rules, TargetAuth=TargetAuth, INCOMPARABLE=INCOMPARABLE, _budget=_budget,
+        profile_redaction_version=profile_redaction_version, version_module=version_module)
+    return bound
+
+
 @cache
 def _rule_modules():
     """The rules of the stored snapshots by family: the module of its plugin, or its file in the role."""
-    from . import family_cisco_config_rules, plugin_host
+    from . import plugin_host
     return (plugin_host.family_layer('fortios', 'read.config_rules_fortinet'),
             plugin_host.xt_layer('read.config_rules_exos'), plugin_host.ru_layer('read.config_rules_ruckus'),
-            family_cisco_config_rules, *_ar()._rule_modules(), *_ju()._rule_modules())
+            configuration_rules(), *_ar()._rule_modules(), *_ju()._rule_modules())
 
 
 def family_rule(platform, name, default=None):
@@ -230,9 +255,7 @@ def _snapshot_profile(profile, platform):
 def _version_modules():
     return {
         'exos': ('config_exos_adapter', 'config_exos'),
-        'cisco_ios': ('config_cisco_ios_adapter',),
-        'cisco_xe': ('config_cisco_xe_adapter',),
-        'cisco_nxos': ('config_cisco_nxos_adapter',),
+        **_cs().configuration___version_modules,
         **_ar()._VERSION_MODULES,
         **_ju()._VERSION_MODULES,
         'fabric_engine': ('config_fabric_engine_adapter',),
@@ -294,6 +317,21 @@ def _budget(staged=0):
         # their memory (least recently used first) before an operation is refused.
         while not _within_budget(staged):
             pass
+
+
+# Direct configuration consumers also run before the full Helper host exists.
+def _bind_nxos_stream():
+    from . import config_indented
+
+    config_indented.bind_adapter()
+
+
+@deferred.once
+def _bind_config_services():
+    plugin_host.cs_layer("read.config_cisco_projection").bind(_budget=_budget)
+    rules = plugin_host.cs_config()
+    rules.bind_stream_loader(_bind_nxos_stream)
+    return rules
 
 
 def _within_budget(staged):
@@ -506,7 +544,7 @@ INCOMPARABLE = config_stream.INCOMPARABLE
 # The platforms of the line diff: the Fortinet ones from the plugin (its one definition), the others of the role.
 @deferred.once
 def _other_line_diff_platforms():
-    return frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos',
+    return frozenset(('exos', *_cs().configuration___other_line_diff_platforms,
                                             *_ar()._OTHER_LINE_DIFF_PLATFORMS, 'ruckus_unleashed',
                                             *_ju()._OTHER_LINE_DIFF_PLATFORMS))
 
@@ -561,7 +599,7 @@ _IDENTITY_METADATA = frozenset(('config_scope', 'identity_scope_verified'))
 
 @deferred.once
 def _identity_metadata_platforms():
-    return frozenset(('exos', 'cisco_ios', 'cisco_xe', 'cisco_nxos',
+    return frozenset(('exos', *_cs().configuration___identity_metadata_platforms,
                                               *_ar()._IDENTITY_METADATA_PLATFORMS, *_ju()._IDENTITY_METADATA_PLATFORMS))
 
 

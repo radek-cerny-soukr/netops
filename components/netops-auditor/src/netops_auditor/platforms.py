@@ -11,8 +11,7 @@ from netops_core.domain import Operation, Role
 from netops_core.platforms import AUDITOR_CATALOGS, AUDITOR_IDS, AUDITOR_RULES
 from netops_core.rules import AuditContext, SnapshotMetadata, TAXONOMY
 
-from .plugin_host import family_layer, lx_layer, plugin_call, registry, ru_layer, xt_layer
-from . import l1_cli
+from .plugin_host import cisco_audit, family_layer, lx_layer, plugin_call, registry, ru_layer, xt_layer
 
 eos_audit = family_layer("arista-eos", "audit.uaudit")
 junos_audit = family_layer("juniper-junos", "audit.uaudit")
@@ -61,8 +60,8 @@ PLATFORMS = MappingProxyType({
     name: Platform(parser, channels, _aliases(name))
     for name, parser, channels in (
         ("arista-eos", eos_audit.PARSER, ("file", "ssh")),
-        ("cisco-ios", l1_cli, ("file", "ssh")),
-        ("cisco-nxos", l1_cli, ("file", "ssh")),
+        ("cisco-ios", cisco_audit().PARSER, ("file", "ssh")),
+        ("cisco-nxos", cisco_audit().PARSER, ("file", "ssh")),
         ("exos", l1_exos, ("file", "ssh")),
         ("fabric-engine", l1_fabric_engine, ("file", "ssh")),
         ("fortiadc", FortiosParser, ("ssh",)),

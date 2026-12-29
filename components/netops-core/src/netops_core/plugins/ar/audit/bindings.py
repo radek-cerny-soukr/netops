@@ -8,7 +8,7 @@ from pathlib import Path
 from netops_core import api, domain_schema
 from netops_core.domain import Role
 from netops_core.platforms import MANIFEST
-from netops_core.rules import Catalog, CatalogError, RuleEngine
+from netops_core.rules import Catalog, CatalogError, RuleEngine, rule_handler as _rule
 
 from .. import OS
 
@@ -20,14 +20,6 @@ def _rules(key):
     catalog = Catalog(Path(__file__).with_name("catalog") / f"{key}.json")
     engine = RuleEngine({key: catalog}, checks(), domain_schema)
     return tuple((rule.id, engine.checks[rule.check]) for rule in engine.load_catalog(key))
-
-
-def _rule(check, resources, request):
-    if not isinstance(request, api.RuleRequest):
-        raise TypeError("invalid Auditor rule request")
-    if check.audit_context or check.contextual:
-        return check.function(request.tree, request.argument)
-    return check.function(request.tree)
 
 
 def _disclosure(resources, request):

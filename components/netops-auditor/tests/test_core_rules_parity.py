@@ -41,8 +41,11 @@ CATALOGS = {
     # 1ce28731d288a165d1cb051f563be11b7ce081f12c75929f5f2a23a2322ba778
     # 957acb7317d3fc0234496f3d8bb964967557ab4996770697bf4ce07725caf8e4
     # The Linux pins include revised guidance for time sources, remote logging and security updates.
-    "linux": ("cbb7c8342140f2ddae197c4b7d8408f8341cc19a46f9613c2a7a5a8412eb7051",
-               "2da0122f0dcffaed34e596b087986bf1d8135984774d3a9ce57dfe184fb3e6da"),
+    # Before the changes to linux.logging.no-remote (known_false_positives), raw and decoded:
+    # cbb7c8342140f2ddae197c4b7d8408f8341cc19a46f9613c2a7a5a8412eb7051
+    # 2da0122f0dcffaed34e596b087986bf1d8135984774d3a9ce57dfe184fb3e6da
+    "linux": ("4098063c13fb12c688e84623bae3d19845aa2c71ac11b4cf10fefca0e8fb557f",
+               "f245b17cd411ce5cfe0cbf754b7caeaaa34a9a27b3fa1f114542c409edb60d83"),
     "ruckus": ("42f11eab11ca6c6439d36cb900492cd362503b53be628f75de3d458326ab2ce1",
                 "27aa9ef6c8e74d761b7d40b322a1d8dff3ec79e6e444f9163a640c0b05c25505"),
 }

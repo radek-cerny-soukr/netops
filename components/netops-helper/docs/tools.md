@@ -1385,7 +1385,7 @@ table response; no identity fields are inferred from unrelated output.
 | neighbor_l3 | ip, mac, interface, vlan_id, vrf, type |
 | cdp_neighbor | local_port, neighbor (full Device ID), neighbor_port, management_ip, platform, capabilities (CDP text) |
 | lldp_neighbor | local_port, neighbor, neighbor_port, management_ip, capabilities; optional `management_ips` for multiple Cisco management addresses |
-| route | prefix, next_hop, interface, protocol, vrf. Linux also returns metric (non-negative integer or null), linkdown and dead (booleans), and weight when printed for a multipath next hop. |
+| route | prefix, next_hop, interface, protocol, vrf. IPv4 and IPv6 paths can also include `preference`, `metric`, `best` and (on Junos) `selected`. See [Route attributes](normalization.md#route-attributes). Linux also returns metric (non-negative integer or null), linkdown and dead (booleans), and weight when printed for a multipath next hop. |
 | ospf_neighbor | neighbor_id, address, interface, state, role, vrf |
 | bgp_peer | neighbor, remote_as, state, prefixes, vrf |
 | lag | name, protocol, status, members (`[{port, state}]`) |
@@ -1556,13 +1556,13 @@ and check real refusal shapes on every profile.
 | Profile | Interface | VLAN / MAC | ARP / ND | LLDP | Route |
 |---|---|---|---|---|---|
 | Linux | `links` (state, flags, MAC), or enrolled `overview_link_statistics` (adds MTU and bond kind, mode, members and member state); enrolled `interface_link` with `interface` adds MTU and bond fields | no VLAN table; `bridge_fdb` including multicast/local rows | `neighbors` for ARP and ND; NUD state in `type` | unsupported | `routes` (IPv4 whole table, optional local longest-prefix lookup); IPv6 routes unsupported |
-| Extreme Switch Engine (EXOS) | `ports` (display string as description, speed, `trunk` = more than one VLAN); VLAN tag absent | summary VLAN lacks ports (tag 4095 of `Mgmt` included); FDB with VLAN name and tag | yes, with VR | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` (whole table); `ip` narrows it locally to the longest prefix; IPv6 unsupported |
+| Extreme Switch Engine (EXOS) | `ports` (display string as description, speed, `trunk` = more than one VLAN); VLAN tag absent | summary VLAN lacks ports (tag 4095 of `Mgmt` included); FDB with VLAN name and tag | yes, with VR | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` for IPv4. An IPv6 `ip` selects `ipv6_route_table`. Both lookups select the longest matching prefix locally. For the full IPv6 table use `ssh_read`, as `switch_read` does not accept a whole-table IPv6 selector on Switch Engine. |
 | IOS / IOS XE | status, name, speed, VLAN/trunk; admin may be absent | yes; CPU and SVI rows are not hosts | yes | detail | `route_table` (whole table without `ip`); `route_lookup` with `ip`, with whole-table fallback on empty IPv4 lookup |
 | NX-OS | status | yes (`Legend:`, vPC peer-link) | yes | detail (`lldp_neighbors`) | existing address lookup, or the whole default-VRF table (`route_table`) |
 | EOS | status | yes (Cpu is no port, PEt is the MLAG peer) | yes | `lldp_neighbors_detail`: capabilities and management address when the neighbour sends them | `route_table` (whole table without `ip`); `route_lookup` with `ip` |
 | Junos (common catalogue) | terse incl. pseudo interfaces; description/speed/VLAN absent | unsupported by common catalogue | yes (`no-resolve` layout, flags such as `permanent published`) | detail (`lldp_neighbors_detail`: capabilities, management address) | existing address lookup (`detail` layout) or every routing table (`route_table`, VRF = routing instance) |
 | Junos ELS | terse | yes (any release layout: Age, GBP Tag, NH Index columns); MAC VLAN name may lack numeric tag | yes | detail | as the common catalogue |
-| FortiOS | FortiGate `physical_interfaces`, or FortiSwitch `managed_switch_port_stats` (serial required) | FortiGate VLANs via `interface_vlan_ids`; FortiSwitch MAC via `managed_switch_mac` | `arp_table` (`get system arp`), `ipv6_neighbors` | FortiGate `lldp_summary` or FortiSwitch `managed_switch_lldp` (no management IP) | `route_lookup` with enrolled IPv4 `ip`, `routing_table` without `ip` |
+| FortiOS | FortiGate `physical_interfaces`, or FortiSwitch `managed_switch_port_stats` (serial required) | FortiGate VLANs via `interface_vlan_ids`; FortiSwitch MAC via `managed_switch_mac` | `arp_table` (`get system arp`), `ipv6_neighbors` | FortiGate `lldp_summary` or FortiSwitch `managed_switch_lldp` (no management IP) | `route_lookup` or `ipv6_route_lookup` with an enrolled `ip`. Without `ip` use `routing_table` for IPv4 or `ipv6_routing_table` with `address_family="ipv6"`. |
 
 For FortiLink-managed `mac_entry`, `lldp_neighbor`, `interface`, `interface_errors` and `port_vlan`, supply `managed_switch`, for example
 
@@ -1656,7 +1656,7 @@ layouts offline. Other layouts are retained in `unparsed` rather than discarded.
 IPv4/IPv6 literal (no hostname, prefix, zone, whitespace or CLI metacharacters).
 Filters run locally over the classified full capture. `neighbor_l3` selects
 ARP by default, ND when `ip` is IPv6; Linux `neighbors` returns both families without an IP filter. `route` with `ip` uses the catalogue lookup (the address must
-also be enrolled under `addresses`) or, on Switch Engine and Linux, narrows the whole IPv4 table locally;
+also be enrolled under `addresses`) or selects the longest prefix locally on Switch Engine (IPv4 or IPv6) and Linux (IPv4).
 `route` without `ip` returns the whole table where supported (`route_table` on IOS, IOS XE,
 NX-OS, EOS, Junos and Switch Engine; `routing_table` on FortiOS; `routes` on Linux). Elsewhere a missing `ip` returns a tool error result containing `code: -32602` with `data.field: "ip"`.
 `ospf_neighbor`, `bgp_peer`, `lag` and `stp_port` exist for IOS, IOS XE, NX-OS and EOS (`ospf_neighbors`,

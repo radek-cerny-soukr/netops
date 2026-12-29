@@ -232,8 +232,13 @@ mode = os.environ["SCENARIO"]
 volume = Path("volume")
 if args[:2] == ["image", "inspect"]:
     revision = os.environ["SOURCE_COMMIT"] if args[-1] == "source-image" else "a" * 40
+    side = "source" if args[-1] == "source-image" else "target"
+    version = os.environ[side.upper() + "_VERSION"]
+    if mode == "wrong-" + side:
+        version = os.environ["TARGET_VERSION" if side == "source" else "SOURCE_VERSION"]
     print(json.dumps([dict(Architecture="amd64", Os="linux", Id="sha256:" + ("e" if args[-1] == "source-image" else "b") * 64,
-                           Config=dict(Labels={"org.opencontainers.image.revision": revision}))]))
+                           Config=dict(Labels={"org.opencontainers.image.revision": revision,
+                                               "org.opencontainers.image.version": version}))]))
 elif args[:2] == ["volume", "create"]:
     volume.write_text(args[-1])
     print(args[-1])
@@ -243,6 +248,10 @@ elif args[0] == "run":
     with open("steps", "a") as log:
         print(step, args[-5], tests.split(":")[0], file=log)
     values = json.loads(os.environ["XT_VALUES"])[step]
+    source = step == "xt-source" or step.startswith("xt-export")
+    values["version"] = os.environ["SOURCE_VERSION" if source else "TARGET_VERSION"]
+    if mode == step:
+        values["version"] = os.environ["TARGET_VERSION" if source else "SOURCE_VERSION"]
     if mode == "extra" and step == "xt-import":
         values["changed_profiles"] = sorted(values["changed_profiles"] + ["exos-extra.json"])
     if mode == "written" and step == "xt-import-unknown":
@@ -261,7 +270,14 @@ PROFILES = len(PROFILE_NAMES)
 TREES = (PROFILES, PROFILES)
 COUNT_FINDING = "number of measured profiles differs from the trees"
 CHANGED_FINDING = "changed fingerprints differ from the declaration"
-ONE_SIDE_FINDING = "profiles added or removed, which the declaration cannot record"
+ONE_SIDE_FINDING = "added or removed fingerprints differ from the declaration"
+PENDING = [["edge", "fortios"], ["switch-engine", "exos"], ["exos-pending", "fabric_engine"]]
+TRANSFER_ORDER = json.loads((HERE.parent / "tests/fixtures/transfer-order.json").read_text())
+VERSIONS = [item["version"] for item in TRANSFER_ORDER]
+XT_TARGET = VERSIONS[VERSIONS.index(SCOPED_VERSION) + 1]
+SMLT = "fabric-engine-smlt.json"
+# Frozen at publication: SMLT changed, Fabric Engine VLAN did not, and no profiles were added or removed.
+HISTORICAL_PAIR = ("1.0.27", "1.0.28")
 PENDING_FINDING = "pending enrollments after one import are not exactly edge, exos-pending, switch-engine"
 
 
@@ -275,9 +291,12 @@ def fixture_function(name, scope):
 
 
 def xt_values(declared):
-    imported = {"import_rc": 0, "changed_profiles": declared, "added_profiles": [], "removed_profiles": [],
+    imported = {"import_rc": 0,
+                "changed_profiles": [name for name, pair in declared.items() if None not in pair],
+                "added_profiles": [[name, new] for name, (old, new) in declared.items() if old is None],
+                "removed_profiles": [[name, old] for name, (old, new) in declared.items() if new is None],
                 "source_profiles": PROFILES, "target_profiles": PROFILES,
-                "pending_enrollments": ["edge", "switch-engine", "exos-pending"],
+                "pending_enrollments": PENDING,
                 "helper_platforms": {"edge": "linux", "switch-engine": "exos"},
                 "auditor_platforms": {"edge": "fortios", "fabric-engine": "fabric_engine"},
                 "auditor_catalog": "fabric_engine", "summary": ["Imported NetOps export: schema 1, SHA-256 <sha256>"]}
@@ -302,7 +321,6 @@ class ExtremeRehearsal(unittest.TestCase):
         # A git worktree of the preceding release stands for --xt-tree; its HEAD is the source image revision.
         self.tree = self.root / "tree"
         (self.tree / "tests").mkdir(parents=True)
-        (self.tree / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.24"\n')
         (self.tree / enrollment_diff.PROFILES).mkdir(parents=True)
         for name in PROFILE_NAMES:
             (self.tree / enrollment_diff.PROFILES / name).touch()
@@ -312,15 +330,35 @@ class ExtremeRehearsal(unittest.TestCase):
             subprocess.run(["git", "-C", str(self.tree), *command], check=True, capture_output=True, env=env)
         self.source = subprocess.run(["git", "-C", str(self.tree), "rev-parse", "HEAD"], check=True,
                                      capture_output=True, text=True).stdout.strip()
-        self.declared = rehearsal.declared_profiles(rehearsal.tree_version(self.tree))
+        # Run the actual CLI against the target tree of each historical pair.
+        self.target = self.root / "candidate"
+        self.script = self.target / "release/acceptance/transfer_rehearsal.py"
+        self.script.parent.mkdir(parents=True)
+        shutil.copyfile(HERE / self.script.name, self.script)
+        for directory in ("src", "components", "tests"):
+            (self.target / directory).symlink_to(ROOT / directory)
+        self.use_pair(SCOPED_VERSION, XT_TARGET)
+
+    def use_pair(self, source, target, document=None):
+        for tree, version in ((self.tree, source), (self.target, target)):
+            (tree / "pyproject.toml").write_text(f'[project]\nname = "netops"\nversion = "{version}"\n')
+        path = api_changes.declaration_path(source, target)
+        if document is None:
+            shutil.copyfile(ROOT / path, self.target / path)
+        else:
+            (self.target / path).write_text(json.dumps(document))
+        self.declared = enrollment_diff.declared(self.target / path)
+        self.names = list(self.declared)
 
     def launch(self, mode, *options, output="output", profiles=None):
         values = xt_values(self.declared)
         if profiles is not None:
             values["xt-import"].update(profiles)
         env = dict(os.environ, PATH=str(self.root) + os.pathsep + os.environ["PATH"], SCENARIO=mode,
-                   SOURCE_COMMIT=self.source, XT_VALUES=json.dumps(values))
-        return subprocess.run([sys.executable, "-B", str(HERE / "transfer_rehearsal.py"), "--xt-source", "source-image",
+                   SOURCE_COMMIT=self.source, XT_VALUES=json.dumps(values),
+                   PYTHONPATH=str(HERE.parent), SOURCE_VERSION=rehearsal.tree_version(self.tree),
+                   TARGET_VERSION=rehearsal.tree_version(self.target))
+        return subprocess.run([sys.executable, "-B", str(self.script), "--xt-source", "source-image",
                                "--xt-tree", str(self.tree), *options, "--image", "fixture", "--commit", "a" * 40,
                                "--output", str(self.root / output)], cwd=self.root, env=env, text=True,
                               capture_output=True, timeout=30)
@@ -336,7 +374,7 @@ class ExtremeRehearsal(unittest.TestCase):
         self.assertIn("declared_fingerprints=29", result.stdout)
         self.assertIn("import summary: Imported NetOps export: schema 1, SHA-256 <sha256>", result.stdout)
         # The source and export steps run the preceding image (by its immutable ID) with the tests of its worktree.
-        root, tree = str(HERE.parents[1]) + "/tests", str(self.tree.resolve()) + "/tests"
+        root, tree = str(self.target / "tests"), str(self.tree.resolve() / "tests")
         source, candidate = "sha256:" + "e" * 64, "sha256:" + "b" * 64
         self.assertEqual(self.steps(), [["xt-source", source, tree], ["xt-export", source, tree],
                                         ["xt-import", candidate, root], ["xt-start", candidate, root],
@@ -350,10 +388,10 @@ class ExtremeRehearsal(unittest.TestCase):
         self.assertEqual(gate.check_file(str(self.root / "output/xt-transfer-rehearsal.json"), gate.privacy_rules(),
                                          set()), {})
 
-    def measure_profiles(self, after, reported, source="1.0.24", added=()):
+    def measure_profiles(self, after, reported, source=SCOPED_VERSION, added=()):
         # Run the fixture function itself with only its manifest inputs supplied by this temporary installation.
         measure = fixture_function("xt_changed_profiles", {"WORK": self.root, "json": json, "re": re})
-        before = dict.fromkeys(self.declared + ["fabric-engine-vlan.json"], "a" * 64)
+        before = dict.fromkeys(self.names + ["fabric-engine-vlan.json"], "a" * 64)
         # Every other profile of the trees is installed in both images and unchanged.
         others = dict.fromkeys(set(PROFILE_NAMES) - before.keys(), "c" * 64)
         before, after = {**others, **before}, {**others, **after}
@@ -361,7 +399,8 @@ class ExtremeRehearsal(unittest.TestCase):
         (self.root / "source-profiles.json").write_text(json.dumps(before))
         (self.root / "source-version").write_text(source)
         admin = SimpleNamespace(enrollment=SimpleNamespace(profile_manifest=lambda: after))
-        table = SimpleNamespace(PREDECESSOR_PROFILES={"1.0.24": dict.fromkeys(self.declared)})
+        previous = dict.fromkeys(self.declared.keys() & before.keys())
+        table = SimpleNamespace(PREDECESSOR_PROFILES={SCOPED_VERSION: previous})
         lines = ["Admin: 1 devices wait for enrollment; changes are refused until a device is enrolled:",
                  "  exos-pending (exos): netops admin enroll --device exos-pending --probe"]
         if reported:
@@ -375,15 +414,15 @@ class ExtremeRehearsal(unittest.TestCase):
         after = dict.fromkeys(self.declared, "b" * 64)
         extra = "fabric-engine-vlan.json"
         after[extra] = "a" * 64
-        self.assertEqual(self.measure_profiles(after, self.declared),
-                         {"changed_profiles": self.declared, "added_profiles": [], "removed_profiles": [],
+        self.assertEqual(self.measure_profiles(after, self.names),
+                         {"changed_profiles": self.names, "added_profiles": [], "removed_profiles": [],
                           "source_profiles": PROFILES, "target_profiles": PROFILES})
-        missing = self.declared[0]
+        missing = self.names[0]
         for field, manifest, reported, name in (
-            ("extra_profiles", {**after, extra: "b" * 64}, self.declared, extra),
-            ("missing_profiles", {**after, missing: "a" * 64}, self.declared[1:], missing),
+            ("extra_profiles", {**after, extra: "b" * 64}, self.names, extra),
+            ("missing_profiles", {**after, missing: "a" * 64}, self.names[1:], missing),
             ("unreported_profiles", after, [], missing),
-            ("unexpected_profiles", after, self.declared + [extra], extra),
+            ("unexpected_profiles", after, self.names + [extra], extra),
         ):
             with self.subTest(field=field):
                 profiles = self.measure_profiles(manifest, reported)
@@ -396,60 +435,81 @@ class ExtremeRehearsal(unittest.TestCase):
                 self.assertNotIn("exos-pending", json.dumps(profiles))
 
     def test_an_unreported_change_does_not_pass_for_an_empty_declaration(self):
-        values = xt_values([])
-        self.assertEqual(rehearsal.xt_verdict(values, False, [], TREES), [])
+        values = xt_values({})
+        self.assertEqual(rehearsal.xt_verdict(values, False, {}, TREES), [])
         after = {**dict.fromkeys(self.declared, "b" * 64), "fabric-engine-vlan.json": "a" * 64}
         values["xt-import"].update(self.measure_profiles(after, []))
-        self.assertEqual(rehearsal.xt_verdict(values, False, [], TREES),
+        self.assertEqual(rehearsal.xt_verdict(values, False, {}, TREES),
                          ["changed fingerprints differ from the declaration"])
 
-    def test_a_declaration_without_a_fingerprint_record_requires_no_measured_change(self):
-        # No profile changed from 1.0.28 to 1.0.29, so its declaration has no fingerprint record.
-        source = "1.0.28"
-        (self.tree / "pyproject.toml").write_text(f'[project]\nname = "netops"\nversion = "{source}"\n')
-        profiles, self.declared = self.declared, rehearsal.declared_profiles(source)
-        self.assertEqual(self.declared, [])
-        result = self.launch("pass", output="unchanged")
+    def test_import_summary_must_match_the_latest_declaration(self):
+        source, target = NEXT_SOURCE[0], NEXT_VERSION
+        self.use_pair(source, target)
+        self.check_import_summary("latest")
+        if self.declared:
+            # Keep the no-record case covered even when this release changes profiles.
+            self.use_pair(source, target, {"from": source, "to": target, "changes": []})
+            self.assertEqual(self.declared, {})
+            self.check_import_summary("unchanged")
+
+    def check_import_summary(self, case):
+        result = self.launch("pass", output=case)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("declared_fingerprints=0", result.stdout)
+        self.assertIn(f"declared_fingerprints={len(self.declared)}", result.stdout)
+        changed = [name for name, pair in self.declared.items() if None not in pair]
         for name, imported, finding in (
-            ("changed", {"changed_profiles": profiles[:1]}, "changed fingerprints differ from the declaration"),
-            ("unmatched", {"summary_matches": False}, "changed fingerprints differ from the declaration"),
+            ("changed", {"changed_profiles": changed[1:] if changed else [SMLT]}, CHANGED_FINDING),
+            ("unmatched", {"summary_matches": False}, CHANGED_FINDING),
             ("no-summary", {"summary": []}, "import summary not found"),
         ):
-            with self.subTest(name=name):
-                result = self.launch("pass", output=name, profiles=imported)
+            with self.subTest(case=case, name=name):
+                output = f"{case}-{name}"
+                result = self.launch("pass", output=output, profiles=imported)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                report = json.loads((self.root / name / "xt-transfer-rehearsal.json").read_text())
+                report = json.loads((self.root / output / "xt-transfer-rehearsal.json").read_text())
                 self.assertEqual(report["findings"], [finding])
 
-    def test_an_empty_measurement_does_not_pass_for_no_difference(self):
+    def test_an_empty_measurement_fails_for_the_latest_declaration(self):
         # Two empty manifests do not differ and the ordinary summary has no section of changed profiles.
         measure = fixture_function("xt_changed_profiles", {"WORK": self.root, "json": json, "re": re})
         (self.root / "source-profiles.json").write_text("{}")
-        (self.root / "source-version").write_text("1.0.28")
+        (self.root / "source-version").write_text(NEXT_SOURCE[0])
         admin = SimpleNamespace(enrollment=SimpleNamespace(profile_manifest=dict))
         table = SimpleNamespace(PREDECESSOR_PROFILES={})
         with patch.dict(sys.modules, {"netops_admin": admin, "netops_admin.import_state": table}):
             empty = measure(["Imported NetOps export: schema 1"])
         self.assertEqual(empty, {"changed_profiles": [], "added_profiles": [], "removed_profiles": [],
                                  "source_profiles": 0, "target_profiles": 0})
-        self.declared = []
-        (self.tree / "pyproject.toml").write_text('[project]\nname = "netops"\nversion = "1.0.28"\n')
-        self.assertEqual(self.launch("pass", output="measured").returncode, 0)
+        self.use_pair(NEXT_SOURCE[0], NEXT_VERSION)
+        measured = self.launch("pass", output="measured")
+        self.assertEqual(measured.returncode, 0, measured.stdout + measured.stderr)
+        document = api_changes.read(None, ROOT / api_changes.declaration_path(NEXT_SOURCE[0], NEXT_VERSION))
+        record = next((item for item in document.get("behavior", [])
+                       if item["operation"] == "admin_enroll" and item.get("point") == "fingerprint"), {})
+        before, after = set(record.get("before", {})), set(record.get("after", {}))
+        report = json.loads((self.root / "measured/xt-transfer-rehearsal.json").read_text())
+        self.assertEqual(report["declared_fingerprints"], len(before | after))
+        for field, names in (("changed_profiles", before & after), ("added_profiles", after - before),
+                             ("removed_profiles", before - after)):
+            self.assertEqual(report["steps"]["xt-import"][field], [name.removesuffix(".json") for name in sorted(names)])
+        expected = []
+        if before & after:
+            expected.append(CHANGED_FINDING)
+        if before != after:
+            expected.append(ONE_SIDE_FINDING)
         result = self.launch("pass", output="empty", profiles=empty)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         report = json.loads((self.root / "empty/xt-transfer-rehearsal.json").read_text())
-        self.assertEqual(report["findings"], [COUNT_FINDING])
+        self.assertEqual(report["findings"], [*expected, COUNT_FINDING])
         for field, value in (("source_profiles", PROFILES - 1), ("target_profiles", PROFILES + 1),
                              ("source_profiles", None), ("target_profiles", 0)):
             with self.subTest(field=field, value=value):
-                values = xt_values([])
+                values = xt_values({})
                 values["xt-import"][field] = value
-                self.assertEqual(rehearsal.xt_verdict(values, False, [], TREES), [COUNT_FINDING])
-        values = xt_values([])
+                self.assertEqual(rehearsal.xt_verdict(values, False, {}, TREES), [COUNT_FINDING])
+        values = xt_values({})
         values["xt-import"].update(empty)
-        self.assertEqual(rehearsal.xt_verdict(values, False, [], (0, 0)), [COUNT_FINDING])
+        self.assertEqual(rehearsal.xt_verdict(values, False, {}, (0, 0)), [COUNT_FINDING])
 
     def test_an_empty_source_or_export_step_fails(self):
         source, export = "source state not measured", "export not measured"
@@ -468,34 +528,36 @@ class ExtremeRehearsal(unittest.TestCase):
 
     def test_a_malformed_declared_fingerprint_stops_the_rehearsal(self):
         # The names of the declared profiles stay the same, only one value is not a SHA-256.
-        document = json.loads((ROOT / api_changes.declaration_path("1.0.27", "1.0.28")).read_text())
-        record, = (item for item in document["behavior"] if item.get("point") == "fingerprint")
-        record["before"]["fabric-engine-smlt.json"] = {}
-        path = self.root / api_changes.declaration_path("1.0.27", "1.0.28")
-        path.parent.mkdir(parents=True)
-        path.write_text(json.dumps(document))
-        self.assertIn("fabric-engine-smlt.json", rehearsal.declared_profiles("1.0.27"))
-        with patch.object(rehearsal, "ROOT", self.root), self.assertRaisesRegex(ValueError, "fingerprint record"):
-            rehearsal.declared_profiles("1.0.27")
+        path = api_changes.declaration_path(*HISTORICAL_PAIR)
+        document = api_changes.read(None, ROOT / path)
+        record, = (item for item in document["behavior"]
+                   if item["operation"] == "admin_enroll" and item.get("point") == "fingerprint")
+        record["before"][SMLT] = {}
+        (self.target / path).write_text(json.dumps(document))
+        self.assertIn(SMLT, rehearsal.declared_profiles(*HISTORICAL_PAIR))
+        with patch.object(rehearsal, "ROOT", self.target), self.assertRaisesRegex(ValueError, "fingerprint record"):
+            rehearsal.declared_profiles(*HISTORICAL_PAIR)
 
-    def test_pending_devices_are_read_by_name(self):
+    def test_pending_devices_are_read_by_name_and_platform(self):
         pending = fixture_function("xt_pending", {"re": re})
-        row = "  {0} (exos): netops admin enroll --device {0} --probe".format
         lines = ["Admin: 3 devices wait for enrollment; changes are refused until a device is enrolled:"]
-        for names, findings in ((["edge", "switch-engine", "exos-pending"], []),
-                                (["edge", "edge", "switch-engine"], [PENDING_FINDING])):
-            with self.subTest(names=names):
+        for rows, findings in ((PENDING, []), ([PENDING[0], PENDING[0], PENDING[1]], [PENDING_FINDING])):
+            with self.subTest(rows=rows):
                 values = xt_values(self.declared)
-                values["xt-import"]["pending_enrollments"] = pending(lines + [row(name) for name in names])
-                self.assertEqual(values["xt-import"]["pending_enrollments"], names)
+                commands = [f"  {name} ({platform}): netops admin enroll --device {name} --probe"
+                            for name, platform in rows]
+                values["xt-import"]["pending_enrollments"] = pending(lines + commands)
+                self.assertEqual(values["xt-import"]["pending_enrollments"], rows)
                 self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), findings)
+        with self.assertRaises(ValueError):
+            pending(["  edge (fortios): netops admin enroll --device switch-engine --probe"])
 
     def test_exactly_three_pending_enrollments_and_vlan_3999_are_required(self):
-        pending, names = PENDING_FINDING, ["edge", "exos-pending", "switch-engine"]
+        pending, names = PENDING_FINDING, PENDING
         refused = "Admin write not refused until the manual enrollment"
         for step, field, value, finding in (
             ("xt-import", "pending_enrollments", names[:2], pending),
-            ("xt-import", "pending_enrollments", names + ["edge"], pending),
+            ("xt-import", "pending_enrollments", names + [names[0]], pending),
             ("xt-import", "import_rc", 1, pending), ("xt-admin", "vlan", "3998", "VLAN 3999 not written after the enrollment"),
             ("xt-admin", "vlan", None, "VLAN 3999 not written after the enrollment"),
             ("xt-admin", "enrollment_check", ["valid"], refused),
@@ -507,23 +569,20 @@ class ExtremeRehearsal(unittest.TestCase):
                 self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), [finding])
 
     def test_a_source_release_whose_changes_the_import_does_not_list(self):
-        # The import lists changed profiles only for a source release in its table, which 1.0.27 is not. The measured
-        # change must still equal the declaration, which enrollment_diff compares with the released profiles.
-        source = "1.0.27"
-        (self.tree / "pyproject.toml").write_text(f'[project]\nname = "netops"\nversion = "{source}"\n')
-        self.declared = rehearsal.declared_profiles(source)
+        source, target = HISTORICAL_PAIR
+        self.use_pair(source, target)
         self.assertTrue(self.declared)
         after = {**dict.fromkeys(self.declared, "b" * 64), "fabric-engine-vlan.json": "a" * 64}
-        self.assertEqual(sorted(enrollment_diff.declared(ROOT / api_changes.declaration_path(source, "1.0.28"))),
+        self.assertEqual(enrollment_diff.declared(ROOT / api_changes.declaration_path(source, target)),
                          self.declared)
-        missing = self.declared[0]
+        missing = self.names[0]
         for name, manifest, reported, passed in (
             ("declared", after, [], True),
             ("undeclared", {**after, "fabric-engine-vlan.json": "b" * 64}, [], False),
             ("unchanged", {**after, missing: "a" * 64}, [], False),
             ("removed", {**after, "fabric-engine-vlan.json": None}, [], False),
-            ("listed", after, self.declared, False),
-            ("partly-listed", after, self.declared[:1], False),
+            ("listed", after, self.names, False),
+            ("partly-listed", after, self.names[:1], False),
         ):
             with self.subTest(name=name):
                 manifest = {profile: value for profile, value in manifest.items() if value is not None}
@@ -536,10 +595,9 @@ class ExtremeRehearsal(unittest.TestCase):
                                  if name == "removed" else [CHANGED_FINDING])
 
     def test_a_declared_profile_of_one_side_does_not_pass_for_a_changed_fingerprint(self):
-        # The 25 other declared changes, both counts and the empty summary list of 1.0.27 are right.
-        source, name = "1.0.27", "fabric-engine-smlt.json"
-        (self.tree / "pyproject.toml").write_text(f'[project]\nname = "netops"\nversion = "{source}"\n')
-        self.declared = rehearsal.declared_profiles(source)
+        source, target = HISTORICAL_PAIR
+        self.use_pair(source, target)
+        name = SMLT
         self.assertIn(name, self.declared)
         after = {**dict.fromkeys(self.declared, "b" * 64), "fabric-engine-vlan.json": "a" * 64}
         without = {profile: value for profile, value in after.items() if profile != name}
@@ -553,7 +611,7 @@ class ExtremeRehearsal(unittest.TestCase):
                 values["xt-import"].update(measured)
                 self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, trees),
                                  [CHANGED_FINDING, ONE_SIDE_FINDING])
-                self.assertEqual(measured[field], [name.removesuffix(".json")])
+                self.assertEqual(measured[field], [[name, ("b" if field == "added_profiles" else "a") * 64]])
                 self.assertEqual(measured["changed_profiles"], [item for item in self.declared if item != name])
         (self.tree / enrollment_diff.PROFILES / name).unlink()
         result = self.launch("pass", output="added", profiles=added)
@@ -564,7 +622,8 @@ class ExtremeRehearsal(unittest.TestCase):
 
     def test_added_and_removed_profiles_must_be_measured(self):
         for field in ("added_profiles", "removed_profiles"):
-            for value, finding in ((None, "added and removed profiles not measured"), (["exos-extra"], ONE_SIDE_FINDING)):
+            for value, finding in ((None, "added and removed profiles not measured"),
+                                   ([["exos-extra.json", "a" * 64]], ONE_SIDE_FINDING)):
                 with self.subTest(field=field, value=value):
                     values = xt_values(self.declared)
                     values["xt-import"][field] = value
@@ -572,6 +631,42 @@ class ExtremeRehearsal(unittest.TestCase):
                     if value is None:
                         del values["xt-import"][field]
                         self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), [finding])
+
+    def test_exact_one_sided_fingerprints_across_nonconsecutive_releases(self):
+        added, changed, removed = "fabric-engine-smlt.json", "fabric-engine-vlan.json", "retired.json"
+        before, after = dict.fromkeys([removed, changed], "a" * 64), dict.fromkeys([added, changed], "b" * 64)
+        record = dict(operation="admin_enroll", aspect="state", point="fingerprint", reason="test",
+                      before=before, after=after)
+        document = {"from": SCOPED_VERSION, "to": NEXT_VERSION, "changes": [], "behavior": [record]}
+        self.use_pair(SCOPED_VERSION, NEXT_VERSION, document)
+        measured = self.measure_profiles(after, sorted(before), added=[added])
+        self.assertEqual(measured["changed_profiles"], [changed])
+        self.assertEqual(measured["added_profiles"], [[added, after[added]]])
+        self.assertEqual(measured["removed_profiles"], [[removed, before[removed]]])
+        result = self.launch("pass", profiles=measured)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        report = json.loads((self.root / "output/xt-transfer-rehearsal.json").read_text())
+        self.assertEqual(report["declared_fingerprints"], 3)
+        imported = report["steps"]["xt-import"]
+        self.assertEqual(imported["pending_enrollments"], [name for name, _ in PENDING])
+        for digest in (after[added], before[removed]):
+            self.assertNotIn(digest, result.stdout)
+            self.assertNotIn(digest, json.dumps(imported))
+        for field, name in (("added_profiles", added), ("removed_profiles", removed)):
+            self.assertEqual(imported[field], [name.removesuffix(".json")])
+            for bad in ([], [[name, "f" * 64]], [["other.json", measured[field][0][1]]], measured[field] * 2):
+                with self.subTest(field=field, bad=bad):
+                    values = xt_values(self.declared)
+                    values["xt-import"].update(measured, **{field: bad})
+                    self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), [ONE_SIDE_FINDING])
+
+    def test_declaration_must_identify_the_pair_of_trees(self):
+        path = self.target / api_changes.declaration_path(SCOPED_VERSION, XT_TARGET)
+        document = api_changes.read(None, path)
+        path.write_text(json.dumps(dict(document, to=NEXT_VERSION)))
+        result = self.launch("pass")
+        self.assertIn("release pair mismatch", result.stderr)
+        self.assertFalse((self.root / "steps").exists())
 
     def test_a_fingerprint_change_outside_the_declaration_fails(self):
         result = self.launch("extra")
@@ -595,6 +690,37 @@ class ExtremeRehearsal(unittest.TestCase):
         self.source = env_commit
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((self.root / "steps").exists())
+
+    def test_xt_image_labels_must_match_both_trees(self):
+        for side in ("source", "target"):
+            with self.subTest(side=side):
+                result = self.launch("wrong-" + side, output=side)
+                self.assertIn("image identity mismatch", result.stderr)
+                self.assertFalse((self.root / "steps").exists())
+                self.assertFalse((self.root / "volume").exists())
+
+    def test_xt_step_versions_must_match_their_tree(self):
+        for step in dict.fromkeys(rehearsal.XT_STEPS + rehearsal.XT_UNKNOWN_STEPS):
+            with self.subTest(step=step):
+                options = ["--xt-unknown"] if step.endswith("-unknown") else []
+                result = self.launch(step, *options, output=step)
+                self.assertIn("fixture version mismatch", result.stderr)
+                self.assertFalse((self.root / "volume").exists())
+                self.assertFalse(list((self.root / step).glob("*.json")))
+
+    def test_duplicate_import_heading_fails(self):
+        values = xt_values(self.declared)
+        values["xt-import"]["summary"] *= 2
+        self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), ["duplicate import summary"])
+
+    def test_wrong_pending_platform_fails_even_with_all_three_names(self):
+        pending = fixture_function("xt_pending", {"re": re})
+        rows = ["  edge (fortios): netops admin enroll --device edge --probe",
+                "  exos-pending (exos): netops admin enroll --device exos-pending --probe",
+                "  switch-engine (exos): netops admin enroll --device switch-engine --probe"]
+        values = xt_values(self.declared)
+        values["xt-import"]["pending_enrollments"] = pending(rows)
+        self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), [PENDING_FINDING])
 
     def test_options_go_together(self):
         base = [sys.executable, "-B", str(HERE / "transfer_rehearsal.py"), "--image", "fixture", "--commit", "a" * 40,

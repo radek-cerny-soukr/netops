@@ -1,7 +1,7 @@
 """Fabric Engine routing triage: the tables of the GlobalRouter in the form that the shared evaluation reads.
 
-The switch marks the best route with B in the TYPE column, which the common table does not keep, so the routes are read
-from the text. The other tables are those of the reader; one that is not complete, also because the transport did not
+Triage requires a complete IPv4 route line, including TYPE and preference. The other tables are those of the reader;
+one that is not complete, also because the transport did not
 report the end of the reply, is not used at all."""
 
 import ipaddress
@@ -9,6 +9,7 @@ import re
 
 from netops_core.read.triage_health import missing_read
 
+from .fabric_engine_tables import route_best
 from .triage_routing_exos import evaluate, unidentified
 
 READS = {"routes": "route_table", "interfaces": "ip_interfaces", "arp": "arp", "ospf_neighbors": "ospf_neighbors",
@@ -37,7 +38,7 @@ def _routes(answer):
         rows.append({"prefix": str(ipaddress.IPv4Network(f"{destination}/{mask}", strict=False)),
                      "next_hop": None if connected else hop, "local": hop if connected else None,
                      "interface": interface, "protocol": protocol, "metric": int(cost), "preference": int(preference),
-                     "active": ("B" in kind or "E" in kind) and "U" not in kind, "discard": hop == _DISCARD,
+                     "active": route_best(kind), "discard": hop == _DISCARD,
                      **({"next_hop_vrf": router} if router not in ("-", TABLE) else {})})
     return rows if len(rows) == len(answer["rows"]) else None
 

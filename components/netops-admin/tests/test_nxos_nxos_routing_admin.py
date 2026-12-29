@@ -5,10 +5,16 @@ import re
 import pytest
 
 from fake_nxos import FakeNxos
-from netops_admin import engine, exec_nxos, execute, nxos, prediction
+from netops_admin import engine, execute, plugin_host, prediction
 from netops_admin.errors import Rejected
+from netops_core import registry
+from netops_core.api import Family
 from test_nxos import make_runtime, request, steps
 from approved_apply import approved_apply
+
+exec_nxos = plugin_host.cisco_layer("adapter.exec_nxos")
+nxos = plugin_host.cisco_layer("plan.nxos")
+exec_module = registry.layer(Family.CISCO, "adapter.exec_nxos")
 
 FIXTURES = Path(__file__).parent / "fixtures" / "nxos_nxos_routing_admin"
 ROUTE = "198.51.100.0/24"
@@ -214,7 +220,7 @@ def test_svi_preview_ignores_inactive_or_other_vrf(tmp_path, admin_up, oper_up, 
 ])
 def test_preview_apply_readback_and_undo(tmp_path, monkeypatch, req, command):
     fake = ReplayNxos()
-    monkeypatch.setattr(exec_nxos, "PAUSE", fake.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", fake.advance)
     runtime = make_runtime(tmp_path, fake)
     before = fake._config()
     preview = execute.preview(runtime, "lab-nxos", req)
@@ -238,7 +244,7 @@ def test_incomplete_readback_returns_running_configuration(tmp_path, monkeypatch
             target.check_override = {"show ip static-route vrf default": measured("base-routes4").splitlines()[0]}
 
     fake.on_line = truncate_after_write
-    monkeypatch.setattr(exec_nxos, "PAUSE", fake.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", fake.advance)
     before = fake._config()
     runtime = make_runtime(tmp_path, fake)
     req = layer3_request("static-route", ROUTE, {"next-hop": HOP, "distance": 19})
@@ -428,7 +434,7 @@ class ReplayMeasuredChanges(ReplayNxos):
 @pytest.mark.parametrize("changes", [{}, {"vrf": "nxos-routing-admin"}])
 def test_measured_relay_preview_apply_and_undo(tmp_path, monkeypatch, changes):
     fake = ReplayMeasuredChanges()
-    monkeypatch.setattr(exec_nxos, "PAUSE", fake.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", fake.advance)
     runtime = make_runtime(tmp_path, fake)
     original = fake._config()
     req = layer3_request("dhcp-relay", RELAY_KEY, changes)
@@ -458,7 +464,7 @@ def test_conflicting_measured_relay_readbacks_refuse_before_write(tmp_path):
 
 def test_routed_port_predicts_measured_implicit_shutdown_and_undo(tmp_path, monkeypatch):
     fake = ReplayMeasuredChanges()
-    monkeypatch.setattr(exec_nxos, "PAUSE", fake.advance)
+    monkeypatch.setattr(exec_module, "PAUSE", fake.advance)
     runtime = make_runtime(tmp_path, fake)
     before = fake._config()
     req = layer3_request("l3-interface", PORT, {"mode": "routed", "ipv4-address": PORT_IP}, "update")

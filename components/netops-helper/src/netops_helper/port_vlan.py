@@ -18,28 +18,27 @@ def _ju():
     return layer(Family.JUNIPER, "read.hport")
 
 
-_CISCO_CAMPUS = frozenset({'cisco_ios', 'cisco_xe', 'cisco_nxos'})
+@deferred.once
+def _cs():
+    from . import port_errors  # noqa: F401  (binds the shared parsers of the role to the layer)
+    return layer(Family.CISCO, "read.hport")
 
 
 @deferred.once
 def _campus():
-    return frozenset({*_CISCO_CAMPUS, *_ar().CAMPUS})
-
-
-IOS_VOICE_PROFILES = frozenset({'cisco_ios', 'cisco_xe'})
-SWITCHPORT = 'interface_switchport'
+    return frozenset({*_cs().port_vlan___campus(), *_ar().CAMPUS})
 
 
 @deferred.once
 def _bindings():
-    return {**dict.fromkeys(_campus(), 'interfaces_trunk'),
+    return {**_cs().port_vlan___bindings(), **dict.fromkeys(_ar().CAMPUS, 'interfaces_trunk'),
             **_ju().port_vlan_BINDINGS,
             'exos': 'vlan_detail'}
 
 
 @deferred.once
 def _status_joins():
-    return {**dict.fromkeys(_CISCO_CAMPUS, ('interfaces', 'port_vlan')),
+    return {**_cs().port_vlan___status_joins(),
             **_ar().port_vlan_read, **_ju().port_vlan_read}
 
 
@@ -135,7 +134,7 @@ def trunks(text):
                 name, cell = previous, value
             else:
                 return None
-            if section == 'other' and cell == 'Feature VTP is not enabled':
+            if _cs().port_vlan__trunks__handle(section, cell):
                 return []
             numbers = vlan_list(cell.rstrip(','))
             if section == 'allowed':
@@ -155,12 +154,11 @@ def trunks(text):
 
 
 def parse(profile, query, text):
-    if profile in IOS_VOICE_PROFILES and query == SWITCHPORT:
-        return access_switchport(text)
+    parsed = _cs().port_vlan__parse(profile, query, text)
+    if parsed is not None:
+        return parsed
     if profile in _ar().CAMPUS:
         return _ar().port_vlan_parse(query, text, campus_interfaces=campus_interfaces, trunks=trunks)
-    if profile in _campus():
-        return campus_interfaces(text) if query == 'interfaces' else trunks(text)
     if profile in _ju().port_vlan_BINDINGS:
         from . import tables
         return _ju().port_vlan_parse(profile, text, columns=tables.columns, port=tables.port, vlan=tables.vlan,
@@ -169,31 +167,6 @@ def parse(profile, query, text):
         from . import tables
         return family.exos(text, tables=tables, row=row)
     return [], []
-
-
-def access_switchport(text):
-    from . import tables
-
-    names = ('Name', 'Switchport', 'Operational Mode', 'Access Mode VLAN', 'Voice VLAN')
-    fields = {name: re.findall(rf'^[ \t]*{name}:[ \t]*(.*)$', text, re.M) for name in names}
-    if all(len(values) == 1 for values in fields.values()):
-        name, switchport, mode, access, voice = (fields[key][0].strip() for key in names)
-        access_id = _switchport_vlan_id(access)
-        voice_id = _switchport_vlan_id(voice)
-        if (switchport == 'Enabled' and mode in ('static access', 'down') and access_id is not None
-                and (voice == 'none' or voice_id is not None)):
-            try:
-                return [row(tables.port(name), 'access', access=access_id, tagged=[] if voice_id is None else [voice_id])], []
-            except ValueError:
-                pass
-    return [], [{'line': 1, 'text': 'Access switchport or voice VLAN not verified'}]
-
-
-def _switchport_vlan_id(value):
-    from . import tables
-
-    match = re.fullmatch(r'(\d+)(?:\s+\([^)]*\))?', value)
-    return tables.vlan(match[1]) if match else None
 
 
 def read(auth, read_query, interface=None):
@@ -228,10 +201,7 @@ def read(auth, read_query, interface=None):
         else:
             result['warnings'].append('port_vlan_status_join_not_enabled')
             result['coverage']['complete'] = False
-    if profile in IOS_VOICE_PROFILES and interface is not None:
-        for item in result['records']:
-            if item['port'] == tables.port(interface) and item['mode'] == 'access':
-                _join_access_voice(auth, read_query, result, item, interface)
+    _cs().port_vlan__read(auth, read_query, interface, result=result)
     result['coverage']['parsed_records'] = len(result['records'])
     result['coverage']['missing_fields'] = sorted(field for field in ('tagged_vlans', 'oper_status')
                                                  if any(item[field] is None for item in result['records']))
@@ -247,27 +217,6 @@ def read(auth, read_query, interface=None):
     return result
 
 
-def _join_access_voice(auth, read_query, result, item, interface):
-    # The status table alone cannot establish which VLANs the port tags.
-    item['tagged_vlans'] = None
-    if SWITCHPORT in auth.enabled_queries:
-        try:
-            detail = read_query(SWITCHPORT, 'port_vlan', {'interface': interface})
-        except ValueError:
-            # The table may list ports which the scoped catalogue query cannot address.
-            pass
-        else:
-            result['sources'].extend(detail['sources'])
-            rows = detail['records']
-            coverage = detail['coverage']
-            if (detail['status'] == 'ok' and not detail['unparsed'] and not coverage.get('warnings')
-                    and coverage['missing_fields'] == ['oper_status'] and len(rows) == 1
-                    and rows[0]['port'] == item['port'] and rows[0]['access_vlan'] == item['access_vlan']):
-                item['tagged_vlans'] = rows[0]['tagged_vlans']
-                return
-    result['warnings'].append('port_vlan_voice_unverified')
-
-
 def combine(result, other):
     result['sources'].extend(other['sources'])
     result['unparsed'].extend(other['unparsed'])
@@ -279,34 +228,7 @@ def combine(result, other):
 
 
 def join_vlans(auth, result, read_query):
-    """IOS show vlan brief omits trunks; unavailable membership stays unknown."""
-    if auth.ssh_platform not in ('cisco_ios', 'cisco_xe') or not result['records']:
-        return result
-    if 'interfaces_trunk' not in auth.enabled_queries:
-        result['warnings'].append('trunk_vlan_join_not_enabled')
-        result['coverage']['complete'] = False
-        return result
-    trunks_result = read_query('interfaces_trunk', 'port_vlan')
-    complete = (trunks_result['status'] in ('ok', 'empty') and not trunks_result['unparsed']
-                and 'refusal_like_line_in_data' not in trunks_result['warnings']
-                and all(item['tagged_vlans'] is not None for item in trunks_result['records']))
-    for item in result['records']:
-        members = set(item['ports'] or [])
-        for trunk in trunks_result['records']:
-            if membership(trunk, item['vlan_id'])['carries_vlan']:
-                members.add(trunk['port'])
-        item['ports'] = sorted(members) if members or complete else None
-    combine(result, trunks_result)
-    if not complete:
-        result['coverage']['complete'] = False
-    if complete:
-        result['coverage']['missing_fields'] = [field for field in result['coverage']['missing_fields']
-                                                 if field != 'ports' or all(item['ports'] is None for item in result['records'])]
-        result['coverage']['complete'] = (result['status'] in ('ok', 'empty') and not result['unparsed']
-                                          and not result['coverage']['missing_fields'] and not result['coverage'].get('warnings'))
-        if not result['coverage']['missing_fields']:
-            result['warnings'] = [w for w in result['warnings'] if w != 'fields_absent_in_catalogue_output']
-    return result
+    return _cs().port_vlan__join_vlans(auth, result, read_query)
 
 
 def membership(item, vlan_id):
@@ -357,4 +279,11 @@ def join_interfaces(auth, result, read_query):
     return result
 
 
-__getattr__ = deferred.attributes(__name__, CAMPUS=_campus, BINDINGS=_bindings, _STATUS_JOINS=_status_joins)
+def _moved(name):
+    """The loader of a name whose code is in the plugin, for the modules that read it here."""
+    return lambda: getattr(_cs(), "port_vlan__" + name)
+
+
+__getattr__ = deferred.attributes(
+    __name__, CAMPUS=_campus, BINDINGS=_bindings, _STATUS_JOINS=_status_joins,
+    **{name: _moved(name) for name in ("IOS_VOICE_PROFILES", "SWITCHPORT", "access_switchport")})

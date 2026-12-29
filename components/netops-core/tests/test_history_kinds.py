@@ -40,6 +40,20 @@ def refusal(error):
     return {"error": {"field": error.field, "hint": error.hint}}
 
 
+@pytest.mark.parametrize(("name", "prefix"), [("route4", "203.0.113.1/32"), ("route6", "2001:db8::1/128")])
+def test_route_path_members_keep_attributes_on_the_same_hop(name, prefix):
+    kind = kinds.ROUTE_PATH_KINDS[name]
+    assert kind.key == ("scope", "prefix") and not kind.values
+    assert kind.arguments == kinds.KINDS[name].arguments
+    assert not kind.default and name not in kinds.DEFAULT_KINDS
+    assert kind.multi == ("next_hop", "interface", "preference", "metric", "best", "selected")
+    row = dict(scope="blue", prefix=prefix, interface="irb.10", preference=10, metric=2, best=True, selected=True)
+    other = dict(row, selected=False)
+    entry = kinds.keyed(kind, [row, other, row])[("blue", prefix)]
+    assert kinds.comparable(kind, entry) == [[None, "irb.10", 10, 2, True, False],
+                                             [None, "irb.10", 10, 2, True, True]]
+
+
 def test_kind_table_is_the_pinned_one():
     pinned = PINS["kinds"]
     assert list(kinds.KINDS) == pinned["names"]

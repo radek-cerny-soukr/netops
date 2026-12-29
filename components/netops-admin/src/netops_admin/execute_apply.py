@@ -10,9 +10,7 @@ import secrets
 from netops_core import tested
 
 import netops_admin
-from netops_admin import (
-    engine, family_cisco_apply, family_cisco_clear, family_ruckus, plugin_host,
-)
+from netops_admin import engine, family_ruckus, plugin_host
 from netops_admin.slots import SECRET_CREATE
 from netops_admin.errors import BudgetExhausted, OBJECT_MISSING, Rejected, StateUnreadable, VALUE_INVALID, shown
 from netops_admin.execute_values import (
@@ -48,6 +46,7 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
     extreme = plugin_host.family_layer("exos", "adapter.apply_extreme")
     linux = plugin_host.lx_layer("adapter.apply_linux")
     ruckus = plugin_host.ru_layer("adapter.apply_ruckus")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
 
     try:
         device = runtime.config.devices.get(device_name)
@@ -72,10 +71,10 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
                 extreme.require_save_preview(device.platform)
         if not ft.is_transaction(request) and getattr(request, "op", None) == "clear" and expected_plan is None:
             raise Rejected(["clear requires the approved preview's plan_sha256"], reason_codes=["clear_preview_required"])
-        family_cisco_apply.require_port_preview(runtime, device_name, request, expected_plan)
+        cisco.execute_apply__apply("require_port_preview", runtime, device_name, request, expected_plan)
         device = runtime.config.devices.get(device_name)
         if device is not None and not (ft.is_transaction(request) or isinstance(request, ProfileBatch)):
-            family_cisco_apply.reject_user_update(device.platform, request)
+            cisco.execute_apply__apply("reject_user_update", device.platform, request)
         actions.require_preview(request, expected_plan)
     except BudgetExhausted:
         raise
@@ -92,9 +91,10 @@ def apply(runtime, device_name: str, request, expected_before=ANY_STATE, expecte
 def _apply_counted(runtime, device_name: str, request, expected_before=ANY_STATE, undo=False, expected_plan=None,
                    action=None, undo_plan=None, ticket=None, changeset_owner=None, *, allow_lab=False) -> dict:
     try:
-        return _apply(runtime, device_name, request, expected_before, undo=undo, expected_plan=expected_plan,
-                      action=action, undo_plan=undo_plan, ticket=ticket, changeset_owner=changeset_owner,
-                      allow_lab=allow_lab)
+        with plugin_host.converting(plugin_host.host):
+            return _apply(runtime, device_name, request, expected_before, undo=undo, expected_plan=expected_plan,
+                          action=action, undo_plan=undo_plan, ticket=ticket, changeset_owner=changeset_owner,
+                          allow_lab=allow_lab)
     except BudgetExhausted:
         raise
     except Rejected:
@@ -133,6 +133,7 @@ def _action(device, request, action) -> None:
     SAVE_KINDS = netops_admin.execute._save_kinds()
     family_eos_apply = plugin_host.family_layer("eos", "adapter.family_eos_apply")
     family_junos_apply = plugin_host.family_layer("junos", "adapter.family_junos_apply")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
 
     if ft.is_transaction(request):
         actions.transaction_action(device.platform, request, action)
@@ -146,7 +147,7 @@ def _action(device, request, action) -> None:
             family_eos_apply.refuse_batched(device.platform, change)
             _action(device, change, None)
         return
-    if family_cisco_apply.exec_action(device.platform, request, action):
+    if cisco.execute_apply___action("exec_action", device.platform, request, action):
         return
     eos = plugin_host.family_layer("eos", "adapter.aapply")
     if eos.execute_apply__action(device, request, action):
@@ -155,7 +156,7 @@ def _action(device, request, action) -> None:
         return
     if ft.wireless_client(device.platform, request):
         return
-    if family_cisco_apply.wireless_client(device.platform, request):
+    if cisco.execute_apply___action("wireless_client", device.platform, request):
         return
     if plugin_host.family_layer("junos", "adapter.aapply").execute_apply__action(device, request):
         return
@@ -167,15 +168,15 @@ def _action(device, request, action) -> None:
     if request.op == "clear":
         if ft.fortiadc_counters_clear(device.platform, request):
             return
-        if family_cisco_apply.own_clear(device, request):
+        if cisco.execute_apply___action("own_clear", device, request):
             return
         if ft.fortios_clear(device.platform, request):
             return
         if request.table in engine._clear_tables().get(device.platform, ()) and (
-                request.endpoint_impact is None or family_cisco_apply.clear_takes_impact(device.platform)
+                request.endpoint_impact is None or cisco.execute_apply___action("clear_takes_impact", device.platform)
                 or ft.clear_takes_impact(device.platform)):
             return
-        raise Rejected(["clear is available for " + extreme.CLEAR_HELP + " and " + family_cisco_apply.CLEAR_HELP
+        raise Rejected(["clear is available for " + extreme.CLEAR_HELP + " and " + cisco.execute_apply___action("clear_help")
                         + family_junos_apply.CLEAR_HELP + family_eos_apply.CLEAR_HELP + ft.CLEAR_HELP],
                        reason_codes=["action_unsupported"])
     if getattr(request, "op", None) == "save":
@@ -187,7 +188,7 @@ def _action(device, request, action) -> None:
     owner = None if profile is None else profile.action
     if extreme.cycle_action(device.platform, request, action):
         return
-    if family_cisco_apply.cycle_action(device.platform, request, action, owner):
+    if cisco.execute_apply___action("cycle_action", device.platform, request, action, owner):
         return
     actions.fortios_switch_action(device.platform, request, action, owner)
     if owner == action:
@@ -271,6 +272,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
     actions = plugin_host.exports("actions")
     ft = plugin_host.family_layer("fortios", "adapter.apply_fortinet")
     extreme = plugin_host.family_layer("exos", "adapter.apply_extreme")
+    cisco = plugin_host.cisco_layer("adapter.aapply")
     CLEAR_KINDS = netops_admin.execute._clear_kinds()
     SAVE_KINDS = netops_admin.execute._save_kinds()
 
@@ -279,7 +281,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
     device = netops_admin.execute._target(runtime, device_name, request)
     _action(device, request, action)
     _opt_in(device, request, undo)
-    family_cisco_apply.refuse_upgrade(request)
+    cisco.execute_apply___apply("refuse_upgrade", request)
     ft.refuse_execute(request, changeset=changeset_owner is not None)
     measurement = netops_admin.execute._measured(runtime, device, request, allow_lab=allow_lab and changeset_owner is None and not enrolling)
     transaction = ft.is_transaction(request)
@@ -316,7 +318,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                 coverage[ft.SCOPE_COVERAGE + gap] = audit_gate.NOT_EVALUATED
         clear = plan["op"] in ("clear", "failover", "reboot")
         saving = plan["op"] == "save"
-        checkpoint = family_cisco_apply.is_checkpoint(plan)
+        checkpoint = cisco.execute_apply___apply("is_checkpoint", plan)
         executing = plan["op"] == "execute"
         irreversible = clear or saving or checkpoint or executing
         scoped = ft.is_runtime_action(plan["platform"], plan["table"])
@@ -324,7 +326,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                    else find_profile(plan["platform"], plan["table"], plan["firmware"]))
         change_id = secrets.token_hex(16)
         secret_create = plan.get("secret_operation") == SECRET_CREATE
-        snmp_user = family_cisco_apply.is_snmp_user(device.platform, plan)
+        snmp_user = cisco.execute_apply___apply("is_snmp_user", device.platform, plan)
         eos = plugin_host.family_layer("eos", "adapter.aapply")
         individual_kind = eos.execute_apply__apply("individual_kind", device, plan)
         safeguarded = not irreversible and not scoped and not plan.get("oneshot") and not (secret_create or snmp_user or individual_kind)
@@ -339,7 +341,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             "device": device.name, "status": "running", "result": None, "hostname": hostname,
             "plan": plan, "steps": [], "created_at": audit.now_utc(), "created_at_epoch": netops_admin.execute.time.time(), "budget_at_epoch": runtime.store.budget_now(),
             "kind": (clear_kind if clear else ft.ACTION_KIND if executing else SAVE_KINDS[device.platform] if saving
-                     else family_cisco_apply.checkpoint_kind() if checkpoint
+                     else cisco.execute_apply___apply("checkpoint_kind") if checkpoint
                      else plan["secret_operation"]
                      if secret_create or snmp_user
                      else ft.RUNTIME_KIND if scoped
@@ -355,7 +357,8 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             record["full_countdown"] = True
         if measurement:
             record["profile_measurement"] = actions.measurement_target(before_text, "undo" if undo else "apply")
-        record.update(family_cisco_apply.journal_fields(device.platform, before_text, plan, irreversible=irreversible))
+        record.update(cisco.execute_apply___apply("journal_fields", device.platform, before_text, plan,
+                                                  irreversible=irreversible))
         if batch:
             record["batch_results"] = [
                 dict(index=index, table=step["table"], op=step["op"], key=step["key"], result="not-run")
@@ -414,11 +417,13 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                                  undo_plan, adc_action, scoped=scoped)
         if clear:
             return netops_admin.execute._execute_clear(runtime, access, record, request)
-        if family_cisco_apply.is_checkpoint(plan):
-            return family_cisco_clear._execute_cisco_checkpoint(runtime, access, record, device, request, adapter)
+        finished = cisco.execute_apply___apply("run_checkpoint", plan, runtime, access, record, device, request, adapter)
+        if finished is not None:
+            return finished
         if saving:
-            if family_cisco_apply.saves_ios(adapter):
-                return family_cisco_clear._execute_ios_save(runtime, access, record)
+            finished = cisco.execute_apply___apply("run_ios_save", adapter, runtime, plugin_host.cisco_access(access), record)
+            if finished is not None:
+                return finished
             save_operation = (plugin_host.family_layer(plan["platform"], "adapter.clear_extreme")._execute_exos_save
                               if adapter_key == "exec_exos" else netops_admin.execute._execute_save)
             return save_operation(runtime, access, record)
@@ -440,7 +445,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
                 netops_admin.execute._step(runtime, record, "enrollment_notification_verified")
             runtime.store.clear_enrollment(device.name)
         if snmp_user:
-            return family_cisco_apply.execute_user(runtime, adapter, access, record, plan, device)
+            return cisco.execute_apply___apply("execute_user", runtime, adapter, access, record, plan, device)
         if secret_create:
             # no safeguard, no inverse; the object is removed only by its undo (secret-remove)
             return secret_object.execute_create(runtime, adapter, access, record, plan, device)

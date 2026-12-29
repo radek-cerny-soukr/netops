@@ -131,54 +131,6 @@
           "covered": 2,
           "min_percent": 66
         },
-        "netops_admin/family_cisco_apply.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
-        "netops_admin/family_cisco_change.py": {
-          "branches": 3,
-          "branches_in_source": 3,
-          "covered": 2,
-          "min_percent": 66
-        },
-        "netops_admin/family_cisco_clear.py": {
-          "branches": 13,
-          "branches_in_source": 13,
-          "covered": 11,
-          "min_percent": 84
-        },
-        "netops_admin/family_cisco_dispatch.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
-        "netops_admin/family_cisco_prepare.py": {
-          "branches": 1,
-          "branches_in_source": 1,
-          "covered": 1,
-          "min_percent": 100
-        },
-        "netops_admin/family_cisco_recover.py": {
-          "branches": 1,
-          "branches_in_source": 1,
-          "covered": 0,
-          "min_percent": 0
-        },
-        "netops_admin/family_cisco_return.py": {
-          "branches": 4,
-          "branches_in_source": 4,
-          "covered": 4,
-          "min_percent": 100
-        },
-        "netops_admin/family_cisco_undo.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
         "netops_admin/notify.py": {
           "branches": 3,
           "branches_in_source": 3,
@@ -228,6 +180,54 @@
           "min_percent": 0
         },
         "netops_core/plugins/ar/adapter/family_eos_undo.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_apply.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_change.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 2,
+          "min_percent": 66
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_clear.py": {
+          "branches": 13,
+          "branches_in_source": 13,
+          "covered": 11,
+          "min_percent": 84
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_dispatch.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_prepare.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_recover.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_return.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 4,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/family_cisco_undo.py": {
           "branches": 0,
           "branches_in_source": 0,
           "covered": 0,
@@ -306,12 +306,6 @@
           "covered": 0,
           "min_percent": 100
         },
-        "netops_auditor/family_cisco.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
         "netops_auditor/store.py": {
           "branches": 12,
           "branches_in_source": 12,
@@ -322,6 +316,12 @@
           "branches": 1,
           "branches_in_source": 1,
           "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/audit/family_cisco.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
           "min_percent": 100
         },
         "netops_core/plugins/ft/audit/cli_role.py": {
@@ -366,8 +366,8 @@
       "branches": 62,
       "covered": 61,
       "disclosure": {
-        "branches": 50,
-        "covered": 42,
+        "branches": 49,
+        "covered": 41,
         "min_percent": 84
       },
       "min_percent": 98,
@@ -436,12 +436,6 @@
           "branches": 3,
           "branches_in_source": 3,
           "covered": 3,
-          "min_percent": 100
-        },
-        "netops_core/disclosure_strict/grammars/cisco_ios.py": {
-          "branches": 1,
-          "branches_in_source": 1,
-          "covered": 1,
           "min_percent": 100
         },
         "netops_core/disclosure_strict/grammars/indented.py": {
@@ -599,6 +593,300 @@
           "branches_in_source": 4,
           "covered": 4,
           "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/backup_ios.py": {
+          "branches": 10,
+          "branches_in_source": 10,
+          "covered": 4,
+          "min_percent": 22
+        },
+        "netops_core/plugins/cs/adapter/backup_nxos.py": {
+          "branches": 10,
+          "branches_in_source": 10,
+          "covered": 2,
+          "min_percent": 20
+        },
+        "netops_core/plugins/cs/adapter/backup_xe.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/adapter/cisco_endpoint_neighbors.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/adapter/cisco_forwarding_guard.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 3,
+          "min_percent": 60
+        },
+        "netops_core/plugins/cs/adapter/cisco_identity.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/adapter/cisco_maintenance.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 3,
+          "min_percent": 60
+        },
+        "netops_core/plugins/cs/adapter/cisco_restore.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/exec_ios.py": {
+          "branches": 37,
+          "branches_in_source": 37,
+          "covered": 23,
+          "min_percent": 62
+        },
+        "netops_core/plugins/cs/adapter/exec_nxos.py": {
+          "branches": 50,
+          "branches_in_source": 50,
+          "covered": 26,
+          "min_percent": 52
+        },
+        "netops_core/plugins/cs/adapter/ios_cycle.py": {
+          "branches": 15,
+          "branches_in_source": 15,
+          "covered": 5,
+          "min_percent": 33
+        },
+        "netops_core/plugins/cs/adapter/ios_port_guard.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 2,
+          "min_percent": 28
+        },
+        "netops_core/plugins/cs/adapter/ios_save.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/adapter/nxos_clear.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 1,
+          "min_percent": 33
+        },
+        "netops_core/plugins/cs/audit/bindings.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/audit/checks_cisco_ios.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/audit/checks_cisco_nxos.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/audit/uaudit.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/disclosure/disclosure_strict/grammars/cisco_ios.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/identity/ksys.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/identity/nxos_config.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 1,
+          "min_percent": 50
+        },
+        "netops_core/plugins/cs/plan/cisco_acl_objects.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/plan/cisco_bgp_profiles.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/plan/cisco_edge_gateway.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/plan/cisco_ios_rib.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/plan/cisco_management_auth.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/plan/cisco_port_settings.py": {
+          "branches": 11,
+          "branches_in_source": 11,
+          "covered": 3,
+          "min_percent": 27
+        },
+        "netops_core/plugins/cs/plan/cisco_routing.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 3,
+          "min_percent": 60
+        },
+        "netops_core/plugins/cs/plan/cisco_snmp_profile.py": {
+          "branches": 7,
+          "branches_in_source": 7,
+          "covered": 4,
+          "min_percent": 57
+        },
+        "netops_core/plugins/cs/plan/cisco_snmp_vacm.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/plan/cisco_vrf_profiles.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/plan/ios.py": {
+          "branches": 17,
+          "branches_in_source": 17,
+          "covered": 8,
+          "min_percent": 47
+        },
+        "netops_core/plugins/cs/plan/ios_acl.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 4,
+          "min_percent": 80
+        },
+        "netops_core/plugins/cs/plan/ios_services.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 2,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/plan/nxos.py": {
+          "branches": 17,
+          "branches_in_source": 17,
+          "covered": 3,
+          "min_percent": 17
+        },
+        "netops_core/plugins/cs/read/cdp.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 1,
+          "min_percent": 33
+        },
+        "netops_core/plugins/cs/read/cisco_multicast.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/read/config_cisco_ios_adapter.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/config_cisco_xe_adapter.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/read/family_cisco_policy.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/hdiag.py": {
+          "branches": 5,
+          "branches_in_source": 5,
+          "covered": 1,
+          "min_percent": 20
+        },
+        "netops_core/plugins/cs/read/hport.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 3,
+          "min_percent": 37
+        },
+        "netops_core/plugins/cs/read/hwifi.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/ios_ports.py": {
+          "branches": 4,
+          "branches_in_source": 4,
+          "covered": 1,
+          "min_percent": 25
+        },
+        "netops_core/plugins/cs/read/log_cisco.py": {
+          "branches": 3,
+          "branches_in_source": 3,
+          "covered": 1,
+          "min_percent": 33
+        },
+        "netops_core/plugins/cs/read/overview/cisco.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/route_ipv6.py": {
+          "branches": 2,
+          "branches_in_source": 2,
+          "covered": 0,
+          "min_percent": 0
+        },
+        "netops_core/plugins/cs/read/sanitize_cisco_mgmt.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/tables.py": {
+          "branches": 9,
+          "branches_in_source": 9,
+          "covered": 5,
+          "min_percent": 55
         },
         "netops_core/plugins/ft/adapter/access.py": {
           "branches": 5,
@@ -1351,9 +1639,9 @@
           "min_percent": 68
         },
         "netops_core/plugins/ju/adapter/backup_junos.py": {
-          "branches": 14,
-          "branches_in_source": 14,
-          "covered": 8,
+          "branches": 15,
+          "branches_in_source": 15,
+          "covered": 10,
           "min_percent": 57
         },
         "netops_core/plugins/ju/adapter/exec_junos.py": {
@@ -1735,9 +2023,9 @@
           "min_percent": 100
         },
         "netops_core/plugins/xt/adapter/backup_exos.py": {
-          "branches": 7,
-          "branches_in_source": 7,
-          "covered": 2,
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 4,
           "min_percent": 28
         },
         "netops_core/plugins/xt/adapter/backup_fabric_engine.py": {
@@ -2144,8 +2432,8 @@
         }
       },
       "plugins": {
-        "branches": 1552,
-        "covered": 1036,
+        "branches": 1833,
+        "covered": 1163,
         "min_percent": 66
       }
     },
@@ -2179,6 +2467,54 @@
           "min_percent": 100
         },
         "netops_core/plugins/ar/read/family_eos_triage.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_config.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_engine.py": {
+          "branches": 21,
+          "branches_in_source": 21,
+          "covered": 21,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_locate.py": {
+          "branches": 8,
+          "branches_in_source": 8,
+          "covered": 8,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_page.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_proxy.py": {
+          "branches": 1,
+          "branches_in_source": 1,
+          "covered": 1,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_tables.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_transport.py": {
+          "branches": 0,
+          "branches_in_source": 0,
+          "covered": 0,
+          "min_percent": 100
+        },
+        "netops_core/plugins/cs/read/family_cisco_triage.py": {
           "branches": 0,
           "branches_in_source": 0,
           "covered": 0,
@@ -2272,54 +2608,6 @@
           "branches": 5,
           "branches_in_source": 5,
           "covered": 5,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_config.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_engine.py": {
-          "branches": 21,
-          "branches_in_source": 21,
-          "covered": 21,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_locate.py": {
-          "branches": 8,
-          "branches_in_source": 8,
-          "covered": 8,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_page.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_proxy.py": {
-          "branches": 1,
-          "branches_in_source": 1,
-          "covered": 1,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_tables.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_transport.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
-          "min_percent": 100
-        },
-        "netops_helper/family_cisco_triage.py": {
-          "branches": 0,
-          "branches_in_source": 0,
-          "covered": 0,
           "min_percent": 100
         },
         "netops_helper/family_extreme_engine.py": {

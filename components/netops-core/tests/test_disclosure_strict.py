@@ -14,10 +14,11 @@ from netops_core.disclosure_strict import (
 )
 from netops_core.disclosure_strict import projection as projection_module
 from netops_core.platforms import PLATFORMS
+from netops_core.plugins.cs.disclosure import kmask
 
 FROZEN = json.loads((Path(__file__).with_name("fixtures") / "disclosure-strict" / "markers-1.0.17.json")
                     .read_text(encoding="utf-8"))
-IOS = markers.IOS_MARKER
+IOS = kmask.IOS_MARKER
 OPAQUE = markers.OPAQUE_LINE
 LAYER_ID = re.compile(r"strict-allowlist-1:[0-9a-f]{12}")
 
@@ -153,7 +154,7 @@ IOS_V1 = (
 V1_LINES = {
     "cisco_ios": [IOS, " " + IOS],
     "cisco_xe": [IOS, " " + IOS],
-    "cisco_nxos": [markers.NXOS_MARKER, " " + markers.NXOS_MARKER],
+    "cisco_nxos": [kmask.NXOS_MARKER, " " + kmask.NXOS_MARKER],
     "arista_eos": [markers.EOS_MARKER, " " + markers.EOS_MARKER],
     "exos": [markers.EXOS_MARKER],
     "juniper_junos": [markers.JUNOS_MARKER, "+ " + markers.JUNOS_MARKER, "- " + markers.JUNOS_MARKER],
@@ -211,7 +212,7 @@ def test_indented_and_diff_marker_lines_follow_1_0_17():
         for prefix in prefixes:
             assert markers.marker_line(platform, prefix + "x") == " " + marker
         assert markers.marker_line(platform, "x") == marker
-    assert markers.marker_line("cisco_nxos", "\tx") == markers.NXOS_MARKER
+    assert markers.marker_line("cisco_nxos", "\tx") == kmask.NXOS_MARKER
     assert markers.marker_line("exos", " x") == markers.EXOS_MARKER
     assert {"+ " + markers.JUNOS_MARKER, "- " + markers.JUNOS_MARKER} <= set(markers.marker_lines("juniper_junos"))
     assert FROZEN["junos_diff_marker"][0].replace("<sign> ", "") == markers.JUNOS_MARKER
@@ -539,7 +540,7 @@ def test_the_layer_id_names_the_platforms_and_kinds():
 
 def test_the_layer_id_covers_the_marker_registry(monkeypatch):
     base = layer_id({})
-    monkeypatch.setitem(markers.MARKERS_1_0_17, "exos", ("<UNVERIFIED:other>",))
+    monkeypatch.setitem(markers.REGISTRY.family_markers, "exos", ("<UNVERIFIED:other>",))
     assert layer_id({}) != base
 
 

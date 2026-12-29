@@ -31,7 +31,7 @@ except ModuleNotFoundError:
 from netops_core.firmware_warnings import with_firmware_warnings
 
 from netops_admin import (
-    __version__, approval, changeset, execute, family_cisco_cli, gate, ios, ios_cycle, public_output,
+    __version__, approval, changeset, execute, gate, public_output,
 )
 from netops_admin.fortinet_execution import exec_fortiadc, exec_fortios
 from netops_admin.cli import _cycle_adapter, build_runtime
@@ -42,13 +42,11 @@ from netops_admin.slots import SECRET_REMOVE
 from netops_admin.state import APPLY_SUBMISSION_TOOLS, REQUEST_NAME, SUBMISSION_FINGERPRINT_PREFIX
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
-# Cisco keeps its command-line adapter in the role.
 cli_extreme = plugin_host.xt_layer("adapter.cli_extreme")
 cli_fortinet = plugin_host.family_layer("fortios", "adapter.cli_fortinet")
 cli_ruckus = plugin_host.ru_layer("adapter.cli_ruckus")
 family_eos_cli = plugin_host.family_layer("eos", "adapter.family_eos_cli")
 family_junos_cli = plugin_host.family_layer("junos", "adapter.family_junos_cli")
-CYCLE_FAMILIES = (family_eos_cli, cli_fortinet, family_junos_cli, family_cisco_cli)
 fortios_scoped_actions = plugin_host.exports("fortios_scoped_actions")
 parse_schema_request = plugin_host.exports("schema_request").parse
 
@@ -69,11 +67,29 @@ JUNOS_DHCP_IMPACT = (
     "can affect every client in that VLAN. "
 )
 
+
+def _acli():
+    return plugin_host.cisco_layer("adapter.acli")
+
+
+@functools.cache
+def _cycle_families():
+    return (family_eos_cli, cli_fortinet, family_junos_cli,
+            _acli().mcp_server__CYCLE_FAMILIES())
+
+
+def __getattr__(name):
+    if name == "CYCLE_FAMILIES":
+        return _cycle_families()
+    raise AttributeError(name)
+
+
 INSTRUCTIONS = (
     "This server changes network devices using profile requests, operational actions or calibrated schema transactions "
     "of up to 32 operations. A configuration change is planned from a fresh snapshot, runs behind a safeguard on the device that returns it unless the "
     "result is verified, is audited and is notified when notify is configured. Where a platform has no such device safeguard "
-    "(FortiADC, Ruckus Unleashed, Extreme Switch Engine (EXOS) ACL files, the IOS and IOS XE VLAN database), Admin returns "
+    "(FortiADC, Ruckus Unleashed, Extreme Switch Engine (EXOS) ACL files, "
+    + _acli().mcp_server__INSTRUCTIONS + "), Admin returns "
     "an unverified change itself in the same run by writing the inverse (preview names return_mechanism); when the Admin "
     "process or the management path is lost after the write, admin recover is needed. user_request must carry the words of the person "
     "who asked for this change; reason says why. Operational clear is irreversible, requires an approved preview, "
@@ -278,8 +294,7 @@ def summary(record) -> dict[str, Any]:
         **({"safeguard_cleanup": instruction} if instruction else {}),
         **({"operation": record["kind"], "readback": record.get("port") or record.get("poe")}
            if cli_extreme.switch_engine(plan) and record.get("kind") in execute.CYCLE_KINDS else {}),
-        **({"operation": record["kind"], "cycle": record.get("cycle")}
-           if plan.get("platform") in ios.PLATFORMS and record.get("kind") in execute.CYCLE_KINDS else {}),
+        **_acli().mcp_server__summary(record, plan, execute.CYCLE_KINDS),
         **({"operation": record["kind"], "readback": record.get("cycle")}
            if plan.get("oneshot") or (cli_fortinet.fortios(plan) and record.get("kind") in execute.CYCLE_KINDS)
            else {}),
@@ -391,7 +406,7 @@ def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] 
 
 def _family_cycles(platform):
     """The cycle module of the family takes (runtime, device, action, request); the one of Switch Engine does not."""
-    return any(platform in family.CYCLE_PLATFORMS for family in CYCLE_FAMILIES)
+    return any(platform in family.CYCLE_PLATFORMS for family in _cycle_families())
 
 
 def _cycle(runtime, body):
@@ -399,19 +414,21 @@ def _cycle(runtime, body):
     if target is None:
         return None, None
     module = {**dict.fromkeys(cli_fortinet.CYCLE_PLATFORMS, exec_fortios), **family_eos_cli.cycle_modules(),
-              **family_junos_cli.cycle_modules(), **family_cisco_cli.cycle_modules()}.get(target.platform)
+              **family_junos_cli.cycle_modules(), **_acli().cycle_modules()}.get(target.platform)
     if target.platform in (*family_eos_cli.CYCLE_PLATFORMS, *family_junos_cli.CYCLE_PLATFORMS):
         module = _cycle_adapter(target.platform, module)
-    if target.platform in ios.PLATFORMS:
-        module = ios_cycle
+    module = _acli().mcp_server___cycle(target.platform, module)
     if module is not None:
         action = next((action for action, name in module.TABLES.items() if name == body["table"]), None)
         return (module, action) if action else (None, None)
-    if target.platform in ios.PLATFORMS:
-        action = next((action for action, name in ios_cycle.TABLES.items() if name == body["table"]), None)
-        return (ios_cycle, action) if action else (None, None)
+    fallback = _acli().cycle_fallback(target.platform, body)
+    if fallback is not None:
+        return fallback
     action = cli_extreme.cycle_action(target.platform, body["table"])
     return (exos_poe, action) if action else (None, None)
+
+
+_apply_help = _acli().mcp_server__admin_apply
 
 
 @mcp.tool(
@@ -426,32 +443,18 @@ def _cycle(runtime, body):
         "*_save_preview_required code, an operational clear with clear_preview_required, a table with its own "
         "preview code such as fortios_object_preview_required), and when the fresh plan "
         "differs it is rejected with plan_changed before any write. Returns the result "
-        "of the operation with firmware_support. Cisco BGP soft refresh returns refresh-sent when dispatch is verified "
-        "and completion remains unverified. Junos system-reboot returns restarting after dispatch. Poll admin_status "
+        "of the operation with firmware_support. "
+        + _apply_help["refresh"] + "Junos system-reboot returns restarting after dispatch. Poll admin_status "
         "for its verified outcome. Other results are confirmed, reverted, rejected, unknown or revert-failed. "
-        "IOS and IOS XE switches: "
-        "endpoint_impact must name key exactly after the person "
-        "accepts interruption of clients, phones or APs on an occupied port or trunk, and for every change of the "
-        "switchport mode or trunk membership. For trunk mode set "
-        "trunk-encapsulation=dot1q too. VLAN lifecycle uses table vlan, numeric key and name; its preview names "
-        "the compensating return and requirement to recover after process/path loss. Cisco management-vty and "
-        "management-ssh require a fresh privileged SSH login before confirming. IOS and IOS XE port-reauthentication "
-        "and vty-session use op clear, empty changes, and endpoint_impact equal to the exact port or VTY key. "
-        "Cisco local-account uses password-ref for create and update. Create also needs a privilege on IOS or IOS XE "
-        "or a role on NX-OS. Delete takes empty changes. Both Admin identities are protected. "
-        "NX-OS management-role and management-aaa "
-        "manage a scoped custom role and the default login policy. "
-        "EOS snmpv3-user accepts create and update with group, auth-pwd-ref and priv-pwd-ref vault slots, or delete. "
+        + _apply_help["switches"]
+        + "EOS snmpv3-user accepts create and update with group, auth-pwd-ref and priv-pwd-ref vault slots, or delete. "
         "EOS local-account, account-ssh-key, management-role and management-aaa manage scoped identity settings. "
         "EOS config-restore and boot-image use update and require confirmed console access. "
-        "Cisco snmpv3-user uses create with group and the auth-pwd-ref and priv-pwd-ref vault slots, or delete "
-        "with empty changes. Both operations are verified with show snmp user. "
-        "FortiADC system snmp user/lifecycle uses both vault slots for create and delete. Create also "
+        + _apply_help["snmp_user"]
+        + "FortiADC system snmp user/lifecycle uses both vault slots for create and delete. Create also "
         "requires manager, the polling source IPv4 address. Both operations need endpoint_impact=key. "
-        "IOS XE snmp-view changes contain included and excluded OID lists. IOS XE snmpv3-group updates "
-        "read-view, write-view, notify-view or level. Pass endpoint_impact equal to the view key when an "
-        "Admin or protected SNMP user depends on the view. Cisco IOS XE SNMPv3 user key and group updates are refused. "
-        "FortiOS managed-switch actions "
+        + _apply_help["snmp_view"]
+        + "FortiOS managed-switch actions "
         "use op update, key SERIAL:portN, table port-bounce with changes {\"status\": \"down\"}, or "
         "table poe-cycle with changes {\"poe-status\": \"disable\"}. Both run once without a safeguard or undo. "
         "FortiOS wireless-controller wtp updates an existing AP record. Wireless-controller wtp-profile updates one "
@@ -462,19 +465,16 @@ def _cycle(runtime, body):
         "priv-pwd-ref; "
         "never the value), on create only; for them confirmed means that an encrypted value is set, not that it "
         "is the vault value, and their undo is a removal (removed or not_removed). "
-        "On EOS, Junos, IOS and IOS XE, use table port-bounce for a port bounce; for a PoE cycle, use inline-power on "
-        "EOS and Junos or poe-cycle on IOS and IOS XE. "
-        "Junos reboot uses op=reboot, table=system-reboot, key=system-reboot, changes={} and "
+        + _apply_help["cycles"]
+        + "Junos reboot uses op=reboot, table=system-reboot, key=system-reboot, changes={} and "
         "endpoint_impact=system-reboot. Junos authentication-order uses methods as ordered space-separated words; "
         "radius-target and tacplus-target create use secret-ref for a vault slot. "
         "On Extreme Switch Engine (EXOS), use port-bounce or poe-cycle for a cycle and inline-power "
         "to set the PoE admin state permanently. Cycles use op update and changes={admin-state: disabled}. "
         "The approved expected_plan_sha256 is needed for cycles, operational actions and standalone saves as for "
         "every other change. For a standalone save, use op=save, table=startup-config, key=startup-config, and changes={}. "
-        "Cisco checkpoints use table=cisco-checkpoint, op=checkpoint, a checkpoint name as key, and changes.operation "
-        "set to create, restore or delete. Restore requires changes.console=verified and changes.rollback-checkpoint "
-        "naming a separate checkpoint of the current running configuration. Restore and delete require endpoint_impact. "
-        "For an EOS DHCP pool on an existing SVI, endpoint_impact must name the pool prefix. For an existing "
+        + _apply_help["checkpoints"]
+        + "For an EOS DHCP pool on an existing SVI, endpoint_impact must name the pool prefix. For an existing "
         "EOS BGP neighbor, endpoint_impact must name its AS:ADDRESS key. For FortiOS IPsec, pass the approved "
         "expected_plan_sha256 and set endpoint_impact to the Phase 2 name in key. "
         + JUNOS_DHCP_IMPACT
@@ -482,8 +482,9 @@ def _cycle(runtime, body):
         "one firewall policy; refused on FortiOS 8.0.1 and later, whose webhook safeguard returns one object), "
         "set table=batch, op=update and key=batch. Supply the list of changes from admin_preview and its "
         "expected_plan_sha256. Set endpoint_impact to the step key for every EOS batch step on an active port "
-        "or SVI, including description changes. The same requirement applies to IOS and IOS XE batches. "
-        "The response lists each step and its result."
+        "or SVI, including description changes. "
+        + _apply_help["batch"]
+        + "The response lists each step and its result."
     ),
 )
 @_tool_errors
@@ -520,8 +521,9 @@ def _admin_apply(device, body, expected_plan_sha256, admin_gate):
             request = parse_request(json.dumps(body).encode("utf-8"))
             _approved(runtime, "admin_apply", device, body, expected_plan_sha256, body["request_id"])
             if module is not None and _family_cycles(runtime.config.devices[device].platform):
-                return summary(module.apply(runtime, device, action, request,
-                                               expected_plan_sha256=expected_plan_sha256))
+                with plugin_host.converting():
+                    record = module.apply(runtime, device, action, request, expected_plan_sha256=expected_plan_sha256)
+                return summary(record)
             if module is not None and cli_extreme.cycles(runtime.config.devices[device].platform):
                 return summary(cli_extreme.apply_approved_cycle(module, runtime, device, request, action,
                                                                 expected_plan_sha256))
@@ -574,23 +576,25 @@ def _operation_status(change_id, request_id) -> dict[str, Any]:
     return dict(_status_summary(runtime, record, refresh), configuration=config)
 
 
+_preview_help = _acli().mcp_server__admin_preview
+
+
 @mcp.tool(
     name="admin_preview",
     description=(
         "Run the planning checks of admin_apply for one request against the device and return the plan, the "
         "predicted object state and the reasons found that apply would refuse it. The change is not applied and nothing "
         "is installed, journaled or notified. A FortiOS sessions clear preview temporarily sets the diagnostic session "
-        "filter and verifies its reset. An explicit NX-OS impact check uses the installer. "
-        "A ready preview of a save records its approval ticket locally. In the default enforce mode a ready preview "
+        "filter and verifies its reset. "
+        + _preview_help["impact"]
+        + "A ready preview of a save records its approval ticket locally. In the default enforce mode a ready preview "
         "is stored for host approval and returns approval.preview_id and approval.approve_command. "
         "Mode off omits these fields. "
         "admin_apply plans and checks again from a fresh snapshot, including the current state and the approval "
         "hash. admin_apply requires this plan_sha256 "
         "as expected_plan_sha256 and refuses the change when the fresh plan differs. The plan carries firmware_support. "
-        "IOS XE snmp-view accepts included and excluded subtree lists. IOS XE snmpv3-group accepts read-view, "
-        "write-view, notify-view and level (priv, auth or noauth). A view used by an Admin or protected SNMP "
-        "user requires endpoint_impact equal to its key. IOS XE SNMPv3 user key and group updates are refused. "
-        "endpoint_impact explicitly names the affected port or DHCP VLAN after the person accepts interruption "
+        + _preview_help["snmp_view"]
+        + "endpoint_impact explicitly names the affected port or DHCP VLAN after the person accepts interruption "
         "of clients, phones or APs; pass it identically to apply. FortiSwitch table switch-controller managed-switch/ports "
         "accepts key SERIAL:portN, vlan as a FortiLink interface name, allowed-vlans and untagged-vlans as lists of names, "
         "and allowed-vlans-all and poe-status as enable or disable. FortiSwitch port-bounce and poe-cycle previews "
@@ -611,24 +615,8 @@ def _operation_status(change_id, request_id) -> dict[str, Any]:
         "Reboot takes changes={} and needs a backup file and an operator receipt for console access and recovery. "
         "Firmware planning also needs device opt-in, "
         "a target version, image SHA-256, byte size and verified upgrade path. "
-        "NX-OS op=clear accepts port-counters (key Ethernet<slot/port>), mac-address-table (one MAC or "
-        "interface:Ethernet<slot/port>, dynamic entries only), ip-arp (one IPv4 address) and ipv6-neighbor (one IPv6 "
-        "address, optional changes.interface); an address needs changes.vrf (default: default, never all or "
-        "management). Cisco IOS, IOS XE and NX-OS routing configuration profiles use separately approved plans. "
-        "Create an IPv4 prefix-list before its route-map and the route-map before its attachment to a neighbor or "
-        "routed interface. Cisco bgp-neighbor-refresh is a clear for one configured IPv4 unicast peer. Set "
-        "changes={\"mode\": \"soft-in\"} and endpoint_impact to the peer address. "
-        "Cisco forwarding profiles cover QoS, IGMP snooping, static ARP/MAC, BFD and local temporary SPAN. "
-        "IOS XE table packet-capture uses op=clear, one isolated inventory port as key and endpoint_impact, "
-        "and changes.source, destination, protocol (tcp or udp), source-port and destination-port. The PCAP stays on the switch "
-        "and is removed automatically. Readback reports only the packet count and file size. "
-        "Cisco maintenance supports cisco-checkpoint, cisco-boot and nxos-feature. "
-        "Table=cisco-upgrade, op=upgrade, key=local image path, changes.checksum, changes.console=verified and "
-        "endpoint_impact=key produce a preflight-only plan for an opted-in Cisco device. "
-        "On NX-OS, set changes.impact-check=run in a separate preview request to run the optional compatibility check. "
-        "On some platforms or releases it can leave the installer busy until reload. "
-        "Autonomous IOS AP and Catalyst 9800 profiles use normal create, update and delete requests within their scope. "
-        "EOS op=clear accepts port-counters (key Ethernet<n>), mac-address-table (one MAC, "
+        + _preview_help["profiles"]
+        + "EOS op=clear accepts port-counters (key Ethernet<n>), mac-address-table (one MAC, "
         "changes.vlan names its VLAN when the MAC is learned in several), ip-arp (one IPv4 address) and "
         "ipv6-neighbor (one IPv6 address) with optional changes.vrf (never all or management), and bgp-refresh "
         "(one IPv4 neighbor in the default VRF with changes.direction in or out: soft refresh, the session stays up). "
@@ -657,9 +645,9 @@ def _operation_status(change_id, request_id) -> dict[str, Any]:
         "set table=batch, "
         "op=update and key=batch. Supply changes as a list of 2 to 32 objects with table, op, key, changes "
         "and optional endpoint_impact. Set endpoint_impact to the step key for every EOS batch step on an active port "
-        "or SVI, including description changes. The same requirement applies to IOS and IOS XE batches. "
-        "An IOS XE batch containing an NTP, syslog or DNS profile changes running configuration only. "
-        "The preview includes the ordered operations and one approval hash. "
+        "or SVI, including description changes. "
+        + _preview_help["batch"]
+        + "The preview includes the ordered operations and one approval hash. "
         "FortiOS op=create on vpn ipsec phase2-interface accepts "
         "phase1name, proposal, src-subnet and dst-subnet, or changes.copy-from with selector overrides. "
         "FortiOS op=clear on ipsec-tunnel recovers one static selector with its Phase 2 name as key and "
@@ -700,7 +688,8 @@ def _admin_preview(device, body):
             module, action = _cycle(runtime, body)
             request = parse_request(json.dumps(body).encode("utf-8"))
             if module is not None and _family_cycles(runtime.config.devices[device].platform):
-                result = module.preview(runtime, device, action, request)
+                with plugin_host.converting():
+                    result = module.preview(runtime, device, action, request)
             elif module is not None and cli_extreme.cycles(runtime.config.devices[device].platform):
                 result = cli_extreme.preview_requested_cycle(module, runtime, device, request, action)
             else:
@@ -996,7 +985,8 @@ CHANGESET_PREVIEW_DESCRIPTION = (
     "with the refusing step index and its reason codes, changeset_sha256, the steps with their plan_sha256, "
     "doctor_local, budget, not_atomic and order_note. A changeset is not atomic: the steps run one by one and the "
     "first step that does not end cleanly confirmed stops it; the steps already applied stay applied, and nothing is "
-    "returned by itself. Saves, operational clears and executes, failovers, Junos reboots, Cisco checkpoints and upgrades, port "
+    "returned by itself. Saves, operational clears and executes, failovers, Junos reboots, "
+    + _acli().mcp_server__CHANGESET_PREVIEW_DESCRIPTION + ", port "
     "bounces, PoE cycles, objects with secrets, schema transactions and certificate imports require separate "
     "requests (changeset_step_unsupported). A table whose return is not "
     "an ordinary undo is refused with changeset_step_not_returnable. Show the preview to the person and wait for an "

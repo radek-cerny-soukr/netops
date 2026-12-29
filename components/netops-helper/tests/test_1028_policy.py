@@ -33,8 +33,9 @@ HOOKS = {
 
 def family(name):
     if name in ("cisco", "eos", "junos"):
-        packages = {"eos": "netops_core.plugins.ar.read", "junos": "netops_core.plugins.ju.read"}
-        return importlib.import_module(f"{packages.get(name, 'netops_helper')}.family_{name}_policy")
+        packages = {"cisco": "netops_core.plugins.cs.read",
+                    "eos": "netops_core.plugins.ar.read", "junos": "netops_core.plugins.ju.read"}
+        return importlib.import_module(f"{packages[name]}.family_{name}_policy")
     return registry.layer(Family[name.upper()], f"read.read_policy_{name}")
 
 

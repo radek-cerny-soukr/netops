@@ -36,13 +36,13 @@ def test_the_native_families_load_no_layer_of_the_other_plugins():
     body = """
 from netops_core import plugins, registry
 from netops_core.api import Family
-order = (Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER)
+order = (Family.FORTINET, Family.EXTREME, Family.LINUX, Family.RUCKUS, Family.ARISTA, Family.JUNIPER, Family.CISCO)
 assert registry.native_families() == set(order)
 assert tuple(p.FAMILY for p in plugins.PACKAGES) == order
 assert not plugins._ROLES and "PLUGINS" not in vars(plugins)
 assert not any(n.startswith("netops_core.plugins.") and n.count(".") > 2 for n in sys.modules)
 """
-    assert loaded_plugins(body) == "['ar', 'ft', 'ju', 'lx', 'ru', 'xt']"
+    assert loaded_plugins(body) == "['ar', 'cs', 'ft', 'ju', 'lx', 'ru', 'xt']"
 
 
 def test_package_names_match_the_lazy_package_order():

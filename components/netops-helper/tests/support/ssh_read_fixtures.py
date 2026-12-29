@@ -60,22 +60,23 @@ def usable(text: str) -> bool:
 
 @lru_cache(maxsize=None)
 def _management_names() -> tuple[frozenset, frozenset]:
-    from netops_helper.query_catalog import cisco
+    from netops_core.plugins.cs.read.query_catalog import cisco
     return frozenset(cisco.IOS_MANAGEMENT_QUERIES), frozenset(cisco.NXOS_MANAGEMENT_QUERIES)
 
 
 def hides(profile: str, query: str, text: str) -> bool:
     """True when the standard read of this output hides something: the response chain or a platform step."""
+    from netops_core.plugins.cs.read import hcfg
     from netops_helper import sanitize
-    from netops_helper.fhrp import xe_redact_fhrp
-    from netops_helper.sanitize_cisco_mgmt import redact_access_session_redirect
+    from netops_core.plugins.cs.read.fhrp import xe_redact_fhrp
+    from netops_core.plugins.cs.read.sanitize_cisco_mgmt import redact_access_session_redirect
     if sanitize.redact_response(text, ()) != text:
         return True
     ios_names, nxos_names = _management_names()
     if profile in ("cisco_ios", "cisco_xe") and query in ios_names:
-        return sanitize.redact_ios_management(query, text, classic_ios=profile == "cisco_ios")[0] != text
+        return sanitize._cisco_mgmt().redact_ios_management(query, text, classic_ios=profile == "cisco_ios")[0] != text
     if profile == "cisco_nxos" and query in nxos_names:
-        return sanitize.nxos_management_output(query, text)[0] != text
+        return sanitize._cisco_mgmt().nxos_management_output(query, text)[0] != text
     if profile == "arista_eos":
         return sanitize.eos_management_status(query, text) != text
     if query in FHRP and profile != "arista_eos":
@@ -83,5 +84,5 @@ def hides(profile: str, query: str, text: str) -> bool:
     if profile == "cisco_xe" and query == "authentication_sessions_interface":
         return redact_access_session_redirect(text) != text
     if query in SA_KEYS:
-        return sanitize.redact_cisco_sa_keys(text) != text
+        return hcfg.sanitize__redact_cisco_sa_keys(text) != text
     return False

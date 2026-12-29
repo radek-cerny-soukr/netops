@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import netops_admin
-from netops_admin import family_cisco_state, plugin_host
+from netops_admin import plugin_host
 from netops_admin.engine_values import REFERENCE_TEXT_ATTRIBUTES
 from netops_admin.errors import ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Rejected, VALUE_INVALID
 from netops_core import plan_state
@@ -43,6 +43,7 @@ def normalize(profile, attributes: dict):
 
     if profile.platform in fortinet.PLATFORMS:
         return fortinet.normalize(profile, attributes)
+    read_only = plugin_host.converting()(plugin_host.cisco_layer("plan.aread").engine_state__normalize(profile, attributes))
     family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     state, unsupported = {}, []
     for name, value in attributes.items():
@@ -54,7 +55,7 @@ def normalize(profile, attributes: dict):
             continue
         attribute = profile.attributes.get(name)
         if attribute is None:
-            if (family_cisco_state.read_only_state(profile, name) or family_junos_state.read_only_state(profile, name)
+            if (read_only(name) or family_junos_state.read_only_state(profile, name)
                     or ruckus.read_only_state(profile, name)):
                 # Read-only state is compared without making it a writable profile attribute.
                 state[name] = value
@@ -85,7 +86,8 @@ def check_view(plan, state):
     if state is None or fortinet.is_schema_plan(plan):
         return state
     # The platforms of the families differ, so at most one of them changes the state.
-    state = family_cisco_state.check_view(plan, state)
+    with plugin_host.converting():
+        state = plugin_host.cisco_layer("plan.aread").engine_state__check_view(plan, state)
     family_eos_state = plugin_host.family_layer("eos", "adapter.family_eos_state")
     family_junos_state = plugin_host.family_layer("junos", "adapter.family_junos_state")
     state = family_eos_state.check_view(plan, state)
@@ -163,6 +165,9 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
 
     if profile.platform in fortinet.PLATFORMS:
         return fortinet.canonical_changes(profile, changes, defaults, undo=undo)
+    checks = plugin_host.cisco_layer("plan.aread").engine_state__canonical_changes(
+        profile, changes, defaults, undo=undo)
+    restores_timeout, is_view_mode, view_oids = map(plugin_host.converting(), checks)
     canonical, reasons, reason_codes, unsupported = {}, [], [], 0
     for name, value in sorted(changes.items()):
         attribute = profile.attributes.get(name)
@@ -188,12 +193,13 @@ def canonical_changes(profile, changes, defaults=frozenset(), *, undo=False):
                 reasons.extend(exc.reasons)
                 reason_codes.extend(code for code in exc.reason_codes if code not in reason_codes)
             continue
-        if family_cisco_state.restores_idle_timeout(profile, name, value, undo=undo):
+        if restores_timeout(name, value):
             canonical[name] = value
             continue
         value = extreme.requested_value(profile, name, value)
-        if family_cisco_state.is_view_mode(profile, name):
-            canonical[name] = family_cisco_state.view_oids(value, undo=undo)
+        if is_view_mode(name):
+            with plugin_host.converting():
+                canonical[name] = view_oids(value)
             continue
         try:
             canonical[name] = canonical_value(attribute, value, profile.platform)

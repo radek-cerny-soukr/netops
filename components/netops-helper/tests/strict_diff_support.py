@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from netops_core import disclosure_strict
 from netops_core.disclosure_strict import Provenance
 from netops_core.disclosure_strict.projection import split_lines
-from netops_helper import config_visibility
+from netops_core.plugins.cs.read import hcfg
 
 HEADER = "--- base\n+++ other\n"
 # Lines a change of the test must not touch: the identity and the frame of a capture.
@@ -36,7 +36,7 @@ class Side:
 
 def side(platform, standard, meta, *, framed=False):
     """The strict view of one stored standard text, checked with ``assert_projection``."""
-    frame = config_visibility.NXOS_FRAME if framed else ""
+    frame = hcfg.config_visibility__NXOS_FRAME if framed else ""
     projection = disclosure_strict.assert_projection(platform, "config", frame + standard, meta=meta)
     if not frame:
         return Side(standard, projection.provenance, projection.text)

@@ -12,8 +12,8 @@ from netops_core.ssh_collection import (
 )
 from netops_core.transport_ssh import SSH_MAX_RESPONSE_BYTES, SSH_TIMEOUT_SECONDS
 
-from . import family_cisco, platforms
-from .collect_exec import EXEC_PLATFORMS, FAMILY, _collect_exec, unterminated  # noqa: F401 (cli reads EXEC_PLATFORMS)
+from . import platforms
+from .collect_exec import EXEC_PLATFORMS, FAMILY, _collect_exec, family_cisco, unterminated  # noqa: F401
 from .platforms import SSHStep  # noqa: F401 (the step type under collect.SSHStep)
 from .inputs import InputError, read_regular
 from .plugin_host import (
@@ -124,7 +124,7 @@ def collect_fortios_rest(device, host, credential, profile, tls_fingerprint=None
 SSH_STEPS = {
     PLATFORM_FORTIOS: capability("ssh_steps", PLATFORM_FORTIOS),
     PLATFORM_EXOS: exos_collect.SSH_STEPS,
-    **family_cisco.SSH_STEPS,
+    **(family_cisco.SSH_STEPS if family_cisco is not None else {}),
     **platforms.eos_audit.SSH_STEPS,
     # The FortiADC steps live in the mandatory fortiadc_audit module (identity, then the export).
     PLATFORM_FORTIADC: (),

@@ -15,7 +15,7 @@ from netops_core.session_steps import (
     LINGER_MAX_SECONDS, PASSWORD_FRAGMENT_BYTES, _answer, _line_seconds,
     _linger_disconnect, _login_anchor, _where,
 )
-from netops_admin import family_cisco_device_access, plugin_host
+from netops_admin import plugin_host
 from netops_core import hostkey, prompt, session, ssh, vault
 from netops_admin.errors import ADMIN_CONFIGURATION_INVALID, Rejected
 from netops_core.validation import unprintable_character
@@ -30,28 +30,8 @@ family_junos_device_access = plugin_host.family_layer("junos", "adapter.family_j
 _eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
 _junos_accounts = plugin_host.family_layer("junos", "adapter.aacct")
 COLLECT_LAYERS = _extreme_access.COLLECT_LAYERS
-# The families whose snapshot is not collected by Core (ssh_collection) and not read in a held session.
-_SNAPSHOT_FAMILIES = (family_eos_device_access, family_cisco_device_access, family_junos_device_access, _ruckus_access)
-
 QUERY_TIMEOUT_SECONDS = 60.0
 SHARED_SSH_IDLE_SECONDS = 20
-SHARED_SSH_PLATFORMS = (*family_junos_device_access.SHARED_SSH_PLATFORMS,
-                        *family_eos_device_access.SHARED_SSH_PLATFORMS,
-                        *family_cisco_device_access.SHARED_SSH_PLATFORMS,
-                        *_extreme_access.SHARED_SSH_PLATFORMS)
-# The platforms whose channels share one OpenSSH connection per account (ControlMaster) within an operation. IOS and
-# IOS XE close the SSH transport after the end of the first exec channel (measured on IOSv 15.9(3)M12, IOSvL2
-# 15.2(20200924:215240), IOL XE and IOL-L2 XE 17.18.2), so their operation keeps one interactive session per account.
-MULTIPLEXED_SSH_PLATFORMS = (*family_junos_device_access.MULTIPLEXED_SSH_PLATFORMS,
-                             *family_eos_device_access.MULTIPLEXED_SSH_PLATFORMS,
-                             *family_cisco_device_access.MULTIPLEXED_SSH_PLATFORMS,
-                             *_extreme_access.MULTIPLEXED_SSH_PLATFORMS)
-# The queries that list the sessions of a device; the sessions of the operation itself must not count as foreign.
-SESSION_LISTINGS = (*family_eos_device_access.SESSION_LISTINGS, *family_cisco_device_access.SESSION_LISTINGS,
-                    *_extreme_access.SESSION_LISTINGS)
-# The families whose show commands an operation reads in an interactive session kept per account (_HeldSession).
-_HELD_FAMILIES = {platform: family for family in (family_eos_device_access, family_cisco_device_access)
-                  for platform in family.HELD_READ_PLATFORMS}
 SSH_REFUSAL_PROBE_SECONDS = 4.0
 SNAPSHOT_TIMEOUT_SECONDS = 180.0
 LOGIN_TIMEOUT_SECONDS = 30.0
@@ -71,6 +51,55 @@ CLIENT_REFUSED = re.compile(
     rb"(?m)^(?:ssh: connect to host [^\r\n]*: Connection refused"
     rb"|(?:kex|ssh)_exchange_identification: (?:Connection closed by remote host|read: Connection reset by peer))\r?$")
 _LOGGER = getLogger(__name__)
+
+
+def _cs():
+    return plugin_host.cisco_layer("adapter.aacct")
+
+
+def _shared(platforms):
+    return (*family_junos_device_access.SHARED_SSH_PLATFORMS,
+            *family_eos_device_access.SHARED_SSH_PLATFORMS,
+            *platforms, *_extreme_access.SHARED_SSH_PLATFORMS)
+
+
+# IOS and IOS XE close the SSH transport after the first exec channel.
+def _multiplexed(platforms):
+    return (*family_junos_device_access.MULTIPLEXED_SSH_PLATFORMS,
+            *family_eos_device_access.MULTIPLEXED_SSH_PLATFORMS,
+            *platforms, *_extreme_access.MULTIPLEXED_SSH_PLATFORMS)
+
+
+@plugin_host.dispatch_table
+def _held_families():
+    return {platform: family for family in (family_eos_device_access, _cs().access___HELD_FAMILIES)
+            for platform in family.HELD_READ_PLATFORMS}
+
+
+@plugin_host.dispatch_table
+def _session_listings():
+    return (*family_eos_device_access.SESSION_LISTINGS, *_cs().access__SESSION_LISTINGS,
+            *_extreme_access.SESSION_LISTINGS)
+
+
+@plugin_host.dispatch_table
+def _snapshot_families():
+    return (family_eos_device_access, _cs().access___SNAPSHOT_FAMILIES, family_junos_device_access, _ruckus_access)
+
+
+def __getattr__(name):
+    """Keep the original table exports without importing the device adapter at startup."""
+    if name == "SHARED_SSH_PLATFORMS":
+        return _shared(_cs().access__SHARED_SSH_PLATFORMS)
+    if name == "MULTIPLEXED_SSH_PLATFORMS":
+        return _multiplexed(_cs().access__MULTIPLEXED_SSH_PLATFORMS)
+    if name == "SESSION_LISTINGS":
+        return _session_listings()
+    if name == "_SNAPSHOT_FAMILIES":
+        return _snapshot_families()
+    if name == "_HELD_FAMILIES":
+        return _held_families()
+    raise AttributeError(name)
 
 
 def _password_credential(name, *, login):
@@ -301,7 +330,8 @@ class DeviceAccess(_fortinet_access.SessionState):
 
     @contextmanager
     def operation(self):
-        if ((self.device.platform in MULTIPLEXED_SSH_PLATFORMS or self.device.platform in _HELD_FAMILIES)
+        if ((self.device.platform in _multiplexed(_cs().access__DeviceAccess_operation(self))
+             or self.device.platform in _held_families())
                 and self._ssh_connections is None):
             ssh._abandoned_removed()
             self._ssh_stack = ExitStack()
@@ -325,7 +355,8 @@ class DeviceAccess(_fortinet_access.SessionState):
             yield self
 
     def _ssh_connection(self, credential, address):
-        if self._ssh_connections is None or self.device.platform not in MULTIPLEXED_SSH_PLATFORMS:
+        if (self._ssh_connections is None or self.device.platform not in _multiplexed(
+                _cs().access__DeviceAccess__ssh_connection(self, credential, address))):
             return None
         if not self._enrolled(credential):
             # The proof of a changed or managed account needs a login of its own.
@@ -384,7 +415,7 @@ class DeviceAccess(_fortinet_access.SessionState):
                 _LOGGER.warning("SSH session cleanup failed (%s)", type(exc).__name__)
 
     def _open_held(self, credential, address):
-        family = _HELD_FAMILIES[self.device.platform]
+        family = _held_families()[self.device.platform]
         # Only a further channel of a connection that already answered; the connection itself starts with an exec read.
         control = self._ssh_connections.get((address, credential.login))
         shell = session.Session(
@@ -424,7 +455,7 @@ class DeviceAccess(_fortinet_access.SessionState):
     def _leave_other_sessions(self, key):
         """Log out the other sessions of the operation before the device lists its sessions: they are not sessions of
         someone else. Every login ends before its connection closes, so the device no longer counts it."""
-        shared = self.device.platform in MULTIPLEXED_SSH_PLATFORMS
+        shared = self.device.platform in _multiplexed(_cs().access__MULTIPLEXED_SSH_PLATFORMS)
         for other, held in list(self._held.items()):
             if held is not None and (shared or other != key):
                 try:
@@ -448,7 +479,7 @@ class DeviceAccess(_fortinet_access.SessionState):
         Each kept session reads the list itself and is known by the row the device marks as its own (account, line and
         process), so a session of someone else stays in the list even under the same account. None when a session does
         not name itself: then the caller logs the sessions out."""
-        family, key = _HELD_FAMILIES.get(self.device.platform), (address, credential.login)
+        family, key = _held_families().get(self.device.platform), (address, credential.login)
         if (self.device.platform not in getattr(family, "SELF_NAMING_PLATFORMS", ())
                 or self._held.get(key) is None):
             return None
@@ -476,13 +507,13 @@ class DeviceAccess(_fortinet_access.SessionState):
         for an answer that the exec channel words differently and after a failure of the kept session. A lost session
         is replaced once; the command is a read, a write never comes here."""
         platform = self.device.platform
-        family = _HELD_FAMILIES.get(platform)
+        family = _held_families().get(platform)
         if family is None or self._held is None or not self._enrolled(credential) or not command.startswith(
                 ("show ", "dir ")):
             return None
         key = (address, credential.login)
-        shared = platform in MULTIPLEXED_SSH_PLATFORMS
-        if command in SESSION_LISTINGS and shared:
+        shared = platform in _multiplexed(_cs().access__MULTIPLEXED_SSH_PLATFORMS)
+        if command in _session_listings() and shared:
             return None
         if shared and (family.exec_only(command) or key not in self._ssh_reopen or self._ssh_connections.get(key) is None
                        or key in self._held and self._held[key] is None):
@@ -554,7 +585,8 @@ class DeviceAccess(_fortinet_access.SessionState):
         # type per ssh-keyscan connection, and a switch with only an RSA host key logs every other type as a failed
         # key exchange (exsshd.RejctConnKeyExchgFail, measured on X435-8P-4S); without host_key the scan stays.
         if self._session_family is not None or (
-                self.device.platform in (*SHARED_SSH_PLATFORMS, *_extreme_access.PINNED_KEY_PLATFORMS)
+                self.device.platform in (*_shared(_cs().access__DeviceAccess__host_key(self, address)),
+                                         *_extreme_access.PINNED_KEY_PLATFORMS)
                 and getattr(self.device, "host_key", None)):
             try:
                 return hostkey.pinned_line(address, self.device.port, self.device.host_key_fingerprint,
@@ -568,7 +600,8 @@ class DeviceAccess(_fortinet_access.SessionState):
                     legacy=self.device.legacy_ssh,
                 )
             except hostkey.HostKeyError as exc:
-                if isinstance(exc, hostkey.HostKeyUnavailable) and self.device.platform in SHARED_SSH_PLATFORMS:
+                if (isinstance(exc, hostkey.HostKeyUnavailable)
+                        and self.device.platform in _shared(_cs().access__DeviceAccess__host_key(self, address))):
                     diagnostic = exc.diagnostic
                     if not diagnostic:
                         seconds = SSH_REFUSAL_PROBE_SECONDS
@@ -584,9 +617,10 @@ class DeviceAccess(_fortinet_access.SessionState):
         return self._host_key_lines[address]
 
     def snapshot(self) -> str:
-        for family in _SNAPSHOT_FAMILIES:
+        for family in _snapshot_families():
             if self.device.platform in family.SNAPSHOT_PLATFORMS:
-                return family.snapshot(self)
+                with plugin_host.converting():
+                    return family.snapshot(self)
         if self._session_family is not None:
             return self._session_family.snapshot(self)
         connection = self._ssh_connection(self.credential, self.device.address)
@@ -664,7 +698,7 @@ class DeviceAccess(_fortinet_access.SessionState):
                            address=self.device.check_address or self.device.address, **options)
 
     def cisco_password_query(self, login, password, command):
-        return family_cisco_device_access.cisco_password_query(self, login, password, command)
+        return _cs().access__DeviceAccess_cisco_password_query(self, login, password, command)
 
     def own_query(self, command: str, check: bool = False) -> str:
         if check:
@@ -683,11 +717,13 @@ class DeviceAccess(_fortinet_access.SessionState):
         if self.device.platform in _ruckus_access.INTERACTIVE_READ_PLATFORMS:
             return self._ruckus_query(credential, address, command, with_status)
         limit = _junos_accounts.access__DeviceAccess_query("limit", self.device.platform, command, QUERY_TIMEOUT_SECONDS)
-        limit = family_cisco_device_access.query_seconds(self.device.platform, command, limit)
+        limit = _cs().access__DeviceAccess__query(
+            self, credential, command, any_status, address, with_stderr, with_status, raw,
+            suppress_login_banner=suppress_login_banner)(limit)
         limit = limit if self.read_seconds is None else min(limit, self.read_seconds)
         limit = self._read_limit(limit)
         connection = listing = None
-        if command in SESSION_LISTINGS and self._held is not None:
+        if command in _session_listings() and self._held is not None:
             listing = self._listing_without_own(credential, address, command, limit)
             if listing is None:
                 self._leave_other_sessions((address, credential.login))
@@ -702,7 +738,7 @@ class DeviceAccess(_fortinet_access.SessionState):
             else:
                 options = {}
                 connection = self._ssh_connection(credential, address)
-                if self.device.platform in SHARED_SSH_PLATFORMS:
+                if self.device.platform in _shared(_cs().access__SHARED_SSH_PLATFORMS):
                     options = {"session": connection, "separate_client_log": True}
                 key = self._host_key(address)
                 result = ssh.run_command(
@@ -714,7 +750,7 @@ class DeviceAccess(_fortinet_access.SessionState):
                         and _junos_accounts.access__DeviceAccess_query("reopen", self.device.platform)):
                     self._ssh_reopen.add((address, credential.login))
         except (ssh.SshError, session.SessionError) as exc:
-            if isinstance(exc, ssh.SshError) and self.device.platform in SHARED_SSH_PLATFORMS:
+            if isinstance(exc, ssh.SshError) and self.device.platform in _shared(_cs().access__SHARED_SSH_PLATFORMS):
                 if exc.connection_refused:
                     raise SSHConnectionRefused() from None
                 if (exc.channel_refused and connection is not None
@@ -766,7 +802,8 @@ class DeviceAccess(_fortinet_access.SessionState):
         address = (self.device.check_address or self.device.address) if check else self.device.address
         credential = self.check_credential if check else self.credential
         control = ((self._ssh_connections or {}).get((address, credential.login))
-                   if self.device.platform in MULTIPLEXED_SSH_PLATFORMS else None)
+                   if self.device.platform in _multiplexed(
+                       _cs().access__DeviceAccess__session(self, check=check, keepalive=keepalive)) else None)
         if control is not None:
             control = self._ssh_connection(credential, address)
         options = {"session": control} if control is not None else {}
@@ -810,9 +847,9 @@ class DeviceAccess(_fortinet_access.SessionState):
     def _lends_held(self, spec, check=False) -> bool:
         """Writes and grouped reads use the kept session of the account. IOS and IOS XE have no shared connection and
         open it for them; the others have a further channel when none is open."""
-        if self._held is None or self.device.platform not in _HELD_FAMILIES or getattr(spec, "login", None) is not None:
+        if self._held is None or self.device.platform not in _held_families() or getattr(spec, "login", None) is not None:
             return False
-        if self.device.platform not in MULTIPLEXED_SSH_PLATFORMS:
+        if self.device.platform not in _multiplexed(_cs().access__DeviceAccess__lends_held(self, spec, check)):
             return True
         credential, address = self._account(check)
         return self._held.get((address, credential.login)) is not None
@@ -871,8 +908,8 @@ class DeviceAccess(_fortinet_access.SessionState):
                     text = data.decode("utf-8", "replace")
                     if spec.error(text) is not None:
                         raise AccessError("interactive query was refused")
-                    if self.device.platform in family_cisco_device_access.ECHOED_READ_PLATFORMS:
-                        text = family_cisco_device_access.without_echo(text, command, spec)
+                    text = _cs().access__DeviceAccess_with_interactive_reader(
+                        self, spec, inspect, check=check)(text, command)
                     firmware_warnings.observe_cli(self.device.name, self.device.platform, command, 0, text)
                     return text
 

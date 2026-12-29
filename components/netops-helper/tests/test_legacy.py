@@ -10,8 +10,8 @@ from types import MappingProxyType, SimpleNamespace
 
 import pytest
 
-from netops_core import legacy as core
-from netops_core.api import CapabilityKind, MissingOperation, PluginResources
+from netops_core import registry
+from netops_core.api import CapabilityKind, Family, MissingOperation, PluginResources
 from netops_core.domain import Operation, Role
 from netops_core.read.query import slot_contract
 from netops_core.plugins import ru
@@ -19,8 +19,7 @@ from netops_core.plugins.ru.identity.ruckus_zoneflex import Identity
 from netops_core.plugins.ru.read import wifi_parse_ruckus as wifi_parse, zoneflex_reads
 from netops_core.plugins.ru.read.bindings import ParseUnleashed, ParseZoneFlex
 from netops_core.plugins.ru.read.query_catalog import catalog_ruckus_zoneflex as ruckus_zoneflex
-from netops_core.registry import Registry
-from netops_helper import engine, legacy, plugin_host, read_policy, read_visibility, tables
+from netops_helper import engine, plugin_host, read_policy, read_visibility, tables
 from netops_helper.overview import model
 from netops_helper.proxy import Proxy
 from netops_helper.query_catalog import READ_QUERIES
@@ -28,14 +27,16 @@ from conftest import _target
 from test_policy_parity import REPRESENTATIVE_SLOT_VALUES, unchecked_section
 
 
-# The systems declared by a plugin instead of the adapter, with their query catalogue.
+CISCO = ("cisco_ios", "cisco_xe", "cisco_nxos")
+LINUX_VERSION = Operation(Role.HELPER, "linux", "kernel")
+# The systems already native before Cisco, with their query catalogue.
 MIGRATED = ("arista_eos", "juniper_junos", "juniper_junos_els")
 NATIVE = {name: name for name in ("exos", "fabric_engine", "linux", "ruckus_unleashed", "ruckus_zoneflex", *MIGRATED)}
 
 
 @pytest.fixture(scope="module")
 def view():
-    return legacy.build_registry()
+    return plugin_host.registry()
 
 
 def invoke(view, op, request, **resources):
@@ -70,15 +71,16 @@ def invoke_observed(view, op, request, function, *names, **resources):
 
 
 def test_exact_helper_bindings_and_order(view):
-    expected = [(Operation(Role.HELPER, system.name, cap.operation), cap.variant.name)
-                for plugin in core.declarations(Role.HELPER, core.helper(READ_QUERIES))
-                for system in plugin.systems for cap in system.capabilities if cap.role is Role.HELPER]
+    expected = [(Operation(Role.HELPER, os, name), "default")
+                for os in CISCO for name in ("disclosure", *READ_QUERIES[os])]
     systems = {key.os for key, _ in expected}
     actual = [(op, cap.variant.name) for op, caps in view.operations.items()
               if op.os in systems for cap in caps if callable(cap.handler)]
     assert actual == expected
     native = [op for op in view.operations if op.os in NATIVE]
-    assert not NATIVE.keys() & core.helper(READ_QUERIES).keys()
+    cisco = next(plugin for plugin in view.plugins if plugin.id is Family.CISCO)
+    assert expected == [(Operation(Role.HELPER, system.name, cap.operation), cap.variant.name)
+                        for system in cisco.systems for cap in system.capabilities if cap.role is Role.HELPER]
     assert len(native) == 226 + 19 + 36 + 333
     assert len(actual) == 506 and len(actual) + len(native) == 1108 + 12
     for os, profile in NATIVE.items():
@@ -87,12 +89,12 @@ def test_exact_helper_bindings_and_order(view):
             op = Operation(Role.HELPER, os, name)
             assert view.select(op).slots == tuple(entry.slots)
             assert invoke(view, op, None) is entry
-            assert invoke(view, op, legacy.Slots()) == slot_contract(entry)
+            assert invoke(view, op, plugin_host.Slots()) == slot_contract(entry)
     # Native: the handler renders nothing, the role renders the same query from the same catalogue.
-    assert invoke(view, core.LINUX_VERSION, None).command == "uname -a"
-    assert read_policy.render_read_query("linux", core.LINUX_VERSION.name, None, {}) == ("linux", "uname -a")
+    assert invoke(view, LINUX_VERSION, None).command == "uname -a"
+    assert read_policy.render_read_query("linux", LINUX_VERSION.name, None, {}) == ("linux", "uname -a")
     with pytest.raises(TypeError):
-        invoke(view, core.LINUX_VERSION, legacy.Render(None, {}))
+        invoke(view, LINUX_VERSION, plugin_host.Render(None, {}))
     with pytest.raises(MissingOperation):
         view.select(Operation(Role.HELPER, "linux", "version"))
 
@@ -104,21 +106,18 @@ def result(function, *args):
         return type(error), error.args
 
 
-def query_service(view, op, request):
-    if op.os in MIGRATED:
-        return plugin_host.plugin_call(op.name, op.os, request)
-    return invoke(view, op, request)
+def query_service(op, request):
+    return plugin_host.plugin_call(op.name, op.os, request)
 
 
 def test_every_query_matches_slots_rendering_errors_and_costs(view):
-    catalogs = core.helper(READ_QUERIES)
     for op, (cap,) in view.operations.items():
         profile = view.systems[op.os].role_keys.helper
-        if cap.kind != CapabilityKind.QUERY or (profile not in catalogs and op.os not in MIGRATED):
+        if cap.kind != CapabilityKind.QUERY or op.os not in (*CISCO, *MIGRATED):
             continue
         query = READ_QUERIES[profile][op.name]
         assert cap.slots == tuple(query.slots)
-        assert invoke(view, op, legacy.Slots()) == slot_contract(query)
+        assert invoke(view, op, plugin_host.Slots()) == slot_contract(query)
         parameters, inventory = {}, {}
         for name, slot in query.slots.items():
             value = REPRESENTATIVE_SLOT_VALUES[slot.kind]
@@ -131,16 +130,16 @@ def test_every_query_matches_slots_rendering_errors_and_costs(view):
                 inventory.setdefault(slot.inventory, []).append(value)
         enrolled = {key: tuple(values) for key, values in inventory.items()}
         expected = read_policy.render_read_query(profile, op.name, parameters, enrolled)
-        assert query_service(view, op, legacy.Render(parameters, enrolled)) == expected
+        assert query_service(op, plugin_host.Render(parameters, enrolled)) == expected
         for args, items in (({"extra": "x"}, enrolled), ({}, enrolled), (parameters, {})):
-            assert result(query_service, view, op, legacy.Render(args, items)) == result(
+            assert result(query_service, op, plugin_host.Render(args, items)) == result(
                 read_policy.render_read_query, profile, op.name, args, items), op
-        assert result(query_service, view, op, legacy.OverviewCost(parameters, enrolled)) == result(
+        assert result(query_service, op, plugin_host.OverviewCost(parameters, enrolled)) == result(
             read_policy.overview_read_cost, profile, op.name, parameters, enrolled), op
         for offset in (0, 100):
             args = {"target": "target", "platform": profile, "query": op.name,
                     "parameters": parameters, "offset": offset}
-            assert query_service(view, op, legacy.RateCost(args, None)) == Proxy._rate_cost("ssh_read", None, None, args)
+            assert query_service(op, plugin_host.RateCost(args, None)) == Proxy._rate_cost("ssh_read", None, None, args)
 
 
 @pytest.mark.parametrize("system", ["exos", "cisco_ios"])
@@ -160,29 +159,30 @@ def test_rate_cost_forwards_original_arguments(view, system):
                  "parameters": parameters, "max_bytes": 4096}
     rest_token = "placeholder"
     expected = Proxy._rate_cost("ssh_read", rest_token, section, arguments)
-    request = legacy.RateCost(arguments=arguments, rest_token=rest_token, section=section)
+    request = plugin_host.RateCost(arguments=arguments, rest_token=rest_token, section=section)
     if system == "exos":
         assert invoke(view, op, None) is READ_QUERIES[section.catalog_platform()][query]
-        assert invoke(view, op, legacy.Slots()) == slot_contract(READ_QUERIES[section.catalog_platform()][query])
+        assert invoke(view, op, plugin_host.Slots()) == slot_contract(READ_QUERIES[section.catalog_platform()][query])
         # Native: the handler takes no rate cost request; the proxy prices the read itself with the original
         # arguments (the same 1 the adapter returned before the family became native).
         with pytest.raises(TypeError):
             invoke(view, op, request)
         assert expected == 1
         return
-    actual, (tool, token, bound_section, args) = invoke_observed(
-        view, op, request, Proxy._rate_cost, "tool", "rest_token", "section", "args")
+    actual, returned, unchanged, (tool, token, bound_section, args) = observed(
+        lambda: query_service(op, request), Proxy._rate_cost, "tool", "rest_token", "section", "args")
+    assert actual is returned and actual == unchanged
     assert actual == expected
     # Current ssh_read prices can coincide even when arguments were dropped.
     assert tool == "ssh_read" and token is rest_token and bound_section is section and args is arguments
 
 
 @pytest.mark.parametrize("field, value", [("platform", "cisco_xe"), ("query", "interface_details")])
-def test_rate_cost_rejects_mismatched_binding(view, field, value):
+def test_rate_cost_rejects_mismatched_binding(field, value):
     op = Operation(Role.HELPER, "cisco_ios", "route_lookup")
     arguments = {"platform": "cisco_ios", "query": op.name, field: value}
     with pytest.raises(ValueError):
-        invoke(view, op, legacy.RateCost(arguments, None))
+        query_service(op, plugin_host.RateCost(arguments, None))
 
 
 @pytest.mark.parametrize("os, table, filename", [
@@ -190,15 +190,15 @@ def test_rate_cost_rejects_mismatched_binding(view, field, value):
     ("arista_eos", "lag", "docs/arista_eos/lag_summary.txt"),
     ("juniper_junos_els", "mac_entry", "docs/juniper_junos_els/mac_table.txt"),
 ])
-def test_one_table_call_preserves_the_whole_envelope(view, os, table, filename):
+def test_one_table_call_preserves_the_whole_envelope(os, table, filename):
     text = (Path(__file__).parent / "fixtures" / filename).read_text()
     query = tables.BINDINGS[os][table]
     op = Operation(Role.HELPER, os, query)
     for output, options in ((text, {}), (text + "\nNEW UNRECOGNIZED OUTPUT\n", {}),
                             (text, {"status": "truncated"}), ("", {"rc": 1, "refused": True})):
         expected = tables.parse(os, table, query, output, **options)
-        request = legacy.ParseTable(table, output, **options)
-        actual, returned, unchanged, _ = observed(lambda: query_service(view, op, request), tables.parse)
+        request = plugin_host.ParseTable(table, output, **options)
+        actual, returned, unchanged, _ = observed(lambda: query_service(op, request), tables.parse)
         assert actual is returned and actual == unchanged
         assert actual == {**expected, "captured_at": actual["captured_at"]}
         if options or output != text:
@@ -222,7 +222,7 @@ def test_linux_table_through_the_engine_keeps_the_whole_envelope(view, monkeypat
     query = tables.BINDINGS["linux"]["interface"]
     # The handler takes no table request, the role parses the output it read itself.
     with pytest.raises(TypeError):
-        invoke(view, Operation(Role.HELPER, "linux", query), legacy.ParseTable("interface", text))
+        invoke(view, Operation(Role.HELPER, "linux", query), plugin_host.ParseTable("interface", text))
     answer = (1, "") if change is None else (0, text + change)
     monkeypatch.setattr(engine, "read_from_device",
                         lambda auth, profile, command: (0, IDENTITY) if command == "uname -a" else answer)
@@ -281,7 +281,7 @@ def test_special_parsers(view):
     op = Operation(Role.HELPER, "fabric_engine", "version")
     assert invoke(view, op, None) is READ_QUERIES["fabric_engine"]["version"]
     with pytest.raises(TypeError):
-        invoke(view, op, legacy.ParseTable("version", ""))
+        invoke(view, op, plugin_host.ParseTable("version", ""))
     op = Operation(Role.HELPER, "ruckus_unleashed", "access_points")
     assert READ_QUERIES[op.os][op.name].empty_allowed
     empty = invoke(view, op, ParseUnleashed(""))
@@ -309,24 +309,27 @@ def test_missing_parser_stops_startup(monkeypatch, parsers, key):
     monkeypatch.delitem(parsers, key)
     if key == "exos":
         op = Operation(Role.HELPER, "exos", "mac_table")
-        view = legacy.build_registry()
+        view = plugin_host.registry.__wrapped__()
         assert invoke(view, op, None) is READ_QUERIES[key][op.name]
         with pytest.raises(TypeError):
-            invoke(view, op, legacy.ParseTable("mac_entry", ""))
+            invoke(view, op, plugin_host.ParseTable("mac_entry", ""))
         return
     # The declarations are built once per process, so a missing Ruckus parser stops a fresh one.
     with pytest.raises(ValueError, match=key):
         ru.declaration(Role.HELPER)
 
 
-def test_table_entry_is_bound_at_startup(view, monkeypatch):
+def test_table_entry_is_bound_at_startup(view):
     op = Operation(Role.HELPER, "exos", "mac_table")
     assert invoke(view, op, None) is READ_QUERIES["exos"][op.name]
     with pytest.raises(TypeError):
-        invoke(view, op, legacy.ParseTable("mac_entry", "", status="truncated"))
+        invoke(view, op, plugin_host.ParseTable("mac_entry", "", status="truncated"))
     op = Operation(Role.HELPER, "cisco_ios", "mac_table")
-    monkeypatch.delattr(tables, "parse")
-    result = invoke(view, op, legacy.ParseTable("mac_entry", "", status="truncated"))
+    request = plugin_host.ParseTable("mac_entry", "", status="truncated")
+    # The native handler binds only the catalogue entry. The host supplies the parser.
+    with pytest.raises(TypeError):
+        invoke(view, op, request)
+    result = query_service(op, request)
     assert result["profile"] == "cisco_ios" and result["status"] == "truncated"
     with pytest.raises(TypeError):
         invoke(view, op, ParseUnleashed(""))
@@ -335,32 +338,30 @@ def test_table_entry_is_bound_at_startup(view, monkeypatch):
 def test_missing_projection_stops_startup(monkeypatch):
     monkeypatch.setattr(read_visibility, "project", None)
     with pytest.raises(ValueError, match="disclosure"):
-        legacy.build_registry()
+        plugin_host.registry.__wrapped__()
 
 
 def test_disclosure_requires_a_binding_at_start_and_at_use(view):
-    catalogs = core.helper(READ_QUERIES)
     for op, (cap,) in view.operations.items():
         profile = view.systems[op.os].role_keys.helper
-        if cap.kind == CapabilityKind.DISCLOSURE and (profile in catalogs or op.os in NATIVE):
-            request = legacy.Disclosure("unknown", "unclassified text")
+        if cap.kind == CapabilityKind.DISCLOSURE and (op.os in CISCO or op.os in NATIVE):
+            request = plugin_host.Disclosure("unknown", "unclassified text")
             projection = invoke(view, op, request)
             assert projection == read_visibility.project(profile, request.query, request.text)
             assert request.text not in projection.text
-    bindings = {(op, cap.variant.name): cap.handler for op, caps in view.operations.items() for cap in caps
-                if view.systems[op.os].role_keys.helper in catalogs}
-    op = Operation(Role.HELPER, "cisco_ios", "disclosure")
-    del bindings[op, "default"]
-    with pytest.raises(ValueError, match="missing handler"):
-        Registry(Role.HELPER, bindings, catalogs=catalogs)
-    bindings[Operation(Role.HELPER, "exos", "extra"), "default"] = view.select(op).handler
-    bindings[op, "default"] = view.select(op).handler
+    cisco = next(plugin for plugin in view.plugins if plugin.id is Family.CISCO)
+    system = next(system for system in cisco.systems if system.name == "cisco_ios")
+    caps = tuple(replace(cap, handler=None) if cap.operation == "disclosure" else cap for cap in system.capabilities)
+    with pytest.raises(ValueError, match="native capabilities require a handler"):
+        replace(cisco, systems=(replace(system, capabilities=caps),))
+    extra = Operation(Role.HELPER, "exos", "extra")
+    handler = view.select(Operation(Role.HELPER, system.name, "disclosure")).handler
     with pytest.raises(ValueError, match="unexpected"):
-        Registry(Role.HELPER, bindings, catalogs=catalogs)
+        registry.Registry(Role.HELPER, {(extra, "default"): handler})
     op = Operation(Role.HELPER, "exos", "disclosure")
-    broken = legacy.build_registry()
+    broken = plugin_host.registry.__wrapped__()
     operations = {**broken.operations, op: (replace(broken.select(op), handler=None),)}
     object.__setattr__(broken, "operations", MappingProxyType(operations))
     with pytest.raises(MissingOperation) as error:
-        invoke(broken, op, legacy.Disclosure("unknown", "withheld"))
+        invoke(broken, op, plugin_host.Disclosure("unknown", "withheld"))
     assert "withheld" not in str(error.value)
