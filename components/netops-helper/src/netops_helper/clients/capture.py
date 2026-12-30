@@ -24,8 +24,7 @@ def __getattr__(name):
 
 def lease_selectors(profile, inventory, interface=None):
     """A selector narrows the enrolled list. Every concrete read is authorized by the plan."""
-    extreme = _extreme()
-    category, slot = extreme._EXOS_SCOPE if profile in extreme.PLATFORMS else lease_scopes()[profile]
+    category, slot = _extreme().lease_scope(profile) or lease_scopes()[profile]
     return tuple({slot: name} for name in inventory.get(category, ()) if interface is None or name == interface)
 
 
@@ -42,18 +41,18 @@ def read_leases(auth, interface, read):
             "coverage": {"complete": complete, "parsed_records": len(rows), "unparsed_lines": 0, "missing_fields": []}}
 
 
+def _cli_failure(result):
+    return {**result, "status": result.get("error_code") or result.get("reason") or result.get("status") or "failed"}
+
+
+def _wifi_rows(text):
+    return plugin_host.ru_layer("read.wifi_parse_ruckus").client_snapshot(text)
+
+
 def cli_rows(kind, result):
     """Parse after the shared audited transport and scope verification."""
-    if not result.get("ok"):
-        return {**result, "status": result.get("error_code") or result.get("reason") or result.get("status") or "failed"}
-    text = result["text"]
-    if kind == "user_devices":
-        return plugin_host.plugin_call("clients.cli_rows", "fortinet", dict(text=text, vdom_mode=result.get("vdom_mode")))
-    parsed = plugin_host.ru_layer("read.wifi_parse_ruckus").parse_ruckus_clients(text)
-    rows = [{**row, "ap": row["ap_mac"], "ssid": row["wlan"]} for row in parsed["records"]]
-    complete = not parsed["incomplete"] and not parsed["unparsed_count"]
-    status = ("ok" if rows else "empty") if complete else "incomplete"
-    return {"ok": complete, "status": status, "records": rows}
+    return plugin_host.family_layer("fortinet", "read.clients").snapshot_rows(
+        kind, result, call=plugin_host.plugin_call, wifi_rows=_wifi_rows, failure=_cli_failure)
 
 
 def rest_rows(result):

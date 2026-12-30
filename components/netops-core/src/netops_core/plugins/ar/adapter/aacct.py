@@ -110,14 +110,23 @@ def cisco_accounts__fresh_subject(access, spec, plan, text, binding):
 enrollment__PROBES = {
     "eos": lambda key, probe: ("interface", "update", {"description": key}),
 }
+enrollment__INTERFACE_PROBES = tuple(enrollment__PROBES)
+EOS_1_0_15_MARKER = "eos_legacy_profiles"
 
 
-def enrollment__eos_1_0_15_baseline(device, baseline, marker) -> bool:
+def recovered_document(baseline, *, deepcopy):
+    """Clear the migration marker only on a private copy of the verified baseline."""
+    document = deepcopy(baseline)
+    del document[EOS_1_0_15_MARKER]
+    return document
+
+
+def enrollment__eos_1_0_15_baseline(device, baseline, marker=EOS_1_0_15_MARKER) -> bool:
     """Whether an EOS account baseline still carries the 1.0.16 migration of an enrollment issued by 1.0.15."""
     return device.platform == "eos" and isinstance(baseline, dict) and marker in baseline
 
 
-def enrollment__recovered_eos_baseline(device, baseline, marker):
+def enrollment__recovered_eos_baseline(device, baseline, marker=EOS_1_0_15_MARKER):
     return not enrollment__eos_1_0_15_baseline(device, baseline, marker)
 
 

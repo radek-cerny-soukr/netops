@@ -139,10 +139,14 @@ def test_documentation_review_contracts_and_whitespace():
     assert 'fixed TCP 443' not in quick and 'allow egress 443' not in quick
     assert 'fortios_rest_port' in quick and 'fortios_rest_port' in helper
     assert 'reachable\n`admin-sport` 443' not in helper
-    for text in (tools, (root / 'docs/changelog-archive.md').read_text()):
+    archive = (root / 'docs/changelog-archive.md').read_text()
+    for text in (tools, archive):
         assert 'only for TCP 443' not in text
         assert 'fortios_rest_port' in text and 'port=8443' in text
-        assert '15-read' in text
+    assert '15-read' in archive
+    assert '15- or 17-read reservation including eight REST GETs' in tools
+    assert ('enabling `switch_lldp_port` and `managed_switch_port_stats` with both `managed_switches` '
+            'and `managed_switch_ports` populated adds two reads per page') in tools
     assert 'helper.fortios_rest_port is invalid' in guide
     assert '48 000 bytes' in guide and 'history_offset' in guide and 'source_sha256' in guide
     assert 'returned neither the selected API-user entry nor its profile binding' in guide

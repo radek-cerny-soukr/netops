@@ -56,6 +56,10 @@ SWITCH_SOFTWARE = "execute switch-controller switch-software"
 CERTIFIED = "certified"
 
 
+def without_preview(action):
+    return action in ("status", "verify")
+
+
 def _reject(code, message):
     raise Rejected([message], reason_codes=[code])
 

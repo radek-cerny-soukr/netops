@@ -47,7 +47,7 @@ def recover(runtime, device_name: str) -> list:
         raise Rejected(["device %s is not configured" % shown(device_name)], reason_codes=[OBJECT_MISSING])
     settled = [extreme.recover_pair(runtime, record)
                for record in runtime.store.records()
-               if record.get("kind") == FABRIC_ENGINE_PAIR_KIND and record.get("status") == "running"
+               if extreme.settled_as_pair(record, FABRIC_ENGINE_PAIR_KIND) and record.get("status") == "running"
                and device_name in record.get("pair_devices", ())]
     restored = set()
     with runtime.store.lock(device.name), netops_admin.execute._target_lock(device):
@@ -279,8 +279,7 @@ def recover(runtime, device_name: str) -> list:
                         reason += ". " + warning
                     settled.append(netops_admin.execute._finish(runtime, record, result, reason))
                 elif ((is_after and netops_admin.execute._compensating(adapter)) or
-                      (family_ruckus._ruckus_relay_update(adapter, plan) and "change_start" in steps
-                       and family_ruckus._ruckus_relay_missing(plan, text.decode("utf-8")))):
+                      ruckus.interrupted_relay(adapter, plan, steps, text, family_ruckus.execution())):
                     # no on-device timer returns it: the interrupted, unconfirmed change is returned now
                     settled.append(netops_admin.execute._compensate(runtime, adapter, access, record, plan, "interrupted"))
                 elif is_after:
@@ -306,7 +305,10 @@ def recover(runtime, device_name: str) -> list:
             if blocked and all(item["change_id"] != blocked["change_id"] for item in settled):
                 record = runtime.store.operation(blocked["change_id"])
                 if ruckus.relay_recovery_pending(record):
-                    settled.append(family_ruckus._recover_ruckus_relay_compensation(runtime, device, record))
+                    settled.append(ruckus.recover_relay(
+                        runtime, record, family_ruckus.execution(),
+                        open_access=lambda: operation(runtime.access_factory(device)),
+                        snapshot=role_callback(netops_admin.execute._snapshot)))
     return settled
 
 

@@ -35,7 +35,7 @@ from netops_core.tools import (  # noqa: F401 (shared registration tables and pl
     CONFIGURATION_TOOLS, DISK_TOOLS, MULTI_TARGET, NEW_TOOLS, SCOPE_PLANNERS, PlanArgumentError,
 )
 
-from . import backup, clients, history, plugin_host, topology
+from . import backup, clients, deferred, history, plugin_host, topology
 
 # Multi-target device reads and the most device reads (rate-limit slots) one call reserves on one target.
 if set(MULTI_TARGET) != progress_tools.TARGET_PROGRESS:
@@ -87,11 +87,6 @@ PROGRESS_TOOLS = progress_tools.TARGET_PROGRESS
 CONFIGURATION_CALL_SECONDS = 650
 LONG_TOOLS = frozenset({"config_backup", "config_drift"})
 TOPOLOGY_SOURCES = ("snapshot", "live")
-# Platforms of config_read whose complete redacted capture can be stored as a backup.
-CONFIGURATION_PLATFORMS = frozenset({
-    "fortios", "fortinet", "fortiadc", "exos", *plugin_host.cs_layer("read.hfam").registry__CONFIGURATION_PLATFORMS,
-    "arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed",
-})
 STEP_TOOLS = frozenset({"switch_read", "ssh_read", "wifi_clients"})
 
 INVENTORY_GROUP_PATTERN = r"^[a-z0-9][a-z0-9_.-]{0,31}$"
@@ -120,6 +115,22 @@ _UTC = re.compile(UTC_PATTERN)
 _SINCE = re.compile(SINCE_PATTERN)
 _SHA256 = re.compile(SHA256_PATTERN)
 _SNAPSHOT_ID = re.compile(SNAPSHOT_ID_PATTERN)
+
+
+@deferred.once
+def _configuration_platforms():
+    """Platforms whose redacted config_read capture can be stored as a backup."""
+    return frozenset().union(
+        plugin_host.family_layer("fortinet", "read.tool_options").CONFIG_PLATFORMS,
+        plugin_host.family_layer("exos", "read.proxy_extreme").CONFIG_PLATFORMS,
+        plugin_host.cs_layer("read.hfam").registry__CONFIGURATION_PLATFORMS,
+        plugin_host.family_layer("arista_eos", "read.family_eos_proxy").CONFIG_PLATFORMS,
+        plugin_host.family_layer("juniper_junos", "read.family_junos_proxy").CONFIG_PLATFORMS,
+        plugin_host.ru_layer("read.proxy_ruckus").CONFIG_PLATFORMS,
+    )
+
+
+__getattr__ = deferred.attributes(__name__, CONFIGURATION_PLATFORMS=_configuration_platforms)
 
 
 def implementation(tool: str) -> Any:

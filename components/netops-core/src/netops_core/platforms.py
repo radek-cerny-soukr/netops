@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import KW_ONLY, dataclass
-import re
-from types import MappingProxyType
+from collections.abc import Callable
+from dataclasses import KW_ONLY, dataclass, field
+from functools import partial
+import sys
+from types import MappingProxyType, ModuleType
 
 from . import identity as _identity
 from .identity import Build, NO_BUILD, SessionIdentity  # noqa: F401
@@ -29,17 +31,75 @@ class Platform:
     auditor_id: str | None = None
     hardware: tuple[str, ...] = ()
     admin_order: int = 0
+    port_selectors: bool = field(default=False, repr=False)
+    prompt_order: int = field(default=0, repr=False)
+    prompt_layer: Callable[[], ModuleType] | None = field(default=None, repr=False)
+    # Resolve only the requested operation, never load a plugin during inventory construction.
+    split_layer: Callable[[], ModuleType] | None = field(default=None, repr=False)
+    comparison_layer: Callable[[], ModuleType] | None = field(default=None, repr=False)
+
+
+def _constant_layer(family):
+    """Resolve legacy constants also used while a family is importing on its own.
+
+    An isolated family has its own literal layer registry before the fixed list
+    exists. Reuse that binding without importing a package or starting a role.
+    """
+    from .registry import layer
+
+    package = sys.modules.get(f"{__package__}.plugins.{family.value}")
+    if package is not None and package.FAMILY is family:
+        return package.module
+    return partial(layer, family)
+
+
+def _ft():
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.FORTINET, "identity.firmware_fortinet")
+
+
+def _xt():
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.EXTREME, "identity.firmware_extreme")
+
+
+def _ru():
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.RUCKUS, "identity.firmware_ruckus")
+
+
+def _fabric_engine():
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.EXTREME, "identity.fabric_engine")
+
+
+def _zoneflex():
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.RUCKUS, "identity.ruckus_zoneflex")
 
 
 # Inventory order is public. Admin lists its profiles in a different order.
 _PLATFORMS = (
     Platform("fortios", "fortinet", "fortios", helper="fortinet", admin="fortios", auditor="fortios",
-             version_format="fortinet", aliases=("fortinet",), hardware=("FortiGate-", "FortiWiFi-"), admin_order=1),
+             version_format="fortinet", split_layer=_ft, comparison_layer=_ft, port_selectors=True,
+             prompt_layer=_ft, prompt_order=1, aliases=("fortinet",),
+             hardware=("FortiGate-", "FortiWiFi-"), admin_order=1),
     Platform("exos", "extreme", "exos", helper="exos", admin="exos", auditor="exos",
-             version_format="exos", aliases=("extreme_exos", "extreme_switch_engine"), admin_order=2),
+             version_format="exos", comparison_layer=_xt, port_selectors=True,
+             prompt_layer=_xt, prompt_order=2, aliases=("extreme_exos", "extreme_switch_engine"), admin_order=2),
     Platform("fabric_engine", "extreme", "fabric_engine", helper="fabric_engine", admin="fabric_engine",
              auditor="fabric-engine", auditor_id="fabric_engine", version_format="image", admin_order=10,
-             auditor_aliases=("voss",),
+             auditor_aliases=("voss",), port_selectors=True, prompt_layer=_fabric_engine,
              aliases=("extreme_fabric_engine", "fabric engine", "voss", "vsp")),
     Platform("linux", "linux", "linux", helper="linux", admin="linux", auditor="linux", admin_order=12),
     Platform("cisco_ios", "cisco", "ios", helper="cisco_ios", admin="ios", auditor="cisco-ios", admin_order=4),
@@ -50,16 +110,18 @@ _PLATFORMS = (
              auditor="juniper-junos", admin_order=8),
     Platform("juniper_junos_els", "juniper", "junos", helper="juniper_junos_els", auditor="juniper-junos"),
     Platform("ruckus_unleashed", "ruckus", "ruckus_unleashed", helper="ruckus_unleashed", admin="ruckus",
-             auditor="ruckus", version_format="unleashed", admin_order=9),
+             auditor="ruckus", version_format="unleashed", split_layer=_ru, admin_order=9),
     Platform("ruckus_zoneflex", "ruckus", "ruckus_zoneflex", helper="ruckus_zoneflex", admin="ruckus_zoneflex",
-             auditor="ruckus", admin_order=11),
+             auditor="ruckus", admin_order=11, prompt_layer=_zoneflex, prompt_order=4),
     Platform("fortiadc", "fortinet", "fortiadc", helper="fortiadc", admin="fortiadc", auditor="fortiadc",
-             version_format="fortinet", hardware=("FortiADC-",), admin_order=6),
+             version_format="fortinet", split_layer=_ft, prompt_layer=_ft, prompt_order=3,
+             hardware=("FortiADC-",), admin_order=6),
     # Only Auditor reads a FortiLink switch as an inventory target, via its FortiGate.
-    Platform("fortiswitch", "fortinet", "fortiswitch", auditor="fortiswitch", version_format="fortinet"),
+    Platform("fortiswitch", "fortinet", "fortiswitch", auditor="fortiswitch",
+             version_format="fortinet", split_layer=_ft),
 )
 # FortiOS reports extender firmware without an independent inventory or catalog platform.
-_EXTENDER = Platform("fortiextender", "fortinet", "fortiextender", version_format="fortinet")
+_EXTENDER = Platform("fortiextender", "fortinet", "fortiextender", version_format="fortinet", split_layer=_ft)
 
 MANIFEST = MappingProxyType({spec.os: spec for spec in _PLATFORMS})
 PLATFORMS = tuple(spec.os for spec in _PLATFORMS if spec.helper)
@@ -120,9 +182,6 @@ AUDITOR_IDS = MappingProxyType({
 AUDITOR_RULES = MappingProxyType({public: catalog for catalog, public in AUDITOR_IDS.items()})
 
 
-VERSION_RECORD = re.compile(r"Version:\s+([A-Za-z0-9_.+-]+)\s+v(\d+\.\d+\.\d+),\s*build(\d{4,6})(?:,|\s|$)")
-
-
 class PlatformError(Exception):
     pass
 
@@ -149,13 +208,10 @@ def normalize(value) -> str:
 
 
 def version_record(status_output):
-    if isinstance(status_output, str):
-        candidates = [line for line in status_output.split("\n") if line.startswith("Version:")]
-        if len(candidates) == 1:
-            found = VERSION_RECORD.match(candidates[0])
-            if found:
-                return found.groups()
-    raise VersionRecordError("the status output does not contain exactly one well-formed Version record")
+    from .api import Family
+    from .registry import layer
+
+    return layer(Family.FORTINET, "identity.firmware_fortinet").version_record(status_output)
 
 
 def require_identity(platform, status_output) -> str:
@@ -181,56 +237,30 @@ def require_identity(platform, status_output) -> str:
             "product identity can be checked only for %s, got %r"
             % (", ".join((*PRODUCT_HARDWARE, "fabric_engine", "ruckus_zoneflex")), selected)
         )
-    try:
-        hardware = version_record(status_output)[0]
-    except VersionRecordError:
-        raise PlatformError("the device did not return one exact Version record") from None
-    if not hardware.startswith(PRODUCT_HARDWARE[selected]):
-        raise PlatformError("the live device is not a %s product" % selected)
-    return selected
-
-
-def _model_key(os, model):
-    if model is None:
-        return None
-    name = model.strip().upper()
-    if os == "fortios":
-        # Full product names in status and the corresponding codes in configuration headers.
-        match = re.fullmatch(r"(FORTIGATE-VM|FORTIGATE-|FORTIWIFI-)([A-Z0-9]+(?:-[A-Z0-9]+)*)", name)
-        if match:
-            name = {"FORTIGATE-VM": "FGVM", "FORTIGATE-": "FGT", "FORTIWIFI-": "FWF"}[match[1]] + match[2]
-        if re.fullmatch(r"FGT[0-9]+[A-Z]-POE", name):
-            name = name.replace("-POE", "POE")
-    return name or None
+    return _ft().require_identity(selected, status_output)
 
 
 @dataclass(frozen=True)
 class DeviceIdentity(_identity.DeviceIdentity):
-    """Legacy comparison rules until each adapter supplies its identity."""
+    """Keep the original display fields and compare the normalized firmware identity."""
 
     @property
     def key(self):
         version = self.version
-        if self.os == "exos" and version:
-            version = version.lower()
-        return self.vendor, self.os, version, self.build, _model_key(self.os, self.model)
+        model = self.model.strip().upper() or None if self.model is not None else None
+        spec = MANIFEST.get(self.os)
+        if spec and spec.comparison_layer:
+            version, model = spec.comparison_layer().comparison_fields(version, model)
+        return self.vendor, self.os, version, self.build, model
 
 
 def device_identity(platform, version=None, model=None, *, build=None) -> DeviceIdentity:
     """Convert already verified fields or a role's firmware string, without inferring missing fields."""
     spec = _EXTENDER if platform == _EXTENDER.os else MANIFEST[normalize(platform)]
-    if spec.version_format in ("release", "exos"):
+    if spec.split_layer is None and spec.version_format != "image":
         if build is not None:
             raise ValueError("this OS has no separate build")
         build = NO_BUILD
-    elif version and build is None:
-        if spec.version_format == "fortinet":
-            match = re.fullmatch(r"v?([0-9]+\.[0-9]+\.[0-9]+)(?:[,\s]+build\s*([0-9]+))?", version, re.I)
-            if match:
-                version, build = match.groups()
-        elif spec.version_format == "unleashed":
-            # The CLI separates the build with 'build', the historical catalog uses a dot.
-            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+){3})(?:\s+build\s+|\.)([0-9]+)", version, re.I)
-            if match:
-                version, build = match.groups()
+    elif spec.split_layer and version and build is None:
+        version, build = spec.split_layer().split_version(version)
     return DeviceIdentity(spec.vendor, spec.os, version, build, model)

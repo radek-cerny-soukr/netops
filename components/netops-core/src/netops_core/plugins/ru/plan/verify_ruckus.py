@@ -4,8 +4,28 @@ adapter checks the WLAN groups of a deletion (exec_ruckus.plan_prechecks, observ
 from __future__ import annotations
 
 from netops_core.api import Rejected
+from netops_core.domain import Role
+from netops_core.host import current_host
+from netops_core.plan_state import SECURITY_MODES
 
 from . import ruckus
+
+
+def wlan_without_security(plan) -> bool:
+    return plan["table"] == ruckus.TABLE and all(
+        ruckus.SECURITY_FIELDS.keys().isdisjoint(side or {}) for side in plan["predicted"].values()
+    )
+
+
+def matches_legacy_ruckus_approval(plan, snapshot_text, expected) -> bool:
+    """Recognize the earlier preview only to refuse it and request a fresh approval."""
+    if plan.get("platform") != "ruckus" or expected is None or expected == plan["plan_sha256"]:
+        return False
+    snapshot = ruckus.load(snapshot_text, plan["firmware"])
+    # The original digest bound neither the snapshot format nor the security mode decision.
+    legacy = {key: value for key, value in plan.items() if key not in ("snapshot_input", SECURITY_MODES)}
+    legacy["rest_sha256"] = snapshot.rest_digest(plan["table"], plan["key"], legacy=True)
+    return expected == current_host(Role.ADMIN).engine.plan_digest(legacy)
 
 
 def wlan_states(plan, snapshot, profile, entry, actual, wanted, expect, *, without_security) -> tuple:

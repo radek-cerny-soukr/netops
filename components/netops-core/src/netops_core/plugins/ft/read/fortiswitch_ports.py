@@ -1,6 +1,7 @@
 """FortiSwitch port state/counters and explicitly labelled configuration membership."""
 from __future__ import annotations
 
+import ipaddress
 import re
 import shlex
 
@@ -81,6 +82,58 @@ def parse(table, text, *, tables, port_vlan):
         unknown.append({'line': number, 'text': raw})
     close(len(text.splitlines()) or 1)
     return rows, unknown
+
+
+def _ap_neighbor(text, switch, port, mac, ip):
+    """Match one AP on the requested port. Its management IPv6 may accompany the IPv4."""
+    header = neighbor = chassis = False
+    addresses = {}
+    for raw in text.splitlines():
+        line = raw.strip()
+        if line.startswith('Managed Switch'):
+            if header or neighbor or not re.fullmatch(r'Managed Switch\s*:\s*' + re.escape(switch) + r'\s+\d+', line):
+                return False
+            header = True
+        elif line.startswith('Neighbor'):
+            if not header or neighbor or line != f'Neighbor learned on port {port} by LLDP protocol':
+                return False
+            neighbor = True
+        elif line.startswith('Chassis ID'):
+            if not neighbor or chassis or line.lower() != f'chassis id: {mac} (mac)':
+                return False
+            chassis = True
+        elif line.startswith('Management IP Address'):
+            if not neighbor or not line.startswith('Management IP Address:'):
+                return False
+            try:
+                address = ipaddress.ip_address(line.partition(':')[2].strip())
+            except ValueError:
+                return False
+            if address.version in addresses:
+                return False
+            addresses[address.version] = str(address)
+    return chassis and addresses.get(4) == ip
+
+
+def _ap_stats(text, switch, port, parse_table):
+    """Project one port using the same two decoders as the standalone switch tables."""
+    headers = [line.strip() for line in text.splitlines() if re.fullmatch(r'S[A-Z0-9]{11,15}:', line.strip())]
+    # A 64-bit counter has at most 20 decimal digits. Bound conversion of untrusted numbers.
+    if headers != [switch + ':'] or re.search(r'\d{21}', text):
+        return None
+    state, unknown = parse_table('interface', text)
+    if unknown or len(state) != 1 or state[0]['name'] != port:
+        return None
+    counters, unknown = parse_table('interface_errors', text)
+    if unknown or len(counters) != 1 or counters[0]['port'] != port:
+        return None
+    duplex = re.search(r'(?m)^\s*(full|half)-duplex,', text)
+    if not duplex:
+        return None
+    return {'admin_status': state[0]['admin_status'], 'oper_status': state[0]['oper_status'],
+            'speed': state[0]['speed'], 'duplex': duplex[1], 'link_speed_bps': counters[0]['link_speed_bps'],
+            'cumulative': {key: counters[0][key] for key in
+                           ('rx_octets', 'tx_octets', 'rx_errors', 'tx_errors', 'discards_in', 'discards_out')}}
 
 
 def _entries(text, family):

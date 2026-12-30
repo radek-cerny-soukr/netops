@@ -3,8 +3,10 @@
 
 from __future__ import annotations
 
-from netops_core import firmware_warnings, identity, platforms, support, tested
+from netops_core import firmware_warnings, identity, platforms, prompt, support, tested
 from netops_core.firmware_warnings import _MODEL, _one
+
+PROMPTS = {"exos": (prompt.STANDARD_PREFIX, False)}
 
 _MODEL_RECORD = r"^[ \t]*(?:System Type|Platform|Switch Model)[ \t]*:[ \t]*" + _MODEL + r"[ \t]*$"
 # Commands that name only the model: EXOS show version has no model line, show switch (read by every role) names it
@@ -19,6 +21,10 @@ def _fabric_engine():
     from netops_core.registry import layer
 
     return layer(Family.EXTREME, "identity.fabric_engine")
+
+
+def comparison_fields(version, model):
+    return version.lower() if version else version, model
 
 
 def exos_version(output):

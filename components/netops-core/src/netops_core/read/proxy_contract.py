@@ -24,6 +24,9 @@ SSH_TOOLS = {"network_overview", "history_capture", "topology", "config_backup",
              "sftp_stat", "triage_health", "triage_routing", "config_read", "config_diff", "wifi_triage"}
 CONTROL_TOOLS = {"helper_status", "read_query_catalog", "target_scope"}
 WIFI_REST_READS = 2
+# Leave five seconds for SSH process and group cleanup and one for the response.
+WIFI_TRIAGE_SECONDS = 55.0
+WIFI_TRIAGE_READ_SECONDS = WIFI_TRIAGE_SECONDS - 6.0
 LOCATE_MAX_READS = 40
 LONG_CALL_SECONDS = 670.0
 # A triage reserves its planned device reads on acceptance. They count against the target's total

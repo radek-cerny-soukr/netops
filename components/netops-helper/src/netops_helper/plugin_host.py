@@ -26,7 +26,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass
-from functools import cache, wraps
+from functools import cache, partial, wraps
 from inspect import isfunction
 from types import ModuleType, SimpleNamespace
 from typing import TYPE_CHECKING, get_type_hints
@@ -34,7 +34,10 @@ from typing import TYPE_CHECKING, get_type_hints
 from netops_core import api
 from netops_core.api import PluginResources
 from netops_core.domain import Operation, Role
-from netops_core.host import HelperHost, bind_group, converting_errors, operation_context
+from netops_core.host import (
+    DiagnosticReaders, HelperHost, LocateReaders, PageServices, RestServices, SessionServices, TableParsers,
+    bind_group, converting_errors, operation_context,
+)
 from netops_core.read.query import Slots as Slots
 
 from . import deferred
@@ -184,6 +187,76 @@ def family_layer(platform: str, name: str) -> ModuleType | None:
         if name == "read.hpage":
             return ju_page()
     return None if family is None else layer(family, name)
+
+
+def session_services(auth, platform: str) -> SessionServices:
+    """Bind the existing reader factories without resolving the target or opening a session."""
+    from . import engine, normalization
+
+    def current():
+        reader = engine._FORTINET_READER.get()
+        return reader if reader is not None and reader.auth is auth else None
+
+    return SessionServices(
+        **engine._reader_services(auth), operation=partial(engine._fortinet_operation, auth), current=current,
+        read=partial(engine.read_from_device, auth, platform),
+        check_identity=partial(engine._check_identity, auth, platform, engine.read_from_device),
+        scope_of=partial(engine._session_scope, auth), vdom_read=partial(engine._vdom_context_read, auth, platform),
+        context_read=partial(engine._context_read, auth, platform),
+        global_read=partial(engine._global_context_read, auth, platform), read_timeout=engine._read_timeout,
+        timeout_seconds=engine._SSH_READ_TIMEOUT_SECONDS, charge_command=engine._charge_command,
+        mark_attempt=engine._mark_read_attempt, cli_refused=engine._cli_refused,
+        output_status=normalization.output_status, clock=engine.time.monotonic)
+
+
+def rest_services(auth, before_read=None) -> RestServices:
+    """Keep the per-GET budget, preflight, audit and refund together in the role."""
+    from . import engine, proxy_sanitize, switch_pages
+
+    return RestServices(
+        rest_result=lambda reads: engine._wifi_rest_result(auth, reads, before_read),
+        clients_result=lambda **filters: engine._wifi_clients_result(auth, before_read=before_read, **filters),
+        sanitize_object=proxy_sanitize.sanitize_object, redact=lambda value: engine._overview_redact(value, auth),
+        now=engine._triage_now, validate=switch_pages.validate, page=switch_pages.page)
+
+
+def page_services(p) -> PageServices:
+    """Pass the page state separately to the selected step."""
+    from . import engine, normalization, sanitize
+
+    def discard():
+        with engine._SSH_CACHE_LOCK:
+            engine._SSH_PAGE_CACHE.pop(p.cache_key, None)
+
+    return PageServices(
+        output_status=normalization.output_status, cli_refused=engine._cli_refused,
+        strip_controls=sanitize.strip_terminal_controls, redact=partial(engine._redact_output, auth=p.auth),
+        redact_log=lambda text: sanitize.redact_log_secrets(text, engine._redaction_secret_forms(p.auth)),
+        discard=discard)
+
+
+def table_parsers() -> TableParsers:
+    from .tables import neighbor_line, normalize_mac
+
+    tables = host().tables
+    return TableParsers(tables.parse, tables.record, tables.lines, tables.scan, tables.port, normalize_mac, neighbor_line)
+
+
+def locate_readers(auth, profile, holder, read) -> LocateReaders:
+    from . import engine
+
+    return LocateReaders(read, partial(engine._vdom_context_read, auth, profile),
+                         partial(engine._membership_commands, auth, profile), holder)
+
+
+def diagnostic_readers(p) -> DiagnosticReaders:
+    from . import engine
+
+    return DiagnosticReaders(
+        global_read=lambda vdom: engine._global_context_read(p.auth, p.normalized, p.command, vdom),
+        vdom_read=lambda vdom, parts, extra: engine._vdom_context_read(
+            p.auth, p.normalized, vdom, parts, sequence=p.sequence, extra=extra),
+        holder=p.holder)
 
 
 def _refused(platform: object) -> ValueError:

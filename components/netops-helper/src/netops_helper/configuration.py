@@ -42,8 +42,6 @@ _STRICT_VIEWS = OrderedDict()
 _STRICT_VIEW_ENTRIES = 16
 _TTL = 86400
 PROFILE = 'fortios-minimal-4'
-SECTIONS = frozenset(('system interface', 'firewall policy', 'firewall address',
-                      'router static', 'vpn ipsec phase1-interface'))
 
 _NO_HOST = type('NoHost', (), {'host': None})()
 
@@ -68,6 +66,25 @@ _ft = _FortinetRules('config_profile.')
 _ft_compare = _FortinetRules('config_compare.')
 _ft_store = _FortinetRules('config_store.')
 _ft_history = _FortinetRules('config_history.')
+
+
+@deferred.once
+def _xt():
+    return plugin_host.xt_layer("read.config_rules_exos")
+
+
+@deferred.once
+def _ru():
+    return plugin_host.ru_layer("read.config_rules_ruckus")
+
+
+def _read_rules():
+    return plugin_host.family_layer("fortios", "read.config_read")
+
+
+@deferred.once
+def _comparison_rules():
+    return plugin_host.family_layer("fortios", "read.config_compare")
 
 
 @deferred.once
@@ -110,7 +127,7 @@ def _rule_modules():
     """The rules of the stored snapshots by family: the module of its plugin, or its file in the role."""
     from . import plugin_host
     return (plugin_host.family_layer('fortios', 'read.config_rules_fortinet'),
-            plugin_host.xt_layer('read.config_rules_exos'), plugin_host.ru_layer('read.config_rules_ruckus'),
+            _xt(), _ru(),
             configuration_rules(), *_ar()._rule_modules(), *_ju()._rule_modules())
 
 
@@ -126,6 +143,8 @@ def _first_answer(name, *arguments):
 
 
 def __getattr__(name):
+    if name == "SECTIONS":
+        return _read_rules().SECTIONS
     if name == "_VERSION_MODULES":
         return _version_modules()
     if name == "_OTHER_LINE_DIFF_PLATFORMS":
@@ -254,12 +273,12 @@ def _snapshot_profile(profile, platform):
 @deferred.once
 def _version_modules():
     return {
-        'exos': ('config_exos_adapter', 'config_exos'),
+        **_xt().VERSION_MODULES,
         **_cs().configuration___version_modules,
         **_ar()._VERSION_MODULES,
         **_ju()._VERSION_MODULES,
-        'fabric_engine': ('config_fabric_engine_adapter',),
-        'ruckus_unleashed': ('ruckus_profile',),
+        **_xt().ADDITIONAL_VERSION_MODULES,
+        **_ru().VERSION_MODULES,
     }
 
 
@@ -401,13 +420,7 @@ def capture(limits=None, *, target=None):
 content_digest = config_snapshot.content_digest
 
 def read_command(section, include_all=False):
-    if type(include_all) is not bool or not isinstance(section, str):
-        raise ValueError('invalid configuration section')
-    if section == 'all' and include_all:
-        return 'show'
-    if section in SECTIONS and not include_all:
-        return 'show ' + section
-    raise ValueError('invalid configuration section')
+    return _read_rules().read_command(section, include_all)
 
 Snapshot = config_snapshot.Snapshot
 
@@ -544,9 +557,9 @@ INCOMPARABLE = config_stream.INCOMPARABLE
 # The platforms of the line diff: the Fortinet ones from the plugin (its one definition), the others of the role.
 @deferred.once
 def _other_line_diff_platforms():
-    return frozenset(('exos', *_cs().configuration___other_line_diff_platforms,
-                                            *_ar()._OTHER_LINE_DIFF_PLATFORMS, 'ruckus_unleashed',
-                                            *_ju()._OTHER_LINE_DIFF_PLATFORMS))
+    return frozenset((*_xt().LINE_DIFF_PLATFORMS, *_cs().configuration___other_line_diff_platforms,
+                      *_ar()._OTHER_LINE_DIFF_PLATFORMS, *_ru().LINE_DIFF_PLATFORMS,
+                      *_ju()._OTHER_LINE_DIFF_PLATFORMS))
 
 
 _LINE_DIFF = []
@@ -599,8 +612,8 @@ _IDENTITY_METADATA = frozenset(('config_scope', 'identity_scope_verified'))
 
 @deferred.once
 def _identity_metadata_platforms():
-    return frozenset(('exos', *_cs().configuration___identity_metadata_platforms,
-                                              *_ar()._IDENTITY_METADATA_PLATFORMS, *_ju()._IDENTITY_METADATA_PLATFORMS))
+    return frozenset((*_xt().IDENTITY_METADATA_PLATFORMS, *_cs().configuration___identity_metadata_platforms,
+                      *_ar()._IDENTITY_METADATA_PLATFORMS, *_ju()._IDENTITY_METADATA_PLATFORMS))
 
 
 def _comparable_identity(snapshot, platform):
@@ -671,7 +684,9 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
             refuse(platform, left_identity, right_identity)
         raise ValueError(INCOMPARABLE)
     metadata = {}
-    if with_metadata and left.profile != PROFILE:
+    rules = _comparison_rules()
+    minimal = rules.minimal_profile(left.profile)
+    if with_metadata and not minimal:
         metadata = {name: {
             'capture_complete': True, 'section': snapshot.section,
             'firmware': dict(zip(('model', 'version', 'build'), snapshot.firmware)),
@@ -703,14 +718,14 @@ def _compare_pair(auth, base, other, pair, platform, approved, with_metadata, ad
             changed.add(key)
     left_text, right_text = ((left.text, right.text) if view is None else
                              (view(platform, base, left), view(platform, other, right)))
-    out = ContentBuilder(512*1024*1024, serialized_markers=left.profile == PROFILE)
+    out = ContentBuilder(512*1024*1024, serialized_markers=minimal)
     equal = left_text == right_text
     order_changed = left_hidden.order.digest() != right_hidden.order.digest()
     if not equal and (platform in _other_line_diff_platforms() or platform in _line_diff_platforms()):
         try:
             _line_diff(left_text, right_text, out, changed,
-                       normalize_credentials=(family_rule(platform, 'NUMBERED_CREDENTIALS', False)
-                                              and left.profile != PROFILE))
+                       normalize_credentials=rules.normalize_credentials(
+                           left.profile, family_rule(platform, 'NUMBERED_CREDENTIALS', False)))
         except ConfigurationBudgetError:
             # The line tables, trace or output of the new diff path exceed the memory budget (verification):
             # the same controlled refusal code as the edit bound, not an internal error.
@@ -834,8 +849,8 @@ def filtered_snapshot(lookup, identity, contains, context, offset, secrets=()):
         baseline = replace(snapshot, filtered=None)
         _SNAPSHOTS[identity] = baseline
     snapshot = None
-    text, total, matched = filtered_content(baseline.text, contains, context, baseline.profile == PROFILE, secrets,
-                                           profile=baseline.profile)
+    serialized = _comparison_rules().minimal_profile(baseline.profile)
+    text, total, matched = filtered_content(baseline.text, contains, context, serialized, secrets, profile=baseline.profile)
     with _LOCK:
         if _SNAPSHOTS.get(identity) is not baseline or time.monotonic() - baseline.created > _TTL:
             raise ValueError('configuration snapshot not found or expired')
@@ -1131,8 +1146,9 @@ def _decode_saved_snapshot(path, target, auth, platform, *, staged=0, key=None, 
         check(profile_redaction_version(platform, profile), redaction_version)
     if check := family_rule(platform, 'check_record_policy'):
         check(_history, platform=platform, record=record, redaction_version=redaction_version, origin=origin, key=key)
-    metadata = _capture_metadata(record['metadata'] if record['profile'] != PROFILE else None)
-    if origin == 'backup' and (record['section'] != 'all' or record['profile'] == PROFILE or not metadata or
+    minimal = _comparison_rules().minimal_profile(profile)
+    metadata = _capture_metadata(None if minimal else record['metadata'])
+    if origin == 'backup' and (record['section'] != 'all' or minimal or not metadata or
                                record['include_defaults'] != (platform in family_rule(platform, 'DEFAULTS_IN_BACKUP', ())) or
                                dict(metadata).get('comparison_view', 'running') != 'running'):
         raise ValueError()

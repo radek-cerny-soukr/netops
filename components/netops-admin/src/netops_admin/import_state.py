@@ -1,11 +1,28 @@
 """Enrollment is local to the new Admin store."""
 import json
 
-# The Admin platforms enrolled by their own command (enrollment_option) and the profile prefixes their own enrollment
-# binds instead of the common profile binding (enrollment._bound_profiles): Linux binds no profile file. Every other
-# platform takes --probe and the common binding.
-_OWN_ENROLLMENT = {"linux": ("--linux", ()), "ruckus_zoneflex": ("--zoneflex", ("ruckus-zoneflex-",)),
-                   "fabric_engine": ("--fabric-engine", ("fabric-engine-",))}
+_enrollments = {}
+
+
+def _own_enrollment():
+    """Resolve the command and bound profile prefixes only for an import summary."""
+    if not _enrollments:
+        from . import plugin_host
+
+        linux = plugin_host.family_layer("linux", "adapter.readiness_linux")
+        wireless = plugin_host.family_layer("ruckus_zoneflex", "adapter.dispatch_ruckus")
+        extreme = plugin_host.family_layer("fabric_engine", "adapter.readiness_extreme")
+        _enrollments.update({**linux.import_state__OWN_ENROLLMENT, **wireless.import_state__OWN_ENROLLMENT,
+                             **extreme.import_state__OWN_ENROLLMENT})
+    return _enrollments
+
+
+def __getattr__(name):
+    if name == "_OWN_ENROLLMENT":
+        return _own_enrollment()
+    raise AttributeError(name)
+
+
 # The SHA-256 (enrollment.profile_manifest: the file bytes, keyed by the file name) that the Admin profiles changed
 # by this release had in its direct predecessor. An enrollment issued by that release binds these values, so Admin
 # refuses changes on its device until the operator enrolls it again by hand; nothing renews it automatically.
@@ -60,14 +77,14 @@ def enrollment_option(platform):
     # --oneshot is a limited FortiSwitch scope, not full FortiOS enrollment.
     from . import profiles
 
-    return _OWN_ENROLLMENT.get(profiles.admin_os(platform), ("--probe VALUE",))[0]
+    return _own_enrollment().get(profiles.admin_os(platform), ("--probe VALUE",))[0]
 
 
 def _binds(platform, name):
     """Whether the enrollment of a device of this Admin platform binds the profile file `name`."""
     from . import enrollment, profiles
 
-    own = _OWN_ENROLLMENT.get(profiles.admin_os(platform), (None, None))[1]
+    own = _own_enrollment().get(profiles.admin_os(platform), (None, None))[1]
     return name in enrollment._bound_profiles({name: None}) if own is None else name.startswith(own)
 
 

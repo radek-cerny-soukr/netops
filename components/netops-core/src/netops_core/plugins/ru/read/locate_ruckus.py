@@ -19,6 +19,37 @@ def endpoint_target(target):
     return ruckus_reader(target)
 
 
+def controller_sources(auths, reader, bind):
+    return [bind(a, reader, ap_options=ap_options) for a in auths if reader is not None and ruckus_reader(a)]
+
+
+def ap_options(found):
+    # Unleashed bridges clients locally even when the row has no switching flag.
+    return dict(locally_switched=True, port_health=None)
+
+
+# Both CLI joins produce this client/AP format. The role binds the converter
+# to each reader without linking one controller plugin to the other.
+WIFI_TABLE = 'wifi_client'
+WIFI_ERROR = 'device_cli_error'
+WIFI_SOURCE = 'query'
+
+
+def ipv6_gap(alias):
+    return {'vantage': alias, 'table': WIFI_TABLE, 'reason': 'address_family_not_supported'}
+
+
+def wifi_failure(alias, step, status, miss):
+    miss(alias, step or WIFI_TABLE, status)
+
+
+def wifi_candidates(alias, answer, kind, value, vantage, miss, *, management_ip, text):
+    for gap in answer.get('missing', ()):
+        miss(alias, gap['step'], gap['reason'])
+    for row in answer.get('records', ()):
+        yield None, [_ruckus_candidate(alias, row, _management_ip=management_ip, _text=text)]
+
+
 def _ruckus_candidate(alias, row, *, _management_ip, _text):
     ap = row.get('ap') or {}
     return {'controller': alias,

@@ -333,7 +333,7 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
         if safeguarded:
             plan["safeguard_id"] = change_id
         adapter_key = netops_admin.execute._adapter_key(plan["platform"], plan["table"])
-        extreme.bind_file_plan(adapter_key, access, plan)
+        dedicated_save = extreme.bind_file_plan(adapter_key, access, plan)
         clear_kind = (ft.recovery_kind(plan) or plugin_host.family_layer("junos", "adapter.aapply").execute_apply__apply(plan)
                       or CLEAR_KINDS.get(device.platform))
         record = {
@@ -424,8 +424,10 @@ def _apply(runtime, device_name: str, request, expected_before, enrolling=False,
             finished = cisco.execute_apply___apply("run_ios_save", adapter, runtime, plugin_host.cisco_access(access), record)
             if finished is not None:
                 return finished
-            save_operation = (plugin_host.family_layer(plan["platform"], "adapter.clear_extreme")._execute_exos_save
-                              if adapter_key == "exec_exos" else netops_admin.execute._execute_save)
+            if dedicated_save:
+                save_operation = plugin_host.family_layer(plan["platform"], "adapter.clear_extreme")._execute_exos_save
+            else:
+                save_operation = netops_admin.execute._execute_save
             return save_operation(runtime, access, record)
         if eos.execute_apply__apply("runs", individual_kind):
             family_eos_apply = plugin_host.family_layer("eos", "adapter.family_eos_apply")

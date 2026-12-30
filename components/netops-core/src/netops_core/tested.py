@@ -77,12 +77,8 @@ else:
 
     _connections: dict = {}
     for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/tested_builds.py")):
-        _rows = _runpy.run_path(str(_path))["CONNECTION"]
-        if _path.parent.parent.name == "cs":
-            # Cisco stores a (model, build) pair even when no model is required.
-            _rows = {os: tuple(build if model is None else (model, build) for model, build in entries)
-                     for os, entries in _rows.items()}
-        _connections.update(_rows)
+        _data = _runpy.run_path(str(_path))
+        _connections.update(_data.get("RELEASE_CONNECTION", _data["CONNECTION"]))
     for _path in sorted(_Path(__file__).with_name("plugins").glob("*/identity/ksys.py")):
         if _path.with_name("tested_builds.py").is_file():
             continue

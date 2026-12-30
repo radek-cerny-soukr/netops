@@ -151,8 +151,10 @@ def run_fixture(args):
 # checked. A rehearsal only: it closes no acceptance report.
 XT_STEPS = ("xt-source", "xt-export", "xt-import", "xt-start", "xt-admin")
 XT_UNKNOWN_STEPS = ("xt-source", "xt-export-unknown", "xt-import-unknown")
+XT_CISCO = {"cisco": "cisco_ios", "cisco-xe": "cisco_xe", "cisco-nxos": "cisco_nxos"}
 # The Admin devices of the fixture, of which xt-source enrolls two, and the VLAN that xt-admin creates.
-XT_PENDING = [["edge", "fortios"], ["exos-pending", "fabric_engine"], ["switch-engine", "exos"]]
+XT_PENDING = [["cisco", "ios"], ["cisco-nxos", "nxos"], ["cisco-xe", "iosxe"],
+              ["edge", "fortios"], ["exos-pending", "fabric_engine"], ["switch-engine", "exos"]]
 XT_ENROLLED = 2
 XT_VLAN = "3999"
 XT_SUMMARY_LINE = "Imported NetOps export: "
@@ -249,6 +251,10 @@ def xt_verdict(results, unknown, declared, profiles):
         names = ", ".join(name for name, _ in XT_PENDING)
         found.append(f"pending enrollments after one import are not exactly {names}")
     helper, auditor = imported["helper_platforms"], imported["auditor_platforms"]
+    for role, inventory in (("Helper", helper), ("Auditor", auditor)):
+        for name, platform in XT_CISCO.items():
+            if inventory.get(name) != platform:
+                found.append(f"{role} device {name} missing or wrong platform after import")
     if (helper.get("switch-engine") != "exos" or auditor.get("fabric-engine") != "fabric_engine"
             or imported["auditor_catalog"] != "fabric_engine"):
         found.append("platform aliases not mapped to canonical IDs")

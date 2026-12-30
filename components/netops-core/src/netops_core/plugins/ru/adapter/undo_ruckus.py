@@ -17,6 +17,11 @@ UNDO_REPORTS_REPEAT = False
 PREVIEW_REPORTS_REPEAT = False
 
 
+def direct_undo(os):
+    """Use the host return service after the role has checked the journal record."""
+    return os in ("ruckus_unleashed", "ruckus_zoneflex")
+
+
 def unreadable_plan(exc, unreadable):
     """The refusal of a stored plan that could not be read, with the reason of an unbound roaming plan."""
     if exc.reason_codes == ["ruckus_smart_roam_unbound"]:

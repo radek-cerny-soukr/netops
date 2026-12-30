@@ -414,10 +414,6 @@ KEY_NOT_SECRET_PREFIX = frozenset(("public", "pub", "host", "ca", "trusted", "ve
 # wifi-private-key and of wireless-controller wtp-profile radio-N sam-private-key; tests/v1 test_config_full_fortios).
 CREDENTIAL_NAME_EXCEPTIONS = frozenset(("mkey", "hash-key", "enhanced-hash-key", "sso-attribute-key", "search-key",
                                         "parent-key", "gch-cryptokey", "wifi-private-key", "sam-private-key"))
-# The bare attribute `key` of the Fortinet `set` syntax names a header (automation-action http-headers, FortiADC header
-# tables) or a column (FortiADC load-balance profile mysql-sharding); a secret `key` field (TACACS+, NTP, HA) is printed
-# ENC and listed by the field policy (netops_core.credential_attributes).
-FORTINET_NAME_EXCEPTIONS = frozenset(("key",))
 _NAME_SEPARATOR = re.compile(r"[-_.\s]+")
 _CAMEL_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
@@ -569,22 +565,49 @@ _CLASS_RULES: tuple
 _POSITIONAL_TYPE_RULES: tuple
 
 
+def _fortinet_rules():
+    from ..api import Family
+    from ..registry import layer
+
+    return layer(Family.FORTINET, "disclosure.class_rules")
+
+
+def _exos_rules():
+    from ..api import Family
+    from ..registry import layer
+
+    return layer(Family.EXTREME, "disclosure.secret_syntax_exos")
+
+
+def _ruckus_rules():
+    from ..api import Family
+    from ..registry import layer
+
+    return layer(Family.RUCKUS, "disclosure.class_rules")
+
+
 @cache
 def _rules():
+    from ..api import Family
+    from ..registry import layer
     from .credential_steps import _arista_masking, _cisco_masking, _juniper_masking
 
     usm, community = _juniper_masking().snmp_rules(_rule)
     macsec, isis = _arista_masking().protocol_rules(_rule)
     cs = _cisco_masking()
+    ft = _fortinet_rules()
+    xt = _exos_rules()
+    lx = layer(Family.LINUX, "disclosure.class_rules")
+    ru = _ruckus_rules()
+    phrase, ro_rw = ru.snmp_rules(_rule)
     # (class, rule name, compiled pattern over the prefix tail). Specific labels precede generic fallbacks.
     _CLASS_RULES = (
         ("private-key", "wireguard-private-key", _rule(r"^\s*PrivateKey\s*=")),
         ("private-key", "pem", _rule(r"(?:-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----(?:(?!-----END).)*|"
                                      r"private-key\s+\"?)")),
-        ("ipsec-sa-key", "fortios-sk", _rule(r"^\s*SK_[A-Za-z]{1,4}\s*:")),
-        ("ipsec-sa-key", "fortios-key=", _rule(r"(?<![\w-])key=\d*")),
+        *ft.ipsec_rules(_rule),
         ("ipsec-sa-key", "sa-enc-auth", _rule(r"^\s*(?:enc|dec|auth|ah|esp)\s*:\s*[A-Za-z0-9_-]+")),
-        ("ipsec-sa-key", "linux-xfrm", _rule(r"^\s*(?:enc|auth|auth-trunc|aead)\s+\S+\(\S+\)\s+(?:0x)?")),
+        lx.xfrm_rule(_rule),
         ("ipsec-sa-key", "sa-key-label", _rule(r"(?:encryption|authentication|cipher|integrity)\s+key\s*:")),
         # Manual SA keys (OSPFv3 `… ipsec spi N …`, crypto map `set session-key …`): only the key positions, after md5|sha1,
         # after the cipher of esp (3des, des, aes-cbc 128|192|256: IOS requires the key size of aes-cbc), after
@@ -611,7 +634,7 @@ def _rules():
         ("snmp-v3-key", "snmp-user-auth-priv",
          _rule(r"(?:snmp-server\s+user|snmpv3\s+add\s+user|createuser|snmp\s+user)\b.*\b(?:auth|priv|authentication|"
                r"privacy|md5|sha\S*|aes\S*|des\S*|3des)(?:\s+(?:encrypted|" + _ALGORITHM + r"|\d{2,3}|0x))*\s+\"?")),
-        ("snmp-v3-key", "ruckus-phrase", _rule(r"(?:authentication\s+pass\s+phrase|privacy\s+phrase)\s*=\s*")),
+        phrase,
         ("snmp-community", "snmp-server-community", _rule(r"snmp-server\s+community\s+\"?")),
         ("snmp-community", "snmp-host-positional",
          _rule(r"snmp-server\s+host\s+\S+(?:\s+(?:traps|informs|vrf\s+\S+|use-vrf\s+\S+|version\s+(?:1|2c)|v1|v2c))*")),
@@ -619,21 +642,16 @@ def _rules():
          _rule(r"(?:snmp\s+)?community\s+(?:name|index|securityname|string(?:\s+(?:configured|is))?)\s*[:=(]?\s*\(?")),
         ("snmp-community", "bad-community-name", _rule(r"bad\s+community\s+(?:name\s*)?\(?")),
         ("snmp-community", "net-snmp", _rule(r"(?:(?:ro|rw)community6?\s+|com2sec6?\s+\S+\s+\S+\s+)")),
-        ("snmp-community", "exos-snmpv3-community",
-         _rule(r"snmpv3\s+(?:add|delete)\s+community\s+(?:\"[^\"]*\"\s+|\S+\s+)?(?:encrypted\s+)?(?:name\s+)?\"?")),
-        ("snmp-community", "exos-snmp-community",
-         _rule(r"snmp\s+(?:add|delete)\s+community\s+(?:readonly|readwrite)\s+(?:encrypted\s+)?\"?")),
+        *xt.community_rules(_rule),
         community,
         ("snmp-community", "snmp-set-community", _rule(r"set\s+(?:community|name)\s+\"?")),
-        ("snmp-community", "ruckus-community", _rule(r"r[ow]\s+community\s*=\s*")),
+        ro_rw,
         ("snmp-community", "snmp-host-user", _rule(r"user\s*:\s*")),
         ("snmp-community", "json-community", _rule(r"\"(?:snmp_)?community\"\s*:\s*\"?")),
         ("aaa-shared-secret", "aaa-key",
          _rule(r"(?:tacacs|tacplus|radius)(?:-server)?\b.*\b(?:key|secret)(?:\s+[067])?\s+\"?")),
         ("aaa-shared-secret", "shared-secret", _rule(r"shared[- ]secret(?:\s+encrypted)?\s*[:=]?\s*\"?")),
-        ("aaa-shared-secret", "zoneflex-radius", _rule(r"^\s*(?:auth|acct)\(p\)\s+secret\s*:\s*")),
-        ("aaa-shared-secret", "ruckus-radius", _rule(r"(?:radius|accounting|auth(?:entication)?\s+server)\s+"
-                                                      r"(?:key|secret)\s*=\s*")),
+        *ru.radius_rules(_rule),
         ("protocol-key", "macsec-pre-shared-cak", _rule(r"\bpre-shared-key\s+cak\s+\"?")),
         macsec,
         ("protocol-key", "macsec-key-octet-string", _rule(r"^\s*key-octet-string(?:\s+[067])?\s+")),
@@ -646,8 +664,7 @@ def _rules():
                r"\bpsk|wpa-psk\s+(?:ascii|hex)(?:\s+[067])?|wpa-passphrase|wpa_passphrase|isakmp\s+key|"
                r"sae-password|sae-passphrase|dpsk|mpsk\S*|guest\s*pass|bind-password)\s*[:=]?\s*(?:ENC\s+)?\"?")),
         ("psk", "passphrase", _rule(r"passphrase\s*[:=]?\s*(?:ENC\s+)?\"?")),
-        ("psk", "zoneflex-wep-key", _rule(r'^\s*key\s*[1-4]\s*:\s*(?:64|128)-bit\s+(?:hex|ascii)\s+"')),
-        ("psk", "ruckus-key", _rule(r"^\s*(?:WEP\s+)?(?:Key|PSK|Dynamic\s+PSK|Guest\s+Friendly\s+Key)\s*=\s*")),
+        *ru.wifi_rules(_rule),
         ("protocol-key", "key-string", _rule(r"key-string(?:\s+[0367])?\s+(?:ENC\s+)?\"?")),
         ("protocol-key", "isis-hello-auth", _rule(r"hello-auth\b.*\bkey\s+")),
         isis,
@@ -671,18 +688,13 @@ def _rules():
         ("token", "json-integration-key",
          _rule(r'(?:\\?"(?:routing_key|service_key)\\?"|(?<![\w-])(?:routing_key|service_key))\s*:\s*\\?"?')),
         ("token", "cli-option", _rule(r"--(?:token|api-key|api-token|access-token)(?:=|\s+)")),
-        ("password-hash", "enc", _rule(r"\bENC\s+")),
+        ft.enc_rule(_rule),
         *cs.class_rules(_rule),
         ("password-hash", "password-label",
          _rule(r"(?<!\w)(?:enable\s+(?:algorithm-type\s+\S+\s+)?)?(?:password|passwd|secret|encrypted-password|"
                r"root-authentication\s+\S+|pass)(?:\s+(?:level\s+\d+|[0-9]|sha512|sha256|sha1|md5|scrypt|pbkdf2))*"
                r"\s*[:=]?\s*(?:ENC\s+)?\"?")),
-        ("password-hash", "exos-account", _rule(r"account\s+(?:(?:admin|user)\s+)?\S+\s+encrypted\s+\"?")),
-        # EXOS `configure account <name> {encrypted} {<password>}`, `create account <type> <name> <password>` and the
-        # Admin rotation `configure account <name> password <old> <new>`: a password typed right after the name.
-        ("password-hash", "exos-account-clear",
-         _rule(r"(?:^|\s)(?:configure\s+account\s+(?!all\s)|create\s+account\s+(?:admin|user|lawful-intercept)\s+)"
-               r"[^\s\"]+\s+(?:password\s+(?:\S+\s+)?)?\"?")),
+        *xt.account_rules(_rule),
         ("password-hash", "shadow", _rule(r"^[ \t]*[^:\s]+:")),
         ("password-hash", "account-hash", _rule(r"^[ \t]*[^:\s]+:\$[^:\s]*")),
         ("password-hash", "cli-option", _rule(r"--(?:password|passwd|secret)(?:=|\s+)")),
@@ -802,20 +814,16 @@ _SNMP_BEFORE_COMMUNITY = re.compile(
     rf"(?i)(?:(?<![\w-])(?:snmp(?:-server)?|trap(?:[\s-]+server)?)\s+(?:community|trap-group)"
     rf"|^{_SNMP_HOST_PREFIX}[ \t]+community)\s*[:=]?\s*[\"']?$"
 )
-FORTINET_SNMP_SECTION = re.compile(r"(?i)^(?:system snmp|switch-controller snmp-community|"
-                                   r"wireless-controller snmp|snmp-community)(?:\s|$)")
 
 
-_ENC_SHAPE = re.compile(r"[\"']?[A-Za-z0-9+/]{12,}={0,2}[\"']?")
-_ENC_FREE_TEXT = re.compile(r"(?i)\b(?:description|descr|comments?|alias|name|label|title|text)\s+[\"']ENC\s+$")
-def _enc_continued(line_tail: str, value: str, aligned) -> bool:
-    """The line goes on after the token that follows ENC (up to an escaped line break or a quote of raw JSON)."""
-    if aligned is None:
-        return False
-    rest = line_tail[len(value):]
-    return bool(re.split(r'\\[nrt]|"', rest, maxsplit=1)[0].strip())
+class _SectionPattern:
+    """Defer lookup until embedded_credentials uses the pattern, even on an isolated plugin import."""
+
+    def __getattr__(self, name):
+        return getattr(_fortinet_rules().FORTINET_SNMP_SECTION, name)
 
 
+FORTINET_SNMP_SECTION = _SectionPattern()
 _KEY_ID_LABEL = _rule(r"\b(?:key|key-id|authentication-key|message-digest-key|key\s+index)\s*[:=]?")
 _POSITIONAL_KEY_ID = _rule(r"\b(?:ntp\s+(?:key|authentication-key)|message-digest-key)")
 _ALGORITHM_LABEL = _rule(r"(?:password|passwd|secret|key|key-string|auth\w*|priv\w*|hmac|md5|encrypted|"
@@ -906,8 +914,9 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
     junos = _juniper_masking()
     if verdict := junos.snmp_verdict(snmp_line, offset):
         return verdict
-    if "snmp" in section.lower() and re.fullmatch(r"(?i)[ \t]*set[ \t]+community[ \t]+[\"']?", start):
-        return Verdict("secret", "snmp-community", "snmp-set-community")
+    ft = _fortinet_rules()
+    if verdict := ft.community_verdict(section, start, Verdict):
+        return verdict
     prefix = _JSON_ESCAPE.sub(" ", prefix[-160:])
     prefix = _JSON_KEY.sub(lambda match: match.group(1) + ": ", prefix)
     label = _LABEL_IN_VALUE.match(value)
@@ -1009,22 +1018,16 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
                 re.search(r"(?i)authorization\s*:\s*$", prefix):
             # The scheme of `Authorization: <scheme> <credentials>`; any other word is the credential.
             return Verdict("not-secret", "label-word")
-        if rule == "enc" and not _ENC_SHAPE.fullmatch(stripped) and (
-                continued or _enc_continued(line_tail, value, aligned)
-                or _fact_kind(stripped) in ("ipv4", "ipv6") or _ENC_FREE_TEXT.search(prefix)):
-            # ENC is a word of its own outside FortiOS/FortiADC (Junos `set vlans ENC vlan-id 30`, `address ENC
-            # 192.0.2.5/32`, a description "ENC uplink"); as the response chain (sanitize.FORTI_ENC), the next token
-            # is a value when it ends its line or has the base64 shape of an ENC value.
+        if not ft.enc_context(rule, stripped, continued, line_tail, value, aligned, prefix, _fact_kind):
             continue
         if not junos.snmp_context(name, rule, context, snmp, snmp_near):
             continue
-        if name == "snmp-community" and rule == "snmp-set-community" and "name" in prefix[-12:].lower() and \
-                "community" not in section.lower():
+        if not ft.snmp_context(name, rule, prefix, section):
             continue
         if name == "password-hash" and rule == "shadow" and not _SHADOW_LINE.match(line or prefix + value):
             continue
-        if rule == "exos-account-clear" and head.lower() in ("password-policy", "encrypted", "password"):
-            continue  # a setting or a flag after the account name (plugins/xt/disclosure/secret_syntax_exos.py)
+        if not _exos_rules().account_context(rule, head):
+            continue
         if rule == "manual-sa-key" and aligned is None and stripped in ("0", "7"):
             # Without the line a lone 0|7 at a key position is the type: a manual SA key is a hexadecimal string.
             return Verdict("not-secret", "encrypted-flag")
@@ -1050,9 +1053,8 @@ def classify(prefix: str, value: str, *, line: str = "", section: str = "") -> V
         return Verdict("secret", "snmp-community", "community-label") if snmp_near else \
             Verdict("suspect", "community-without-context")
     attribute = _SET_ATTRIBUTE_PREFIX.match(start)
-    if attribute is not None and attribute.group("name").lower() in FORTINET_NAME_EXCEPTIONS and \
-            re.match(r"^[ \t]*set[ \t]+" + re.escape(attribute.group("name")) + r"[ \t]", start):
-        attribute = None   # the Fortinet form `set key <value>`: a header or column name (credential_attributes)
+    if attribute is not None and ft.bare_name(start, attribute.group("name")):
+        attribute = None
     if attribute is not None and credential_name(attribute.group("name")) and (
             aligned is None or not line_tail[len(value):].strip().strip("\"'")):
         # The last value of a `set <attribute> <value>` line (class credential-attribute, 1.0.19).
@@ -1175,39 +1177,6 @@ def _in_private_key(text: str, position: int) -> bool:
     return end is None or position < end.start()
 
 
-_ENC_BEFORE = re.compile(r"\bENC(?:\s|\\[nrt])+\Z")
-_ENC_SEPARATED = re.compile(r"\bENC(?:\s|\\[nrt])+")
-_RUN_SEPARATOR = re.compile(r"\s|\\[nrt]")
-_ENC_SECRET_LABEL = re.compile(r"(?i)(?:pass(?:word|wd|phrase)|secret|key|psk\w*|token|pwd)[\s:=]*\Z")
-_ENC_FREE_TEXT_BEFORE = re.compile(r"(?i)\b(?:description|descr|comments?|alias|name|label|title|text)[ \t]+[\"']\Z")
-_FORTINET_BLOCK_LINE = re.compile(r"(?im)^[ \t]*(?:config[ \t]+([^\r\n]+)|end[ \t]*(?=\r?$))")
-
-
-def _enc_word(text: str, start: int, line_start: int, line_end: int) -> bool:
-    """The run of characters at ``start`` follows ENC as a word, not as a FortiOS value (1.0.18, sanitize.FORTI_ENC): it
-    has no base64 shape, no secret label stands before ENC, and its line goes on, or it is an address or the first
-    word of a quoted free text."""
-    before = _ENC_BEFORE.search(text, line_start, start)
-    if before is None or re.search(r"[\r\n]|\\[nr]", before.group()):
-        return False  # no ENC before it, or ENC ends its line and the value follows the line break
-    run = re.match(r"\S+", text[start:line_end])
-    value = run.group() if run else ""
-    json_text = text.lstrip()[:1] in ("{", "[")
-    if json_text:
-        value = re.split(r'\\[nrt]|"', value, maxsplit=1)[0]
-    if not value or _ENC_SHAPE.fullmatch(value) or _ENC_SECRET_LABEL.search(text, line_start, before.start()):
-        return False
-    rest = text[start + (run.end() if run else 0):line_end]
-    if json_text:
-        rest = re.split(r'\\[nrt]|"', rest, maxsplit=1)[0]
-    return (bool(rest.strip()) or _FREE_TEXT_ENC(text, line_start, before.start())
-            or _fact_kind(value) in ("ipv4", "ipv6"))
-
-
-def _FREE_TEXT_ENC(text: str, line_start: int, enc_start: int) -> bool:
-    return _ENC_FREE_TEXT_BEFORE.search(text, line_start, enc_start) is not None
-
-
 def secret_at(text: str, position: int) -> bool:
     """Whether the character at ``position`` of ``text`` lies in the value of a secret class (also the body of a
     private key over several lines)."""
@@ -1222,21 +1191,10 @@ def secret_at(text: str, position: int) -> bool:
 
         if any(low <= position < high for low, high in _juniper_masking().junos_snmp_communities(text)):
             return True
-    enc = None
-    for enc in _ENC_SEPARATED.finditer(text, line_start, start):
-        pass
-    if (enc is not None and not _RUN_SEPARATOR.search(text, enc.end(), start)
-            and _enc_word(text, enc.end(), line_start, line_end)):
+    ft = _fortinet_rules()
+    if ft.follows_plain_enc(text, start, line_start, line_end, _fact_kind):
         return False
     line = text[line_start:line_end]
     prefix = text[line_start:start]
-    section = ""
-    if re.match(r"(?i)^[ \t]*set[ \t]+(?:community|name)[ \t]+", prefix):
-        stack = []
-        for match in _FORTINET_BLOCK_LINE.finditer(text, 0, line_start):
-            if match[1]:
-                stack.append(" ".join(match[1].lower().split()))
-            elif stack:
-                stack.pop()
-        section = next((name for name in reversed(stack) if FORTINET_SNMP_SECTION.match(name)), "")
+    section = ft.enclosing_section(text, line_start, prefix)
     return classify(prefix, text[start:end], line=line, section=section).verdict == "secret"

@@ -108,6 +108,44 @@ class AuditorImports(unittest.TestCase):
             self.assertFalse((self.root / "inputs" / (name + ".conf")).exists())
         self.assert_clean_staging()
 
+    def test_only_implicit_linux_uses_bom_stripped_first_line(self):
+        from codecs import BOM_UTF8
+        from netops_auditor.plugin_host import lx_layer
+
+        linux = lx_layer("audit.l1_linux")
+        expected = linux.compose([linux.block("os-release", 0, "none", "ID=debian\n"),
+                                  linux.block("sshd", 0, "none", "permitrootlogin no\n")]).encode()
+        marked = BOM_UTF8 + expected.replace(b"\n", b"\r\n")
+        for name, raw, stored in (("implicit", marked, expected), ("later", b"other\n" + expected, b"other\n" + expected),
+                                  ("other", BOM_UTF8 + COMPLETE_SNAPSHOT, BOM_UTF8 + COMPLETE_SNAPSHOT)):
+            with self.subTest(name=name):
+                code, output, errors = self.invoke("import-snapshot", raw, name=name)
+                self.assertEqual((code, errors), (0, ""))
+                path = Path(output.strip())
+                self.assertEqual(path.read_bytes(), stored)
+                self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        for platform in ("linux", "ruckus"):
+            code, output, errors = self.invoke("import-snapshot", marked, name=platform, options=("--platform", platform))
+            self.assertEqual((code, output), (2, ""))
+            self.assertIn("Invalid " + platform.title() + " audit snapshot", errors)
+        self.assert_clean_staging()
+
+    def test_empty_catalog_is_distinct_from_invalid_policy(self):
+        from netops_auditor import management
+
+        for platform, available, error in (
+            ("fortios", False, "Auditor catalog fortios is unavailable"),
+            ("fortios", True, "Invalid Auditor management policy"),
+            ("exos", False, "Invalid Auditor management policy"),
+        ):
+            with self.subTest(platform=platform, available=available), patch.object(
+                management, "RULES", {"fortios": ("example",) if available else ()}
+            ):
+                code, output, errors = self.invoke("import-policy", b"{", options=("--platform", platform))
+                self.assertEqual((code, output), (2, ""))
+                self.assertIn(error, errors)
+                self.assertEqual(list((self.root / "inputs").iterdir()), [])
+
     def test_validated_policy_is_private_and_create_only(self):
         from netops_auditor.management import load_policy
         code, output, errors = self.invoke("import-policy", self.policy(), options=("--platform", "fortios"))
@@ -251,8 +289,36 @@ class AuditorImports(unittest.TestCase):
              self.policy() + b" " * (1024 - len(self.policy()))),
         ):
             with self.subTest(kind=kind), patch.object(owner, constant, 1024):
+                self.assertEqual(self.invoke(kind, data[:-1], name="under", options=options)[0], 0)
                 self.assertEqual(self.invoke(kind, data, name="exact", options=options)[0], 0)
                 self.assertEqual(self.invoke(kind, data + b"x", name="over", options=options)[0], 2)
+        self.assert_clean_staging()
+
+    def test_ruckus_limit_applies_to_encoded_snapshot_before_publication(self):
+        from netops_auditor import collect
+        from netops_auditor.plugin_host import ru_layer
+
+        snapshot = ru_layer("audit.l1_ruckus").Snapshot({"snmp": {"location": "Žilina"}}, {})
+        expected = snapshot.text().encode()
+        raw = json.dumps(json.loads(expected), ensure_ascii=False, separators=(",", ":")).encode()
+        self.assertLess(len(raw), len(expected) - 1)
+        options = ("--platform", "ruckus")
+        for difference, name in ((-1, "under"), (0, "exact"), (1, "over")):
+            with self.subTest(difference=difference), patch.object(
+                collect, "MAX_SNAPSHOT_BYTES", len(expected) - difference
+            ):
+                code, output, errors = self.invoke("import-snapshot", raw, name=name, options=options)
+                path = self.root / "inputs" / (name + ".conf")
+                if difference > 0:
+                    self.assertEqual((code, output), (2, ""))
+                    self.assertIn("Auditor input exceeds its supported byte limit", errors)
+                    self.assertFalse(path.exists())
+                    self.assertFalse(path.with_suffix(".conf.disclosure.json").exists())
+                else:
+                    self.assertEqual((code, errors), (0, ""))
+                    self.assertEqual(path.read_bytes(), expected)
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.root / "inputs/exact.conf").read_bytes(), expected)
         self.assert_clean_staging()
 
     def test_oversize_reads_are_bounded(self):

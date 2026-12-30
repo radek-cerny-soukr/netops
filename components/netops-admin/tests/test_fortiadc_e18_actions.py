@@ -8,14 +8,15 @@ import time
 import pytest
 
 from fake_fortiadc_admin import FakeADC, measured
-from netops_admin import execute
+from netops_admin import execute, plugin_host
 from netops_core.plugins.ft.plan import fortiadc
-from netops_admin.fortinet_execution import fortiadc_counter_actions as counters, fortiadc_ha_action as ha
+from netops_admin.fortinet_execution import fortiadc_ha_action as ha
 from netops_admin.fortinet_execution import fortiadc_maintenance as maintenance
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import make_runtime, request
 from test_fortinet_ssh_operation import wired  # noqa: F401  (pytest fixture)
 
+counters = plugin_host.exports("fortiadc_counter_actions", "fortiadc")
 FIX = Path(__file__).with_name("fixtures") / "fortiadc_e18"
 ARP_DELETE = "diagnose netlink neighbor delete"
 

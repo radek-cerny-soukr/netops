@@ -1,53 +1,61 @@
-"""The run of triage_slb: the identity of the FortiADC, the reads of one virtual server and the result.
-
-`engine` is the Helper engine, whose names are read from it at each use, and `configuration` its configuration module.
-The parsers, the read chain and the rules are in triage_slb and triage_slb_chain."""
+"""FortiADC virtual-server triage over the role's authorized readers and audit services."""
 
 from __future__ import annotations
 
 from typing import Any
 
 
-def triage_slb(engine, configuration, auth, virtual_server, vdom) -> dict[str, Any]:
+def adc_step_permitted(auth, arguments, *, check):
+    return check(dict(inventory=auth.read_inventory, allow_icmp=auth.egress.allow_icmp, arguments=arguments))
+
+
+def triage_slb(auth, virtual_server, vdom, *, require, now, steps_for, vantage, is_transport, transport_cause,
+               transport_advice, transport_failure, status_read, cli_refused, record_status, verify_identity,
+               firmware_support, converting, unsupported, bind_attempt, config_read, ssh_read, failure,
+               record_config, parse_error, missing_reasons, read_chain, evaluate, permitted, support_function,
+               verdict, firmware_fields) -> dict[str, Any]:
+    def support_for(found, function):
+        with converting():
+            return firmware_support(found, function)
+
     if auth.ssh_platform != "fortiadc":
         raise ValueError("unsupported_platform: triage_slb requires a FortiADC target")
     inventory = auth.read_inventory
     if (not isinstance(virtual_server, str) or virtual_server not in inventory.get("adc_virtual_servers", ())
             or not isinstance(vdom, str) or vdom not in inventory.get("adc_vdoms", ())):
         raise ValueError("virtual server or vdom is outside target inventory")
-    configuration.require(auth, "fortiadc", "read")
-    started = engine._triage_now()
-    steps = engine.progress.Steps("triage_slb")
+    require("read")
+    started = now()
+    steps = steps_for("triage_slb")
 
     def identity_failure(code: str, reason: str, error: str) -> dict[str, Any]:
         # Like the FortiOS triages: a structured result names the code and the failed step; nothing else was read.
-        return {"ok": False, "target": auth.alias, "platform": "fortiadc", "vantage": engine._triage_vantage(auth, "triage_slb"),
-                "started_at": started, "finished_at": engine._triage_now(), "virtual_server": virtual_server, "vdom": vdom,
+        return {"ok": False, "target": auth.alias, "platform": "fortiadc", "vantage": vantage("triage_slb"),
+                "started_at": started, "finished_at": now(), "virtual_server": virtual_server, "vdom": vdom,
                 "error_code": code, "failed_step": "system_status", "error": error,
                 "missing": [{"step": "system_status", "reason": reason, "error_code": code,
-                             **({"error": error} if code in engine._TRANSPORT_ERROR_CODES else {})}],
+                             **({"error": error} if is_transport(code) else {})}],
                 "checked": [], "findings": [], "verdict": "incomplete"}
 
     try:
         try:
-            rc, status = engine.read_from_device(auth, "fortiadc", engine._IDENTITY_COMMAND)
+            rc, status = status_read()
         except Exception as exc:
-            code = engine._transport_cause(exc)
+            code = transport_cause(exc)
             if code is None:
                 return identity_failure("ssh_unavailable", "ssh_unavailable",
                                         "Triage read failed; check SSH access to the target and its host key")
             return identity_failure(code, "timeout" if code == "timeout" else "transport_error",
-                                    engine._TRANSPORT_ADVICE[code])
-        if rc not in (0, None) or engine._cli_refused("fortiadc", status):
+                                    transport_advice(code))
+        if rc not in (0, None) or cli_refused(status):
             return identity_failure("device_cli_error", "device_cli_error",
                                     "The identity read was refused; check the account permissions")
-        engine.derived_visibility.record("fortiadc", "system_status", status)
+        record_status("system_status", status)
         try:
-            found, identity = engine.plugin_host.plugin_call("config.verify_identity", "fortiadc", dict(status=status))
+            found, identity = verify_identity(dict(status=status))
             # Another model or build is triaged with firmware_support "untested".
-            with engine.plugin_host.converting():
-                support = engine.plugin_host.read_catalogue().adc_firmware_support(found, "triage_slb")
-        except configuration.UnsupportedConfigurationFirmware:
+            support = support_for(found, "triage_slb")
+        except unsupported:
             # Only another product kind is refused here, never a model or build.
             return identity_failure("config_platform_not_supported", "unsupported",
                                     "triage_slb requires a FortiADC target; the device reports another product")
@@ -66,39 +74,38 @@ def triage_slb(engine, configuration, auth, virtual_server, vdom) -> dict[str, A
 
     def transport_miss(step: str, result: dict[str, Any]) -> bool:
         code = result.get("error_code")
-        if code not in engine._TRANSPORT_ERROR_CODES:
+        if not is_transport(code):
             return False
         missing.append({"step": step, "reason": "timeout" if code == "timeout" else "transport_error",
-                        **engine._transport_failure(code, auth)})
+                        **transport_failure(code)})
         return True
 
     def config_step(step: str, section: str, parser, defaults: bool = True):
         attempt = [False]
-        token = engine._TRIAGE_READ_ATTEMPT.set(attempt)
+        reset = bind_attempt(attempt)
         try:
-            result = engine.config_read(auth, "fortiadc", section, redaction="full", include_defaults=defaults)
+            result = config_read(section, redaction="full", include_defaults=defaults)
             attempt[0] = True
         except Exception as exc:
-            miss(step, engine._triage_failure(exc) if attempt[0] else "local_refusal", str(exc).split(";")[0][:120])
+            miss(step, failure(exc) if attempt[0] else "local_refusal", str(exc).split(";")[0][:120])
             return None
         finally:
-            engine._TRIAGE_READ_ATTEMPT.reset(token)
+            reset()
             if attempt[0]:
                 steps.read(step)
         if result.get("ok") is False:
             if not transport_miss(step, result):
                 miss(step, "device_cli_error")
             return None
-        engine.derived_visibility.record("fortiadc", None, result.get("untrusted_device_output"),
-                                         kind=engine.derived_visibility.CONFIG)
+        record_config(result.get("untrusted_device_output"))
         sources[step] = {"call": "config_read", "section": section,
-                         "content_sha256": result["content_sha256"], "captured_at": engine._triage_now()}
+                         "content_sha256": result["content_sha256"], "captured_at": now()}
         if result.get("next_offset") is not None:
             miss(step, "truncated")
             return None
         try:
             value = parser(result["untrusted_device_output"])
-        except engine.plugin_host.capability("triage_slb.TriageParseError", "fortiadc"):
+        except parse_error():
             miss(step, "unparsed")
             return None
         executed.add(step)
@@ -106,27 +113,27 @@ def triage_slb(engine, configuration, auth, virtual_server, vdom) -> dict[str, A
 
     def query_step(step: str, query: str, parameters: dict[str, str] | None, parser):
         attempt = [False]
-        token = engine._TRIAGE_READ_ATTEMPT.set(attempt)
+        reset = bind_attempt(attempt)
         try:
-            result = engine.ssh_read(auth, "fortiadc", query, parameters, 0, 48_000)
+            result = ssh_read(query, parameters, 0, 48_000)
             attempt[0] = True
         except Exception as exc:
-            miss(step, engine._triage_failure(exc) if attempt[0] else "local_refusal")
+            miss(step, failure(exc) if attempt[0] else "local_refusal")
             return None
         finally:
-            engine._TRIAGE_READ_ATTEMPT.reset(token)
+            reset()
             if attempt[0]:
                 steps.read(step)
         if result.get("ok") is not True:
             if transport_miss(step, result):
                 return None
             code = result.get("error_code")
-            reasons = engine.plugin_host.capability("triage_slb.MISSING_REASONS", "fortiadc")
-            miss(step, code if code in reasons else engine._triage_failure(result.get("error", "")),
+            reasons = missing_reasons()
+            miss(step, code if code in reasons else failure(result.get("error", "")),
                  code if isinstance(code, str) else None)
             return None
         sources[step] = {"call": "ssh_read", "query": query, "content_sha256": result["content_sha256"],
-                         "captured_at": engine._triage_now()}
+                         "captured_at": now()}
         if result.get("next_offset") is not None:
             miss(step, "truncated")
             return None
@@ -135,29 +142,27 @@ def triage_slb(engine, configuration, auth, virtual_server, vdom) -> dict[str, A
             return None
         try:
             value = parser(result["untrusted_device_output"])
-        except engine.plugin_host.capability("triage_slb.TriageParseError", "fortiadc"):
+        except parse_error():
             miss(step, "unparsed")
             return None
         executed.add(step)
         return value
 
-    chain, required = engine.plugin_host.plugin_call("triage_slb.read_chain", "fortiadc", dict(
+    chain, required = read_chain(dict(
         virtual_server=virtual_server, vdom=vdom, inventory=inventory, config_step=config_step,
         query_step=query_step, miss=miss, sources=sources))
-    findings, hypotheses, next_steps = engine.plugin_host.plugin_call(
-        "triage_slb", "fortiadc", dict(chain=chain, sources=sources, target=auth.alias))
-    next_steps = [step for step in next_steps if engine._adc_step_permitted(auth, step["arguments"])]
+    findings, hypotheses, next_steps = evaluate(dict(chain=chain, sources=sources, target=auth.alias))
+    next_steps = [step for step in next_steps if permitted(step["arguments"])]
     checked = sorted(executed)
-    function = engine.plugin_host.capability("triage_slb.support_function", "fortiadc")(chain)
+    function = support_function(chain)
     if function != "triage_slb":
-        with engine.plugin_host.converting():
-            support = engine.plugin_host.read_catalogue().adc_firmware_support(found, function)
+        support = support_for(found, function)
     return {
         "ok": True, "target": auth.alias, "platform": "fortiadc", "identity": identity,
-        "vantage": engine._triage_vantage(auth, "triage_slb"), "started_at": started, "finished_at": engine._triage_now(),
+        "vantage": vantage("triage_slb"), "started_at": started, "finished_at": now(),
         "virtual_server": virtual_server, "vdom": vdom, "chain": chain,
         "findings": findings, "hypotheses": hypotheses, "next_steps": next_steps,
         "missing": missing, "checked": checked,
-        "verdict": engine.plugin_host.capability("triage_slb.verdict", "fortiadc")(findings, missing, executed, required),
-        **engine._firmware_fields(support),
+        "verdict": verdict(findings, missing, executed, required),
+        **firmware_fields(support),
     }

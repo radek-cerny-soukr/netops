@@ -66,22 +66,24 @@ def test_core_asks_the_plugin_at_every_use(monkeypatch, os):
     assert failed_login.account_names(os, "") == {"other"}
 
 
-def test_other_platforms_keep_the_rows_of_core():
-    assert registry.login_patterns("linux") is None
+def test_shared_openssh_and_other_platforms():
+    assert registry.login_patterns("linux") == (failed_login._OPENSSH, None)
+    assert failed_login.patterns("arista_eos") is failed_login._OPENSSH
     assert failed_login.patterns("linux") is failed_login._OPENSSH
     for os, (patterns, reader) in cisco.LOGIN_PATTERNS.items():
         assert failed_login.patterns(os) is patterns
-        assert failed_login._login(os)[1] is reader
+        assert registry.login_patterns(os)[1] is reader
     for os in ("fabric_engine", "fortiadc", "no-such-platform", None):
         assert failed_login.patterns(os) == ()
         assert failed_login.account_names(os, "username someone") == frozenset()
 
 
 @pytest.mark.parametrize("first", ["netops_core.failed_login", "netops_core.registry",
+                                   "netops_core.plugins.lx.identity.login_patterns",
                                    "netops_core.plugins.ft.disclosure.failed_login_fortios",
                                    "netops_core.plugins.xt.disclosure.failed_login_exos"])
 def test_any_import_order_works_in_a_fresh_interpreter(first):
     code = (f"import {first}\nfrom netops_core import failed_login\n"
-            "assert failed_login.patterns('fortios') and failed_login.patterns('exos')\n")
+            "assert failed_login.patterns('linux') and failed_login.patterns('fortios') and failed_login.patterns('exos')\n")
     result = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr

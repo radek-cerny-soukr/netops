@@ -27,6 +27,21 @@ NTP_DIFFERS = "NTP state differs after the safeguard was removed"
 
 # --- the readback of the check account ----------------------------------------------------------------------------
 
+class Readback:
+    """Identity and ordering rules for one execution binding, including schema and unrelated adapters."""
+
+    def __init__(self, adapter, execution):
+        self.on_fortios = adapter is execution
+
+    def needs_snapshot(self, plan):
+        return self.on_fortios and plan["table"] == secret_object.COMMUNITY
+
+    @staticmethod
+    def identity_changed(verdict, created_uuid):
+        # Both checks compare even a missing identity. A newly appearing UUID is also a change.
+        return created_identity(verdict) != created_uuid
+
+
 def management_readback(on_fortios, access, plan, due, device):
     """The readback of a management table; (observed state,) of an API administrator, whose postcheck ends there."""
     if on_fortios and plan["table"] in batch.MANAGEMENT_TABLES:

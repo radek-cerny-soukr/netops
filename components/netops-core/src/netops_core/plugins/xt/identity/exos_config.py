@@ -4,6 +4,17 @@ from collections import Counter
 import re
 
 
+# Plan fields also needed by readers before the planning layer is loaded.
+EXOS_SAVE_MODE = "exos_save_mode"
+EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
+SAVE_PREVIEW_REQUIRED = {"exos": "exos_save_preview_required"}
+EXOS_AAA_REST = "exos_aaa_rest_sha256"
+
+
+def legacy_rest_options(legacy_port):
+    return {"port_description": False} if legacy_port else {}
+
+
 _HUNK = re.compile(r"@@ -([0-9]{1,8})(?:,([0-9]{1,8}))? "
                    r"\+([0-9]{1,8})(?:,([0-9]{1,8}))? @@")
 _CONTROL = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u2028\u2029\ufffd]")

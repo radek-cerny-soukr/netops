@@ -747,6 +747,10 @@ def required_vlans(before, after, undo=False) -> set:
     return found
 
 
+# Admin asks each planner at its position among the shared table and platform fallbacks.
+PREDICTION_PLATFORMS = (PLATFORM,)
+
+
 def snapshot_after(text: str, plan) -> str:
     """The running configuration with the planned state of the interface lines (for the audit prediction)."""
     _load_profiles()

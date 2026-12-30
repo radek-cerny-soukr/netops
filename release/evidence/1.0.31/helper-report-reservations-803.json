@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "8c3bd3b660e825d29f992ac3512c308f7318719c",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": "0253",
+    "model": null,
+    "os": "fortios",
+    "version": "8.0.3"
+  },
+  "digest": null,
+  "function": "ssh_read",
+  "id": "helper-report-reservations-803",
+  "kind": "archive",
+  "limits": "Same command order and content hash as predecessor in one SSH session. Model unrecorded. Archived report without image digest.",
+  "operation": "dhcp_reservations",
+  "origin": "archive",
+  "release": "1.0.31",
+  "result": "limited",
+  "role": "Helper",
+  "run": "fortinet-reservations-803-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": null,
+    "permissions": "read-only",
+    "vdom": "root"
+  }
+}

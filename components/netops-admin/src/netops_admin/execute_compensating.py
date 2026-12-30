@@ -25,7 +25,9 @@ def _compensate(runtime, adapter, access, record, plan, reason, *, recovering=Fa
     extreme = plugin_host.xt_layer("adapter.return_extreme")
     fortinet = plugin_host.family_layer("fortiadc", "adapter.return_fortinet")
     ruckus = plugin_host.ru_layer("adapter.return_ruckus")
-    fortiadc = adapter is exec_fortiadc
+    # The same adapter that takes undo prechecks owns the FortiADC compensation steps.
+    fortiadc = plugin_host.family_layer("fortiadc", "adapter.prepare_fortinet").prechecks_take_undo(
+        adapter, exec_fortiadc)
 
     netops_admin.execute._step(runtime, record, "compensation_start", reason)
     if extreme.writes_file(plan):
@@ -139,7 +141,9 @@ def _execute_compensating(runtime, adapter, access, record, plan, device, undo=F
     extreme = plugin_host.xt_layer("adapter.return_extreme")
     fortinet = plugin_host.family_layer("fortiadc", "adapter.return_fortinet")
     ruckus = plugin_host.ru_layer("adapter.return_ruckus")
-    fortiadc = adapter is exec_fortiadc
+    # The same adapter that takes undo prechecks owns the FortiADC compensation steps.
+    fortiadc = plugin_host.family_layer("fortiadc", "adapter.prepare_fortinet").prechecks_take_undo(
+        adapter, exec_fortiadc)
     postwrite = None
 
     def compensate(reason, *, adc_snmp_create_checked=False):

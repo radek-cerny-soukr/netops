@@ -21,7 +21,9 @@ the standard mode the response is the standard response.
 """
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass
+from functools import partial
 import json
 import threading
 import time
@@ -58,9 +60,7 @@ def visibility(profile: str, query: str) -> str | None:
 
 def stated_flags(profile: str, query: str) -> Callable[[Mapping, str], Any] | None:
     """The rule that the plugin declares beside a query whose device prints a boolean in its own words."""
-    if profile != plugin_host.ru_layer("read.enrolment_zoneflex").PROFILE:
-        return None
-    return plugin_host.ru_layer("read.query_catalog.catalog_ruckus_zoneflex").STATED_FLAGS.get(query)
+    return plugin_host.ru_layer("read.visibility_rules").stated_flags(profile, query)
 
 
 def _hidden(platform: str, text: str, coverage: str, reason: str) -> Projection:
@@ -186,6 +186,57 @@ def _last_line_offset(text: str) -> int:
     return start or len(raw)
 
 
+def _composed_reader(auth, read):
+    """Bind the two verified reads to the audited page call, including DNS, pacing and VDOM navigation."""
+    from netops_core.read.overview import Budget
+    from . import engine
+
+    page = plugin_host.family_layer("fortinet", "read.page_fortinet")
+    deadline = time.monotonic() + page.CALL_SECONDS
+    budget = Budget(deadline - page.CLEANUP_SECONDS, threading.Event())
+
+    def invoke(*args):
+        with ExitStack() as stack:
+            stack.callback(engine._bind_read_context(engine._OVERVIEW_BUDGET, budget))
+            stack.callback(engine._bind_read_context(page.CAPACITY_READER, capture))
+            result = read(*args)
+        if time.monotonic() >= deadline:
+            return page._capacity_timeout(auth.alias)
+        if not result.get("ok"):
+            result.update(status="incomplete", complete=False)
+        return result
+
+    def capture(p):
+        if p.auth is not auth:
+            raise engine.PolicyScopeError("read outside the bound target")
+
+        def verified(command, parse_time):
+            # Keep only the clock sample from this command's existing, verified identity probe.
+            sample = None
+
+            def scope_of(status, identity):
+                nonlocal sample
+                scope = engine._session_scope(auth, status, identity)
+                sample = parse_time(status)
+                return scope
+
+            profile = p.normalized
+            rc, text = engine._ft_call(
+                "scope.verified_read", auth, profile, platform=profile, command=command, prompt=False,
+                operation=partial(engine._fortinet_operation, auth), scope_of=scope_of,
+                check_identity=partial(engine._check_identity, auth, profile, engine.read_from_device),
+                vdom_read=partial(engine._context_read, auth, profile),
+                read=lambda prompt: engine.read_from_device(auth, profile, command),
+                unverified_commands=engine._vdom_unverified_operational_commands())
+            return rc, text, sample
+
+        return page._capture_capacity(
+            p, services=plugin_host.page_services(p), remaining=budget.remaining,
+            operation=lambda: engine._fortinet_operation(auth, finish=True), verified=verified)
+
+    return invoke
+
+
 def ssh_read(
     auth: Any, target: str, platform: str, query: str, parameters: dict[str, str] | None,
     offset: int, max_bytes: int, content_sha256: str | None = None, *, read: Callable[..., dict] | None = None,
@@ -194,6 +245,8 @@ def ssh_read(
     from . import engine
 
     read = read or engine.ssh_read
+    if query == "dhcp_range_usage":
+        read = _composed_reader(auth, read)
     if disclosure.mode(target) != disclosure.STRICT:
         return read(auth, platform, query, parameters, offset, max_bytes, content_sha256)
     profile = normalize_platform(platform)

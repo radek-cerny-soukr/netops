@@ -1,6 +1,5 @@
 """Account planning, verification and enrollment shared by Cisco and EOS."""
 from dataclasses import replace
-import re
 
 import netops_admin
 from netops_admin import plugin_host
@@ -8,7 +7,7 @@ from netops_admin import plugin_host
 
 _cisco = plugin_host.cisco_layer("plan.cisco_accounts")
 management = plugin_host.cisco_layer("plan.cisco_management_auth")
-snmp = plugin_host.cisco_layer("plan.cisco_snmp_profile")
+_eos_identity = plugin_host.family_layer("eos", "plan.eos_identity")
 _eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
 _secret_exports = plugin_host.exports("fortios_secrets")
 secrets = plugin_host._secret_services()
@@ -54,11 +53,11 @@ def read(platform, table, key, lines):
 
 
 def names(snapshot):
-    return sorted({line.split()[1] for line in snapshot.lines if line.startswith("username ") and len(line.split()) >= 2})
+    return plugin_host.cisco_layer("plan.cisco_accounts").names(snapshot)
 
 
 def identity_scope(platform, snapshot, table, key):
-    if platform == "eos":
+    if _eos_identity.uses_local_scope(platform):
         return scope(snapshot, table, key)
     return _cisco.identity_scope(platform, snapshot, table, key)
 
@@ -75,6 +74,12 @@ def validate(access, device, snapshot, table, key, before, after, *, undo=False)
     if result is not NotImplemented:
         return result
     return _cisco.cisco_accounts__validate(plugin_host.as_api(access), device, snapshot, table, key, before, after, undo=undo)
+
+
+def _inverse(platform, table, op, key, before, after):
+    if _cisco.omit_inverse(table, op, key_table=_eos_accounts.cisco_accounts__check_plan(table)):
+        return []
+    return render(platform, table, key, after, before)
 
 
 def plan_change(runtime, access, device, request, text, *, undo=False):
@@ -94,10 +99,7 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
     if (before is None) != (op == "create"):
         raise management.refuse("the Cisco identity is already present or missing")
     changes = engine.canonical_changes(profile, request.changes)
-    normalize_local = _eos_accounts.normalize_local(platform) or (platform == "nxos" and not undo)
-    if table == AAA and normalize_local and changes.get("login-method") == "local":
-        # EOS and NX-OS omit the default local authentication order.
-        changes["login-method"] = None
+    _cisco.normalize_login(platform, table, changes, undo=undo, local_default=_eos_accounts.normalize_local(platform))
     slot = secret_slot(platform, table, op)
     ref = changes.pop(slot + "-ref", None) if slot else None
     if op == "delete":
@@ -112,21 +114,16 @@ def plan_change(runtime, access, device, request, text, *, undo=False):
             else:
                 after[name] = value
         _eos_accounts.require_key_ref(table, ref)
-        if table == USER and (ref is None or not after):
-            raise management.refuse("an account write requires a password slot and a privilege or role")
-        if table == ROLE and not after:
-            raise management.refuse("the role requires one permitted show command")
+        _cisco.require_identity(table, ref, after)
         if after == before and not ref:
             raise management.refuse("the Cisco identity already has the requested state")
     validate(access, device, snapshot, table, key, before, after, undo=undo)
     commands = render(platform, table, key, before, after, ref=ref)
-    inverse = ([] if (table == USER or _eos_accounts.cisco_accounts__check_plan(table)) and op != "create"
-               else render(platform, table, key, after, before))
+    inverse = _inverse(platform, table, op, key, before, after)
     rest = snapshot.rest_digest(table, key)
     tag_key = runtime.store.secret_tag_key()
     binding = {"before": scope_tag(tag_key, identity_scope(platform, snapshot, table, key))}
-    if platform == "nxos" and table == USER and snmp.NX_SYNC_OFF not in snapshot.lines:
-        binding["nxos_sync"] = True
+    _cisco.bind_sync(platform, table, snapshot, binding)
     if ref:
         bundle = secrets.load(
             access=plugin_host.as_api(access), refs={slot: (ref, profile.attributes[slot + "-ref"])})
@@ -164,16 +161,7 @@ def check_plan(plan):
     if not supported or not isinstance(binding, dict):
         raise management.refuse("invalid Cisco identity plan")
     with_secret = secret_slot(plan["platform"], plan["table"], plan["op"]) is not None
-    keys = {"before", "ref", "tag"} if with_secret else {"before"}
-    if "nxos_sync" in binding:
-        if (binding["nxos_sync"] is not True or (plan["platform"], plan["table"]) != ("nxos", USER)
-                or plan["op"] not in ("create", "delete")):
-            raise management.refuse("invalid NX-OS account synchronization binding")
-        keys.add("nxos_sync")
-    if set(binding) != keys or any(not isinstance(value, str) or not re.fullmatch(
-            secrets.REFERENCE if name == "ref" else r"[0-9a-f]{64}", value)
-            for name, value in binding.items() if name != "nxos_sync"):
-        raise management.refuse("invalid Cisco identity credential binding")
+    _cisco.check_binding(plan, binding, with_secret, secrets.REFERENCE)
     from netops_admin.profiles import find_profile
 
     platform, table, key, op = (plan[field] for field in ("platform", "table", "key", "op"))
@@ -184,13 +172,12 @@ def check_plan(plan):
             or (after is None) != (op == "delete") or (before == after and not with_secret)):
         raise management.refuse("invalid Cisco identity operation")
     for state in (before, after):
-        if state is None or table == AAA and state == {}:
+        if state is None or _cisco.default_state(table, state):
             continue
         if set(state) != set(fields) or any(not isinstance(value, str) or not fields[name].pattern.fullmatch(value)
                                            for name, value in state.items()):
             raise management.refuse("invalid Cisco identity state")
-    inverse = ([] if (table == USER or _eos_accounts.cisco_accounts__check_plan(table)) and op != "create"
-               else render(platform, table, key, after, before))
+    inverse = _inverse(platform, table, op, key, before, after)
     if plan["commands"] != render(platform, table, key, before, after, ref=binding.get("ref")) or plan["inverse"] != inverse:
         raise management.refuse("invalid Cisco identity command scope")
 
@@ -256,9 +243,8 @@ class UserSpec:
         return getattr(self.base, name)
 
     def value(self, attribute, ref):
-        placeholder = secrets.placeholder
-
-        return self.bundle.resolve('set %s "%s"' % (attribute, placeholder(ref))).split('"', 2)[1]
+        command = _cisco.secret_command(attribute, secrets.placeholder(ref))
+        return self.bundle.resolve(command).split('"', 2)[1]
 
     def resolve(self, line, _access):
         placeholder = secrets.placeholder
@@ -293,18 +279,14 @@ def plan_start(runtime, adapter, access, device, record, plan, text):
     current = load(device.platform, text, plan["firmware"])
     validate(access, device, current, plan["table"], plan["key"], *(
         plan["predicted"][side] for side in ("before", "after")),
-        undo=bool(plan[FIELD].get("nxos_sync") and plan["op"] == "delete"))
+        undo=_cisco.synchronized_undo(plan))
     record["cisco_before"] = {**observed, "configured": sorted(device.accounts)}
 
 
 def plan_after(runtime, adapter, access, device, record, plan, text):
     observed = observed_transition(adapter, access, device, plan, text)
     expected_names = set(record["cisco_before"]["names"])
-    if plan["table"] == USER:
-        if plan["op"] == "create":
-            expected_names.add(plan["key"])
-        elif plan["op"] == "delete":
-            expected_names.remove(plan["key"])
+    _cisco.update_expected_names(expected_names, plan)
     if expected_names != set(observed["names"]):
         raise management.refuse("the Cisco account inventory changed outside the selected account")
     observed["target"] = target_tag(runtime, plan, text)
@@ -313,9 +295,7 @@ def plan_after(runtime, adapter, access, device, record, plan, text):
 
 def target_tag(runtime, plan, text):
     snapshot = load(plan["platform"], text, plan["firmware"])
-    if plan[FIELD].get("nxos_sync"):
-        _cisco.check_companion_config(
-            _cisco.companion_lines(snapshot.lines, plan["key"]), plan["key"], plan["predicted"]["after"])
+    _cisco.check_target(plan, snapshot)
     lines = identity_scope(plan["platform"], snapshot, plan["table"], plan["key"])
     return scope_tag(runtime.store.secret_tag_key(), lines)
 
@@ -325,11 +305,7 @@ def matches_after(runtime, adapter, access, device, record, plan, text):
 
 
 def inventory(device, baseline):
-    if baseline and (binding := baseline.get("cisco_inventory")) is not None:
-        if binding["configured"] != sorted(device.accounts):
-            raise management.refuse("the configured Cisco account inventory changed since enrollment")
-        return binding["names"]
-    return sorted(device.accounts)
+    return _cisco.inventory(device, baseline)
 
 
 def transition(runtime, device, baseline, fingerprint, names_now=None):
@@ -348,11 +324,8 @@ def transition(runtime, device, baseline, fingerprint, names_now=None):
 
 def finalize(runtime, device, observed):
     baseline = runtime.store.baseline_document(device.name)
-    anchor = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
-    runtime.store.save_baseline(device.name, observed["accounts"],
-                                cisco_inventory={"names": observed["names"], "configured": sorted(device.accounts),
-                                                 "enrolled_accounts": anchor})
+    return _cisco.save_inventory(device, baseline, observed, save_baseline=runtime.store.save_baseline)
 
 
-plugin_host.family_layer("eos", "plan.eos_identity").bind_accounts(
+_eos_identity.bind_accounts(
     placeholder_for=secrets.placeholder, slot=secret_slot, write_spec=spec_for_write)

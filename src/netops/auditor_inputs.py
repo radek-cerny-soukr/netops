@@ -82,12 +82,20 @@ def _new_name(descriptor, name):
     raise ImportRefused("Auditor input already exists; use a new name")
 
 
-def _linux(platform, text):
-    """A Linux snapshot is stored redacted like a collected one, also when --platform is omitted."""
-    if platform is not None:
-        return platform == "linux"
-    from netops_auditor.plugin_host import lx_layer
-    return text.split("\n", 1)[0].rstrip("\r") == lx_layer("audit.l1_linux").MAGIC
+def _snapshot_bytes(platform, text, original):
+    from netops_auditor.plugin_host import lx_layer, ru_layer
+
+    if platform is None:
+        # Inspect without changing the bytes published for file collection.
+        from netops_core.registry import snapshot_parser
+        text = snapshot_parser("fortios", "without_utf8_bom")(text)
+    for handler in (ru_layer("audit.l1_ruckus"), lx_layer("audit.l1_linux")):
+        if handler.accepts_snapshot(platform, text):
+            try:
+                return handler.canonical(text).encode("utf-8")
+            except handler.ParseError:
+                raise ImportRefused(handler.IMPORT_ERROR) from None
+    return original
 
 
 def _publish_snapshot_disclosure(descriptor, snapshot_name):
@@ -130,26 +138,10 @@ def _publish(directory, arguments, stream):
             text = data.decode("utf-8")
         except UnicodeError:
             raise ImportRefused("Auditor input must be valid UTF-8") from None
-        if not policy and options.platform is None:
-            # Inspect the text without changing the bytes published for file collection.
-            from netops_core.registry import snapshot_parser
-            text = snapshot_parser("fortios", "without_utf8_bom")(text)
-        if not policy and options.platform == "ruckus":
-            from netops_auditor.plugin_host import ru_layer
-            l1_ruckus = ru_layer("audit.l1_ruckus")
-            try:
-                data = l1_ruckus.parse(text).text().encode("utf-8")
-            except l1_ruckus.ParseError:
-                raise ImportRefused("Invalid Ruckus audit snapshot") from None
-        elif not policy and _linux(options.platform, text):
-            from netops_auditor.plugin_host import lx_layer
-            l1_linux = lx_layer("audit.l1_linux")
-            try:
-                data = l1_linux.canonical(text).encode("utf-8")
-            except l1_linux.ParseError:
-                raise ImportRefused("Invalid Linux audit snapshot") from None
-            if len(data) > limit:
-                raise ImportRefused("Auditor input exceeds its supported byte limit")
+        if not policy:
+            data = _snapshot_bytes(options.platform, text, data)
+        if len(data) > limit:
+            raise ImportRefused("Auditor input exceeds its supported byte limit")
         candidate = ".import-" + uuid.uuid4().hex
         opened = os.open(candidate, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                          0o600, dir_fd=descriptor)
@@ -167,7 +159,8 @@ def _publish(directory, arguments, stream):
             try:
                 load_audit_policy("/proc/self/fd/" + str(opened), options.platform)
             except (ValueError, UnicodeError):
-                if options.platform == "fortios" and not RULES["fortios"]:
+                from .state import auditor_catalog_status
+                if auditor_catalog_status().unavailable(options.platform, RULES):
                     raise ImportRefused("Auditor catalog fortios is unavailable") from None
                 raise ImportRefused("Invalid Auditor management policy") from None
         else:

@@ -10286,6 +10286,16 @@
         "F-CLI-802"
       ]
     },
+    "fortinet/dhcp_range_usage": {
+      "profile": "fortinet",
+      "query": "dhcp_range_usage",
+      "source_type": "official_vendor",
+      "source_ids": [
+        "F-CONFIG-SYSTEM-DHCP-SERVER-769",
+        "F-CLI-768",
+        "F-CLI-802"
+      ]
+    },
     "fortinet/dhcp_reservations": {
       "profile": "fortinet",
       "query": "dhcp_reservations",

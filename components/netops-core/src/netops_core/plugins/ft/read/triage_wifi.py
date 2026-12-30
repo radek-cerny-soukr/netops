@@ -10,8 +10,9 @@ from typing import Any
 
 from netops_core.api import UnsupportedPlatform
 from netops_core.host import HelperTriageHealth
+from netops_core.read.proxy_contract import WIFI_TRIAGE_READ_SECONDS as _READ_SECONDS
 
-from . import _vpn_health, triage_health
+from . import _vpn_health, costs, fortilink_tables, fortiswitch_ports, slots, triage_health, wifi_parsers
 from .wifi_rest import checked_filters
 
 
@@ -52,16 +53,125 @@ def identity(text: str) -> dict[str, str]:
         raise UnsupportedPlatform(*exc.args) from None
 
 
+def _uplink(ap, rest_ap, client, inventory, services):
+    """Require SSH board identity and a single, consistent LLDP observation."""
+    if (not ap or ap.get("_ambiguous_uplink") or ap["state"] != "Connected"
+            or not services.valid_ip(ap["ip"]) or ap["ip"] == "0.0.0.0"
+            or not services.valid_mac(ap["board_mac"]) or ap["board_mac"] == "00:00:00:00:00:00"
+            or int(ap["board_mac"][:2], 16) & 1):
+        return None
+    if client and client.get("ap_id") not in (None, ap["serial"]):
+        return None
+    if rest_ap and any(rest_ap.get(field) not in (None, expected) for field, expected in (
+            ("serial", ap["serial"]), ("wtp_id", ap["serial"]), ("local_addr", ap["ip"]),
+            ("connection_state", ap["state"]), ("board_mac", ap["board_mac"]))):
+        return None
+
+    neighbors = []
+    if ap["lldp"] is not None:
+        neighbors.append(ap["lldp"])
+    if rest_ap and "lldp" in rest_ap:
+        entries = rest_ap["lldp"]
+        if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+            return None
+        neighbors.append(entries[0])
+    if not neighbors:
+        return None
+    switch, port = neighbors[0].get("system_name"), neighbors[0].get("port_id")
+    if (not isinstance(switch, str) or not isinstance(port, str)
+            or not slots.SLOT_KIND_PATTERNS["managed_switch_serial"].fullmatch(switch)
+            or not slots.SLOT_KIND_PATTERNS["managed_switch_port"].fullmatch(port)
+            or switch not in inventory["managed_switches"] or port not in inventory["managed_switch_ports"]):
+        return None
+    for neighbor in neighbors:
+        if neighbor.get("system_name") != switch or neighbor.get("port_id") != port:
+            return None
+        # On the AP side the chassis belongs to the switch, never to the AP itself.
+        chassis = neighbor.get("chassis_id")
+        if "chassis_id" in neighbor and (not isinstance(chassis, str) or not chassis.startswith("mac ")
+                or not services.valid_mac(chassis[4:].lower()) or chassis[4:].lower() == ap["board_mac"]):
+            return None
+        if "ip" in neighbor and (not services.valid_ip(neighbor["ip"]) or neighbor["ip"] == ap["ip"]):
+            return None
+        for key in ("local_port", "chassis_id", "ip"):
+            if key in neighbor and key in neighbors[0] and neighbor[key] != neighbors[0][key]:
+                return None
+    return {"managed_switch": switch, "port": port}
+
+
+def _switch_port(parameters, ap, *, ap_neighbor, ap_stats, parse_port, fetch, left, checked, sources, missing):
+    """Spend the two final SSH reads only on an enrolled candidate. No RF rule uses them."""
+    def unknown(reason):
+        return {"status": "unknown", "reason": reason}
+
+    # The audited FortiOS operation reuses its login. Leave at least one second per remaining command.
+    if left() < 2.0:
+        return unknown("timeout")
+    if not (parse_port and ap_neighbor and ap_stats):
+        return unknown("dependency_missing")
+    if not parameters:
+        return unknown("ambiguous" if ap else "dependency_missing")
+    detail = fortilink_tables.LLDP_DETAIL
+    stats = fortiswitch_ports.STATS
+    answer = fetch(detail, parameters)
+    if not answer:
+        return unknown(missing[-1]["reason"])
+    switch, port = parameters["managed_switch"], parameters["port"]
+    if not ap_neighbor(answer["text"], switch, port, ap["board_mac"], ap["ip"]):
+        return unknown("neighbor_mismatch")
+    checked.append(detail)
+    if left() < 1.0:
+        return unknown("timeout")
+    answer = fetch(stats, parameters)
+    if not answer:
+        return unknown(missing[-1]["reason"])
+    data = ap_stats(answer["text"], switch, port, parse_port)
+    if left() <= 0:
+        return unknown("timeout")
+    if data is None:
+        return unknown("unparsed")
+    checked.append(stats)
+    return {"status": "confirmed", **parameters, **data, "sources": [sources[detail], sources[stats]]}
+
+
 def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, services: Services,
         name=None, event_read=None, thresholds=None, sample_live=None, enabled_queries=(),
-        neighbor_read=None, pause=time.sleep, monotonic=time.monotonic) -> dict[str, Any]:
+        neighbor_read=None, pause=time.sleep, monotonic=time.monotonic, deadline=None,
+        read_inventory=None, parse_port=None, ap_neighbor=None, ap_stats=None) -> dict[str, Any]:
+    with_port = costs._wifi_port_enabled(enabled_queries, read_inventory or {})
+    # Standalone replays supply a sampling clock. Only the host binds a transport deadline to it.
+    timer = monotonic if deadline is not None else time.monotonic
+    if deadline is None:
+        deadline = timer() + _READ_SECONDS
+    timed_out = False
+
+    def left():
+        return deadline - timer()
+
+    def bounded(call, *args):
+        nonlocal timed_out
+        if left() > 0:
+            try:
+                answer = call(*args)
+            except TimeoutError:
+                pass
+            else:
+                if left() > 0:
+                    return answer
+        timed_out = True
+        return {"ok": False, "reason": "timeout", "error_code": "timeout", "error": "Wi-Fi read timed out"}
+
     checked_filters(name=name)
     policy = services.checked_thresholds(thresholds)
     if sum(v is not None for v in (mac, ip, name)) != 1 or (mac is not None and not services.valid_mac(mac)) or (ip is not None and not services.valid_ip(ip)):
         raise ValueError("invalid_argument: exactly one of mac (lower-case aa:bb:cc:dd:ee:ff), ip (IPv4) or name (hostname) is required")
     started = clock()
-    first = read("system_status", None)
+    first = bounded(read, "system_status", None)
     if not first.get("ok"):
+        if timed_out:
+            return {"ok": False, "complete": False, "target": alias, "verdict": "incomplete",
+                    "error_code": "timeout", "failed_step": "system_status", "error": first.get("error", "Wi-Fi identity read timed out"),
+                    "missing": [{"step": "system_status", "reason": "timeout"}]}
         raise UnsupportedPlatform("config_platform_not_supported: the identity read failed")
     ident = identity(first["text"])
     support = services.health.firmware_support(ident, IDENTITIES, "wifi_triage")
@@ -72,7 +182,7 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
 
     def fetch(query: str, parameters: dict[str, str] | None, step: str | None = None) -> dict[str, Any] | None:
         moment = clock()
-        answer = read(query, parameters)
+        answer = bounded(read, query, parameters)
         name = step or query
         if not answer.get("ok"):
             missing.append(services.health.missing_read(name, answer))
@@ -86,7 +196,10 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
     def parse(query: str, answer: dict[str, Any] | None) -> list[dict[str, Any]] | None:
         if answer is None:
             return None
-        result = services.summarize(query, answer["text"])
+        if with_port and query == "wifi_ap_status":
+            result = wifi_parsers.parse_wtp_status(answer["text"], check_uplink=True)
+        else:
+            result = services.summarize(query, answer["text"])
         if result["unparsed_count"]:
             missing.append({"step": query, "reason": "unparsed"})
             return None
@@ -120,10 +233,11 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
     initial_answer = None
     initial_client = None
     last_observed_client = None
+    ambiguous_client = False
     sample_started = monotonic()
     client_samples = []
     if live is not None:
-        live_answer = live()
+        live_answer = bounded(live)
         initial_answer = live_answer
         if live_answer.get("identity_missing"):
             missing.append(dict(live_answer["identity_missing"]))
@@ -132,6 +246,7 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
                           if (row.get("mac") == mac if mac is not None else row.get("ip") == ip if ip is not None
                               else row.get("hostname", "unknown") != "unknown" and row.get("hostname", "").casefold() == name.casefold())]
             if len(candidates) > 1:
+                ambiguous_client = True
                 missing.append({"step": "client_identity", "reason": "ambiguous", "detail": "hostname matches multiple live clients; use MAC"})
             if len(candidates) == 1:
                 live_client = candidates[0]
@@ -163,10 +278,20 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
     if sample_live is not None and client_mac is not None:
         for _ in range(2):
             # Start successive station reads about three seconds apart; slow reads need no extra wait.
-            pause(max(0.0, 3.0 - (monotonic() - sample_started)))
+            wait = max(0.0, 3.0 - (monotonic() - sample_started))
+            fits = wait < left()
+            if fits:
+                pause(wait)
+            if not fits or left() <= 0:
+                deadline = timer()
+                missing.append({"step": "client_rssi", "sample": len(client_samples) + 1, "reason": "timeout"})
+                live_client = live_answer = None
+                break
             sample_started = monotonic()
-            live_answer = sample_live()
+            live_answer = bounded(sample_live)
             candidates = [row for row in live_answer.get("records", []) if row.get("mac") == client_mac] if live_answer.get("ok") else []
+            if len(candidates) > 1:
+                ambiguous_client = True
             live_client = dict(candidates[0]) if len(candidates) == 1 else None
             if live_client is not None:
                 # Additional reads carry only current station values. Enrichment
@@ -206,7 +331,7 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
         records = None
         meta = {}
         if event_read is not None:
-            answer = event_read(client_mac)
+            answer = bounded(event_read, client_mac)
             if answer.get("ok"):
                 rest_history_available = True
                 meta = answer["events"]
@@ -292,6 +417,7 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
     elif client_mac is not None and events is not None:
         missing.append({"step": "ap_radio", "reason": "dependency_missing", "detail": "no client event names an access point"})
 
+    ssh_ap = ap
     rest_ap = context_client.get("ap_detail") if context_client else None
     rest_ap_source = next((source for source in (initial_answer or {}).get("sources", [])
                            if source.get("endpoint", "").endswith("/managed_ap")), {})
@@ -376,7 +502,7 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
                      "relevance_status": "observer_unavailable",
                      "scope": "SSH scan is controller-wide context; REST requires the selected AP observer and band/channel overlap"}
         if neighbor_read is not None:
-            answer = neighbor_read()
+            answer = bounded(neighbor_read)
             if not answer.get("ok"):
                 neighbors["relevance_status"] = "context_read_failed"
                 missing.append({"step": "wifi_neighbors_rest", "reason": "rest_unavailable", **services.rest_failure_fields(answer)})
@@ -394,6 +520,19 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
                 signals = [services.observation_signal(row, kind, contexts) for row, kind in scoped]
                 neighbors.update(relevant_entries=len(services.group_bssid([row for row, _ in scoped], full=False)), relevance_status=services.context_status(contexts),
                                  strongest_relevant_dbm=max((v for v in signals if v > -151), default=None))
+
+    switch_port = None
+    if with_port:
+        parameters = None
+        if (ssh_ap and not ambiguous_client and not (initial_answer or {}).get("ambiguous_ap")
+                and not any(item is not ssh_ap and (item["serial"] == ap_serial or item["ip"] == ssh_ap["ip"]
+                            or item["board_mac"] == ssh_ap["board_mac"]) for item in aps)):
+            parameters = _uplink(ssh_ap, rest_ap, context_client, read_inventory, services)
+        switch_port = _switch_port(parameters, ssh_ap, ap_neighbor=ap_neighbor, ap_stats=ap_stats,
+                                   parse_port=parse_port, fetch=fetch, left=left, checked=checked,
+                                   sources=sources, missing=missing)
+        if switch_port["status"] == "unknown":
+            missing.append({"step": "switch_port", "reason": switch_port["reason"]})
 
     # 6. rules
     findings: list[dict[str, Any]] = []
@@ -665,9 +804,19 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
         **services.health.firmware_fields(support),
     }
 
-    if name is not None:
-        result["identity_trust"] = "client_supplied"
     if live_client is not None:
         result["vantage"]["sees"] += ", live station association and signal from RO REST"
         result["vantage"]["does_not_see"] = "the switch port behind the access point"
+    if switch_port:
+        chain["switch_port"] = switch_port
+        if switch_port["status"] == "confirmed":
+            result["vantage"]["sees"] += ", managed AP switch port link, speed and cumulative counters"
+            result["vantage"]["does_not_see"] = ("the cause of port errors or drops" if live_client is not None else
+                                                  "live client RSSI and the client list, the cause of port errors or drops")
+        else:
+            result["complete"] = False
+    if timed_out or left() <= 0:
+        result["complete"] = False
+    if name is not None:
+        result["identity_trust"] = "client_supplied"
     return result

@@ -33,7 +33,7 @@ def _capture_slot(directory):
 
 
 def capture(auth, arguments):
-    from .. import configuration, engine
+    from .. import configuration, engine, plugin_host
 
     requested = arguments["platform"]
     for right in ("read", "compare"):
@@ -44,8 +44,10 @@ def capture(auth, arguments):
     def failed(code, **fields):
         return {**response, "ok": False, "status": "failed", "history_retained": False, "error_code": code, **fields}
 
-    if platform == "fortiadc" and not configuration.fortiadc_history_enabled(auth):
-        return RefusedBackup(failed("fortiadc_backup_key_missing"))
+    if configuration.family_rule(platform, "PLUGIN_RECORDS", False):
+        history = plugin_host.family_layer(platform, "read.config_history")
+        if code := history.backup_refusal(platform, auth, configuration.fortiadc_history_enabled):
+            return RefusedBackup(failed(code))
     started = False
     try:
         directory = configuration._history_directory(auth, platform)

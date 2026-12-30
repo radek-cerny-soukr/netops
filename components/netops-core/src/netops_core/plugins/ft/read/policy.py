@@ -17,11 +17,58 @@ from typing import Any
 from netops_core.plugins.ft.read import slots
 from netops_core.read.policy import normalize_platform
 from netops_core.read.proxy_contract import canonical_decimal
-from netops_core.read.query import Query, SequenceQuery
+from netops_core.read.query import LITERAL, Query, SequenceQuery
 
 SAFE_FORTIADC_OBJECT = slots.SAFE_FORTIADC_OBJECT_VALUE
 FORTINET_PLATFORMS = frozenset({"fortinet", "fortiadc"})
 BGP_PREFIX_QUERIES = frozenset({"bgp_prefix_paths", "ipv6_bgp_prefix_paths"})
+
+# Keep the catalogue order when the role combines the families. Some inventory
+# categories are used only by diagnostics and have no corresponding query slot.
+SWITCH_INVENTORY = {
+    "managed_switch_serial": "managed_switches",
+    "managed_switch_port": "managed_switch_ports",
+    "managed_switch_trunk": "managed_switch_trunks",
+}
+DEVICE_INVENTORY = {
+    "certificate_name": "certificates",
+    "fortios_address_object": "firewall_addresses",
+    "fortios_station_mac": "wireless_clients",
+    "fortios_wtp_id": "wtp_ids",
+}
+_POLICY_INVENTORY = {
+    "fortios_policy_type": "policy_types",
+    "fortios_nat_pool": "nat_pools",
+    "fortios_extender_serial": LITERAL,
+    "fortios_extender_modem": LITERAL,
+    "fortios_sdwan_health_check": "sdwan_health_checks",
+    "fortios_link_monitor": "link_monitors",
+    "fortios_ipsec_tunnel": "ipsec_tunnels",
+    "fortios_sdwan_member": "sdwan_members",
+    "fortios_sdwan_rule": "sdwan_rules",
+}
+_ADC_INVENTORY = {
+    "fortiadc_member_id": None,
+    "fortiadc_vdom": "adc_vdoms",
+    "fortiadc_virtual_server": "adc_virtual_servers",
+}
+KIND_INVENTORY = {**_POLICY_INVENTORY, **_ADC_INVENTORY}
+DEVICE_KINDS = {
+    **{category: kind for kind, category in SWITCH_INVENTORY.items()},
+    "managed_switch_trunk_bindings": "managed_switch_trunk_binding",
+    **{category: kind for kind, category in DEVICE_INVENTORY.items()},
+}
+POLICY_KINDS = {
+    **{category: kind for kind, category in _POLICY_INVENTORY.items() if category != LITERAL},
+    "schema_paths": "fortios_config_path",
+    "diagnostic_recipes": "fortios_diagnostic_recipe",
+    "diagnostic_vdoms": "fortios_diagnostic_vdom",
+}
+DIAGNOSTIC_KINDS = {
+    "adc_health_checks": "fortiadc_health_check",
+    "diagnostic_virtual_servers": "fortiadc_virtual_server",
+}
+ADC_KINDS = {category: kind for kind, category in _ADC_INVENTORY.items() if category is not None}
 
 # Diagnostic recipes of FortiOS and FortiADC that are not FortiADC log recipes.
 FORTIOS_RECIPES = frozenset({"ping", "traceroute", "sniffer", "sessions", "flow", "logs", "speedtest"})

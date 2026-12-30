@@ -23,8 +23,9 @@ JUNOS = PLUGINS / "ju/adapter/family_junos_device_access.py"
 MOVED = [(SHELL, name) for name in ("_FABRIC_STARTUP", "_FABRIC_MODE_PROMPT", "_FABRIC_RESET_QUESTION")] + [
     (CISCO, "NXOS_IMPACT_TIMEOUT_SECONDS"), (CISCO, "NXOS_SNAPSHOT"), (JUNOS, "JUNOS_SSH_REPLACEMENTS"),
     (JUNOS, "JUNOS_SNAPSHOT"), (JUNOS, "JUNOS_AAA_QUERY"), (JUNOS, "JUNOS_AAA_SECRET"),
-    (CISCO, "IOS_SNAPSHOT"), (EOS, "EOS_SNAPSHOT"), (JUNOS, "JUNOS_QUERY_TIMEOUT_SECONDS")]
-BOUND = [(JUNOS, "JUNOS_ENCRYPTED_VALUE"), (EXTREME, "COLLECT_LAYERS")]
+    (CISCO, "IOS_SNAPSHOT"), (EOS, "EOS_SNAPSHOT"), (JUNOS, "JUNOS_QUERY_TIMEOUT_SECONDS"),
+    (JUNOS, "JUNOS_ENCRYPTED_VALUE")]
+BOUND = [(EXTREME, "COLLECT_LAYERS")]
 CALLED = [(EXTREME, "fabric_engine_shell"), (EXTREME, "fabric_engine_account_login"),
           (EXTREME, "fabric_engine_account_login_refused"), (RUCKUS, "zoneflex_shell"),
           (LINUX, "linux_command"), (CISCO, "cisco_password_query"), (EOS, "eos_stage_restore")]

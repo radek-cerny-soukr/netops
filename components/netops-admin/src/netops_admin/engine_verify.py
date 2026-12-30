@@ -6,7 +6,7 @@ import hashlib
 
 import netops_admin
 from netops_admin import family_ruckus, plugin_host
-from netops_admin.engine_values import EXOS_AAA_REST
+from netops_admin.engine_values import EXOS_AAA_REST, _EXTREME_STATE
 from netops_admin.errors import (
     ACTION_UNSUPPORTED, Rejected, SNAPSHOT_INCOMPLETE, SnapshotRejected, VALUE_INVALID, require_current_plan,
 )
@@ -76,8 +76,10 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     adapter = netops_admin.engine.adapter_for(plan["platform"])
     text = netops_admin.engine.decode_snapshot(snapshot_raw)
     text = checks.batch_text(text)
-    snapshot = (netops_admin.engine.fortios.load(text, plan["firmware"], vdom=plan["vdom"]) if "vdom" in plan
-                else adapter.load(text, plan["firmware"]))
+    operations = plugin_host.family_layer("fortios", "plan.operations_fortinet")
+    snapshot = operations.verification_snapshot(
+        plan, load=lambda: adapter.load(text, plan["firmware"]),
+        load_scoped=lambda vdom: netops_admin.engine.fortios.load(text, plan["firmware"], vdom=vdom))
     checks.set_platform(snapshot)
     if "ports" in plan:
         snapshot.inventory = frozenset(plan["ports"])
@@ -142,7 +144,7 @@ def _verify(plan, snapshot_raw: bytes, expect: str = "after", *, trusthost_key=N
     differences.extend(family_eos_verify.differences(plan, snapshot, expect))
     differences.extend(checks.nat_vfr_differences(snapshot, key, expect))
     object_matches = not differences
-    rest_options = {"port_description": False} if legacy_exos_port else {}
+    rest_options = _EXTREME_STATE.legacy_rest_options(legacy_exos_port)
     rest_options.update(extreme._lag_scope(profile, plan["predicted"]["before"], plan["predicted"]["after"], wanted))
     rest_options.update(fortinet.rest_options(plan, profile, trusthost_key))
     try:

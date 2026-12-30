@@ -43,6 +43,7 @@ import argparse
 import ast
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+import difflib
 import json
 import math
 import os
@@ -70,6 +71,7 @@ SECURITY_MODULES = {
         "netops_auditor/collect.py", "netops_auditor/collect_exec.py", "netops_core/plugins/cs/audit/family_cisco.py",
         "netops_core/plugins/ar/audit/family_eos.py", "netops_core/plugins/ju/audit/family_junos.py",
         "netops_auditor/store.py", "netops_auditor/cli.py", "netops_core/ssh_collection.py",
+        "netops_core/plugins/xt/audit/exos_collect.py",
         "netops_core/plugins/ft/audit/cli_role.py", "netops_core/plugins/ft/audit/collect_role.py",
         "netops_core/plugins/ru/audit/cli_role.py", "netops_core/plugins/ru/audit/collect_role.py",
     ),
@@ -79,9 +81,14 @@ SECURITY_MODULES = {
         "netops_admin/execute_compensating.py", "netops_admin/execute_fabric_engine.py",
         "netops_admin/execute_fabric_engine_ops.py", "netops_admin/execute_journal.py",
         "netops_admin/execute_prepare.py", "netops_admin/execute_preview.py", "netops_admin/execute_recover.py",
+        "netops_core/plugins/ru/adapter/recover_ruckus.py",
         "netops_admin/execute_return.py", "netops_admin/execute_unblock.py", "netops_admin/execute_undo.py",
         "netops_admin/execute_values.py", "netops_admin/execute_wait.py", "netops_admin/engine_build.py",
         "netops_admin/engine_state.py", "netops_admin/engine_verify.py",
+        "netops_core/plugins/ft/plan/operations_fortinet.py", "netops_core/plugins/xt/plan/state_extreme.py",
+        "netops_core/plugins/xt/identity/exos_config.py", "netops_core/plugins/xt/identity/fabric_engine_config.py",
+        "netops_core/plugins/xt/adapter/apply_extreme.py", "netops_core/plugins/xt/adapter/return_extreme.py",
+        "netops_core/plugins/xt/adapter/exos_restore.py",
         "netops_core/plugins/cs/adapter/family_cisco_apply.py",
         "netops_core/plugins/cs/adapter/family_cisco_change.py", "netops_core/plugins/cs/adapter/family_cisco_clear.py",
         "netops_core/plugins/cs/adapter/family_cisco_dispatch.py", "netops_core/plugins/cs/adapter/family_cisco_prepare.py",
@@ -99,6 +106,9 @@ SECURITY_MODULES = {
     ),
     "netops-helper": (
         "netops_helper/proxy.py", "netops_helper/engine.py", "netops_helper/engine_config.py",
+        "netops_core/plugins/ar/read/hproxy.py", "netops_core/plugins/cs/read/proxy.py",
+        "netops_core/plugins/ft/read/proxy_plan.py", "netops_core/plugins/ft/read/slots.py",
+        "netops_core/plugins/ru/read/proxy_ruckus.py", "netops_core/plugins/xt/read/proxy_extreme.py",
         "netops_helper/engine_locate.py", "netops_helper/engine_overview.py", "netops_helper/engine_page.py",
         "netops_helper/engine_probes.py", "netops_helper/engine_tables.py", "netops_helper/engine_triage.py",
         "netops_core/plugins/cs/read/family_cisco_config.py", "netops_core/plugins/cs/read/family_cisco_engine.py",
@@ -107,16 +117,18 @@ SECURITY_MODULES = {
         "netops_core/plugins/cs/read/family_cisco_transport.py", "netops_core/plugins/cs/read/family_cisco_triage.py",
         "netops_core/plugins/ar/read/family_eos_engine.py", "netops_core/plugins/ar/read/family_eos_page.py",
         "netops_core/plugins/ar/read/family_eos_proxy.py", "netops_core/plugins/ar/read/family_eos_tables.py",
-        "netops_core/plugins/ar/read/family_eos_triage.py", "netops_helper/family_extreme_engine.py",
-        "netops_helper/family_extreme_page.py", "netops_helper/family_fortinet_config.py",
-        "netops_helper/family_fortinet_engine.py", "netops_helper/family_fortinet_locate.py",
-        "netops_helper/family_fortinet_page.py", "netops_helper/family_fortinet_tables.py",
-        "netops_helper/family_fortinet_transport.py", "netops_helper/family_fortinet_triage.py",
+        "netops_core/plugins/ar/read/family_eos_triage.py",
+        "netops_core/plugins/xt/read/session_steps.py", "netops_core/plugins/xt/read/page_exos.py",
+        "netops_core/plugins/xt/read/page_fabric_engine.py", "netops_core/plugins/ft/read/config_read.py",
+        "netops_core/plugins/ft/read/session_steps.py", "netops_core/plugins/ft/read/engine_steps.py",
+        "netops_core/plugins/ft/read/locate.py", "netops_core/plugins/ft/read/page_fortinet.py",
+        "netops_core/plugins/ft/read/tables_fortinet.py", "netops_core/plugins/ft/read/planned.py",
+        "netops_core/plugins/ft/read/transport_probe.py", "netops_core/plugins/ft/read/triage_steps.py",
         "netops_core/plugins/ju/read/family_junos_config.py", "netops_core/plugins/ju/read/family_junos_engine.py",
         "netops_core/plugins/ju/read/family_junos_page.py", "netops_core/plugins/ju/read/family_junos_proxy.py",
         "netops_core/plugins/ju/read/family_junos_tables.py", "netops_core/plugins/ju/read/family_junos_transport.py",
-        "netops_core/plugins/ju/read/family_junos_triage.py", "netops_helper/family_linux_page.py",
-        "netops_helper/family_ruckus_engine.py", "netops_helper/family_ruckus_page.py",
+        "netops_core/plugins/ju/read/family_junos_triage.py", "netops_core/plugins/lx/read/page_linux.py",
+        "netops_core/plugins/ru/read/ssh_ruckus.py", "netops_core/plugins/ru/read/page_ruckus.py",
     ),
     "netops-core": (
         "netops_core/audit.py", "netops_core/ssh.py", "netops_core/session.py",
@@ -189,17 +201,17 @@ def discovered_modules(package: Path) -> tuple[str, ...]:
     return tuple(sorted(modules))
 
 
+def module_path(component: str, module: str) -> Path:
+    """The source file of a measured module; a component may also measure modules of the shared Core package."""
+    owner = "netops-core" if module.startswith("netops_core/") else component
+    return ROOT / "components" / owner / "src" / module
+
+
 MODULES = dict(SECURITY_MODULES)
 # A plugin module that a component lists above is measured there, not a second time with the other plugins.
 MODULES["netops-core"] += tuple(
     module for module in discovered_modules(ROOT / "components/netops-core/src/netops_core")
     if not any(module in listed for listed in SECURITY_MODULES.values()))
-
-
-def module_path(component: str, module: str) -> Path:
-    """The source file of a measured module; a component may also measure modules of the shared Core package."""
-    owner = "netops-core" if module.startswith("netops_core/") else component
-    return ROOT / "components" / owner / "src" / module
 
 
 def _source_path() -> str:
@@ -464,11 +476,70 @@ def record(baseline: dict, component: str, results: list[ModuleResult]) -> None:
                       min_percent=_floor(100.0 * covered / counted if counted else 100.0))
 
 
+def update_modules(baseline: dict, changes: list[str]) -> None:
+    """Refresh only named paths. A split can repeat its source, a merge can repeat its target."""
+    groups = baseline["components"]
+    recorded = {name: (component, entry) for component, group in groups.items()
+                for name, entry in group["modules"].items()}
+    owners = {}
+    for component, names in MODULES.items():
+        for name in names:
+            if name in owners:
+                raise ValueError(f"{name} is measured more than once")
+            owners[name] = component
+
+    sources = {}
+    for change in changes:
+        old, sep, new = change.partition("=")
+        if not sep:
+            new = old
+        if old not in recorded:
+            raise ValueError(f"no recorded floor for {old}")
+        if new not in owners:
+            raise ValueError(f"{new} is not measured, check SECURITY_MODULES")
+        sources.setdefault(new, set()).add(old)
+        sources.setdefault(old, set()).add(old)
+
+    for name, parents in sources.items():
+        if name in recorded:
+            del groups[recorded[name][0]]["modules"][name]
+            parents.add(name)
+        if name not in owners:
+            # An automatically discovered plugin may remain after its last handler moved.
+            path = module_path(recorded[name][0], name)
+            if path.exists() and branches_of(path.read_text(encoding="utf-8")):
+                raise ValueError(f"{name} still has branches but is no longer measured")
+            continue
+        owner = owners[name]
+        count = len(branches_of(module_path(owner, name).read_text(encoding="utf-8")))
+        floor = max(recorded[parent][1]["min_percent"] for parent in parents)
+        result = {"branches_in_source": count, "branches": count, "min_percent": floor}
+        # Retain exact measurements on a rename. Do not invent a covered count for a changed split.
+        if len(parents) == 1:
+            previous = recorded[next(iter(parents))][1]
+            if previous["branches_in_source"] == count:
+                result = previous.copy()
+        groups[owner]["modules"][name] = result
+
+
+def module_diff(changes: list[str]) -> str:
+    """Print a reviewable patch without writing the shared baseline or running any suite."""
+    before = BASELINE.read_text(encoding="utf-8")
+    baseline = json.loads(before)
+    update_modules(baseline, changes)
+    after = json.dumps(baseline, indent=2, sort_keys=True) + "\n"
+    path = BASELINE.relative_to(ROOT).as_posix()
+    return "".join(difflib.unified_diff(before.splitlines(True), after.splitlines(True),
+                                        "a/" + path, "b/" + path))
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("components", nargs="*", default=sorted(MODULES), help="components to measure (default: all)")
     parser.add_argument("--min", type=float, default=None, help="component floor in percent (default: the recorded baseline)")
     mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--module-diff", nargs="+", metavar="[FROM=]TO",
+                      help="print a baseline patch for named modules without running pytest")
     mode.add_argument("--report-only", action="store_true", help="print the table, never fail on coverage")
     mode.add_argument("--write-baseline", action="store_true", help="record the measured floors in the baseline file")
     mode.add_argument("--check-coverage-dir", type=Path, metavar="DIR",
@@ -483,6 +554,16 @@ def main(argv: list[str] | None = None) -> int:
                         help="pytest processes per component, one test module each (default: $%s or 1)"
                         % JOBS_ENVIRONMENT)
     arguments = parser.parse_args(argv)
+    if arguments.module_diff:
+        if (arguments.components != sorted(MODULES) or arguments.min is not None or arguments.baseline != BASELINE
+                or arguments.json or arguments.log_dir or arguments.pytest_arg or arguments.coverage_data_dir
+                or arguments.jobs is not None):
+            parser.error("--module-diff accepts only module paths or moves")
+        try:
+            sys.stdout.write(module_diff(arguments.module_diff))
+        except (ValueError, OSError) as error:
+            parser.error(str(error))
+        return 0
     if arguments.jobs is None:
         try:
             arguments.jobs = int(os.environ.get(JOBS_ENVIRONMENT) or 1)

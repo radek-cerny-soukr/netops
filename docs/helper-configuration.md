@@ -127,7 +127,7 @@ A `helper` section may also hold `read_inventory`, `sftp_roots`, `rate_limit`, `
 }
 ```
 
-`read_inventory` lists the values an MCP caller may pass as query parameters. 460 of the 1313 catalogue queries take a parameter. `read_query_catalog` names the kind and the inventory category of each parameter. An inventory-bound parameter (394 queries have one) must match a value listed in the target's inventory category, character for character. A query counts in each group for which it has a matching parameter. The rules for literal, lookup and other special parameters follow.
+`read_inventory` lists the values an MCP caller may pass as query parameters. 460 of the 1314 catalogue queries take a parameter. `read_query_catalog` names the kind and the inventory category of each parameter. An inventory-bound parameter (394 queries have one) must match a value listed in the target's inventory category, character for character. A query counts in each group for which it has a matching parameter. The rules for literal, lookup and other special parameters follow.
 
 The ten `ruckus_zoneflex` queries have no caller parameters. The WLAN and client reads select validated WLAN IDs discovered on the enrolled AP. See [ZoneFlex standalone](../components/netops-helper/docs/vendor-cli-references/ruckus-zoneflex.md).
 
@@ -191,7 +191,7 @@ The other optional fields:
 | `inventory_groups` | list of names such as `["lab-a", "edge"]` | 1–8 unique names per target matching `^[a-z0-9][a-z0-9_.-]{0,31}$`. Reserved names are `switch`, `router`, and `firewall`. | absent (no membership) | named groups for `network_overview` target selection |
 | `read_inventory` | object of the categories above, each a list of strings | 256 values per category, 4096 for `schema_paths`; 128 characters per value | `{}` | values allowed as query parameters |
 | `sftp_roots` | list of absolute POSIX paths in canonical form: no trailing `/`, no `//`, no `..`, not `/` itself | 256 unique paths, 2000 characters each | `[]` | `sftp_stat` accepts a root and any path below it whose target, as the SFTP server resolves it, stays below the resolved root |
-| `rate_limit` | `{"requests": N, "window_seconds": S}`, both whole numbers, both keys required | `requests` 1–60, `window_seconds` 1–3600 | 30 requests per 60 seconds | per-target limit on accepted device operations; a follow-up page (`offset` > 0) of `ssh_read` or `schema_read` is not counted; an exceeded limit is refused with `rate_limit` and `retry_after_seconds`. The triage tools (`triage_health`, `triage_routing`, `triage_vpn`, `triage_slb`, `triage_flow`, `wifi_triage`) reserve 10, 5, up to 6 (4 summary and 2 detail, counting only queries enabled on the target), 21, 5 and 7 reads (`wifi_triage` 15 with an enrolled REST token) against this total and a triage sublimit of the same size (`triage_rate_limit` in `target_scope` and `helper_status`); both budgets are checked atomically before acceptance. On Extreme, `triage_port` and `triage_routing`, and `triage_health` on Fabric Engine, reserve reads according to the enabled queries instead. With every query enabled, `triage_port` reserves 16 reads on Switch Engine and 20 on Fabric Engine, `triage_routing` 6 and 10, and `triage_health` 15 on Fabric Engine, so a lower `requests` always refuses them |
+| `rate_limit` | `{"requests": N, "window_seconds": S}`, both whole numbers, both keys required | `requests` 1–60, `window_seconds` 1–3600 | 30 requests per 60 seconds | per-target limit on accepted device operations; a follow-up page (`offset` > 0) of `ssh_read` or `schema_read` is not counted; an exceeded limit is refused with `rate_limit` and `retry_after_seconds`. The triage tools (`triage_health`, `triage_routing`, `triage_vpn`, `triage_slb`, `triage_flow`, `wifi_triage`) reserve 10, 5, up to 6 (4 summary and 2 detail, counting only queries enabled on the target), 21, 5 and 7 reads (`wifi_triage` 15 with REST, or 9 without REST and 17 with REST when [AP port checks](#fortiap-uplink-in-wi-fi-triage) are enabled) against this total and a triage sublimit of the same size (`triage_rate_limit` in `target_scope` and `helper_status`); both budgets are checked atomically before acceptance. On Extreme, `triage_port` and `triage_routing`, and `triage_health` on Fabric Engine, reserve reads according to the enabled queries instead. With every query enabled, `triage_port` reserves 16 reads on Switch Engine and 20 on Fabric Engine, `triage_routing` 6 and 10, and `triage_health` 15 on Fabric Engine, so a lower `requests` always refuses them |
 | `fortios_output_standard_verified` | `true` or `false` | — | `false` | FortiOS `ssh_read`, `schema_read` and `fortios_diagnostics` are refused while it is `false` |
 | `role_boundary` | `"catalogue"` | only with `account_role: "admin-bounded"`, which is accepted only for `ssh_platform: "ruckus_unleashed"`, `"ruckus_zoneflex"`, `"fortios"`, `"fortiadc"`, `"fabric_engine"`, `"exos"`, `"cisco_ios"`, `"cisco_xe"` or `"cisco_nxos"`; the three Cisco platforms limit it to fixed reads (see [Privileged Cisco and Junos reads](#privileged-cisco-and-junos-reads)), `fabric_engine` to [fixed privileged reads](../components/netops-helper/docs/vendor-cli-references/extreme-fabric-engine.md#accepted-reads), and `exos` to the configuration tools | absent | required companion of `admin-bounded`; refused with `read-only` |
 | `snmp_credential` | `null` or the name of a vault record of kind `snmpv3-authpriv` (a legacy `snmp-community` record is refused by both SNMP tools with replacement instructions) | — | `null` | `target_scope` reports it as `snmp_enrolled`; an `snmpv3-authpriv` record (SHA256, AES128) enables `snmp_get` for 1 to 20 known OIDs and [`snmp_walk`](../components/netops-helper/docs/tools.md#snmp-table-reads) for supported tables within the target UDP egress scope; `snmp_enrolled` is false for a legacy record; SNMPv1, SNMPv2c, noAuthNoPriv and authNoPriv are not supported |
@@ -596,6 +596,30 @@ peer topologies are not established by the inactive/empty captures: active NX-OS
 vPC, EOS MLAG and Switch Engine MLAG remain documentation-derived coverage; a refusal is
 not an empty successful topology. Existing FortiSwitch MCLAG reads keep their
 separately measured 224E-POE scope.
+
+## FortiGate DHCP range usage
+
+Call `ssh_read(target=alias, platform="fortinet", query="dhcp_range_usage")`
+without query parameters. Enable `dhcp_range_usage`, `dhcp_reservations` and
+`dhcp_leases_all` in `helper.enabled_queries`. The SSH account needs access to
+`get system status`, `show system dhcp server` and `execute dhcp lease-list`
+(including CLI execute permission). The two source reads share one pinned
+session, a verified VDOM and a 55-second budget including cleanup. A refused
+lease read gives an incomplete result, never a count of zero leases.
+
+Each entry in `dhcp_range_usage` identifies the VDOM, server, interface and
+inclusive IPv4 range. Helper counts unique leases still active at the device
+time read just before the lease list. To calculate `free_dynamic`, it subtracts
+the union of leased, excluded and reserved addresses from the range size.
+`usage_percent` is the unavailable share. An active reservation counts only
+once. The separate `assign` and `block` counts do not reserve addresses.
+
+Check `complete`, paging and each row's `status` before using the estimates.
+Missing or conflicting device time, scope changes and unreadable sources
+prevent a reliable count. Disabled, overlapping or ambiguous ranges have no
+estimates. Helper redacts both inputs and returns range data without client
+names, MACs or descriptions. Treat range boundaries and interface names as
+private network data. See [multi-VDOM reads](#fortios-multi-vdom-reads).
 
 ## FortiOS multi-VDOM reads
 
@@ -1053,6 +1077,41 @@ name alone, including a built-in profile name, is insufficient evidence.
 Section captures remain section-only. Available redacted configuration remains
 usable when rights or coverage cannot be proved.
 
+## FortiADC sessions and persistence by real server
+
+Use `fortios_diagnostics` with `target`, `recipe="session_list"` or
+`recipe="persistence_list"`, `address` set to an enrolled virtual server
+and `interface=""`. Enable `system_status`, list the recipe in
+`read_inventory.diagnostic_recipes` and the virtual server in
+`read_inventory.diagnostic_virtual_servers`. The SSH login must be able to
+inspect, set and clear the temporary diagnostic filter and list the table.
+The measured account used `account_role: "admin-bounded"` and
+`role_boundary: "catalogue"`. Enrollment grants no additional device rights.
+
+| Optional argument | Accepted value |
+|---|---|
+| `real_server` | Exact case-sensitive name, 1–63 ASCII letters, digits, underscores, dots or hyphens, starting with a letter or digit. Only these two recipes accept it. |
+| `source_address` | One client IPv4 in `addresses` or a canonical /16 to /32 within `lookup_prefixes`. Through /30 the filter selects usable hosts. |
+| `count` | 1–50 rows, default 3 |
+| `timeout` | 1–10 seconds for the list, default 10 |
+| `max_bytes` | 1,000–16,384 bytes, default 16,000 |
+
+Helper refuses a pre-existing filter. It verifies the virtual server and
+optional client filter, validates all returned rows, then matches `real_server`
+locally before applying `count`. It never sends that name to the CLI.
+Compare `loaded_records`, `matched_records` (only with the selector) and
+`returned_records`. Zero matches can leave just the header even when
+`header_only` is false. That flag describes the source table. Check
+`count_truncated` for additional matches.
+
+The 55-second limit includes connection waits, retries and 30 seconds reserved
+for cleanup. Helper clears its own filter and checks the original state.
+Require `cleanup="verified"` and `complete=true` before interpreting a result.
+A filter mismatch, timeout or unverified cleanup leaves no usable match count
+or rows. If the byte limit cuts filtered output, Helper withholds both text
+and rows. It redacts the selector and string fields. The remaining endpoint
+addresses and names are sensitive. Treat device text as untrusted.
+
 ## FortiADC object configuration views
 
 On the verified FortiADC-KVM 7.6.7 build0676, config_read accepts
@@ -1143,6 +1202,35 @@ the full snapshot for secrets before returning a page. Unfiltered pages retain
 their existing interface and behavior. Configuration comparison always uses the
 unfiltered views in the effective mode.
 
+## FortiAP uplink in Wi-Fi triage
+
+Call `wifi_triage` on a FortiOS target with `system_status` enabled and
+exactly one of `mac` (lower-case, colon-separated), `ip` (canonical IPv4)
+or `name` (exact hostname, case-insensitive, requires REST). Use
+`summary=true` for the short view. Full history uses `history_limit`
+(1–500, default 100) and `history_offset` (0–8,000,000, default 0). Enable
+`wifi_ap_status` for the AP identity and allow SSH access to the controller's
+LLDP detail and port statistics diagnostics. To request port verification,
+enable **both** `switch_lldp_port` and `managed_switch_port_stats` and populate
+**both** `read_inventory.managed_switches` and `read_inventory.managed_switch_ports`.
+Otherwise Helper omits `chain.switch_port`.
+
+With port checks, each page reserves **9 reads without REST or 17 with REST**.
+A target limit of 7 or 8 without REST or 15 or 16 with REST cannot admit even
+one page. Without port checks the costs remain 7 and 15. At 30 reads per
+60 seconds only one 17-read page fits. The 55-second limit includes audit
+and cleanup. Waiting for the SSH connection, reading and sampling share
+the first 49 seconds.
+
+In full and summary results, `chain.switch_port.status="confirmed"` requires
+one enrolled candidate, reciprocal LLDP identity and matching statistics.
+Link, speed and cumulative counters describe the AP uplink. They do not
+establish a client's wired path or change the RF verdict. If confirmation
+fails, expect `status="unknown"`, a reason and `complete=false`. A timeout
+also sets `complete=false`, even if cleanup finishes late after an `ok`
+audit entry. Success can omit `complete`. Protect the returned device
+identifiers and counters. See [Wi-Fi evidence and limits](fortios-wifi-rest.md#managed-fortiap-uplink).
+
 ## Optional FortiOS Wi-Fi REST access
 
 Before enrollment complete the [FortiGate administrator checklist](fortios-wifi-rest.md#create-access-on-fortigate):
@@ -1173,8 +1261,8 @@ substitute for the correct port. Non-root VDOM selection is also unsupported. Ap
 
 The proxy injects the token only for `wifi_clients`, `wifi_aps_live`, `wifi_rogue`
 and `wifi_triage`; it never returns it. `target_scope` exposes only
-`fortios_wifi_rest_enrolled` and the effective `fortios_rest_port`, never the credential value. Existing targets without
-a token keep their SSH behavior; the three REST tools return `unsupported`.
+`fortios_wifi_rest_enrolled` and the effective `fortios_rest_port`, never the credential value. Without a token the three REST tools return
+`unsupported`. SSH triage can still check an enrolled AP uplink.
 See [MCP verification](fortios-wifi-rest.md#verify-access),
 [troubleshooting](fortios-wifi-rest.md#troubleshooting) and
 [rotation/revocation](fortios-wifi-rest.md#rotate-and-revoke).
@@ -1305,7 +1393,7 @@ webhook); no real webhook was called.
 
 ## Helper capability overview
 
-Named queries against enrolled targets, using a catalogue of **1,313 query templates across 13 platform profiles** (`linux`, `fortinet`, `exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`, `juniper_junos`, `juniper_junos_els`, `ruckus_unleashed`, `ruckus_zoneflex`, `fortiadc`). The `ssh_read` catalogue excludes arbitrary CLI, debug activation, packet capture, shells, configuration writes and software installation. Its only running, startup or full configuration reads are Ruckus Unleashed `config_settings` and Fabric Engine `snapshot` and `snapshot_vlan`. In `standard` mode, these return all sections of `show config` on Unleashed or typed JSON Lines on Fabric Engine, with secret values masked. The default `strict` view can hide additional lines or values. Fabric Engine snapshots require `config_access: [read]`, an `admin-bounded` catalogue enrollment, verified classic mode and a local `rw` or `rwa` role. The NX-OS installer precheck `upgrade_impact` is available by explicit target opt-in. Selected FortiSwitch queries read enrolled managed-switch state and configuration. Separately, `fortios_diagnostics` offers bounded sniffer and flow diagnostics, and `config_read` offers opt-in configuration capture. Each query accepts its documented parameter types and enrollment scope. See the [query catalogue](../components/netops-helper/docs/query-catalog.md) and [parameter exceptions](helper-configuration.md#optional-helper-fields).
+Named queries against enrolled targets, using a catalogue of **1,314 query templates across 13 platform profiles** (`linux`, `fortinet`, `exos`, `fabric_engine`, `cisco_ios`, `cisco_xe`, `cisco_nxos`, `arista_eos`, `juniper_junos`, `juniper_junos_els`, `ruckus_unleashed`, `ruckus_zoneflex`, `fortiadc`). The `ssh_read` catalogue excludes arbitrary CLI, debug activation, packet capture, shells, configuration writes and software installation. Its only running, startup or full configuration reads are Ruckus Unleashed `config_settings` and Fabric Engine `snapshot` and `snapshot_vlan`. In `standard` mode, these return all sections of `show config` on Unleashed or typed JSON Lines on Fabric Engine, with secret values masked. The default `strict` view can hide additional lines or values. Fabric Engine snapshots require `config_access: [read]`, an `admin-bounded` catalogue enrollment, verified classic mode and a local `rw` or `rwa` role. The NX-OS installer precheck `upgrade_impact` is available by explicit target opt-in. Selected FortiSwitch queries read enrolled managed-switch state and configuration. Separately, `fortios_diagnostics` offers bounded sniffer and flow diagnostics, and `config_read` offers opt-in configuration capture. Each query accepts its documented parameter types and enrollment scope. See the [query catalogue](../components/netops-helper/docs/query-catalog.md) and [parameter exceptions](helper-configuration.md#optional-helper-fields).
 
 | Tool | Behavior |
 |---|---|
@@ -1333,7 +1421,7 @@ Named queries against enrolled targets, using a catalogue of **1,313 query templ
 | `triage_flow` | IPv4 flow evidence on FortiOS (route, policy and session) and on IOS and IOS XE (enrolled ingress interface and addresses; RIB, CEF, ingress ACL and policy routing). Incomplete input or a missing device result can limit the verdict. |
 | `triage_vpn` | One enrolled FortiOS IPsec tunnel, with selector state, traffic and error counters, routing and IKE context. |
 | `wifi_clients` / `wifi_aps_live` / `wifi_rogue` | Live FortiOS clients with RSSI/SNR, managed AP state and rogue/interfering observations through a separate RO REST token; fixed GETs, certificate pin or CA, no writes; see [setup and security](fortios-wifi-rest.md) |
-| `wifi_triage` | Bounded client triage for FortiOS, Ruckus Unleashed and Cisco Catalyst 9800. A FortiOS hostname lookup reports `identity_trust: client_supplied`. Available association, RF and history evidence varies with the controller. |
+| `wifi_triage` | Bounded client triage for FortiOS, Ruckus Unleashed and Cisco Catalyst 9800. FortiOS can also verify the [FortiAP uplink](#fortiap-uplink-in-wi-fi-triage). A FortiOS hostname lookup reports `identity_trust: client_supplied`. Available association, RF and history evidence varies with the controller. |
 | `triage_slb` | One enrolled FortiADC virtual server through pool, members, health checks, TLS, WAF and DoS with sourced findings. |
 | `fortiswitch_overview` | FortiGate-managed switch inventory and runtime state through the enrolled read-only REST scope. |
 | `firewall_policy_hits` | FortiOS policy hit counters with an optional unused-only view. |
@@ -1341,7 +1429,7 @@ Named queries against enrolled targets, using a catalogue of **1,313 query templ
 | `triage_nxos_path` | Correlates NX-OS interface and IPv4 path evidence. |
 | `vpc_compare` | Compares vPC state across two enrolled NX-OS targets. |
 
-Each target has its own scope (enabled queries, egress addresses and ports, optional SFTP roots) and a per-target rate limit (default 30 requests per 60 seconds; the triage tools also have a sublimit of the same size; `triage_health`, `triage_routing`, `triage_vpn`, `triage_slb` and `network_overview` report progress). The account must be independently verified as read-only on the device; the JSON declaration alone does not restrict it.
+Each target has its own scope (enabled queries, egress addresses and ports, optional SFTP roots) and a per-target rate limit (default 30 requests per 60 seconds; the triage tools also have a sublimit of the same size; `triage_health`, `triage_routing`, `triage_vpn`, `triage_slb` and `network_overview` report progress). Verify read-only permissions independently on the device. Where broader privileges are necessary, follow the [account boundaries](../components/netops-helper/docs/read-only-accounts.md) for `admin-bounded`. The JSON declaration alone cannot restrict the device account.
 
 `netops check-intent <plan>` checks one intent plan from the `helper.intent` entries of the inventory through `switch_read` on the HTTPS MCP endpoint, prints a JSON result and exits `0` for `pass`, `1` for `fail` and `2` for `incomplete`. With `--notify` and a webhook in `NETOPS_DISCORD_WEBHOOK`, a `fail` result makes one attempt to send a summary of the mismatches to Discord; `notification` reports the result. It changes no device.
 

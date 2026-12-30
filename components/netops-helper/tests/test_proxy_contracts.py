@@ -793,13 +793,17 @@ def check_query_authority_and_typed_pre_auth(
         "fortiadc": 43,
     }
     assert module.PLATFORM_MAP == expected_aliases
+    approved = json.loads((ROOT.parent / "netops-core/tests/fixtures/approved_queries.json").read_text())
+    original = {platform: set(names) for platform, names in module.READ_QUERY_NAMES.items()}
+    for query in approved:
+        original[query["platform"]].remove(query["name"])
     assert {
         platform: len(names)
-        for platform, names in module.READ_QUERY_NAMES.items()
+        for platform, names in original.items()
     } == expected_counts
     name_contract = "\n".join(
         f"{platform}:{name}"
-        for platform, names in sorted(module.READ_QUERY_NAMES.items())
+        for platform, names in sorted(original.items())
         for name in sorted(names)
     )
     # The Switch Engine names carry the profile exos since 1.0.25 (xt-id); 1.0.27 adds two ZoneFlex reads and Linux
@@ -819,7 +823,7 @@ def check_query_authority_and_typed_pre_auth(
     assert hashlib.sha256(slot_contract.encode()).hexdigest() == (
         "3180080ee5db042d3d5e713eb4beac06bd0051e3f72aeadc03b00f1b5a02cf72"
     )
-    assert sum(map(len, module.READ_QUERY_NAMES.values())) == 1312
+    assert sum(map(len, original.values())) == 1312
     # The fixed Linux overview read is declared in the catalogue but is not a general query name of the proxy.
     from netops_helper.query_catalog import READ_QUERIES
     assert "overview_link_statistics" in READ_QUERIES["linux"]

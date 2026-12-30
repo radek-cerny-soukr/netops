@@ -45,6 +45,15 @@ class Services:
     undated_event: type[Exception]
 
 
+def bind_transport(auth, *, make, policy_hits, rest_error, converting, **services):
+    """Bind the policy parser to the refusal class used by the monitor reader."""
+    def hits(rows):
+        with converting():
+            return policy_hits(rows, RestError=rest_error)
+
+    return make(auth=auth, **services, policy_hits=hits)
+
+
 MONITOR = "/api/v2/monitor/wifi/"
 DEVICES = "/api/v2/monitor/user/device/query"
 WIRELESS_LOG = "/api/v2/log/memory/event/wireless?rows=200&filter=subtype%3D%3Dwireless"

@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from netops_core.api import Rejected
 
-from ..plan import ruckus, ruckus_management_profiles as management
+from ..plan import ruckus, ruckus_management_profiles as management, zoneflex_admin
+
+OWN_PROFILE_PREFIX = zoneflex_admin.PROFILE_PREFIX
+# Unleashed creates the selected WLAN disabled and removes it during the same self-test.
+enrollment__PROBES = {
+    "ruckus": lambda key, probe: ("wlan", "create", {"ssid": probe, "service": "disabled"}),
+}
+enrollment__INTERFACE_PROBES = tuple(enrollment__PROBES)
 
 # the plan fields of the family that the role binds in plan_sha256 after the prechecks
 DIGEST_FIELDS = frozenset(("ruckus_community_tag",))

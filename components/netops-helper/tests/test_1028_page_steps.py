@@ -1,5 +1,4 @@
-"""ssh_read reads a page in fixed steps; what only one family does lives in family_<name>_page.py, for a family with a
-plugin in the page module of the plugin."""
+"""The role orders SSH page steps and loads their implementations from registered layers."""
 
 import ast
 import hashlib
@@ -21,7 +20,7 @@ FAMILIES = {
     "family_linux_page": {"linux"},
     "family_ruckus_page": {"ruckus_unleashed", "ruckus_zoneflex"},
 }
-# The page module of the plugin that holds the code of the steps; the role's file only calls it.
+# The four former adapters now select the plugin implementation directly.
 PLUGINS = {
     "family_extreme_page": ("exos", "read.page_exos"),
     "family_fortinet_page": ("fortinet", "read.page_fortinet"),
@@ -34,13 +33,13 @@ MOVED = {
         'holder["exos_log_history"]', "exos_log_firmware", "_EXOS_TRACEROUTE_TIMEOUT", "read_exos_services",
         'holder["exos_model"]', "log_exos", 'result["platform"] == "exos" and not result["ok"]'),
     "family_fortinet_page": (
-        "ssh_page.queries", "ssh_page.capture_flags", "_fortigate_interface_samples", "ssh_page.labels", "ssh_page.page",
-        "ssh_page.refusal", "ssh_page.payload", "other_vdom_records", "_adc_certificate_inventory",
-        "fortiadc_catalogue.ssh_statistics"),
+        "p.queries = queries()", "capture_flags(query=p.query)", "p.output += samples()", "p.labels = labels(",
+        "p.output, fields = page(", "failure = check(", "p.ft_payload = project(", "other_vdom_records",
+        'query == "certificate_inventory"', 'query in ("slb_vs_overview", "slb_rs_stat")'),
     "family_linux_page": ("redact_linux_radius_clients",),
     "family_ruckus_page": (
-        "ruckus_config_allowlist", "_redact_ruckus_read", "firmware_identity", "_ruckus_firmware_fields",
-        "sanitize_object", 'cache_labels["_ruckus_wifi"]', "_zoneflex_ssh_read"),
+        "allowlist(p.output)", "redact_read(p.output)", "else firmware_identity()", "firmware_fields(*found)",
+        "sanitize_object(p.ruckus_wifi)", 'cache_labels["_ruckus_wifi"]', 'frozenset({"ruckus_zoneflex"})'),
 }
 
 
@@ -51,6 +50,8 @@ def _text(name):
 
 
 def _family(name):
+    if name in PLUGINS:
+        return plugin_host.family_layer(*PLUGINS[name])
     packages = {"family_cisco_page": "netops_core.plugins.cs.read",
                 "family_eos_page": "netops_core.plugins.ar.read", "family_junos_page": "netops_core.plugins.ju.read"}
     return importlib.import_module(packages.get(name, "netops_helper") + "." + name)
@@ -73,11 +74,11 @@ def test_every_family_step_has_its_place_and_every_place_a_family():
     asked = {node.args[1].value for source in (_text("engine_page"), hpage.read_text(encoding="utf-8"))
              for node in ast.walk(ast.parse(source))
              if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_family_step"}
-    offered = {node.name for name in FAMILIES for node in ast.parse(_text(name)).body if isinstance(node, ast.FunctionDef)}
+    offered = {node.name for name in FAMILIES for node in ast.parse(_text(name)).body if isinstance(node, ast.FunctionDef) and not node.name.startswith("_")}
     # A read without the common steps is no step: the platforms that have one are in _STANDALONE_READS.
     assert asked and asked == offered - {"standalone_read"}
     assert {platform: read.__module__.rpartition(".")[2] for platform, read in engine_page._STANDALONE_READS.items()} == {
-        "fabric_engine": "family_extreme_page", "ruckus_zoneflex": "family_ruckus_page"}
+        "fabric_engine": "page_fabric_engine", "ruckus_zoneflex": "page_ruckus"}
 
 
 def test_a_platform_has_at_most_one_family():
@@ -89,10 +90,11 @@ def test_a_platform_has_at_most_one_family():
     assert engine_page._family_step("linux", "payload") is None
 
 
-def test_only_the_common_page_imports_the_family_steps():
+def test_the_role_imports_no_family_steps():
     users = {path.name for path in SOURCE.rglob("*.py") for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
              if isinstance(node, (ast.Import, ast.ImportFrom)) and any(name in ast.unparse(node) for name in FAMILIES)}
-    assert users == {"engine_page.py"}
+    assert not users
+    assert all(not (SOURCE / (name + ".py")).exists() for name in PLUGINS)
 
 
 def _read(monkeypatch, platform, query, text, max_bytes=48000):
@@ -110,9 +112,9 @@ def test_the_family_repairs_the_raw_text_and_the_hash_and_cache_see_the_masked_o
     secret = _target(platform, query).secret
     original = family.vendor_text
 
-    def vendor_text(p):
+    def vendor_text(p, **services):
         seen.append(p.output)
-        return original(p)
+        return original(p, **services)
 
     monkeypatch.setattr(family, "vendor_text", vendor_text)
     raw = "".join("line %d %s\n" % (number, secret) for number in range(400))

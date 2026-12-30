@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import hashlib
 from dataclasses import dataclass
-from pathlib import Path
 
 from netops_core import domain_schema
 from netops_core.audit_management import ManagementRules, fortios_checks
 from netops_core.config.audit_policy import PORT_PROTECTION_PLATFORMS, validate_policy
 from netops_core.config.policy import PolicyError
-from netops_core.rules import (AuditContext, Catalog, EVALUATED, NOT_EVALUATED, RuleEngine,
+from netops_core.rules import (AuditContext, EVALUATED, NOT_EVALUATED, RuleEngine,
                                SECTION_MISSING, signature)
 from netops_admin import config, plugin_host
 from netops_admin.errors import (
@@ -29,16 +28,15 @@ fortios = plugin_host.exports("fortios")
 l1_fortios = plugin_host.ConvertingObject(fortios.l1_fortios, plugin_host.to_role)
 # Each catalogue lives next to the module declaring its checks.
 ENGINES = {os: plugin_host.ConvertingObject(plugin_host.native("audit.engine", os), plugin_host.to_role)
-           for os in ("fortios", "fortiadc")}
-for platform, key, module in (("exos", "exos", checks_exos), ("fabric_engine", "fabric-engine", checks_fabric_engine)):
-    catalog = Catalog(Path(module.__file__).with_name("catalog") / f"{key}.json", legacy=key == "exos")
-    checks = module.checks()
-    if platform == "exos":
-        checks = (*management_exos.declarations(), *checks)
+           for os in checks_fortios.ADMIN_PLATFORMS}
+for platform, key, catalog, checks in checks_exos.admin_catalogs():
     ENGINES[platform] = RuleEngine({key: catalog}, checks, domain_schema)
 # The coverage of the policy rules: the checks come from this registry, the evaluation from Core.
 MANAGEMENT = ManagementRules(fortios_checks(plugin_host.native("audit.engine", "fortios")), management_exos)
-PARSERS = {"fortios": l1_fortios, "exos": l1_exos, "fortiadc": l1_fortios, "fabric_engine": l1_fabric_engine}
+# Preserve the public order, alternating the two families.
+PARSERS = dict(pair for row in zip(checks_fortios.admin_parsers(l1_fortios),
+                                   checks_exos.admin_parsers(l1_exos, l1_fabric_engine), strict=True)
+               for pair in row)
 # These platforms use the port protection policy in Admin prechecks and have no Auditor rule catalog.
 WITHOUT_RULES = PORT_PROTECTION_PLATFORMS
 # Keep the check modules available for the snapshot context and rule contracts.
@@ -72,7 +70,7 @@ TRUSTHOST_RULE = "fortios.mgmt.admin-no-trusthost"
 def _tree(platform, text):
     """The tree the rules read. A FortiOS configuration of the running operation is parsed once for the plan and the
     audit; the rules only read it."""
-    return fortios.shared_tree(text) if platform == "fortios" else PARSERS[platform].parse(text)
+    return fortios.shared_tree(text) if checks_fortios.uses_shared_tree(platform) else PARSERS[platform].parse(text)
 
 
 class Incomplete(Rejected):
@@ -289,24 +287,6 @@ def evaluate(platform, text, policy, table, before=None, context=None):
     return coverage
 
 
-def _member_refusal(policy, port, after):
-    """Why the VLAN allowlist of a link aggregation member refuses the membership state of its master, or None."""
-    if port in policy.get("protected_ports", []):
-        return "the port is protected by the audit policy"
-    allowed = policy.get("port_vlans", {}).get(port)
-    if allowed is None:
-        return "the port has no explicit VLAN allowlist"
-    tagged, untagged = set(after.get("tagged", "").split()), after.get("untagged")
-    outside = sorted(tagged - set(allowed["tagged"]))
-    if outside:
-        return "tagged VLAN %s outside its allowlist" % ", ".join(outside)
-    if untagged and untagged not in allowed["untagged"]:
-        return "native VLAN %s outside its allowlist" % untagged
-    if not untagged and allowed["untagged"]:
-        return "the allowlist expects a native VLAN"
-    return None
-
-
 def check_policy(plan, policy, text, prior=None):
     if not policy or has(plan.get("platform"), "without_policy"):
         return
@@ -336,26 +316,8 @@ def check_policy(plan, policy, text, prior=None):
         "system dhcp server/reserved-address": "system dhcp server/" + key.replace(":", "/reserved-address/"),
         "system dns-database/dns-entry": "system dns-database/" + key.replace(":", "/dns-entry/"),
     }.get("ports" if port_bounce else table)
-    if table == "vlan-membership":
-        if key not in policy.get("port_vlans", {}):
-            raise Rejected(["the selected port has no explicit VLAN allowlist"],
-                           reason_codes=[ADMIN_CONFIGURATION_INVALID])
-        before, after = plan["predicted"]["before"], plan["predicted"]["after"]
-        # the master of a link aggregation changes every port of its group: each member must allow the new state
-        for member in plan.get("lag_members", ()):
-            reason = _member_refusal(policy, member, after)
-            if reason:
-                raise Rejected(["the audit policy of link aggregation member port %s refuses the change: %s"
-                                % (member, reason)], reason_codes=[
-                                    OBJECT_PROTECTED if member in policy.get("protected_ports", [])
-                                    or policy.get("port_vlans", {}).get(member) is not None
-                                    else ADMIN_CONFIGURATION_INVALID])
-        changed = set(before.get("tagged", "").split()) ^ set(after.get("tagged", "").split())
-        # a tagged-only trunk has no native VLAN (1.0.16)
-        if before.get("untagged") != after.get("untagged"):
-            changed |= {name for name in (before.get("untagged"), after.get("untagged")) if name}
-        if {v.casefold() for v in changed} & {v.casefold() for v in policy.get("management_vlans", [])}:
-            raise Rejected(["the change touches a management VLAN"], reason_codes=[OBJECT_PROTECTED])
+    with plugin_host.converting():
+        checks_exos.check_membership_policy(plan, policy)
     for finding in rule_status(plan["platform"], text, plan["device"], policy, table, prior)[0]:
         if target and (finding.object_key == target or finding.object_key.startswith(target + "/")):
             if finding.severity in BLOCKING_SEVERITIES:

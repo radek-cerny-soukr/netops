@@ -1,9 +1,10 @@
 import bisect
+from functools import cache
 import json
 import re
 from netops.redaction_spans import edits, sub, replace, loads, dumps, _JSON_STRING, _boundaries
 from netops_core import credential_attributes
-from netops_core.secret_classes import (CREDENTIAL_HEADS, PLACEHOLDER_STARTS, SECRET_VALUE_LABELS, WEBHOOK_PATH_SECRETS, WEBHOOK_PATH_WORDS,
+from netops_core.secret_classes import (_exos_rules, _ruckus_rules, CREDENTIAL_HEADS, PLACEHOLDER_STARTS, SECRET_VALUE_LABELS, WEBHOOK_PATH_SECRETS, WEBHOOK_PATH_WORDS,
                                        labeled_redaction_spans)
 
 SECRET_FIELDS = frozenset(("authorization", "password", "passphrase", "secret", "token", "access_token", "refresh_token", "auth_context", "private_key", "passwd", "psksecret", "snmp_community", "credentials", "proxy_authorization", "cookie", "set_cookie", "x_api_key", "api_key", "mcp_session_id", "url_query", "auth_pwd", "priv_pwd"))
@@ -66,16 +67,22 @@ SECRET_WORD_VALUE = re.compile(
     r"""(?=[^\s,;"']*(?:[0-9$!@#%^&*+/\\_~]|(?-i:[a-z][A-Z]))))"""
     r"""[^\s,;"'=:|][^\s,;"']*)"""
 )
+
+
 # The SNMP v1/v2c community in CLI syntax: IOS, IOS XE, NX-OS, EOS and Fabric Engine `snmp-server community <value>`,
 # Junos `set snmp community <value>`, net-snmp `rocommunity`/`rwcommunity`, Switch Engine `configure snmp add
 # community readonly|readwrite [encrypted|hex] <value>`. `community` alone is a BGP word (`set community 65000:100`,
 # `policy-options community NAME members …`) and stays.
-SNMP_COMMUNITY_VALUE = re.compile(
-    r"""(?i)((?<![\w-])(?>snmp(?:-server)?[ \t]+community|r[ow]community6?"""
-    r"""|configure[ \t]+snmp[ \t]+add[ \t]+community[ \t]+(?:readonly|readwrite)(?:[ \t]+(?:encrypted|hex))?)[ \t]+)"""
-    r"""(?!string\b|add[ \t]+[^\r\n]*\bname[ \t]*=|create[ \t]+(?=\S))""" + _NOT_PLACEHOLDER +
-    r"""(?:""" + _QUOTED_VALUE + r"""|[^\s,;"'|][^\s,;"']*)"""
-)
+@cache
+def _snmp_community_value():
+    return re.compile(
+        r"""(?i)((?<![\w-])(?>snmp(?:-server)?[ \t]+community|r[ow]community6?"""
+        rf"""|{_exos_rules().COMMUNITY_COMMAND})[ \t]+)"""
+        r"""(?!string\b|add[ \t]+[^\r\n]*\bname[ \t]*=|create[ \t]+(?=\S))""" + _NOT_PLACEHOLDER +
+        r"""(?:""" + _QUOTED_VALUE + r"""|[^\s,;"'|][^\s,;"']*)"""
+    )
+
+
 # Tokens of a known shape, wherever they stand (also without a label): GitHub (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`,
 # `github_pat_`), GitLab (`glpat-`) and Slack (`xoxb-`, `xoxp-` …). The prefix names the kind and stays; the rest is
 # the value. An AWS access key ID (`AKIA…`, `ASIA…`) names an account and stays (secret class credential-attribute,
@@ -86,36 +93,62 @@ KNOWN_TOKENS = (
     re.compile(r"(?<![A-Za-z0-9])(glpat-)[A-Za-z0-9_.-]{20,}"),
     re.compile(r"(?<![A-Za-z0-9])(xox[abposr]-)[A-Za-z0-9-]{10,}"),
 )
-COMMON_SECRET_FORMS = (SECRET_WORD_VALUE, SNMP_COMMUNITY_VALUE, *KNOWN_TOKENS)
+
+
+@cache
+def _common_secret_forms():
+    return (SECRET_WORD_VALUE, _snmp_community_value(), *KNOWN_TOKENS)
+
+
 # One scan decides whether a string can hold any of them or a format character: the rules run only then.
 COMMON_CANDIDATE = re.compile(r"(?i:secret|community)|gh[pousr]_|github_pat_|glpat-|xox[abposr]-|"
                               + FORMAT_CONTROL.pattern)
 
-PATTERNS = (
-    # The label stays, only the value is hidden (`password: [REDACTED]`). A label inside a word stays a label
-    # (`fortitoken`), except sudoers `NOPASSWD:` and the Proxmox token ID handled below.
-    # A vault reference `<vault-secret:NAME>` names a vault entry, not a value. `community` is a secret
-    # only in SNMP syntax, which the Helper masks; a BGP community stays.
-    re.compile(rf"""(?i)((?P<url_token>{_URL_TOKEN_PREFIX})"""
-               r"""|(?<!<vault-)(?<!NO)(?<!PVEAPI)(?:password|passwd|secret|token|snmp[-_ ]?community)"""
-               rf"""\s*(?:=|:)\s*(?:ENC[ \t]+(?=\S))?)(?(url_token){_URL_TOKEN_VALUE}|[^\s,;]+)"""),
-    # a standalone `unset password` carries no value: the rule does not start inside the word `unset` and take the next
-    # line (`next`/`end`); inside other words (`sunset`) the 1.0.6 rule stays. A value on the line of `unset password` is still replaced, as in 1.0.6.
-    re.compile(r"(?im)((?:(?:(?<!un)|(?<=\wun))set|encrypted)\s+(?:password|passwd)\s+"
-               r"|(?<=(?<!\w)un)set\s+(?:password|passwd)[^\S\r\n]+)"
-               r"(?![ \t]*(?:set|unset|encrypted)\s+(?:password|passwd)\s+)[^\r\n]+?"
-               r"(?=(?<![ \t])[ \t]+(?:set|unset|encrypted)\s+(?:password|passwd)\s+|[\r\n]|\Z)"),
-    # The line anchor distinguishes the command from prose. The legacy trailing form can follow other command words.
-    _ENCRYPTED_SECRET_VALUE,
-    re.compile(r"(?im)((?:set|encrypted(?=[ \t]+\S+[ \t]+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|ENC[ \t]+\S+|\S+)[ \t]*\r?$))"
-               r"[ \t]+(?:psksecret|secret|passphrase|auth-pwd|priv-pwd)[ \t]+)[^\r\n]+"),
-    re.compile(r'(?i)("(?:password|passwd|passphrase|secret|token)"\s*:\s*")(?:[^"\\\r\n]|\\.)*(?=")'),
-    re.compile(r"(?im)^([ \t]*passphrase[ \t]*=[ \t]*)[^\r\n]*"),
-    PVE_TOKEN,
-    PASSPHRASE_ASSIGNMENT,
-    ENABLE_CRYPT_VALUE,
-    _ENABLE_TYPED_VALUE,
+
+# The label stays, only the value is hidden (`password: [REDACTED]`). A label inside a word stays a label
+# (`fortitoken`), except sudoers `NOPASSWD:` and the Proxmox token ID handled below.
+# A vault reference `<vault-secret:NAME>` names a vault entry, not a value. `community` is a secret
+# only in SNMP syntax, which the Helper masks; a BGP community stays.
+_LABELED_VALUE = re.compile(
+    rf"""(?i)((?P<url_token>{_URL_TOKEN_PREFIX})"""
+    r"""|(?<!<vault-)(?<!NO)(?<!PVEAPI)(?:password|passwd|secret|token|snmp[-_ ]?community)"""
+    rf"""\s*(?:=|:)\s*(?:ENC[ \t]+(?=\S))?)(?(url_token){_URL_TOKEN_VALUE}|[^\s,;]+)"""
 )
+
+
+@cache
+def _patterns():
+    return (
+        _LABELED_VALUE,
+        # a standalone `unset password` carries no value: the rule does not start inside the word `unset` and take the next
+        # line (`next`/`end`); inside other words (`sunset`) the 1.0.6 rule stays. A value on the line of `unset password` is still replaced, as in 1.0.6.
+        re.compile(r"(?im)((?:(?:(?<!un)|(?<=\wun))set|encrypted)\s+(?:password|passwd)\s+"
+                   r"|(?<=(?<!\w)un)set\s+(?:password|passwd)[^\S\r\n]+)"
+                   r"(?![ \t]*(?:set|unset|encrypted)\s+(?:password|passwd)\s+)[^\r\n]+?"
+                   r"(?=(?<![ \t])[ \t]+(?:set|unset|encrypted)\s+(?:password|passwd)\s+|[\r\n]|\Z)"),
+        # The line anchor distinguishes the command from prose. The legacy trailing form can follow other command words.
+        _ENCRYPTED_SECRET_VALUE,
+        re.compile(r"(?im)((?:set|encrypted(?=[ \t]+\S+[ \t]+(?:\"[^\"\r\n]*\"|'[^'\r\n]*'|ENC[ \t]+\S+|\S+)[ \t]*\r?$))"
+                   r"[ \t]+(?:psksecret|secret|passphrase|auth-pwd|priv-pwd)[ \t]+)[^\r\n]+"),
+        re.compile(r'(?i)("(?:password|passwd|passphrase|secret|token)"\s*:\s*")(?:[^"\\\r\n]|\\.)*(?=")'),
+        _ruckus_rules().PASSPHRASE_ASSIGNMENT,
+        PVE_TOKEN,
+        PASSPHRASE_ASSIGNMENT,
+        ENABLE_CRYPT_VALUE,
+        _ENABLE_TYPED_VALUE,
+    )
+
+
+def __getattr__(name):
+    # Keep the original tables accessible without loading other families at import time.
+    if name == "SNMP_COMMUNITY_VALUE":
+        return _snmp_community_value()
+    if name == "COMMON_SECRET_FORMS":
+        return _common_secret_forms()
+    if name == "PATTERNS":
+        return _patterns()
+    raise AttributeError(name)
+
 
 # A vault reference names a vault entry (`<vault-secret:NAME>`, `<vault-passphrase:NAME>`); it is no secret value,
 # also as the value of a secret key.
@@ -200,7 +233,7 @@ def redact_common_secret_forms(text, mask="[REDACTED]"):
     (common_secret_form_redaction_spans)."""
     if COMMON_CANDIDATE.search(text) is None:
         return text
-    for pattern in COMMON_SECRET_FORMS:
+    for pattern in _common_secret_forms():
         changes = [(start, end, text[start:end] if low is None else text[start:low] + mask + text[high:end])
                    for start, end, low, high in common_secret_form_redaction_spans(text, pattern)]
         if changes:
@@ -358,7 +391,7 @@ def _replacement(match):
     prefix = match.group(1) if match.re.groups else ''
     if _VAULT_REFERENCE_VALUE.fullmatch(match[0][len(prefix):]):
         return match[0]
-    if match.re is PATTERNS[0]:
+    if match.re is _LABELED_VALUE:
         if match["url_token"] and match[0][len(prefix):] == "<REDACTED>":
             return match[0]
         if _ANCHORED_LABEL.search(match.string, max(0, match.start() - 64), match.start()):
@@ -384,7 +417,7 @@ def redact(value, secrets=()):
                 field_path = path + [str(clean_key)]
                 # In an embedded document a key that redaction changed, or one that a text rule would continue past
                 # its colon (`"set password ":`), hides its own value; the rest of the document stays.
-                if clean_key != key or (encoded and any(pattern.search(dumps(str(key)) + ':') for pattern in PATTERNS[:2])):
+                if clean_key != key or (encoded and any(pattern.search(dumps(str(key)) + ':') for pattern in _patterns()[:2])):
                     cleaned.append((clean_key, '[REDACTED]'))
                     paths.append(field_path)
                     continue
@@ -447,12 +480,12 @@ def redact(value, secrets=()):
             for secret in sorted(known, key=len, reverse=True):
                 output = replace(output, secret, "[REDACTED]")
             output = private_keys(output)
-            for pattern in PATTERNS:
+            for pattern in _patterns():
                 output = sub(pattern, _replacement, output)
             if common:
                 # COMMON_CANDIDATE already selected this string: the rules run without a second scan (no rule matches
                 # a text without a candidate, so the result is that of redact_common_secret_forms).
-                for pattern in COMMON_SECRET_FORMS:
+                for pattern in _common_secret_forms():
                     changes = [(start, end, output[start:end] if low is None
                                 else output[start:low] + "[REDACTED]" + output[high:end])
                                for start, end, low, high in common_secret_form_redaction_spans(output, pattern)]

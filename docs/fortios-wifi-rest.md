@@ -8,7 +8,7 @@ A laboratory measurement on 2026-11-08 used a FortiGate-80F active-passive HA pa
 
 The live capture contained two managed APs, two clients and 32 rogue APs. Anonymized excerpts are regression fixtures in `components/netops-helper/tests/fixtures/fortios_80f_802_wifi_rest_*.json`. A read-only recheck on 2026-11-09 received HTTP 200 from all seven GETs, confirmed the all-read `netops-api-ro` profile and matched the selected GUI certificate fingerprint to the HTTPS DER hash; it did not test narrower permissions, writes or HA failover. A later permission-isolation measurement on 2026-11-09 verified the minimum
 `wifi read` + `loggrp read` profile below, with the other groups `none`, all seven
-GETs 200 and write-method attempts 403. Other FortiOS versions/models are not qualified by that measurement; missing/changed fields remain unknown and unsuccessful or non-root envelopes are refused. `wifi_triage` retains its exact 80F 8.0.2 build0251 SSH parser qualification and never returns a healthy verdict.
+GETs 200 and write-method attempts 403. Other FortiOS versions/models are not qualified by that measurement; missing/changed fields remain unknown and unsuccessful or non-root envelopes are refused. The `wifi_triage` firmware check recognizes the 80F on 8.0.2 build0251 and 8.0.3 build0253. Triage never returns a healthy verdict. See the [separate uplink measurement](verified-support.md#fortiap-uplink-through-fortilink).
 
 ## What is read
 
@@ -39,7 +39,7 @@ subtype; otherwise `invalid_response` is reported. No free-form filter is accept
 
 `wifi_aps_live(target, summary=false, limit=100, offset=0, max_bytes=16000)` reads managed APs and summary; `summary=true` shortens each AP to identity, state, client count and a few numbers per radio (channel, clients, channel utilisation, TX retries, noise floor, interfering and rogue counts) and marks the result `view: "summary"`. `wifi_rogue(target)` reads rogue and interfering APs. With a token, client reads cost three target requests, AP reads two, and relevant neighbor reads four. A client row whose MAC is missing or invalid is skipped and counted in `unparsed_rows`; the other rows are returned. Without a token all three return `ok: false`, `error_code: unsupported` and enrollment guidance without contacting the device and consume only the ordinary one-slot proxy budget.
 
-`wifi_triage(target, mac=...)` or `wifi_triage(target, ip=...)` (add `summary=true` for the short form: verdict, findings, `missing`, `checked` and the deciding facts only) adds three live client snapshots about three seconds apart when the target has a token. It uses current AP/radio/SSID for the controller chain, reads rogue and interfering neighbors, and keeps historical events separate. A unique live IP match can resolve a MAC missing from ARP. `chain.live_client` carries live RSSI/SNR; `chain.live_sources` names endpoint, capture time and content hash. Every failed or missing signal snapshot remains explicit in `missing`, even when a later snapshot recovers. A failed REST read, absent client or absent signal fields keeps an explicit missing item; SSH diagnostics still run. The switch port remains unavailable.
+`wifi_triage(target, mac=...)` or `wifi_triage(target, ip=...)` (add `summary=true` for the short form: verdict, findings, `missing`, `checked` and the deciding facts only) adds three live client snapshots about three seconds apart when the target has a token. It uses current AP/radio/SSID for the controller chain, reads rogue and interfering neighbors, and keeps historical events separate. A unique live IP match can resolve a MAC missing from ARP. `chain.live_client` carries live RSSI/SNR; `chain.live_sources` names endpoint, capture time and content hash. Every failed or missing signal snapshot remains explicit in `missing`, even when a later snapshot recovers. A failed REST read, absent client or absent signal fields keeps an explicit missing item; SSH diagnostics still run. See [Managed FortiAP uplink](#managed-fortiap-uplink) for optional switch evidence.
 
 ## Security boundary
 
@@ -47,7 +47,7 @@ subtype; otherwise `invalid_response` is reported. No free-form filter is accept
 - Bearer token lives in the existing private role vault as kind `api-token`. Inventory holds its record name, never the token. Only the trusted proxy injects it into the ephemeral internal authentication envelope for the three tools, `wifi_triage`, `fortiswitch_overview` and `firewall_policy_hits`. Clients cannot supply that envelope.
 - Mandatory exact SHA-256 pin of the DER certificate, or a configured CA with hostname/SAN verification. A pin is checked on the same TLS connection **before** sending Authorization. With both CA and pin configured, both must pass. TLS 1.2 minimum. There is no insecure enrollment mode.
 - Target address and the selected `fortios_rest_port` must satisfy the existing egress policy; DNS is resolved once to permitted IPv4 addresses and the connection uses that address. NetOps 1.0 does not install a host firewall: restrict egress on the host as needed.
-- Each GET has a ten-second connection/read deadline and a 2 MiB response cap, including unknown-length/chunked responses; compressed responses are refused. Calls use the enrolled target rate budget (default 30 requests/60 seconds). Triage reserves seven SSH reads plus eight REST reads when enabled (one client/AP/identity read, two station-only snapshots, one log GET and rogue/interfering GETs). `wifi_clients` reserves three reads, `wifi_aps_live` two, and `wifi_rogue` four (two observations plus client/AP context). The REST transport also limits actual GETs per target, but that counter lives in the memory of one Helper worker process; it is not shared between workers or sessions served by different workers. The proxy budget above is the cross-session limit.
+- Each GET has a ten-second connection/read deadline and a 2 MiB response cap, including unknown-length/chunked responses; compressed responses are refused. Calls use the enrolled target rate budget (default 30 requests/60 seconds). Triage reserves seven SSH reads, or nine for a [managed FortiAP uplink](#managed-fortiap-uplink). REST enrollment adds eight reads for the client, AP, identity, two station-only snapshots, history and the two neighbor lists. `wifi_clients` reserves three reads, `wifi_aps_live` two, and `wifi_rogue` four (two observations plus client/AP context). The REST transport also limits actual GETs per target, but that counter lives in the memory of one Helper worker process; it is not shared between workers or sessions served by different workers. The proxy budget above is the cross-session limit.
 - Audit preflight is mandatory before device access. Each REST read records the fixed GET endpoint, status, operation correlation and sanitized result hash; neither body, Authorization header nor token is audited. Errors expose no response body or exception text from the device. Explicit secret redaction and sensitive-key redaction protect returned data, with proxy redaction as another boundary. Device data remains untrusted input.
 - A read-only API profile and narrow trusthosts are device-side defenses in addition to the client allowlist. Never use a super_admin token for this feature.
 - This token and path are Helper-only. Admin never uses them: Admin has no FortiOS Wi-Fi, WLAN or FortiAP write operation in 1.0.12 (also no restart of a managed FortiAP), and its FortiSwitch port changes run over SSH with the Admin write account, which needs Read/Write for WiFi & Switch Controller ([FortiSwitch ports](admin-configuration.md#fortiswitch-ports-through-fortilink)). The private global backup `admin backup` uses its own HTTPS credential from the operator environment, not this vault entry ([Private global backup](admin-configuration.md#private-global-backup)).
@@ -643,12 +643,37 @@ An error older than the last successfully observed association becomes notice:
 snapshot fails or the client is absent; errors after that association retain
 fault severity. Device/Helper clock skew limits this time comparison.
 
+## Managed FortiAP uplink
+
+On FortiOS enable `switch_lldp_port` and `managed_switch_port_stats` and
+enroll both `managed_switches` and `managed_switch_ports` in `read_inventory`.
+The two additional reads use the existing SSH session. Keep `wifi_ap_status`
+enabled. Helper checks the AP's LLDP report against inventory, verifies the
+AP as the port's neighbor and reads statistics only for that port. The
+REST credential needs no extra permissions.
+
+A confirmed `chain.switch_port` includes the managed switch, port, link,
+speed and cumulative counters. Summary omits the source references.
+An ambiguous or unverifiable port gives `status="unknown"`, a reason and
+`complete=false`. Without the opt-in the port field is absent. An otherwise
+successful call can omit `complete`. The AP link does not determine the
+RF verdict or locate the client on a wired port. Protect the identifiers
+in both views, even after redaction.
+
+Each call has 55 seconds including audit and cleanup. Waiting for the SSH
+session, sampling and reads share 49 seconds. A timeout sets `complete=false`.
+If the deadline expires during cleanup, the audit may already say `ok`.
+
+## Wi-Fi triage budgets and history
 
 Calls on one target are serialized. A triage taking about 25–30 seconds blocks
 other reads of that target until completion; transport delays and signal sampling
 can extend it. Do not expect concurrent polling of the same target during triage.
-With REST and a resolved MAC, the reservation is 15 reads: seven possible CLI
-reads, one client/AP/identity read, two station-only snapshots, one history GET and rogue/interfering GETs. Snapshot starts are
+Without port checks, reserve 7 reads without REST or 15 with REST. With
+port checks, reserve 9 reads without REST or 17 with REST. Limits of 7 or 8
+without REST and 15 or 16 with REST are too low for a single port-check page.
+REST adds eight GETs for the client, AP, identity, two further station
+snapshots, history, rogue APs and interfering APs. Snapshot starts are
 about three seconds apart; slower reads extend the interval. `chain.signal_samples`
 contains actual fetch times, per-snapshot AP/radio and RSSI/SNR min/max/last. A
 missing or failed final sample has last=null, never a copied earlier value. Weak
@@ -679,7 +704,9 @@ result is at most 48 000 bytes**, including findings, significant-history summar
 and paging metadata. The text MCP copy adds transport overhead. `truncated`,
 `page` and `next` report continuation; pass `next.history_limit` and
 `next.history_offset` to the next call with the same selector. Each page rereads
-sources and consumes 15 reads and about 30 seconds; the default rate limit of 30 reads per 60 seconds permits two pages per window. Prefer `summary=true` when full history is unnecessary; compare hashes and window bounds
+sources and reserves the full cost again. At 30 reads per 60 seconds, two
+15-read pages fit in an unused window. A second 17-read page must wait.
+Prefer `summary=true` when full history is unnecessary; compare hashes and window bounds
 to detect changing history. Summary remains bounded to 20 significant groups
 and does not apply these full-history page selectors. Oversized metadata or one
 indivisible event returns `result_too_large`, with no nonadvancing continuation.

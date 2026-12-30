@@ -20,6 +20,7 @@ def categories(findings):
     return sorted({category for category, _ in findings})
 
 
+FORTINET_REPORT_COMMIT = "8c3bd3b660e825d29f992ac3512c308f7318719c"
 ACCEPTED_RELEASE = "1.0.22"
 COMPONENTS = ("netops-helper", "netops-core", "netops-auditor", "netops-admin")
 
@@ -576,6 +577,8 @@ profiles__NXOS_NAME = {"nxos": "NX"}
         # The HA mode and the VDOM were read from both devices. A device with VDOMs disabled is recorded as
         # root, the VDOM that the product reports for it. A managed switch carries the scope of its controller.
         fortinet = [m for m in source["measurements"] if m["device"]["os"] in ("fortiadc", "fortios", "fortiswitch")]
+        # The archived Helper reports below do not establish HA or image identity.
+        fortinet = [m for m in fortinet if m["commit"] != FORTINET_REPORT_COMMIT]
         # The 324G capture (a replay, no live run) was read through the primary of an HA pair.
         replayed = [m for m in fortinet if m["origin"] == "archive"]
         self.assertEqual([(m["device"]["model"], m["kind"], m["release"], m["scope"]["ha"]) for m in replayed],
@@ -604,6 +607,37 @@ profiles__NXOS_NAME = {"nxos": "NX"}
             gaps = sm.live_role_gaps(self.data, release)
             for role in sm.ROLES:
                 self.assertIn(("FortiADC", role, "fortiadc-kvm", build), gaps)
+
+    def test_archived_fortinet_reports_preserve_scope_without_claiming_image_support(self):
+        from release import support_records as records
+
+        source = records.load()
+        rows = [m for m in source["measurements"] if m["commit"] == FORTINET_REPORT_COMMIT]
+        self.assertCountEqual(
+            [(m["device"]["build"], m["operation"], m["scope"]["permissions"], m["cause"]) for m in rows],
+            [("3752", "dhcp_range_usage", "read-only", None),
+             ("0253", "dhcp_range_usage", "admin", None),
+             ("0253", "dhcp_range_usage", "insufficient", "account"),
+             ("0253", "dhcp_reservations", "read-only", None),
+             ("0107", "switch_port", "read-only", None),
+             ("0107", "switch_port", "read-only", "environment"),
+             ("0711", "session_list", "admin", None),
+             ("0711", "persistence_list", "admin", None)])
+        states, additions = records.evaluate(rows, [])
+        self.assertEqual(set(states.values()), {records.UNKNOWN})
+        self.assertFalse(additions)
+        verified = (ROOT / sm.VERIFIED).read_text(encoding="utf-8")
+        for m in rows:
+            self.assertEqual((m["role"], m["origin"], m["kind"], m["digest"]),
+                             ("Helper", "archive", "archive", None))
+            self.assertEqual((m["scope"]["vdom"], m["scope"]["ha"]), ("root", None))
+            self.assertIn(f"Live verification of NetOps {m['release']} on {m['date']}:", verified)
+            self.assertIn(f"(../release/{m['link']})", verified)
+            if m["operation"] == "switch_port":
+                self.assertEqual(m["controller"]["model"], "FortiGate-60F")
+                self.assertEqual(m["scope"]["access"], "managed")
+            if m["device"]["build"] == "0253":
+                self.assertIsNone(m["device"]["model"])
 
     def test_role_cells_name_the_builds_without_live_evidence(self):
         """A grouped row names which builds have replay evidence and which have no evidence."""

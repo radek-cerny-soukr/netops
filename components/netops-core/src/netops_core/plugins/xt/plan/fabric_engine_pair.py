@@ -47,6 +47,10 @@ class Peer:
         return admin._protection(self.device, config, self.writer, self.checker)
 
 
+def approval_device(peers):
+    return peers[0].get("device") if isinstance(peers, list) and peers and isinstance(peers[0], dict) else None
+
+
 def requests(table, op, key, peers, reason, user_request, request_id, endpoint_impact):
     if (table not in fabric.PAIR_PROFILES or len(peers) != 2 or endpoint_impact != key
             or any(not isinstance(peer, dict) or set(peer) != {"device", "changes"}

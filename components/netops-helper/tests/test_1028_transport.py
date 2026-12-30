@@ -13,7 +13,7 @@ from netops_core.api import Family
 from netops_helper import engine
 
 SOURCE = Path(engine.__file__).resolve().parent
-PLUGINS = {"extreme": "exos", "linux": "linux", "ruckus": "ruckus"}
+PLUGINS = {"fortinet": "probe", "extreme": "exos", "linux": "linux", "ruckus": "ruckus"}
 HOOKS = {
     "cisco": ("trace_output", "exec_options", "banner_stderr", "expected_stderr", "prompt_read", "cli_refused",
               "keep_identity", "log_clock", "require_log_clock"),
@@ -24,9 +24,9 @@ HOOKS = {
     "linux": ("note_journal_denied",),
     "ruckus": ("refuse_direct_read", "cli_refused"),
 }
-# What the shared step still names: the planned EXOS session. EOS capture is selected by its plugin.
+# Shared transport steps do not select a platform by name.
 LEFT = {
-    "_exec_command": {"exos"}, "_exec_read": set(), "read_from_device": set(), "_cli_refused": set(),
+    "_exec_command": set(), "_exec_read": set(), "read_from_device": set(), "_cli_refused": set(),
     "__init__": set(), "_check_identity": set(), "_verified_read": set(), "_ssh_read_state": set(),
     "_read_inventory": set(), "host_key_line": set(),
 }
@@ -36,7 +36,7 @@ def family(name):
     if name in PLUGINS:
         return registry.layer(Family[name.upper()], f"read.transport_{PLUGINS[name]}")
     packages = {"cisco": "netops_core.plugins.cs.read", "junos": "netops_core.plugins.ju.read"}
-    return importlib.import_module(f"{packages.get(name, 'netops_helper')}.family_{name}_transport")
+    return importlib.import_module(f"{packages[name]}.family_{name}_transport")
 
 
 def functions(name):

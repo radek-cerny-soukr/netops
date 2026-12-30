@@ -7,7 +7,7 @@ import functools
 import json as json
 import re
 from typing import Iterable
-from netops.redaction import (COMMON_CANDIDATE, COMMON_SECRET_FORMS, PASSPHRASE_ASSIGNMENT,
+from netops.redaction import (COMMON_CANDIDATE, PASSPHRASE_ASSIGNMENT,
                               common_secret_form_redaction_spans)
 from netops.redaction_spans import Marked as Marked, dumps as dumps
 from netops import redaction_spans as _spans
@@ -76,18 +76,18 @@ _WRAPPED_ACCOUNT_TYPE = re.compile(r"(?:" + _SECRET_TYPE + r")[ \t]+", re.I)
 AAA_SERVER_KEY = re.compile(
     r"(?im)^([ \t]*(?:tacacs|radius)-server[ \t]+key(?:[ \t]+[067](?=[ \t]+\S))?[ \t]+)" + _LINE_CREDENTIAL
 )
-# EXOS local accounts with an encrypted password.
-EXOS_ACCOUNT_SECRET = re.compile(
-    r"(?im)^([ \t]*(?:configure[ \t]+account|create[ \t]+account[ \t]+(?:admin|user))[ \t]+\S+"
-    r"[ \t]+encrypted[ \t]+)" + _LINE_CREDENTIAL
-)
+
+
+@deferred.once
+def _exos_account_secret():
+    return _exos().account_secret(_LINE_CREDENTIAL)
 
 
 @deferred.once
 def _account_rules():
     rules = _hcfg()
     patterns = rules.sanitize___ACCOUNT_SECRETS(
-        AAA_SERVER_KEY, EXOS_ACCOUNT_SECRET, _SECRET_TYPE=_SECRET_TYPE, _LINE_CREDENTIAL=_LINE_CREDENTIAL)
+        AAA_SERVER_KEY, _exos_account_secret(), _SECRET_TYPE=_SECRET_TYPE, _LINE_CREDENTIAL=_LINE_CREDENTIAL)
     return patterns, rules.sanitize___ACCOUNT_REPLACE(patterns[1])
 
 
@@ -96,12 +96,14 @@ _ACCOUNT_HINT = re.compile(r"(?i)username|enable|(?:tacacs|radius)-server|accoun
 
 @deferred.once
 def _log_command():
+    from .device_logs import _extreme_logs
+
     return re.compile(
-        r"(?im)%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)"
-        r"|\b(?:CLI[ -]command|logged command|executed command|command (?:executed|entered|logged))"
+        "(?im)" + layer(Family.CISCO, "read.log_cisco").IOS_LOG_COMMAND
+        + r"|\b(?:CLI[ -]command|logged command|executed command|command (?:executed|entered|logged))"
         r"[ \t]*[:=][ \t]*(?P<explicit>[^\r\n]*)"
         + layer(Family.JUNIPER, "read.hcfg")._LOG_COMMAND
-        + r"|\bUser ran:[ \t]*(?P<voss>[^\r\n]*)"
+        + "|" + _extreme_logs().FABRIC_LOG_COMMAND
     )
 
 
@@ -168,6 +170,13 @@ _LOG_STEPS = {
 _LOG_LAST_STEPS = {"linux": lambda output: _linux().mask_shell_commands(output)}
 
 
+@deferred.once
+def _common_secret_forms():
+    # The SNMP pattern resolves a plugin. Publish the complete ordered tuple only on first use.
+    from netops import redaction
+    return redaction.COMMON_SECRET_FORMS
+
+
 def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str = "") -> str:
     """Preserve captured log text except for credential values and terminal controls."""
     output = strip_terminal_controls(output.replace("\r\n", "\n").replace("\r", "\n"))
@@ -194,7 +203,7 @@ def redact_device_log(output: str, secrets: Iterable[str] = (), *, platform: str
     # netops.redaction.redact_common_secret_forms applies them (redaction_spans.edits, not the tracked edits of this
     # module).
     if COMMON_CANDIDATE.search(output) is not None:
-        for pattern in COMMON_SECRET_FORMS:
+        for pattern in _common_secret_forms():
             changes = [(start, end, output[start:end] if low is None
                         else output[start:low] + "<REDACTED>" + output[high:end])
                        for start, end, low, high in common_secret_form_redaction_spans(output, pattern)]
@@ -220,7 +229,7 @@ def redact_cisco_sa_keys(text: str) -> str:
 
 
 DYNAMIC_PSK_STATE = re.compile(r"(?i)[ \t]*dynamic[ \t]+psk[ \t]*=[ \t]*(?:enabled|disabled)[ \t]*\r?")
-RUCKUS_PASSPHRASE = re.compile(r"(?im)^([ \t]*passphrase[ \t]*=[ \t]*)[^\r\n]*")
+
 
 # FortiOS and FortiADC `ENC <value>`: the rule (pattern, decision, replacement) is the Fortinet plugin's
 # (`sanitize.FORTI_ENC`, `sanitize.replace_forti_enc`). The plugin is asked when the rule runs, not when this module is
@@ -267,9 +276,6 @@ def _replace_bare(match: re.Match[str]) -> str:
     return match.group("prefix") + "<REDACTED>"
 
 
-_EXOS_COMMUNITY = re.compile(r'(?im)^(' + _SNMP_PREFIX + r'configure[ \t]+(?:snmp[ \t]+(?:add|delete)[ \t]+community[ \t]+(?:readonly|readwrite|<REDACTED>|\[REDACTED\])|snmpv3[ \t]+(?:add|delete)[ \t]+community)[ \t]+)[^\r\n]+')
-
-
 def _fortinet_snmp_sections():
     """Always use a new section context. A registered plugin with a missing rule must still fail closed."""
     from . import plugin_host
@@ -301,10 +307,7 @@ def _snmp_spans(value):
             spans.append((start, end, 'community'))
     # The `set community` lines and the sections of the Fortinet plugin, in line order (a new context per text).
     spans.extend(rules.snmp_line_spans(value, _fortinet_snmp_sections()))
-    for match in _EXOS_COMMUNITY.finditer(lines):
-        credential = match.group()[len(match.group(1)):].strip()
-        if credential != '<REDACTED>' and not _CREDENTIAL_MARKER.fullmatch(credential):
-            spans.append((match.end(1), match.end(), 'community'))
+    spans.extend(_exos().community_spans(lines))
     return spans
 
 
@@ -345,7 +348,7 @@ def _redact_1_0_8(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(SNMP_STATUS_SECRET, _replace_credential, value)
     value = _hcfg().sanitize___redact_1_0_8(value, type7=True)
     value = sub(PRESHARED_SECRET, _replace_preshared, value)
-    value = sub(RUCKUS_PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
+    value = sub(_ruckus().PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CLI_OPTION_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(BEARER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = _assigned(ASSIGNED_BARE_SECRET, _replace_bare, value)
@@ -378,7 +381,7 @@ def _redact_current(value: str, normalized: tuple[str, ...]) -> str:
     value = sub(PRESHARED_SECRET, _replace_preshared, value)
     value = rules.sanitize___redact_current(value, rules.sanitize__CISCO_TYPE7_SECRET)
     value = sub(PASSPHRASE_ASSIGNMENT, _replace_value, value)
-    value = sub(RUCKUS_PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
+    value = sub(_ruckus().PASSPHRASE, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(CLI_OPTION_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = sub(BEARER_SECRET, lambda match: match.group(1) + "<REDACTED>", value)
     value = _assigned(ASSIGNED_BARE_SECRET, _replace_bare, value)
@@ -630,7 +633,12 @@ def _loaders():
     return _hcfg().sanitize___MOVED(_moved_loaders())
 
 
+_legacy_pattern = deferred.attributes(__name__, EXOS_ACCOUNT_SECRET=_exos_account_secret)
+
+
 def __getattr__(name):
+    if name == "COMMON_SECRET_FORMS":
+        return _common_secret_forms()
     if name == "FORTI_ENC":  # the pattern of the plugin, read when asked for (see `_forti_rule`)
         return _forti_enc_pattern()
     if name == "_LOG_COMMAND":
@@ -658,4 +666,4 @@ def __getattr__(name):
         return _hcfg().sanitize____getattr__(name, module)
     if hasattr(_hcfg(), "sanitize__" + name):
         return getattr(_hcfg(), "sanitize__" + name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    return _legacy_pattern(name)

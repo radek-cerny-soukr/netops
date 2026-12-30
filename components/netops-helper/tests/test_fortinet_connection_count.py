@@ -356,7 +356,7 @@ def test_fortiadc_cleanup_opens_a_single_repair_connection(replay):
                    repair={show: baseline})
     result = engine.fortios_diagnostics(auth, "session_list", "VS_APP_HTTP", "", timeout=1)
     assert (result["ok"], result["state"], result["cleanup"]) == (False, "incomplete", "verified"), result
-    assert verify(2) == ["get system status", show, select, "get system status", f"{prefix} filter clear", show]
+    assert verify(2) == ["get system status", show, select, "get system status", show]
 
 
 def test_vdom_navigation_disconnect_does_not_read_in_unverified_context(replay):

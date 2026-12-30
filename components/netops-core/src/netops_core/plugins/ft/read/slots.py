@@ -94,6 +94,12 @@ VALIDATORS = {
 }
 
 
+def verified_by_listing(kind):
+    from .costs import LISTED_SLOT_KINDS
+
+    return kind in LISTED_SLOT_KINDS
+
+
 def refused(value: str, kind: str) -> bool:
     """True for a value that matches the pattern of its kind but is a word the FortiOS CLI reserves."""
     return kind == "certificate_name" and value.casefold() in {"all", "any", "none", "detail", "details"}

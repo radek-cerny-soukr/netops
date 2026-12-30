@@ -25,6 +25,10 @@ PAIR_PROFILES = frozenset({"virtual-ist", "smlt"})
 ADMIN_PROFILES = frozenset(ADMIN_LIVE_OPERATIONS) | {"vlan-i-sid"}
 
 
+def supports_pair(os, table):
+    return os == "fabric_engine" and table in PAIR_PROFILES
+
+
 ISIS_ENABLE = "router isis enable"
 ISIS_DISABLE = "no router isis enable"
 ISIS_CONFIRMATION = Confirmation(ISIS_DISABLE, "Do you want to continue (y/n) ?")

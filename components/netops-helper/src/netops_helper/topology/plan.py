@@ -29,8 +29,7 @@ def redundancy_specs(scope):
     module = adapter(scope.platform)
     if module is None:
         return {}
-    result = {"system_status": ReadSpec(*plugin_host.capability("history.REDUNDANCY_READ", FORTINET))} \
-        if scope.platform in _fortinet().PLATFORMS else {}
+    result = _fortinet().redundancy_specs(scope.platform, capability=plugin_host.capability, read_spec=ReadSpec)
     for spec in module.plan(scope):
         if "redundancy" in spec.fields and spec.transport == "ssh" and not spec.parameters:
             result[spec.id] = spec
@@ -69,8 +68,7 @@ def plan(scope, arguments):
 
     add("lldp", "lldp_neighbor")
     add("interface", "interface")
-    if profile in CDP_PROFILES:
-        add("cdp", "cdp_neighbor")
+    plugin_host.cs_layer("read.cdp").add_neighbors(profile, add)
     specs.extend(_extreme().edp_steps(scope, ssh_step=ssh_step))
 
     add("port_vlan", "port_vlan")

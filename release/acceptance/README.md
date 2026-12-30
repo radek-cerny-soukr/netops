@@ -13,17 +13,19 @@ Run the disclosure test on the current tree.
 
 ## Offline transfer check
 
-The offline transfer check uses the installed candidate and a fixed export from 1.0.22. To run it against the local 1.0.30 candidate, set `TO_IMAGE=netops-candidate:1.0.30` and `DOCKER` in a copy of `release.env` and run `bash upgrade-check.sh` with that file. The check uses isolated temporary state. It produces no acceptance report and no signed acceptance evidence. A rehearsal cannot serve as release acceptance.
+The offline transfer check uses the installed candidate and a fixed export from 1.0.22. To run it against the local 1.0.31 candidate, set `TO_IMAGE=netops-candidate:1.0.31` and `DOCKER` in a copy of `release.env` and run `bash upgrade-check.sh` with that file. The check uses isolated temporary state. It produces no acceptance report and no signed acceptance evidence. A rehearsal cannot serve as release acceptance.
 
 ## Transfer runs
+
+For the release transfer, export from the stopped 1.0.30 instance and import into an empty 1.0.31 instance before its first start. Re-enroll each listed Admin device. Keep the unchanged source for [rollback](../../docs/quickstart-1.0.md#rollback).
 
 Transfer runs default to rehearsal mode. For release acceptance, pass `--acceptance` and pin `--image` to the candidate repository and index digest. Each container has a 90-second limit. The report includes redacted measurements and is finalized after cleanup and privacy checks.
 
 ## API change declarations
 
-### Expected changes from 1.0.29 to 1.0.30
+### Expected changes from 1.0.30 to 1.0.31
 
-Use `release/acceptance/api-changes-1.0.29-1.0.30.json` as the sole declaration for API comparison, fixture replay and live checks. Append each intentional change in the same commit as the implementation and update the release changelog. Keep existing entries intact. Other readers and separate lists of exceptions fail the source check.
+Use `release/acceptance/api-changes-1.0.30-1.0.31.json` as the sole declaration for API comparison, fixture replay and live checks. Append each intentional change in the same commit as the implementation and update the release changelog. Keep existing entries intact. Other readers and separate lists of exceptions fail the source check.
 
 Use `release.api_changes.read(tree, declaration_path(old, new))` with a Git tree, or `read(None, absolute_path)` for a file. The reader validates the complete document. Check the `from` and `to` versions before comparing. Unknown fields, duplicate keys or changes, and incomplete records are errors.
 

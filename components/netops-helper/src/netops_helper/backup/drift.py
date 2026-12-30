@@ -94,7 +94,8 @@ def compare(auth, arguments):
     except BackupRequired:
         return incomplete("backup_required")
     except (OSError, KeyError, ValueError, RuntimeError) as exc:
-        if str(exc) in (configuration.INCOMPARABLE, configuration.FORTIADC_VISIBILITY_MISMATCH):
+        rules = configuration._comparison_rules()
+        if rules.drift_incomparable(exc, configuration.INCOMPARABLE):
             return incomplete("config_snapshot_incomparable")
         return incomplete("backup_unavailable")
 

@@ -267,7 +267,8 @@ def _os():
         yield _value(Role.HELPER, Kind.QUERY, "triage_health." + name.lstrip("_"), getattr(triage_health, name))
     yield query("triage_routing", triage_routing.run, _routing)
     yield from _public("triage_routing", triage_routing)
-    yield _local("triage_wifi", triage_wifi.run)
+    yield _local("triage_wifi", partial(triage_wifi.run, ap_stats=fortiswitch_ports._ap_stats,
+                                         ap_neighbor=fortiswitch_ports._ap_neighbor))
     yield from _public("triage_wifi", triage_wifi)
     # The Wi-Fi REST reads and the schema read: the role passes what it owns (budget, cache, audit, session) per call.
     yield _value(Role.HELPER, Kind.QUERY, "wifi_rest.Services", wifi_rest.Services)

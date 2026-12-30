@@ -29,7 +29,7 @@ RSSI_DETAIL = ("live client RSSI and SNR come only from a read-only REST token; 
 LOCATE_NOT_CORRELATED = "not_correlated"
 LOCATE_DETAIL = "this triage does not follow the client to its switch port; use locate_endpoint with the client MAC"
 WIFI_REASONS = REASONS | {"not_in_window", "ip_not_in_arp", "ambiguous", "not_listed", "dependency_missing",
-                          RSSI_UNAVAILABLE, LOCATE_NOT_CORRELATED}
+                          RSSI_UNAVAILABLE, LOCATE_NOT_CORRELATED, "neighbor_mismatch"}
 # Helper heuristics, not vendor limits; every finding built on one says so in its fact text.
 BUSY_PERCENT = 70
 RETRY_PERCENT = 20
@@ -178,7 +178,7 @@ def _rest_failure_detail(answer: dict[str, Any]) -> str:
 
 
 def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, name=None, event_read=None, thresholds=None, sample_live=None, enabled_queries=(), neighbor_read=None, pause=time.sleep, monotonic=time.monotonic,
-        plugin_host, wifi_parse, wifi_relevance, checked_thresholds, valid_mac) -> dict[str, Any]:
+        plugin_host, wifi_parse, wifi_relevance, checked_thresholds, valid_mac, deadline=None, read_inventory=None) -> dict[str, Any]:
     """The FortiOS Wi-Fi client triage of the plugin; the role supplies its `plugin_host`, the parsers, the Wi-Fi policy
     and the MAC check for the `triage_wifi.Services` of one call."""
     health = plugin_host.host().triage_health
@@ -192,10 +192,17 @@ def run(read, clock, mac: str | None, ip: str | None, alias: str, live=None, *, 
         compact_event=compact_event, significant_history=significant_history, event_lines=EVENT_LINES,
         rssi_unavailable=RSSI_UNAVAILABLE, rssi_detail=RSSI_DETAIL, locate_not_correlated=LOCATE_NOT_CORRELATED,
         locate_detail=LOCATE_DETAIL)
+    options = {}
+    if deadline is not None:
+        options["deadline"] = deadline
+    if read_inventory is not None:
+        def parse_port(table, text):
+            return plugin_host.plugin_call("fortiswitch_ports.parse", "fortinet", dict(table=table, text=text))
+        options.update(read_inventory=read_inventory, parse_port=parse_port)
     return plugin_host.triage_call("triage_wifi", dict(
         read=read, clock=clock, mac=mac, ip=ip, alias=alias, live=live, name=name, event_read=event_read,
         thresholds=thresholds, sample_live=sample_live, enabled_queries=enabled_queries, neighbor_read=neighbor_read,
-        pause=pause, monotonic=monotonic), services=services)
+        pause=pause, monotonic=monotonic, **options), services=services)
 
 
 def overview(result: dict[str, Any]) -> dict[str, Any]:
@@ -203,7 +210,7 @@ def overview(result: dict[str, Any]) -> dict[str, Any]:
     chain = result["chain"]
     last = (chain["events"] or {}).get("last_event")
     live = chain.get("live_client")
-    carried = {key: result[key] for key in ("error_code", "failed_step", "identity_trust", "firmware_support", "warnings")
+    carried = {key: result[key] for key in ("error_code", "failed_step", "identity_trust", "firmware_support", "warnings", "complete")
                if key in result}
     return {
         **carried,
@@ -213,6 +220,8 @@ def overview(result: dict[str, Any]) -> dict[str, Any]:
         "findings": [{key: item[key] for key in ("id", "severity", "object", "fact", "text", "historical", "fault_level") if key in item} for item in result["findings"]],
         "missing": result["missing"], "checked": result["checked"],
         "chain": {
+            **({"switch_port": {key: value for key, value in chain["switch_port"].items() if key != "sources"}}
+               if "switch_port" in chain else {}),
             "observation": chain["observation"], "association": chain["association"], "signal_samples": {**chain["signal_samples"],
                 "samples": [{k: v for k, v in sample.items() if k != "sources"} for sample in chain["signal_samples"]["samples"]]},
             "client_state": chain["client_state"], "radio_context": {k: v for k, v in chain["radio_context"].items() if k != "source"},

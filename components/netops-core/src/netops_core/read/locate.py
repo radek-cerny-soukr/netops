@@ -1,10 +1,8 @@
 """Cross-platform hostname evidence and LLDP peer classification."""
-import re
+from .. import registry
+from ..api import Family
 
 from .policy import normalize_platform
-
-# FortiAP system names ("FortiAP-231K", "FAP-221E"); the LLDP tables carry no system description.
-AP_NAME = re.compile(r'(?:fortiap|fap)(?![a-z])', re.IGNORECASE)
 
 
 def profile_of(target):
@@ -41,12 +39,12 @@ def verify_lease(evidence, mac):
     return None
 
 
-def peer_kind(neighbor, aliases, hosts=frozenset(), *, addresses, tables):
+def peer_kind(neighbor, aliases, hosts=frozenset(), *, addresses, tables, ap_name=None):
     """What an LLDP neighbour is, from its advertised capabilities and the enrolled targets.
 
     switch: an enrolled target (alias or management address) or a bridge/router;
     phone / ap: telephone (T) or WLAN AP (W) without router (R): clients sit behind it;
-    a WLAN AP that is also a station (FortiAP advertises B,W,R,S) or is named FortiAP/FAP is an ap too;
+    an AP name or a WLAN AP that is also a station takes precedence over bridge/router capabilities;
     unknown: a neighbour that advertises no capabilities cannot be classified;
     endpoint: anything else (station only, other).
     """
@@ -54,7 +52,9 @@ def peer_kind(neighbor, aliases, hosts=frozenset(), *, addresses, tables):
         return 'switch'
     codes = set((tables.capabilities(neighbor.get('capabilities')) or '').split(','))
     codes.discard('')
-    if AP_NAME.match(neighbor.get('neighbor') or '') or 'W' in codes and ('R' not in codes or 'S' in codes):
+    if ap_name is None:
+        ap_name = registry.layer(Family.FORTINET, "read.locate").ap_name
+    if ap_name(neighbor.get('neighbor') or '') or 'W' in codes and ('R' not in codes or 'S' in codes):
         return 'ap'
     if not codes:
         return 'unknown'

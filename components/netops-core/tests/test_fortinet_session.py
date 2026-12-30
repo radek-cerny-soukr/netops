@@ -526,3 +526,23 @@ def test_only_the_bare_unknown_action_marks_a_command_the_profile_denies(fake_ss
     refused = answer != [b"\r\n"]
     assert result.rc == int(refused) and result.refusal == ("device_cli_error" if refused else None)
     assert not result.stdout.strip()
+
+
+def test_optional_certificate_read_translates_only_the_bound_identity_error():
+    from netops_core.api import Unparsed
+    from netops_core.plugins.ft.read.fortiadc_catalogue import certificate_reader
+
+    class Refused(Exception):
+        pass
+
+    def read(target, platform, command):
+        raise target
+
+    checked = certificate_reader(read, Refused)
+    with pytest.raises(Unparsed, match="^identity$") as caught:
+        checked(Refused("identity"), "fortiadc", "listing")
+    assert caught.value.__suppress_context__
+    failure = TimeoutError()
+    with pytest.raises(TimeoutError) as timeout:
+        checked(failure, "fortiadc", "listing")
+    assert timeout.value is failure

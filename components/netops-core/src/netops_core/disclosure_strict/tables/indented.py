@@ -5,15 +5,6 @@ TABLES = {
         'flags': 2,
         'pattern': '\\$(?:1|2[abxy]?|5|6|7|8|9|y|gy|sha1|md5|argon2(?:i|d|id))[$,]',
     },
-    'eos_local_statements': (
-        'aaa authentication login default local',
-        'aaa authorization exec default local',
-        'ip routing',
-        'ipv6 unicast-routing',
-        'no aaa root',
-        'no ip routing',
-        'service routing protocols model multi-agent',
-    ),
     'fixed_sublines': (
         'no shutdown',
         'no switchport',
@@ -43,3 +34,14 @@ TABLES = {
         'pattern': '(?<![0-9A-Za-z_])7[ \\t]+(?:0[0-9]|1[0-5])(?:[0-9A-Fa-f]{2})+(?![0-9A-Fa-f])',
     },
 }
+
+
+class _IndentedTables(dict):
+    def __missing__(self, key):
+        from netops_core import registry
+        from netops_core.api import Family
+
+        return registry.layer(Family.ARISTA, "disclosure.eos_statements").TABLES[key]
+
+
+TABLES = _IndentedTables(TABLES)

@@ -4,7 +4,29 @@ from __future__ import annotations
 
 import re
 
-from netops_core.disclosure.sanitize_rules import _LOG_CLI_VALUE
+from netops_core.disclosure.sanitize_rules import CREDENTIAL_MARKER, _LOG_CLI_VALUE, _SNMP_PREFIX
+
+
+SNMP_CANDIDATE = r"configure[ \t]+snmp(?:v3)?[ \t]+(?:add|delete)[ \t]+community\b"
+_COMMUNITY = re.compile(
+    r"(?im)^(" + _SNMP_PREFIX + r"configure[ \t]+(?:snmp[ \t]+(?:add|delete)[ \t]+community[ \t]+"
+    r"(?:readonly|readwrite|<REDACTED>|\[REDACTED\])|snmpv3[ \t]+(?:add|delete)[ \t]+community)[ \t]+)[^\r\n]+"
+)
+
+
+def account_secret(line_credential: str) -> re.Pattern:
+    return re.compile(
+        r"(?im)^([ \t]*(?:configure[ \t]+account|create[ \t]+account[ \t]+(?:admin|user))[ \t]+\S+"
+        r"[ \t]+encrypted[ \t]+)" + line_credential
+    )
+
+
+def community_spans(lines: str):
+    """Offsets in the caller's length-preserving view, including incomplete command tails."""
+    for match in _COMMUNITY.finditer(lines):
+        credential = lines[match.end(1):match.end()].strip()
+        if credential != "<REDACTED>" and not CREDENTIAL_MARKER.fullmatch(credential):
+            yield match.end(1), match.end(), "community"
 
 
 _LOG_EXOS_COMMAND = re.compile(

@@ -1,9 +1,9 @@
-"""Fortinet account checks on fields read and filtered by the caller."""
+"""Fortinet account queries and rights checks. The caller binds the account used for each read."""
 from __future__ import annotations
 
 import re
 
-from netops_core.api import ANSWER_UNREADABLE, Rejected
+from netops_core.api import ANSWER_UNREADABLE, OBJECT_MISSING, Rejected
 from netops_core.host import HelperConfiguration
 
 from ..disclosure import fortios_redact
@@ -17,10 +17,46 @@ FORTIOS_FIELD = re.compile(r"accprofile|cli-[a-z-]+|[a-z]+grp|wifi")
 FORTIADC_FIELD = re.compile(r"access-profile|is-system-admin")
 NOTHING = re.compile(r"(?!)")
 FORTIOS_WRITE_ROW = "Admin write, firewall policy (FortiOS 7.6.8, cli-script safeguard)"
+SETTING = re.compile(r"^\s*set\s+([A-Za-z0-9_-]+)\s+(.*?)\s*$")
+AREA_VALUE = re.compile(r"none|read|read-write")
+REFUSAL = re.compile(r"not found|command fail|parse error|parsing error|unknown action|permission denied|"
+                     r"not authori[sz]ed|return code", re.IGNORECASE)
+TABLE = "Accounts and least privilege (components/netops-helper/docs/read-only-accounts.md)"
+NOT_FOUND = re.compile(r"not found", re.IGNORECASE)
+NO_SHOW = re.compile(r"unknown action", re.IGNORECASE)
+REMOTE = " (a wildcard, RADIUS or TACACS+ login has no local entry to verify)"
+CLI_SHOW = " (the account does not have cli-show in its access profile)"
+
+
+def _row(platform, row):
+    return 'see the %s row "%s" in %s' % (platform, row, TABLE)
 
 
 def _shown(line, *, configuration: HelperConfiguration):
     return fortios_redact.mask_text(line.strip(), diagnostic=True, configuration=configuration)
+
+
+def _refusal(command, text, entry, *, shown):
+    found = [shown(line) for line in text.replace("\r", "").split("\n") if REFUSAL.search(line)]
+    if found:
+        joined = " | ".join(found)
+        hint = (REMOTE if entry and NOT_FOUND.search(joined) else "") + (CLI_SHOW if NO_SHOW.search(joined) else "")
+        reason = "the device refused %s: %s%s" % (command, joined, hint)
+        if NOT_FOUND.search(joined):  # no local entry, which is no refused read
+            raise Rejected([reason], reason_codes=[OBJECT_MISSING])
+        raise Rejected([reason], reason_codes=["account_rights_unreadable"])
+
+
+def _fields(text, allowed, areas=False):
+    fields = {}
+    for line in text.replace("\r", "").split("\n"):
+        setting = SETTING.match(line)
+        if setting is None:
+            continue
+        name, value = setting.group(1), setting.group(2).strip('"')
+        if allowed.fullmatch(name) or (areas and AREA_VALUE.fullmatch(value)):
+            fields[name] = value
+    return fields
 
 
 def _admin_command(login):
@@ -110,6 +146,41 @@ def fortiadc_check(login, fields, areas, row):
         return WARNING, ("the check account %s has access profile %s with %s; it only reads, %s"
                          % (login, profile, ", ".join(extra), row))
     return OK, "access profile %s: read only" % profile
+
+
+def _read_fortios_profile(login, read):
+    fields = read(_admin_command(login), FORTIOS_FIELD, entry=True)
+    return _fortios_profile(fields, login)
+
+
+def read_fortios_write(login, firmware, read):
+    return fortios_write(login, _read_fortios_profile(login, read), firmware, _row("FortiOS", FORTIOS_WRITE_ROW))
+
+
+def read_fortios_oneshot_write(login, read):
+    profile = _read_fortios_profile(login, read)
+    command = oneshot_command(profile)
+    rights = read(command, FORTIOS_FIELD) if command else {}
+    return fortios_oneshot_write(profile, rights)
+
+
+def read_fortios_check(login, read):
+    profile = _read_fortios_profile(login, read)
+    rights = {} if profile in ADMINISTRATOR_PROFILES else read(_profile_command(profile), FORTIOS_FIELD)
+    return fortios_check(login, profile, rights, _row("FortiOS", "Admin check"))
+
+
+def read_fortiadc_write(login, read):
+    fields = read(_admin_command(login), FORTIADC_FIELD, entry=True)
+    return fortiadc_write(login, fields)
+
+
+def read_fortiadc_check(login, read):
+    fields = read(_admin_command(login), FORTIADC_FIELD, entry=True)
+    areas = {}
+    if fields.get("is-system-admin") != "yes" and fields.get("access-profile") is not None:
+        areas = read(_profile_command(fields["access-profile"]), NOTHING, areas=True)
+    return fortiadc_check(login, fields, areas, _row("FortiADC", "Admin check"))
 
 
 def is_plan(plan):

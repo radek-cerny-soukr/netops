@@ -1,7 +1,8 @@
 """Admin dispatch with per-operation planning, audit and execution services."""
 
+from dataclasses import dataclass
 from functools import partial
-from types import SimpleNamespace
+from types import MappingProxyType, SimpleNamespace
 from typing import Protocol
 
 from netops_core.api import Capability
@@ -21,6 +22,45 @@ from . import (
     fortiadc_admin_session_scope, fortiadc_maintenance, fortiadc_snmp, fortios_maintenance, fortios_restore,
     gate, meta, oneshot, recover, secret_object, undo,
 )
+
+
+@dataclass(frozen=True, slots=True)
+class StepTarget:
+    """Static requirements only. The role binds the inventory, request and journal before dispatch."""
+
+    os: str
+    named_target: str | None = None
+    inventory_object: bool = False
+    record_kind: str | None = None
+    tables: frozenset[str] = frozenset()
+    op: str | None = None
+    native_target: type | None = None
+
+
+TARGETED_STEPS = MappingProxyType({
+    "actions.read_fortios_poe": StepTarget(actions.FORTIOS, named_target="device_name"),
+    "clear.execute_fortios_clear": StepTarget(
+        actions.FORTIOS, tables=frozenset((fortios.SESSION_TABLE,)), op="clear", native_target=fortios.SessionTarget),
+    "exec_fortiadc.run_counter_action": StepTarget(actions.FORTIADC, tables=fortiadc_counter_actions.TABLES, op="clear"),
+    "exec_fortiadc.run_device_action": StepTarget(
+        actions.FORTIADC, tables=fortiadc_maintenance.TABLES | fortiadc_ha_action.TABLES, op="execute"),
+    "certificate-import": StepTarget(actions.FORTIADC, inventory_object=True),
+    "certificate-import.recover": StepTarget(
+        actions.FORTIADC, inventory_object=True, record_kind=certificates.KIND,
+        tables=frozenset((certificates.CERT_TABLE,)), op="create"),
+})
+
+
+def profile_document(os, name):
+    return os in (actions.FORTIOS, actions.FORTIADC) and name.startswith("profile:")
+
+
+def cycle_binding(os, name):
+    """The request type and the only table and verb of this standalone port action."""
+    types = actions.cycle_request_types(os, name)
+    if not types:
+        return None
+    return types, exec_fortios.TABLES[name], "update"
 
 
 class CertificateHost(AdminHost, Protocol):

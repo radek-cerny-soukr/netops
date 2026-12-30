@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+from functools import partial
 
 from netops_core import registry
 from netops_core.api import Family
@@ -163,8 +164,19 @@ def tables__bgp_peers__handle(style):
     return handle
 
 
-def bgp_count(style, other_styles):
-    return style in ('ios', 'nxos', *other_styles)
+def bgp_peer(value, *, count):
+    """State/PfxRcd layout shared by IOS, NX-OS and callers with the same columns."""
+    match = re.fullmatch(r'(\S+)\s+(\d)\s+(\d+(?:\.\d+)?)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+(?:\s+\([^()\s]+\))?)', value)
+    if not match:
+        return None
+    state = match[4]
+    if count and state.isdigit():
+        return match[1], match[3], 'Established', state
+    return match[1], match[3], state, None
+
+
+def bind_bgp(style):
+    return tables__bgp_peers__handle(style), partial(bgp_peer, count=style in ('ios', 'nxos'))
 
 
 def tables__lag_summary__handle(style):

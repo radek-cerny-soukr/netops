@@ -1,5 +1,6 @@
 """Helper services shared by the native catalogue and the configuration readers."""
 
+import json
 from contextlib import contextmanager, nullcontext
 from dataclasses import replace
 from pathlib import Path
@@ -70,7 +71,11 @@ PROFILES = {"arista_eos": 139, "juniper_junos": 94, "juniper_junos_els": 100}
 
 def test_all_helper_families_are_native():
     view = plugin_host.registry()
-    assert len(view.operations) == 1990 and all(op.role is Role.HELPER for op in view.operations)
+    approved = json.loads((Path(__file__).parents[2] / "netops-core/tests/fixtures/approved_queries.json").read_text())
+    additions = {Operation(Role.HELPER, query["os"], query["name"]) for query in approved}
+    assert len(additions) == len(approved) and additions <= view.operations.keys()
+    assert len(view.operations.keys() - additions) == 1990
+    assert all(op.role is Role.HELPER for op in view.operations)
     assert {plugin.id for plugin in view.plugins} == set(api.Family)
     cisco = next(plugin for plugin in view.plugins if plugin.id is api.Family.CISCO)
     assert [system.name for system in cisco.systems] == ["cisco_ios", "cisco_xe", "cisco_nxos"]

@@ -351,7 +351,9 @@ def management_refused(p):
     return p.ios_management_refusal is not None
 
 
-def engine_page___page_refusal(p, *, nxos):
+def engine_page___page_refusal(p, *, nxos=None):
+    if nxos is None:
+        nxos = p.normalized == "cisco_nxos"
     forwarding_failed = (nxos and p.query == "forwarding_ipv4_route"
                          and (p.rc not in (0, None) or re.search(r"(?m)^\s*Cmd exec error\.[ \t]*$", p.cleaned)))
     partial_forwarding = forwarding_failed and not p.refused and re.search(r"(?m)^IPv4 routes for table ", p.cleaned)
@@ -404,8 +406,17 @@ def incomplete_empty(p):
     return p.xe_probe or p.xe_logs_or_details or p.nxos_overlay or p.nxos_operational
 
 
-def management(p):
-    return p.ios_management
+def management_state(p):
+    if p.ios_management:
+        if p.capture_state == "ok" and not p.management_complete:
+            p.capture_state = "unparsed"
+        if p.capture_state == "unparsed":
+            p.page["complete"] = False
+
+
+def management_labels(p, labels):
+    if p.ios_management:
+        labels["_management_complete"] = p.management_complete
 
 
 def engine_page___page_capture_state(p):
@@ -440,36 +451,35 @@ def response_status(p, overlay_failed):
     }
 
 
-def response_warnings(p):
+def response_warnings(p, exit_warnings):
+    warnings = exit_warnings + (["snmp_community_table_unrecognized"] if p.snmp_table_masked else [])
     return {
-        **({"_warnings": (["exit_status_250"] if p.exos_success_250 else [])
-                          + (["snmp_community_table_unrecognized"] if p.snmp_table_masked else [])}
-           if p.exos_success_250 or p.snmp_table_masked else {}),
+        **({"_warnings": warnings} if warnings else {}),
         **({"status": p.management_state} if p.nxos_management else {}),
     }
 
 
-def response_vpc(p, *, nxos):
+def response_vpc(p):
     return ({"vpc": registry.layer(Family.CISCO, "read.switch_vpc").summarize(p.cleaned, p.capture_state)}
-            if nxos and p.query == "vpc_status" else {})
+            if p.normalized == "cisco_nxos" and p.query == "vpc_status" else {})
 
 
-def response_ports(p, *, _engine):
-    return _engine._nxos_ports_read(p.normalized, p.query, p.cleaned, p.parameters, p.capture_state, p.rc, p.verified_device)
+def response_ports(p, *, ports):
+    return ports(p.normalized, p.query, p.cleaned, p.parameters, p.capture_state, p.rc, p.verified_device)
 
 
-def response_routing(p, *, campus, _engine):
+def response_routing(p, *, routing, probe):
     return {
-        **(_engine._ios_routing_read(p.query, p.cleaned, p.parameters, p.capture_state, p.normalized)
-           if campus and not p.xe_probe else {}),
-        **(_engine._ios_xe_probe_result(p.query, p.cleaned, p.parameters, p.capture_state) if p.xe_probe else {}),
+        **(routing(p.query, p.cleaned, p.parameters, p.capture_state, p.normalized)
+           if p.normalized in {"cisco_ios", "cisco_xe"} and not p.xe_probe else {}),
+        **(probe(p.query, p.cleaned, p.parameters, p.capture_state) if p.xe_probe else {}),
     }
 
 
-def response_interfaces(p, *, campus, _engine):
-    return (_engine._ios_ports_read(p.normalized, p.query, p.cleaned, p.parameters, p.capture_state,
-                                    (p.identity_response or {}).get("os_version"))
-            if campus else {})
+def response_interfaces(p, *, ports):
+    return (ports(p.normalized, p.query, p.cleaned, p.parameters, p.capture_state,
+                  (p.identity_response or {}).get("os_version"))
+            if p.normalized in ("cisco_ios", "cisco_xe") else {})
 
 
 def response_diagnostics(p):

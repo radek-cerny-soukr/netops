@@ -76,6 +76,7 @@ EXPECTED = {
     "ha_sync_statistics": ("diagnose sys ha sync-stats", (), True),
     "dhcp_leases": ("execute dhcp lease-list {interface}", (("interface", "interfaces", "fortios_interface"),), True),
     "dhcp_leases_all": ("execute dhcp lease-list", (), True),
+    "dhcp_range_usage": ("show system dhcp server", (), True),
     "dhcp_reservations": ("show system dhcp server", (), True),
     "ipsec_tunnel_statistics": ("diagnose vpn tunnel stat", (), False),
     "ike_statistics": ("diagnose vpn ike stats", (), False),

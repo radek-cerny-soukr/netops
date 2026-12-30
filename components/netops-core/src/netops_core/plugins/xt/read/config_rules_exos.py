@@ -10,6 +10,11 @@ import re
 from .. import module as _layer
 
 PLATFORMS = frozenset({'exos'})
+VERSION_MODULES = {'exos': ('config_exos_adapter', 'config_exos')}
+# The version of the Fabric Engine adapter is tracked even though it has no snapshot reader.
+ADDITIONAL_VERSION_MODULES = {'fabric_engine': ('config_fabric_engine_adapter',)}
+LINE_DIFF_PLATFORMS = IDENTITY_METADATA_PLATFORMS = PLATFORMS
+DIFF_PLATFORMS = MARKER_DIFF_PLATFORMS = ('exos',)
 
 # The EXOS and Fabric Engine modules of the role's table of redaction versions are layers of this plugin.
 _XT_VERSION_LAYERS = {

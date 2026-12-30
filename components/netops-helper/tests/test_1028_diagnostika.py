@@ -15,7 +15,7 @@ FILES = {
     "engine_triage": SOURCE / "engine_triage.py",
     "cisco": PLUGINS / "cs/read/family_cisco_triage.py",
     "eos": PLUGINS / "ar/read/family_eos_triage.py",
-    "fortinet": SOURCE / "family_fortinet_triage.py",
+    "fortinet": PLUGINS / "ft/read/triage_steps.py",
     "junos": PLUGINS / "ju/read/family_junos_triage.py",
     "ruckus": PLUGINS / "ru/read/triage_run_ruckus.py",
     "exos": PLUGINS / "xt/read/triage_run_exos.py",
@@ -25,9 +25,10 @@ MOVED = {
     "cisco": ('removeprefix("cisco_")', "triage.run_nxos", "check_c9800_ha", "_cisco_runbook", "sla_id must be a positive",
               "interface is required for Cisco", "triage.run_c9800"),
     "eos": ("_triage_port_eos",),
-    "fortinet": ('"admin_refused"', '"context_read"', "fortios_vdom.VdomRefused", '"redact_ipsec"', '"diagnose_refusal"',
-                 "filter_events_by_mac", "_remember_wtp_ids", '"vdom_result_fields"', "_fortiadc_diagnose_refused",
-                 "adc_interface_exec_refusal"),
+    "fortinet": ("if admin_refused(", "scoped = context_read(", "return redact_ipsec(", "return diagnose_refusal(",
+                 'sequence_filter.get("mac_literal")', 'p.query == "wifi_ap_status"', 'item["serial"]',
+                 "return vdom_result_fields(", "if diagnose_refused()", 'p.auth.account_role == "read-only"',
+                 "adc_interface_exec_refusal() is not None"),
     "junos": ("Junos routing-engine resources", "engine._junos_triage", "junos_physical_interface"),
     "ruckus": ("_redact_ruckus_read", "RUCKUS_NOT_FOUND", ".run_ruckus(", "_triage_wifi_ruckus"),
     "exos": ("triage.run_exos", "exos_exit_250"),
@@ -77,11 +78,16 @@ def test_the_step_of_a_family_left_the_common_course(name, part):
     assert part not in _text("engine_triage")
 
 
-def test_only_the_common_course_imports_the_family_steps():
+def test_the_role_loads_family_steps_only_through_the_registry():
     names = {FILES[name].stem for name in ("cisco", "eos", "fortinet", "junos")}
     users = {path.name for path in SOURCE.rglob("*.py") for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
              if isinstance(node, (ast.Import, ast.ImportFrom)) and any(name in ast.unparse(node) for name in names)}
-    assert users == {"engine_triage.py"}
+    assert not users
+    assert not (SOURCE / "family_fortinet_triage.py").exists()
+    steps = plugin_host.family_layer("fortinet", "read.triage_steps")
+    assert engine_triage._family("fortinet") is steps
+    assert engine_triage._family("fortiadc") is steps.FORTIADC
+    assert 'plugin_host.capability("fortios_vdom.VdomRefused", "fortinet"' in _text("engine_triage")
 
 
 @pytest.mark.parametrize("tool", SERVED)

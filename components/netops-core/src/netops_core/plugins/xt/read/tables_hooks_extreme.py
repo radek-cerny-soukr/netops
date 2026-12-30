@@ -12,6 +12,28 @@ from netops_core.read import tables as k
 from .tables_exos import EXOS_ROUTING_QUERIES
 
 
+# The order also determines the order of the two route parsers in the catalogue.
+IPV6_ROUTE_QUERIES = (('exos', 'route', 'ipv6_route_table'), ('exos', 'route', 'ipv6_route_table_vr'))
+
+
+def register_tables(bindings, parsers, parse):
+    bindings['exos'] = {
+        'interface': 'ports', 'vlan': 'vlan_summary', 'mac_entry': 'mac_table',
+        'neighbor_l3': 'arp_table', 'neighbor_l3_v6': 'ipv6_neighbors', 'lldp_neighbor': 'lldp_neighbors_detail',
+        'route': 'route_table', 'route_all': 'route_table', 'route_v6': 'ipv6_route_table',
+        'aggregate': 'lacp', 'lag': 'lag_summary',
+    }
+    parsers['exos'] = parse
+
+
+def register_routing(parsers, *, routes, ospf, bgp):
+    for key in IPV6_ROUTE_QUERIES:
+        parsers[key] = routes
+    parsers['exos', 'ospf_neighbor', 'ospf_neighbors'] = lambda table, text: ospf(table, text, family='ipv4')
+    parsers['exos', 'ospf_neighbor', 'ospfv3_neighbors'] = lambda table, text: ospf(table, text, family='ipv6')
+    parsers['exos', 'bgp_peer', 'bgp_summary'] = bgp
+
+
 # ---- request --------------------------------------------------------------------------------------------------
 
 def claim(s, ask):

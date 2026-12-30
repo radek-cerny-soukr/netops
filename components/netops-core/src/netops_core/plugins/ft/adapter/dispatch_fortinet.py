@@ -7,6 +7,7 @@ the role reads the constants when it is imported.
 
 from __future__ import annotations
 
+ADC_EXECUTION_EXPORTS = ("fortiadc_counter_actions", "fortiadc_admin_session_scope")
 FORTIOS_SYSLOG = "log syslogd setting"  # fortios_tab_services.SYSLOG, registered when the registry loads
 # a FortiADC clear changes runtime state only; it reads no full export and Admin compares the
 # configuration by the local SHA-256 of its four-section snapshot with ENC values masked, not by a device checksum
@@ -30,6 +31,15 @@ def adapter(platform, schema, adapters):
 
     key = meta.adapter_key(platform, schema)
     return None if key is None else adapters[key]
+
+
+def execution_plan(module):
+    """Select the schema adapter only for its own execution binding."""
+    if module != "exec_schema_fortios":
+        return None
+    from ..plan import schema_runtime
+
+    return {"format": schema_runtime.FORMAT}
 
 
 def is_schema_plan(plan):

@@ -169,30 +169,6 @@ def check(op_kind, firmware_support, modes, accept, *, platform=None, device=Non
     return {"gate": REFUSED, "gate_basis": None, "refusal": detail}
 
 
-def _measured_operations(platform, firmware, supports, listed) -> dict:
-    """The Linux operations with live evidence on this host, named as in the operations of the doctor. The support of
-    a table is tested only when all its operations are, but a preview decides by the evidence of its own operation.
-    An operation of a service (create@timesyncd) is named only when listed, the operations of the doctor, has it: that
-    service runs on the host."""
-    if platform != "linux":
-        return {}
-    from .registry import tested_identities
-
-    present = {name for names in (listed or {}).values() for name in names}
-    found = {}
-    for row in tested_identities():
-        table, _, operation = (row.function or "").removeprefix("admin_profile:").partition(":")
-        support = supports.get(table)
-        if (row.os, row.build) == (platform, firmware) and support and support["status"] != tested.UNKNOWN \
-                and row.model == support["model"]:
-            name = "%s:%s" % (table, operation)
-            if "@" in operation and name not in present:
-                continue
-            found[name] = (CHANGE, tested.identity_support(
-                platform, firmware, row.model, row.function))
-    return found
-
-
 def doctor(platform, device, firmware, supports, operations=None, *, listed=None, value=DEFAULT,
            commands=None) -> dict:
     """The gate report of the doctor: the mode and, for each table (a change) and for each operation with a firmware
@@ -214,14 +190,18 @@ def doctor(platform, device, firmware, supports, operations=None, *, listed=None
         accept = accepted(platform, _observed(support) or firmware, device, value)
         return check(kind, support, effective, accept, commands=commands)["gate"]
 
+    from . import registry
+    from .api import Family
+
+    policy = registry.layer(Family.LINUX, "plan.support")
+
     def table_gate(support):
-        if platform == "linux" and support["status"] == tested.UNKNOWN:
-            # the version is known, so Admin has no operation of the table on this host (or cannot name the one
-            # running time service): the preview refuses it in every mode, also with an accepted version
+        if policy.table_unavailable(platform, support):
             return UNSUPPORTED
         return decided(CHANGE, support)
 
-    operations = {**(operations or {}), **_measured_operations(platform, firmware, supports, listed)}
+    measured = policy.measured_operations(platform, firmware, supports, listed, registry.tested_identities)
+    operations = {**(operations or {}), **{name: (CHANGE, row) for name, row in measured.items()}}
     report["gate"] = {table: table_gate(support) for table, support in supports.items()}
     report["gate_operations"] = {name: decided(kind, support)
                                  for name, (kind, support) in sorted(operations.items())}

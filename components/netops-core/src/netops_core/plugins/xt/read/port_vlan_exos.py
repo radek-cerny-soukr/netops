@@ -3,11 +3,13 @@ from __future__ import annotations
 
 import re
 
+MEMBERSHIP_QUERY = 'vlan_detail'
+
 # The second read of the shared `port_vlan` table: its records supply the state of a port.
 STATUS_QUERY = 'ports'
 
 
-def exos(text, *, tables, row):
+def exos(text, *, port, scan, row):
     from ipaddress import IPv6Interface
     ports = {}
     current_vlan, membership, in_flags = None, None, False
@@ -89,7 +91,7 @@ def exos(text, *, tables, row):
                 if not 1 <= low <= high <= 4096:
                     return None
                 for number in range(low, high + 1):
-                    name = tables.port(prefix + str(number))
+                    name = port(prefix + str(number))
                     if name in counted:
                         return None
                     counted[name] = '*' in match[1]
@@ -104,7 +106,7 @@ def exos(text, *, tables, row):
             return []
         return None
 
-    _, unknown = tables.scan(text, handle)
+    _, unknown = scan(text, handle)
     close()
     if incomplete:
         unknown.append({'line': len(text.splitlines()), 'text': incomplete[0]})
@@ -119,3 +121,41 @@ def exos(text, *, tables, row):
 def join_status(ports, item):
     if item['name'] in ports:
         ports[item['name']]['oper_status'] = item['oper_status']
+
+
+def join_interfaces(result, *, read_enabled, combine):
+    """EXOS tagging comes from VLAN membership, never from a count of VLANs."""
+    descriptions = read_enabled('ports_description', 'interface')
+    if descriptions is not None:
+        named = {row['name']: row['description'] for row in descriptions['records']}
+        for row in result['records']:
+            if row['name'] in named:
+                row['description'] = named[row['name']]
+        # This auxiliary query intentionally supplies descriptions only.
+        descriptions['coverage']['missing_fields'] = []
+        descriptions['coverage']['complete'] = descriptions['status'] in ('ok', 'empty') and not descriptions['unparsed']
+        descriptions['warnings'] = [w for w in descriptions['warnings'] if w != 'fields_absent_in_catalogue_output']
+        combine(result, descriptions)
+    else:
+        result['warnings'].append('interface_description_join_not_enabled')
+    membership = read_enabled(MEMBERSHIP_QUERY, 'port_vlan')
+    if membership is None:
+        for row in result['records']:
+            row['trunk'] = None
+        result['warnings'].append('interface_vlan_join_not_enabled')
+        result['coverage']['complete'] = False
+        return result
+    members = {row['port']: row for row in membership['records']}
+    for row in result['records']:
+        item = members.get(row['name'])
+        row['trunk'] = bool(item['tagged_vlans']) if item else None
+        row['vlan_id'] = (item['native_vlan'] if item['mode'] == 'trunk' else item['access_vlan']) if item else None
+    combine(result, membership)
+    result['coverage']['parsed_records'] = len(result['records'])
+    result['coverage']['missing_fields'] = [field for field in result['coverage']['missing_fields']
+        if all(row.get(field) is None for row in result['records'])]
+    result['coverage']['complete'] = (result['status'] in ('ok', 'empty') and not result['unparsed']
+        and not result['coverage']['missing_fields'] and membership['coverage']['complete'])
+    if not result['coverage']['missing_fields']:
+        result['warnings'] = [w for w in result['warnings'] if w != 'fields_absent_in_catalogue_output']
+    return result

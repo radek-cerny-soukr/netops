@@ -34,6 +34,11 @@ def _definitions(name):
             names.append(node.name)
         elif isinstance(node, ast.Assign):
             names.extend(target.id for target in node.targets)
+    if name == "engine_values":
+        # These two bindings belong to the part only. Neither is an engine entry point.
+        for binding in ("FORTINET", "_EXTREME_STATE"):
+            names.remove(binding)
+            assert not hasattr(engine, binding)
     return names
 
 
@@ -49,7 +54,7 @@ def test_the_entry_module_defines_only_the_adapters():
 
 def test_every_definition_has_one_place():
     names = [name for module in ("engine", *("engine_" + part for part in PARTS)) for name in _definitions(module)]
-    assert len(names) == 75  # 74 original definitions and the entry module's export hook
+    assert len(names) == 74  # The entry module no longer reexports FORTINET.
     assert len(set(names)) == len(names)
 
 

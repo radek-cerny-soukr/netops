@@ -128,7 +128,7 @@ def test_the_declaration_loads_only_the_layers_of_its_role(family, role):
 def test_the_registry_serves_every_module_of_the_package(family):
     names = rows(family)
     later = {name for owner, name in LATER if owner == family}
-    assert len(names) == len(set(names)) == {"lx": 45, "ru": 64}[family]
+    assert len(names) == len(set(names)) == {"lx": 50, "ru": 69}[family]
     assert set(names) - later == modules(family) - later
     for name in set(names) - later:
         found = registry.layer(FAMILIES[family], name)
@@ -138,7 +138,8 @@ def test_the_registry_serves_every_module_of_the_package(family):
 def test_the_registry_tells_the_families_apart():
     # The names that both plugins have.
     assert set(rows("lx")) & set(rows("ru")) == {"identity.tested_builds", "audit.collect_role", "audit.cli_role",
-                                                 "audit.disclosure_role"}
+                                                 "audit.disclosure_role", "disclosure.class_rules",
+                                                 "read.overview_rules"}
     for family, name in ((Family.LINUX, "plan.ruckus"), (Family.RUCKUS, "plan.common"), (Family.LINUX, "read.edp"),
                          (Family.EXTREME, "plan.common"), (Family.CISCO, "plan.common"), (Family.RUCKUS, "identity")):
         with pytest.raises(KeyError):

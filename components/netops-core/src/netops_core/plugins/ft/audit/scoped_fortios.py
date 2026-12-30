@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING
 
 from netops_core.api import CheckError
 
+from .fortios_rules import FORTIOS_PREFIX, PLATFORM
+
 if TYPE_CHECKING:
     from netops_core.rules import RuleEngine
 
@@ -58,6 +60,22 @@ PRIMARY_PATHS = {
  "unused_up":"system interface",
 }
 INTERFACE_DEPENDENT = frozenset(("dangling_reference","management_fortios_dhcp_subnet"))
+
+
+def empty_catalog(management_rules) -> bool:
+    """Discovery can fail before the policy's required rules are checked."""
+    return not management_rules[PLATFORM]
+
+
+def catalog_coverage(states, policy) -> dict:
+    required = set((policy or {}).get("required_rules", []))
+    coverage = {}
+    for key, (status, reason) in states.items():
+        _scope, rule = json.loads(key)
+        name = rule.removeprefix(FORTIOS_PREFIX) if rule.startswith(FORTIOS_PREFIX) else None
+        coverage[key] = {"status": status, "reason": reason, "required": name is None or name in required}
+    return coverage
+
 
 def _rebase(node,path):
  node.path=path

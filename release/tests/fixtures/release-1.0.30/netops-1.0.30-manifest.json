@@ -1,0 +1,63 @@
+{
+ "build": {
+  "workflow_run_attempt": "1",
+  "workflow_run_id": "52462484103"
+ },
+ "image": {
+  "index_digest": "sha256:d07ff781cbae15aa533988e88f6e9a5fa2a60c98f843c68cf3964321236ed69b",
+  "name": "ghcr.io/radek-cerny-soukr/netops",
+  "platforms": {
+   "amd64": {
+    "digest": "sha256:e73b326494db93edc37829f716b3de7812458d5b7346c4b1dc3b59cdb5318365",
+    "files": {
+     "gate": {
+      "file": "netops-1.0.30-linux-amd64-gate.json",
+      "sha256": "78fa9320798dd2264e4a4d65794148c12242d6781ddf602d160e1e336b3f06e4"
+     },
+     "sbom": {
+      "file": "netops-1.0.30-linux-amd64.cdx.json",
+      "sha256": "6c3f3b584a574d808ac417597f791dd878fea636ce15446daa271ec82ddadf19"
+     },
+     "scan": {
+      "file": "netops-1.0.30-linux-amd64-grype.json",
+      "sha256": "b579c10521e943f74b3c0e97c70b159e39c19952b332f1fd54ee385bb008390b"
+     }
+    },
+    "platform": "linux/amd64",
+    "vulnerability_gate": "needs-assessment"
+   },
+   "arm64": {
+    "digest": "sha256:218b7a4b20cbb32d1e047927acf31f5fec6f849921a75874504037bae3edf934",
+    "files": {
+     "gate": {
+      "file": "netops-1.0.30-linux-arm64-gate.json",
+      "sha256": "8a7eaade588718c06360402b61fb2ff993f043e7f8156162ba6005c06dbe019c"
+     },
+     "sbom": {
+      "file": "netops-1.0.30-linux-arm64.cdx.json",
+      "sha256": "e61b6c0c0a0c82a17c862eca1c3b77ef75a9ee583e072b03bb13adcf1afaad61"
+     },
+     "scan": {
+      "file": "netops-1.0.30-linux-arm64-grype.json",
+      "sha256": "fb7df31ec7bce815b4ec19572190a1d8ed0a8ab23eb19d9ddfda1609f6f632e6"
+     }
+    },
+    "platform": "linux/arm64",
+    "vulnerability_gate": "needs-assessment"
+   }
+  }
+ },
+ "product": "netops",
+ "release_files": {
+  "compose.yaml": "db854007fb4b48e5f1e41d9513700329eeacd37f89aa57a98213f0e96615f64f",
+  "env.example": "1e8809a697f70c8945292bec9f0e037324d0f07dd3a1c3640ce6647d2fcaf4b3"
+ },
+ "release_type": "minor",
+ "schema": "netops-release-candidate/1",
+ "source": {
+  "commit": "f706ebf5320507d049baf05e5d529f11205e4038",
+  "repository": "radek-cerny-soukr/netops"
+ },
+ "version": "1.0.30",
+ "vulnerability_gate": "needs-assessment"
+}

@@ -36,37 +36,32 @@ DEVICE_FIELDS = frozenset((
     "junos_managed_login_users", "managed_accounts", junos_maintenance.WINDOW, "fortios_maintenance",
     "eos_boot_wait_seconds", "fabric_engine_isolated",
 ))
-# system interface and router static change the network path: opt-in and protected system interface
-IPSEC_TABLES = ("vpn ipsec phase2-interface", "ipsec-tunnel")
-NAT_TABLES = ("firewall vip", "firewall ippool")
-# router static6 is on the management path like router static; system dns changes name resolution
-# the SD-WAN members, rules and health checks select the path of the traffic (fortios_path_profiles)
-SDWAN_TABLES = ("system sdwan/members", "system sdwan/health-check", "system sdwan/service")
-PATH_TABLES = ("firewall policy", "system interface", "router static", *IPSEC_TABLES, *NAT_TABLES, "router static6",
-               *SDWAN_TABLES)
 ACCOUNT_NAME = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}")
-CISCO_OPT_IN = _cs.config__CISCO_OPT_IN
-JUNOS_OPT_IN = _junos.config__JUNOS_OPT_IN
-FORTIADC_SNMP_LIFECYCLE = "system snmp user/lifecycle"
-# E15 (1.0.16): the SNMP agent and the URL filter entries change what the device answers or lets through
-E15_TABLES = ("system snmp sysinfo", "webfilter urlfilter/entries", "system snmp community")
-OPT_IN_TABLES = (*JUNOS_OPT_IN, *PATH_TABLES, "firewall service custom", "system dns", "system ntp", "system ntp/ntpserver",
-                 "system admin", *_cs.config__OPT_IN_TABLES, FORTIADC_SNMP_LIFECYCLE, *E15_TABLES)
-FORTIADC_OPT_IN = ("system interface", "router static", "system dns")
-# platforms with a single administrator account: the check reads use the write account in an independent session
-SINGLE_ACCOUNT_PLATFORMS = ("ruckus", "ruckus_zoneflex")
-# platforms whose device entry must list the expected local accounts (the snapshot shows them)
-ACCOUNT_LIST_PLATFORMS = ("exos", "eos", *_cs.config__ACCOUNT_LIST_PLATFORMS, "junos")
-# platforms whose snapshot does not name the full firmware: the device entry states it and the prechecks compare it
-# with the live show version (Junos names it in the "set version" line of its snapshot)
-FIRMWARE_PLATFORMS = ("exos", *_cs.config__FIRMWARE_PLATFORMS, "fabric_engine")
+_ft = plugin_host.family_layer("fortios", "plan.profile_rules_fortinet")
+_xt = plugin_host.family_layer("exos", "adapter.dispatch_extreme")
+PATH_TABLES = _ft.PATH_TABLES
+E15_TABLES = _ft.E15_TABLES
+FORTIADC_OPT_IN = _ft.FORTIADC_OPT_IN
+OPT_IN_TABLES = (_junos.config__JUNOS_OPT_IN + _ft.FORTIOS_OPT_IN
+                 + _cs.config__OPT_IN_TABLES + _ft.ADDITIONAL_OPT_IN)
+
+
+def _platforms(*groups):
+    """Combine the family declarations in inventory order."""
+    return tuple(platform for group in groups for platform in group)
+
+
+# A single account still needs an independent check session.
+SINGLE_ACCOUNT_PLATFORMS = _platforms(plugin_host.family_layer("ruckus", "adapter.dispatch_ruckus").SINGLE_ACCOUNT_PLATFORMS)
+ACCOUNT_LIST_PLATFORMS = _platforms(
+    _xt.ACCOUNT_LIST_PLATFORMS, _eos.config__ACCOUNT_LIST_PLATFORMS, _cs.config__ACCOUNT_LIST_PLATFORMS,
+    plugin_host.family_layer("junos", "adapter.family_junos_profile_rules").ACCOUNT_LIST_PLATFORMS)
+FIRMWARE_PLATFORMS = _platforms(_xt.SWITCH_ENGINE_FIRMWARE, _cs.config__FIRMWARE_PLATFORMS, _xt.FABRIC_ENGINE_FIRMWARE)
 # the Extreme names come from the Core name table through the Admin profile names
 PLATFORM_NAMES = {"exos": PROFILE_NAMES["exos"], "eos": "EOS", **_cs.config__PLATFORM_NAMES,
                   "junos": "Junos", "ruckus": "Ruckus Unleashed",
                   "fabric_engine": PROFILE_NAMES["fabric_engine"],
                   "ruckus_zoneflex": "Ruckus ZoneFlex standalone", "linux": "Linux"}
-JUNOS_SAFEGUARD_SECONDS = _junos.config__JUNOS_SAFEGUARD_SECONDS
-JUNOS_MIN_CONFIRM_MARGIN_SECONDS = _junos.config__JUNOS_MIN_CONFIRM_MARGIN_SECONDS
 NOTIFY_FIELDS = frozenset(("server", "topic_file", "timeout_seconds", "x509_strict"))
 DEFAULT_LIMITS = {
     "export_max_pending": 1000, "export_max_age_seconds": 900, "export_status_max_age_seconds": 120,
@@ -245,18 +240,14 @@ def _device(name, data) -> Device:
             continue
         if _cs.config__opt_in(data, name, table, _require):
             continue
-        platforms, platform_label = family_rule("fortios", "opt_in_platforms")(
-            table, FORTIADC_SNMP_LIFECYCLE, FORTIADC_OPT_IN)
+        platforms, platform_label = _ft.opt_in_platforms(table)
         platforms, platform_label = _cs.config__platforms(table, platforms, platform_label)
         _require(data["platform"] in platforms, "device %s: %s is a %s table" % (name, table, platform_label),
                  field='config.devices[].opt_in', code='opt-in')
     for table in PATH_TABLES:
         if _cs.config__path(data, name, table, opt_in, protected, _require):
             continue
-        _require(table not in opt_in or protected.get("system interface") or
-                 (table in (*IPSEC_TABLES, *NAT_TABLES) and protected.get("interface")),
-                 "device %s: %s changes need protected system interface" % (name, table),
-                 field='config.devices[].protected', code='required')
+        _ft.check_path(table, name, opt_in, protected, _require)
     firmware = data.get("firmware")
     _require(firmware is None or isinstance(firmware, str), "device %s firmware must be a string" % name, field='config.devices[].firmware', code='text')
     _require(data["platform"] not in FIRMWARE_PLATFORMS or firmware, "device %s: %s needs the firmware stated" % (name, PLATFORM_NAMES.get(data["platform"])), field='config.devices[].firmware', code='required')
@@ -326,12 +317,7 @@ def _device(name, data) -> Device:
         _require(isinstance(domains,list) and 1 <= len(domains) <= 64
                  and all(isinstance(x,str) and x and x.isprintable() and len(x.encode()) <= 128 and "%%" not in x for x in domains)
                  and len(set(domains)) == len(domains), "schema VDOM inventory is invalid", field='config.devices[].schema.vdoms', code='vdoms')
-    adc_pin = data.get("fortiadc_https_sha256")
-    _require(("fortiadc_https_port" not in data and "fortiadc_https_sha256" not in data) or
-             (family_has(data["platform"], "HTTPS_PIN") and isinstance(adc_pin, str)
-              and re.fullmatch(r"[a-f0-9]{64}", adc_pin) is not None),
-             "FortiADC certificate management requires a lowercase SHA-256 HTTPS certificate pin",
-             field="config.devices[].fortiadc_https_sha256", code="digest")
+    adc_pin = _ft.https_pin(data, _require)
     maintenance = family_rule("fortios", "fortiadc_maintenance")(data, require=_require, absolute=_absolute)
     management_sources, rescue_admin = family_rule("fortios", "_trusthost_fields")(
         data, accounts, check_address, opt_in, require=_require)

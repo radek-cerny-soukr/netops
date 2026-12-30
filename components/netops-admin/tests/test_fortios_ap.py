@@ -8,7 +8,7 @@ import pytest
 from conftest import WARN_MODES
 from fake_webhook import FakeFortiOSWebhook
 from netops_admin import plugin_host
-from netops_admin import engine, execute, prediction
+from netops_admin import engine, execute
 from netops_core.plugins.ft.plan import fortios, fortios_ap, fortios_lease, fortios_tab_wifi
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.audit_projection import _project_event
@@ -50,7 +50,7 @@ class Wireless(FakeFortiOSWebhook):
         self.disconnections = 0
 
     def snapshot(self):
-        return super().snapshot() + "\n".join(prediction.fortios_text(self.controller)) + "\n"
+        return super().snapshot() + "\n".join(plugin_host.exports("prediction").fortios_text(self.controller)) + "\n"
 
     def check_query(self, command):
         if command.startswith(exec_fortios.SWITCH_INFO + " poe detail "):
@@ -83,7 +83,7 @@ class Wireless(FakeFortiOSWebhook):
                 key = l1_fortios.tokenize(command)[-1]
                 node = self.controller.section(table).entries[key]
                 return "\n".join([f"config {table}", f'    edit "{key}"',
-                                  *prediction.fortios_text(node, "        "), "    next", "end", ""])
+                                  *plugin_host.exports("prediction").fortios_text(node, "        "), "    next", "end", ""])
         return super().check_query(command)
 
     def check_query_status(self, command):

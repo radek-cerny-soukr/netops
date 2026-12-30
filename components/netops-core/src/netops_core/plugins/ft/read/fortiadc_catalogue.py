@@ -121,3 +121,20 @@ def ssh_statistics(platform, query, parameters, offset, result):
             except slb_rules.TriageParseError:
                 pass
     return result
+
+
+def verified_interface_summary(services, commands, *, verify, capture_max_bytes):
+    return verify(commands=commands, operation=services.operation, check_identity=services.check_identity,
+                  read=services.read, refused=lambda output, command: services.cli_refused(
+                      "fortiadc", output, command=command), capture_max_bytes=capture_max_bytes)
+
+
+def certificate_reader(verified_read, identity_error):
+    """An identity refusal makes the optional SSH evidence unavailable."""
+    def read(target, family, command):
+        try:
+            return verified_read(target, family, command)
+        except identity_error as refused:
+            raise Unparsed(str(refused)) from None
+
+    return read

@@ -13,6 +13,15 @@ SOFTWARE = "show software"
 CLI_INFO = "show cli info"
 BOOT_FLAGS = "show boot config flags | include enhancedsecure"
 
+FABRIC_ENGINE_PROMPT = (
+    r"(?P<host>[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}):(?P<slot>[0-9]{1,4})"
+    r"(?:\((?P<context>config(?:-[A-Za-z0-9_.:/ -]{1,96})?|router-[a-z0-9-]+|"
+    r"mgmt:(?:clip|oob|vlan)|(?:elan(?:-tp)?|vxlan):[0-9]+|route-map|mka-(?:profile|keychain))\)#"
+    r"|(?P<exec>[>#]))"
+    r"[ \t]{0,8}"
+)
+PROMPTS = {PLATFORM: (re.compile("^(" + FABRIC_ENGINE_PROMPT + ")"), False)}
+
 _VERSION = r"[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+"
 _SYS_DESCR = re.compile(
     r"\s*SysDescr\s*:\s*(?P<product>[A-Za-z0-9][-A-Za-z0-9 ._+]{0,100})"

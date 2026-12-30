@@ -43,15 +43,16 @@ from netops_core.disclosure.strict_markers import MarkerRegistry
 from netops_core.disclosure_strict import markers
 from netops_core.disclosure_strict.grammars.indented import _Refused
 from netops_core.disclosure.strict_projection import COVERAGE_NONE, Decision, Refusal, hide, keep, values
+from . import marker_rules
 from .tables.forti import TABLES as POLICY_TABLES
 
-from netops_core.disclosure_strict.markers import FORTI_EDIT as EDIT, REGISTRY as _all
+EDIT = marker_rules.EDIT
 
 REGISTRY = MarkerRegistry(
-    {"forti": _all.family_markers["forti"]},
-    {platform: _all.families[platform] for platform in ("fortios", "fortiadc")},
-    v1_lines={"forti": _all.v1_lines["forti"]},
-    value_prefixes=("edit ",),
+    marker_rules.family_markers,
+    {platform: markers.REGISTRY.families[platform] for platform in ("fortios", "fortiadc")},
+    v1_lines=marker_rules.v1_lines,
+    value_prefixes=marker_rules.VALUE_PREFIXES,
 )
 
 UNCLASSIFIED = markers.FORTI_UNCLASSIFIED
@@ -282,7 +283,7 @@ def _only_placeholders(words: list[tuple[str, str]]) -> bool:
 
 def _hides(text: str, platform: str) -> bool:
     """True when text holds a placeholder or a marker: it is not content 1.0.17 verified."""
-    return markers.contains_placeholder(text) or any(marker in text for marker in markers.markers(platform))
+    return markers.contains_placeholder(text) or any(marker in text for marker in REGISTRY.markers(platform))
 
 
 class _Walk:
@@ -348,7 +349,7 @@ class _Walk:
                 out.append(None if visible and not placeholder or (placeholder and stripped.startswith("# ") and
                                                                    markers.is_placeholder_line(stripped[2:]))
                            else _HIDE)
-            elif not stripped or markers.is_hidden_line(self.grammar.platform, line):
+            elif not stripped or REGISTRY.is_hidden_line(self.grammar.platform, line):
                 out.append(None)
             elif self.depth and not stack and self._operational(stripped):
                 self.operational = True

@@ -80,12 +80,29 @@ def is_device_action(target) -> bool:
     return isinstance(target, (adc_ha.HAAction, adc_maintenance.MaintenanceAction))
 
 
-def is_session_clear(request) -> bool:
-    return request.table == fortios.SESSION_TABLE
+class ClearChecks:
+    """Which reads replace the standard safeguards, device prechecks and observation of a clear."""
+
+    def __init__(self, request, target, scoped, *, on_fortios, on_fortiadc):
+        self.adc = target is not None and on_fortiadc
+        local = target is not None and on_fortios
+        self.scope = scoped or (local and request.table == fortios.SESSION_TABLE)
+        self.skip_leftovers = local and request.table == fortios_lease.TABLE
+        self.verified = self.adc or (local and verifies_clear(request))
+        self.client = local and not self.verified
+
+    def unaudited(self, policy):
+        return self.scope and not policy
 
 
-def is_lease_clear(request) -> bool:
-    return request.table == fortios_lease.TABLE
+def defer_tagged_check(on_fortios, action, device, enforced):
+    return (on_fortios and action is not None
+            and (not device.check_address or device.check_address == device.address)
+            and enforced())
+
+
+def prechecks_take_undo(adapter, adc_execution):
+    return adapter is adc_execution
 
 
 def change_count(request) -> int:
@@ -129,9 +146,9 @@ def audited_snapshot(execution, access, platform, saving):
     return None
 
 
-def write_role(applies, access, *, preview, unapproved):
+def write_role(on_fortiadc, access, *, role_action, preview, unapproved):
     """The HA role of a FortiADC that may take the write; None when the check does not apply."""
-    if not applies:
+    if not on_fortiadc or role_action:
         return None
     ha_role = fortiadc.require_ha_write(access, preview=preview)
     if ha_role == "primary" and unapproved:
@@ -174,19 +191,19 @@ def verifies_clear(request) -> bool:
 def verified_clear(execution, access, device, request, target, text, *, on_fortiadc, scope, hostname):
     """(snapshot text, observed state, fields of the clear plan) of a FortiADC clear or of one that verifies_clear.
 
-    scope: (firmware, model, checksum) of a session clear."""
+    scope: the result of clear_scope for a session clear."""
     if on_fortiadc:
         firmware, observed = execution.clear_prechecks(access, device, execution.prompt_spec(hostname), target, text)
         config_text = execution.action_snapshot(access) if isinstance(target, adc_counters.CounterAction) else text
         return config_text, observed, {"firmware": firmware}
     if request.table == fortios.IPSEC_TUNNEL:
         return text, execution.prepare_ipsec(access, device, text, target), {}
-    firmware, model, checksum = scope
+    (model, firmware, _), checksum, _ = scope
     observed = execution.clear_checked_observation(access, target, firmware, protected=device.protected)
     return text, observed, {"firmware": firmware, "model": model, "checksum": checksum}
 
 
-def client_clear(execution, access, device, request, target):
+def observe_client(execution, access, device, request, target):
     """The observed state of a FortiOS clear of one client: a wireless station or a DHCP lease."""
     if request.table == fortios_ap.CLIENT:
         return execution.wireless_station(access, target, device.protected, check=True)
@@ -231,10 +248,10 @@ def bind_api_return(on_fortios, plan, undo_plan) -> None:
         plan["api_return_checksum"] = undo_plan["api_checksum"]
 
 
-def audited_export(applies, step, access, plan):
+def audited_export(on_fortiadc, target, step, access, plan):
     """(export, encrypted fields) of the FortiADC audit read whose fingerprint the plan binds; None when it does not
     apply. step: the role's call of a FortiADC operation."""
-    if not applies:
+    if not on_fortiadc or target is not None:
         return None
     audited = step("compensation.fortiadc_audit_read", access)
     fortiadc_healthcheck.check_audit_references(audited, plan)
@@ -251,6 +268,10 @@ def binds_credentials(plan) -> bool:
 
 def bind_credentials(step, access, plan, tag_key, undo_plan) -> None:
     step("snmp.bind_bundle", access, plan=plan, tag_key=tag_key, previous=undo_plan)
+
+
+def needs_early_approval(on_fortiadc, ticket, saving, target, batch):
+    return on_fortiadc and ticket is None and not (saving or target or batch)
 
 
 def require_early_approval(applies, plan, ha_role, expected_plan) -> None:
@@ -422,6 +443,14 @@ def public_reasons(reasons, raw_text, access) -> list:
 def observed_by_writer(on_fortios, plan) -> bool:
     """An API administrator is observed by the write account, any other object by the check account."""
     return on_fortios and plan["table"] == fortios_tab_admin.API_TABLE
+
+
+def secret_observation(access, text, plan, *, writer, read, match):
+    """Both accounts must independently agree with the snapshot before the first write."""
+    query = access.query_status if writer else access.check_query_status
+    observed, targeted = read(query, plan)
+    check_community(match, text, targeted, plan)
+    return observed
 
 
 def check_community(match, text, targeted, plan) -> None:

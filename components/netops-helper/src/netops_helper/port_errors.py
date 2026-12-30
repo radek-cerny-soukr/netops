@@ -12,7 +12,7 @@ from netops_core.registry import layer
 from netops_core.read import counter_join
 
 from . import plugin_host
-from .normalization import normalize_mac, normalize_port, output_status
+from .normalization import SWITCH_ENGINE_PROFILE, normalize_mac, normalize_port, output_status
 from .query_catalog import READ_QUERIES
 from .read_policy import _validate_slot, enrolled_interface
 
@@ -38,9 +38,9 @@ def record(name):
     return dict.fromkeys(FIELDS) | {'port': normalize_port(name)['name']}
 
 
-def _extreme(profile):
+def _extreme(profile=SWITCH_ENGINE_PROFILE):
     """The Switch Engine rules of the Extreme plugin, or None for another platform."""
-    rules = plugin_host.xt_layer('read.port_errors_exos')
+    rules = plugin_host.family_layer(SWITCH_ENGINE_PROFILE, 'read.port_errors_exos')
     return rules if profile in rules.PROFILES else None
 
 
@@ -50,29 +50,20 @@ def request(profile, interface):
         if interface is not None:
             normalize_port(interface)
         return None, {}, {}
-    extreme = _extreme(profile)
+    selected = _extreme(profile)
     if profile in _ar.PROFILES:
         return _ar.request(interface, normalize_port=normalize_port)
     if profile in _ju.PROFILES:
         def validate(value, query):
             return _validate_slot(value, READ_QUERIES[profile][query].slots['interface'].kind)
         return _ju.request(profile, interface, normalize_port=normalize_port, validate=validate)
-    if not extreme:
+    if _cs.port_errors__supports(profile):
         return _cs.port_errors__request(profile, interface)
-    filters = {}
-    if interface is not None:
-        value = extreme.port(interface)
-        filters['port'] = normalize_port(value)['name']
-    return extreme.QUERY, {}, filters
+    return selected.request(interface, normalize_port=normalize_port)
 
 
 def _metadata(value):
-    # Transport captures can include command echo and a terminal prompt. Never
-    # discard an arbitrary indented line: unknown data must affect coverage.
-    return (value.startswith('show ') or
-            re.fullmatch(r'(?:[\w.-]+@)?[\w.-]+> (?:show |\.\.\.).*', value) or
-            re.fullmatch(r'(?:\* )?[\w.-]+\.\d+ [#>]\s*', value) or
-            re.fullmatch(r'(?:[\w.-]+@)?[\w.-]+[#>]\s*', value))
+    return plugin_host.xt_layer('read.port_errors_exos').metadata(value, other=_ju.port_errors_metadata)
 
 
 # Private key of a parsed row: the counters whose table rows conflict. finalize() turns it into warnings.
@@ -163,7 +154,7 @@ def finalize(result):
 def read(auth, interface, query_read):
     from . import tables
     profile = auth.ssh_platform
-    if profile in _cs.port_errors__PROFILES:
+    if _cs.port_errors__supports(profile):
         return _cs.port_errors__read(auth, interface, query_read)
     query, parameters, filters = request(profile, interface)
 
@@ -188,7 +179,7 @@ def read(auth, interface, query_read):
 
 
 def read_cost(profile, interface, enabled_queries):
-    return 1 + (_extreme(profile) is not None or
+    return 1 + (_extreme().read_cost(profile) or
                 _ar.read_cost(profile, enabled_queries) or
                 _cs.port_errors__read_cost(profile, interface, enabled_queries))
 

@@ -5,3 +5,9 @@ CONNECTION = {
     "cisco_xe": ((None, "17.18.2"),),
     "cisco_nxos": ((None, "9.3(12)"),),
 }
+
+# Keep the original pairs for identities() and expose the common release data shape.
+RELEASE_CONNECTION = {
+    os: tuple(build if model is None else (model, build) for model, build in entries)
+    for os, entries in CONNECTION.items()
+}

@@ -47,6 +47,24 @@ def command_cap(tool: str, platform: str) -> int | None:
     return 27 if platform in PLATFORMS else None
 
 
+def lease_scope(platform):
+    """Use the VLAN selector without loading other families' lease declarations."""
+    return _EXOS_SCOPE if platform in PLATFORMS else None
+
+
+def optional_fields(kind, result):
+    if kind == "vlan" and result["profile"] in VLAN_SUMMARY_PLATFORMS:
+        return {"ports"}
+    return set()
+
+
+def ambiguous_port(platform, value, *, remote, protocol, ifname):
+    """A bare number may be an ifIndex, even on EXOS unless the peer proves its meaning."""
+    if value.isascii() and value.isdecimal() and platform not in PLATFORMS:
+        return True
+    return bool(_EXOS_PORT.fullmatch(value) and remote and protocol != "edp" and ":" not in value and not ifname)
+
+
 def edp_steps(scope, *, ssh_step):
     if scope.platform not in PLATFORMS:
         return []

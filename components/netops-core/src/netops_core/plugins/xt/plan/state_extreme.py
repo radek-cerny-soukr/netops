@@ -3,6 +3,7 @@ ports and the digest.
 
 The role asks at a fixed point; what a function needs of the role is a parameter."""
 
+from ..identity.exos_config import EXOS_AAA_REST, EXOS_SAVE_MODE, EXOS_SAVE_MODES, legacy_rest_options
 from . import exos, exos_aaa, exos_acl, exos_g44, exos_g46, membership
 
 
@@ -60,12 +61,12 @@ def bind_save(plan, bound):
         bound.update(key=plan["key"], rest_sha256=plan["rest_sha256"])
 
 
-def bind_secrets(plan, bound, *, rest_field):
+def bind_secrets(plan, bound):
     if "exos_secret" in plan:
         # the vault references, the tags of their values and of the encrypted device values (exos_secrets)
         bound["exos_secret"] = plan["exos_secret"]
-    if rest_field in plan:
-        bound[rest_field] = plan[rest_field]
+    if EXOS_AAA_REST in plan:
+        bound[EXOS_AAA_REST] = plan[EXOS_AAA_REST]
 
 
 def bind_policy_file(plan, bound):
@@ -73,7 +74,7 @@ def bind_policy_file(plan, bound):
         bound["exos_acl_file_sha256"] = plan["exos_acl_file_sha256"]
 
 
-def bind_save_mode(plan, bound, *, mode_field):
-    if mode_field in plan:
+def bind_save_mode(plan, bound):
+    if EXOS_SAVE_MODE in plan:
         # whether the confirmed ExtremeXOS change is saved or stays in the running configuration (execute._persist)
-        bound[mode_field] = plan[mode_field]
+        bound[EXOS_SAVE_MODE] = plan[EXOS_SAVE_MODE]

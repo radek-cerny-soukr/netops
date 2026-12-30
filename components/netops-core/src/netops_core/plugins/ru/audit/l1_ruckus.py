@@ -7,8 +7,9 @@ import re
 from dataclasses import dataclass
 
 from netops_core import jsontext
-from netops_core.config.audit_policy import RUCKUS_VERSION
 from netops_core.formats import ParseError
+
+from .policy_fields import RUCKUS_VERSION
 
 SYSINFO = "show sysinfo"
 WLANS = "show wlan all"
@@ -191,6 +192,18 @@ VALIDATE_V2 = {
     "wlan_ssids": lambda value: _wlan_rows(value, _public_text),
 }
 GAP_SCOPES_V2 = (*GAP_SCOPES, "wlan.ssid", "snmp.contact", "snmp.location")
+
+
+IMPORT_ERROR = "Invalid Ruckus audit snapshot"
+
+
+def accepts_snapshot(platform, text):
+    """A Ruckus import requires an explicit platform, regardless of the file contents."""
+    return platform == "ruckus"
+
+
+def canonical(text):
+    return parse(text).text()
 
 
 def parse(text):

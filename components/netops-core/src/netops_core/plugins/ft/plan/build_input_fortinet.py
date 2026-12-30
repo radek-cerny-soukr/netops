@@ -67,10 +67,15 @@ def public_snapshot(p, *, plan_input):
         p.snapshot_raw = plan_input(p.snapshot_raw, p.vdom)
 
 
-def check_vdom(p, *, fortios):
-    if p.vdom is not None and fortios.webhook_firmware(p.snapshot.firmware):
+def check_vdom(p, text, *, fortios):
+    """Load the selected scope before checking its safeguard."""
+    if p.vdom is None:
+        return p.adapter.load(text, p.firmware)
+    snapshot = fortios.load(text, p.firmware, vdom=p.vdom)
+    if fortios.webhook_firmware(snapshot.firmware):
         raise Rejected(["the FortiOS REST safeguard has no verified VDOM inverse"],
                        reason_codes=["safeguard_no_rest_inverse"])
+    return snapshot
 
 
 def check_model(p):

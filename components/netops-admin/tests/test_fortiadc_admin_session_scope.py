@@ -4,11 +4,12 @@ import pytest
 
 from fake_fortiadc import DeviceRefused
 from netops_admin import audit_gate, execute, plugin_host
-from netops_admin.fortinet_execution import exec_fortiadc, fortiadc_admin_session_scope
+from netops_admin.fortinet_execution import exec_fortiadc
 from netops_admin.access import fortiadc_audit_rejected
 from netops_admin.errors import Rejected
 from test_fortiadc_admin_runtime import FakeADC, make_runtime, request, steps
 
+fortiadc_admin_session_scope = plugin_host.exports("fortiadc_admin_session_scope", "fortiadc")
 SESSIONS = Path(__file__).with_name("fixtures") / "fortiadc_admin_session_scope" / "sessions.out"
 
 

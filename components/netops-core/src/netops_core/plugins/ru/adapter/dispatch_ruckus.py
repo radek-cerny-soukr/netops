@@ -8,6 +8,10 @@ role compares it.
 from __future__ import annotations
 
 PLATFORM = "ruckus"
+import_state__OWN_ENROLLMENT = {"ruckus_zoneflex": ("--zoneflex", ("ruckus-zoneflex-",))}
+# Unleashed has no built-in WLAN. Only verify that the check account can read the listing.
+readiness__IDENTITY_PROBES = {PLATFORM: ("wlan", "*")}
+SINGLE_ACCOUNT_PLATFORMS = (PLATFORM, "ruckus_zoneflex")
 # The platforms whose failed change also names the answer of the device.
 ANSWER_PLATFORMS = (PLATFORM,)
 

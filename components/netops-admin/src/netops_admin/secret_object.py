@@ -44,7 +44,6 @@ from netops_admin.profiles import find_profile
 from netops_admin.slots import RESULT_NOT_REMOVED, RESULT_REMOVED, SECRET_CREATE, SECRET_REMOVE
 
 fortios = plugin_host.exports("fortios")
-fortios_redact = plugin_host.exports("fortios_redact")
 fortios_secrets = plugin_host.exports("fortios_secrets")
 fortios_tables = plugin_host.exports("fortios_tables")
 fortios_write_scope = plugin_host.exports("fortios_write_scope")
@@ -57,15 +56,9 @@ IN_USE = "fortios_derived_object_in_use"
 UNVERIFIED = "secret_readback_unverified"
 TARGET_UNREADABLE = "secret_target_read_unreadable"
 MANUAL = ("the object can be removed only by hand outside NetOps; the operation record stays as it is")
-CONFIRMED_MEANING = "encrypted-value-set"
-COMMUNITY = fortios_redact.SNMP_COMMUNITY
 
-
-def _secret_mark(table):
-    return "plain" if table == COMMUNITY else "enc"
-
-
-_ft = plugin_host.exports("secret_object")
+_ft = plugin_host.family_layer("fortios", "adapter.secret_object")
+COMMUNITY = _ft.COMMUNITY
 matching_community_tag = _ft.matching_community_tag
 _modules = _ft._modules
 derived = _ft.derived
@@ -149,30 +142,10 @@ class Observation:
         return self._source.rest_secrets(kept)
 
 
-def _balanced_target_body(lines) -> bool:
-    """Check the body of the one outer edit; the snapshot parser is lenient about closing commands."""
-    closing = []
-    for line in lines:
-        if line.startswith("set "):
-            continue
-        if line.startswith("config "):
-            closing.append("end")
-        elif line.startswith("edit ") and closing and closing[-1] == "end":
-            closing.append("next")
-        elif closing and line == closing[-1]:
-            closing.pop()
-        else:
-            return False
-    return not closing
-
-
 def _target_show(query, command, table, key, *, registered=False):
-    from netops_admin.access import _fortios_missing
-
     try:
         status, answer = query(command)
-        missing = status in (0, 1) and _fortios_missing(answer)
-        balanced = status == 0 and not missing and _balanced_target_body(_ft.target_lines(answer)[2:-2])
+        missing, balanced = _ft.target_status(status, answer)
     except Exception:
         raise Rejected(["the targeted FortiOS read did not return a complete object or a confirmed absence"],
                        reason_codes=[TARGET_UNREADABLE]) from None
@@ -185,10 +158,10 @@ def read_target(query, plan):
 
 
 def _interface_read(query, plan):
-    item = derived(plan["table"])
-    if item is None:
+    target = _ft.interface_target(plan)
+    if target is None:
         return None
-    attributes, _ = _target_show(query, 'show %s "%s"' % (item[0], plan["key"]), item[0], plan["key"])
+    attributes, _ = _target_show(query, *target)
     return attributes
 
 
@@ -240,11 +213,7 @@ def bind_create(runtime, device, access, plan) -> None:
     plan["secret_tags"] = bundle.tags(runtime.store.secret_tag_key())
     plan["plan_sha256"] = engine.plan_digest(plan)
     access.secret_bundle = bundle
-    if plan["table"] == COMMUNITY:
-        plan["prechecks"].append("both accounts verify the vaulted community name by its keyed tag")
-    else:
-        plan["prechecks"].append("the secret is written from the vault on create only; confirmed means that an encrypted"
-                                 " value is set (the value itself is proved only by a live test)")
+    plan["prechecks"].append(_ft.create_precheck(plan["table"]))
 
 
 def _absent_as_before(observation, plan) -> bool:
@@ -360,7 +329,7 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
             problems.append(account + " " + problem)
     if after.rest() != plan["rest_sha256"] or after.rest_secrets() != plan["secret_digest"]:
         problems.append("configuration outside the object changed")
-    expected_mark = _secret_mark(plan["table"])
+    expected_mark = _ft.secret_mark(plan["table"])
     identity = after.secret_identity()
     unverified = _ft.unverified_marks(plan, after, marks, check_marks, check_answer, expected_mark, identity)
     if unverified or identity is None:
@@ -386,7 +355,7 @@ def _readback_create(ex, runtime, adapter, access, record, plan, device):
     record["identity"] = {"secret": identity, "interface": after.derived_identity(),
                           "versions": [{"change_id": record["change_id"], "state": state}]}
     ex._step(runtime, record, "identity_journaled")
-    record["secret_confirmed"] = "keyed-tag-match" if plan["table"] == COMMUNITY else CONFIRMED_MEANING
+    record["secret_confirmed"] = _ft.confirmed_meaning(plan["table"])
     return ex._finish(runtime, record, "confirmed", verified_measurement=True)
 
 
@@ -433,8 +402,7 @@ def _latest_create(runtime, device_name, table, key, vdom):
     for record in runtime.store.records():
         plan = record.get("plan") or {}
         if (record.get("kind") == SECRET_CREATE and record.get("device") == device_name
-                and record.get("result") == "confirmed" and plan.get("table") == table and plan.get("key") == key
-                and plan.get("vdom") == vdom):
+                and record.get("result") == "confirmed" and _ft.same_target(plan, table, key, vdom)):
             found.append(record)
     if not found:
         return None
@@ -526,7 +494,7 @@ def remove_plan(runtime, original, stored, text, request_id, reason, user_reques
     table = stored["table"]
     return _ft.remove_plan(observation, original, stored, request_id, reason, user_request,
                            secret_identity=observation.secret_identity(), marks=observation.secret_marks(),
-                           rest_secrets=observation.rest_secrets(), expected_mark=_secret_mark(table),
+                           rest_secrets=observation.rest_secrets(), expected_mark=_ft.secret_mark(table),
                            rule=_active_rule(table), in_use_code=in_use_code(table), measurement_pin=measurement_pin)
 
 
@@ -550,7 +518,7 @@ def _prepared_remove(ex, runtime, device, access, original, stored, request_id, 
     user_request = "undo of operation %s" % original["change_id"]
     plan = remove_plan(runtime, original, stored, text, request_id, reason, user_request,
                        measurement_pin=device.host_key_fingerprint if measurement else None)
-    if plan["table"] == COMMUNITY:
+    if _ft.needs_removal_prechecks(plan["table"]):
         adapter.plan_prechecks(access, device, plan, text)
     from netops_admin import enrollment
     enrollment.require(runtime, device, accounts, plan["firmware"])
@@ -584,7 +552,7 @@ def preview_undo(runtime, original, reason, issue=False, *, allow_lab=False) -> 
             ex._issue_preview(runtime, device.name, "undo", original["change_id"], plan["plan_sha256"])
     warnings = plugin_host.family_layer("fortios", "adapter.apply_fortinet").preview_warnings(plan, text)
     return {"result": "ready", "reasons": [], "reason_codes": [], "reason_details": [], "device": device.name,
-            "platform": "fortios", "firmware": plan["firmware"], "firmware_support": plan.get("firmware_support"),
+            "platform": plan["platform"], "firmware": plan["firmware"], "firmware_support": plan.get("firmware_support"),
             "table": plan["table"], "op": "delete", "key": plan["key"], "predicted": plan["predicted"],
             "commands": list(plan["commands"]), "inverse_commands": 0, "prechecks": list(plan["prechecks"]),
             "rollback_evidence": plan["rollback_evidence"], **({"warnings": warnings} if warnings else {}),

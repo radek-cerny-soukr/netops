@@ -1363,7 +1363,7 @@ def _symbol_errors(repo: Path, family: str, row) -> tuple:
     if not symbols:
         return [], not _filled(repo / target)
     label = f"rule 7: {family} {point} {original} -> {target}: "
-    sources = [path for path in (repo / file for file in (original, *parts)) if path.is_file()]
+    sources = [path for path in (repo / file for file in (original, *parts)) if _filled(path)]
     before = [_definitions(path) for path in sources]
     own = set().union(*map(_own_symbols, sources))
     after = _definitions(repo / target)
@@ -1380,6 +1380,36 @@ def _symbol_errors(repo: Path, family: str, row) -> tuple:
     return errors, len(moved) < len(symbols)
 
 
+# Retired Helper paths and all their required replacements.
+HELPER_PARTS = {
+    _HELPER + "family_extreme_engine.py": FAMILY_MOVES["xt"].ENGINE_PARTS,
+    _HELPER + "family_fortinet_engine.py": FAMILY_MOVES["ft"].ENGINE_PARTS,
+    _HELPER + "family_extreme_page.py": (
+        _CORE + "plugins/xt/read/page_exos.py", _CORE + "plugins/xt/read/page_fabric_engine.py"),
+    _HELPER + "family_fortinet_config.py": (_CORE + "plugins/ft/read/config_read.py",),
+    _HELPER + "family_fortinet_locate.py": (_CORE + "plugins/ft/read/locate.py",),
+    _HELPER + "family_fortinet_page.py": (_CORE + "plugins/ft/read/page_fortinet.py",),
+    _HELPER + "family_fortinet_tables.py": (
+        _CORE + "plugins/ft/read/tables_fortinet.py", _CORE + "plugins/ft/read/planned.py"),
+    _HELPER + "family_fortinet_transport.py": (_CORE + "plugins/ft/read/transport_probe.py",),
+    _HELPER + "family_fortinet_triage.py": (_CORE + "plugins/ft/read/triage_steps.py",),
+    _HELPER + "family_linux_page.py": (_CORE + "plugins/lx/read/page_linux.py",),
+    _HELPER + "family_ruckus_engine.py": (_CORE + "plugins/ru/read/ssh_ruckus.py",),
+    _HELPER + "family_ruckus_page.py": (_CORE + "plugins/ru/read/page_ruckus.py",),
+}
+
+
+def helper_part_errors(repo: Path) -> list:
+    errors = []
+    for original, targets in HELPER_PARTS.items():
+        if (repo / original).exists():
+            errors.append(f"rule 7: retired Helper module {original}")
+        for target in targets:
+            if not _filled(repo / target) or not _own_symbols(repo / target):
+                errors.append(f"rule 7: missing Helper replacement {original} -> {target}")
+    return errors
+
+
 def family_removal(core: Path) -> tuple:
     """Rule 7 for the moves of FAMILY_MOVES: (errors, pending entries by plugin).
 
@@ -1389,6 +1419,9 @@ def family_removal(core: Path) -> tuple:
     core = core.resolve()
     repo = core.parents[1]
     errors, pending, done = [], {}, []
+    # Reduced rule fixtures may contain only a role package and individual symbols.
+    if (repo / _HELPER / "engine_page.py").is_file() or any((repo / path).is_file() for path in HELPER_PARTS):
+        errors.extend(helper_part_errors(repo))
     for family, moves in FAMILY_MOVES.items():
         if not (core / "src" / PACKAGE / "plugins" / family / "__init__.py").is_file():
             continue
@@ -1465,10 +1498,10 @@ def gate_declarations(root):
 # lines. A module that is not listed has none, so a new place needs an entry here.
 XT_ADAPTER_PLACES = {
     _ADMIN + "access.py": (1, 1),
-    _ADMIN + "audit_gate.py": (6, 10),
-    _ADMIN + "changeset/model.py": (0, 2),
+    _ADMIN + "audit_gate.py": (6, 2),
+    _ADMIN + "changeset/model.py": (0, 1),
     _ADMIN + "cli.py": (2, 0),
-    _ADMIN + "config.py": (0, 8),
+    _ADMIN + "config.py": (0, 6),
     _ADMIN + "engine.py": (1, 1),
     _ADMIN + "engine_build_commands.py": (0, 1),
     _ADMIN + "engine_build_document.py": (0, 2),
@@ -1479,7 +1512,7 @@ XT_ADAPTER_PLACES = {
     _ADMIN + "engine_read.py": (2, 0),
     _ADMIN + "engine_state.py": (4, 0),
     _ADMIN + "engine_verify.py": (1, 1),
-    _ADMIN + "enrollment.py": (1, 2),
+    _ADMIN + "enrollment.py": (1, 0),
     _ADMIN + "execute_adapters.py": (5, 4),
     _ADMIN + "execute_apply.py": (0, 4),
     _ADMIN + "execute_change.py": (1, 0),
@@ -1489,66 +1522,62 @@ XT_ADAPTER_PLACES = {
     _ADMIN + "execute_fabric_engine_ops.py": (2, 0),
     _ADMIN + "execute_journal.py": (1, 3),
     _ADMIN + "execute_prepare.py": (2, 1),
-    _ADMIN + "execute_preview.py": (0, 3),
+    _ADMIN + "execute_preview.py": (0, 1),
     _ADMIN + "execute_recover.py": (1, 0),
     _ADMIN + "execute_return.py": (1, 0),
     _ADMIN + "execute_unblock.py": (1, 0),
     _ADMIN + "execute_undo.py": (4, 0),
-    _ADMIN + "execute_values.py": (0, 1),
     _ADMIN + "import_state.py": (0, 1),
     _ADMIN + "live_admin_builds.py": (0, 1),
     _ADMIN + "mcp_server.py": (3, 0),
     _ADMIN + "oneshot.py": (1, 0),
-    _ADMIN + "operation_host.py": (1, 1),
-    _ADMIN + "plugin_host.py": (2, 6),
-    _ADMIN + "port_guard.py": (0, 2),
+    _ADMIN + "operation_host.py": (1, 0),
+    _ADMIN + "plugin_host.py": (2, 1),
+    _ADMIN + "port_guard.py": (0, 1),
     _ADMIN + "prediction.py": (1, 0),
-    _ADMIN + "profiles.py": (1, 12),
-    _ADMIN + "readiness.py": (1, 1),
+    _ADMIN + "profiles.py": (1, 9),
+    _ADMIN + "readiness.py": (1, 0),
     _ADMIN + "request.py": (1, 0),
     _AUDITOR + "cli.py": (1, 0),
     _AUDITOR + "collect.py": (2, 2),
-    _AUDITOR + "engine.py": (4, 3),
-    _AUDITOR + "inventory.py": (0, 1),
+    _AUDITOR + "engine.py": (4, 2),
     _AUDITOR + "management.py": (1, 0),
     _AUDITOR + "platforms.py": (2, 2),
     _AUDITOR + "plugin_host.py": (1, 0),
-    _HELPER + "auth.py": (1, 1),
+    _HELPER + "auth.py": (1, 0),
+    _HELPER + "backup/ledger.py": (0, 1),
     _HELPER + "clients/capture.py": (0, 2),
-    _HELPER + "configuration.py": (1, 4),
-    _HELPER + "device_logs.py": (0, 3),
-    _HELPER + "engine.py": (6, 4),
-    _HELPER + "engine_config.py": (0, 2),
+    _HELPER + "configuration.py": (1, 0),
+    _HELPER + "device_logs.py": (0, 1),
+    _HELPER + "engine.py": (4, 0),
     _HELPER + "engine_locate.py": (0, 1),
     _HELPER + "engine_overview.py": (0, 2),
-    _HELPER + "engine_page.py": (3, 6),
+    _HELPER + "engine_page.py": (3, 0),
     _HELPER + "engine_tables.py": (0, 2),
     _HELPER + "engine_triage.py": (0, 2),
-    _HELPER + "family_extreme_engine.py": (9, 0),
-    _HELPER + "family_extreme_page.py": (1, 2),
     _HELPER + "history/kinds.py": (0, 2),
-    _HELPER + "inventory.py": (1, 3),
-    _HELPER + "ip_interfaces.py": (1, 3),
+    _HELPER + "inventory.py": (1, 0),
+    _HELPER + "ip_interfaces.py": (1, 0),
     _HELPER + "locate.py": (0, 1),
     _HELPER + "login_pseudonyms.py": (0, 2),
     _HELPER + "normalization.py": (0, 4),
     _HELPER + "optics.py": (0, 1),
     _HELPER + "overview/__init__.py": (1, 6),
-    _HELPER + "overview/model.py": (0, 2),
+    _HELPER + "overview/model.py": (0, 1),
     _HELPER + "overview/runner.py": (1, 0),
     _HELPER + "plugin_host.py": (1, 0),
     _HELPER + "port_errors.py": (1, 1),
     _HELPER + "port_vlan.py": (0, 2),
-    _HELPER + "proxy.py": (1, 1),
+    _HELPER + "proxy.py": (1, 0),
     _HELPER + "query_catalog/__init__.py": (1, 2),
     _HELPER + "read_policy.py": (1, 0),
-    _HELPER + "registry.py": (0, 2),
-    _HELPER + "route_ipv6.py": (1, 2),
+    _HELPER + "registry.py": (0, 1),
+    _HELPER + "route_ipv6.py": (1, 1),
     _HELPER + "sanitize.py": (1, 2),
     _HELPER + "server.py": (0, 1),
     _HELPER + "sources.py": (0, 1),
     _HELPER + "switch_dhcp.py": (1, 0),
-    _HELPER + "tables.py": (7, 8),
+    _HELPER + "tables.py": (7, 2),
     _HELPER + "tables_families.py": (0, 1),
     _HELPER + "topology/collect.py": (1, 1),
     _HELPER + "topology/graph.py": (0, 1),
@@ -1635,18 +1664,8 @@ def gate_xt_adapter_places(core, limits=XT_ADAPTER_PLACES):
 # The shared steps of the Helper and the Admin ask the family of a platform instead of comparing its name. The comparisons
 # that stay: file -> function -> (the names as they occur, why).
 COMMON_STEPS = {
-    _HELPER + "engine.py": {
-        "_exec_command": (("exos",), "the planned Switch Engine session belongs to the shared connection"),
-        "recipe_known": (("fortiadc",), "the recipe lists come from the read catalogue of the plugin"),
-    },
-    _HELPER + "engine_page.py": {
-        "_page_query": (("exos", "exos", "exos", "fortiadc", "fortiadc", "fortinet", "fortinet"),
-                        "flags of the shared page state, filled from the query lists of the plugins"),
-        "_page_refusal": (("cisco_nxos", "exos", "exos"),
-                          "one decision over the refusals of several vendors, whose order chooses the error code"),
-        "_page_response": (("cisco_ios", "cisco_ios", "cisco_nxos", "cisco_xe", "cisco_xe",
-                            "ruckus_unleashed"), "the order of the parts is the order of the public reply"),
-    },
+    _HELPER + "engine.py": {},
+    _HELPER + "engine_page.py": {},
     _HELPER + "engine_triage.py": {},
     _ADMIN + "engine_verify.py": {},
     _ADMIN + "execute.py": {},

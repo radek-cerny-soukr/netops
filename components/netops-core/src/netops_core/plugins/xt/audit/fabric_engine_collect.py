@@ -5,7 +5,6 @@ import time
 
 from netops_core.api import CollectError
 from netops_core.completeness import auxiliary_visibility as _auxiliary_visibility
-from netops_core.config.audit_policy import FABRIC_ENGINE_ROLES
 from netops_core.domain_schema import VISIBLE, SectionVisibility
 from netops_core.platforms import device_identity
 from netops_core import hostkey, ssh
@@ -13,6 +12,7 @@ from netops_core.rules import SnapshotMetadata
 from netops_core.session import SessionError
 
 from . import l1_fabric_engine
+from .policy_fields import FABRIC_ENGINE_ROLES
 from ..identity import fabric_engine, fabric_engine_ssh, firmware_extreme
 
 RUNNING = "show running-config | no-more"

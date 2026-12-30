@@ -6,10 +6,15 @@ The role keeps the order of the checks and calls these functions at the place of
 """
 from __future__ import annotations
 
+import re
+
 from netops_core import tools
 from netops_core.read.authorize import require
 
 from .triage_wifi_ruckus import ruckus_client_query
+
+auth__ADMIN_BOUNDED_PLATFORMS = ("ruckus_unleashed", "ruckus_zoneflex")
+inventory__ADMIN_BOUNDED_PLATFORMS = auth__ADMIN_BOUNDED_PLATFORMS
 
 # Unleashed snapshots stay in memory: their comparison has no stored baseline.
 CONFIG_PLATFORMS = ("ruckus_unleashed",)
@@ -17,6 +22,17 @@ TRIAGE_IDENTITY = {"ruckus_unleashed": "system_info"}
 WIFI_TRIAGE_PROFILES = ("ruckus_unleashed",)
 # A value outside the enrolled list that the Helper engine verifies against what the target itself listed.
 LISTED_SLOT_KINDS = ("ruckus_wlan_name",)
+ROLE_PATTERNS = {
+    "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
+}
+
+
+def verified_by_listing(kind):
+    return kind in LISTED_SLOT_KINDS
+
+
+def snapshot_aliases(name, args):
+    return name == "base_snapshot" and args.get(name) == "baseline" and args.get("platform") not in CONFIG_PLATFORMS
 
 
 def refused_slot(folded, kind):

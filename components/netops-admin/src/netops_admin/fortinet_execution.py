@@ -39,10 +39,7 @@ class _Execution:
                     kwargs["host"] = plugin_host.host()
                 else:
                     device = getattr(session, "device", None)
-                    plan = None
-                    if self.module == "exec_schema_fortios":
-                        schema_runtime = plugin_host.exports("schema_runtime")
-                        plan = {"format": schema_runtime.FORMAT}
+                    plan = _dispatch.execution_plan(self.module)
                     adapter = plugin_host.plugin_call("execution", self.platform, plan,
                                                       target=getattr(device, "name", "admin"), device=device,
                                                       session=session)
@@ -52,19 +49,26 @@ class _Execution:
         return invoke
 
 
+_dispatch = plugin_host.family_layer("fortios", "adapter.dispatch_fortinet")
 exec_fortios = _Execution("exec_fortios", "fortios")
 exec_schema_fortios = _Execution("exec_schema_fortios", "fortios")
 exec_fortiadc = _Execution("exec_fortiadc", "fortiadc")
 PromptSpec = exec_fortios.PromptSpec
-SWITCH_INFO = exec_fortios.SWITCH_INFO
+Readback = plugin_host.family_layer("fortios", "adapter.change_fortinet").Readback
 
-fortiadc_counter_actions = plugin_host.exports("fortiadc_counter_actions", "fortiadc")
 fortiadc_ha_action = plugin_host.exports("fortiadc_ha_action", "fortiadc")
 fortiadc_maintenance = plugin_host.exports("fortiadc_maintenance", "fortiadc")
-fortiadc_admin_session_scope = plugin_host.exports("fortiadc_admin_session_scope", "fortiadc")
-fortiadc_healthcheck = plugin_host.exports("fortiadc_healthcheck", "fortiadc")
 fortiadc_snmp = plugin_host.exports("fortiadc_snmp", "fortiadc")
 certificates = plugin_host.exports("fortiadc_certificate_import", "fortiadc")
+
+
+def __getattr__(name):
+    """Forward earlier imports until callers in other batches have switched to the live bindings."""
+    if name == "SWITCH_INFO":
+        return exec_fortios.SWITCH_INFO
+    if name in _dispatch.ADC_EXECUTION_EXPORTS:
+        return plugin_host.exports(name, "fortiadc")
+    raise AttributeError(name)
 
 
 def adc_step(name, access, **arguments):

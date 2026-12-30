@@ -139,3 +139,9 @@ def vdom_scoped_table(enabled_queries, result: dict[str, Any], holder: dict[str,
         result['records'] = []
     result.update(label)
     return result
+
+
+def scoped_read(auth, result, holder, profile, table, query, command, cleaned, *, scoped, **services):
+    """Use only the permissions and the scope captured for this table read."""
+    return scoped(enabled_queries=auth.enabled_queries, result=result, holder=holder, profile=profile,
+                  table=table, query=query, command=command, cleaned=cleaned, **services)

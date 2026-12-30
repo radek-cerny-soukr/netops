@@ -9,6 +9,9 @@ PLATFORM = "ruckus_zoneflex"
 VERSION = "get version"
 READ_PROBE = "get wlanlist"
 
+RUCKUS_ZONEFLEX_PROMPT = r"(?:\r?\x1b\[J)?rkscli:[ \t]*"
+PROMPTS = {PLATFORM: (re.compile("^(" + RUCKUS_ZONEFLEX_PROMPT + ")"), True)}
+
 _MODEL = r"Ruckus (?P<model>[A-Z0-9][A-Z0-9-]*) (?![^\r\n]*\bUnleashed\b)[^\r\n]+? AP"
 _PRODUCT = re.compile(r"^" + _MODEL + r"[ \t]*$", re.I | re.M)
 _VERSION = re.compile(r"^Version:[ \t]*(\d+(?:\.\d+){4})[ \t]*$", re.M)

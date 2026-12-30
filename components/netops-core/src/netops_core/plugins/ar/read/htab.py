@@ -109,12 +109,16 @@ def mac_eos(text):
 EOS_NEIGHBOR_LEGEND = (r'Legend:', r'not learned: .*', r'-: Static .*', r'\*: .*')
 
 
-def ipv6_table(shared):
-    return neighbors(shared)
+# Shared and NX-OS flag lines may precede either address family.
+_FLAG_LEGEND = (r'Flags: .*', r'(?:G|R|CP|PS|RO|CC|#) - .*')
 
 
-def neighbors(shared):
-    return EOS_NEIGHBOR_LEGEND + shared
+def ipv6_table():
+    return neighbors()
+
+
+def neighbors():
+    return EOS_NEIGHBOR_LEGEND + _FLAG_LEGEND
 
 
 def arp_rows(value):
@@ -219,6 +223,22 @@ def ospf_details(row, m):
         return None
     row.update(instance=int(m[2]), priority=int(m[4]), dead_time=m[6])
     return row
+
+
+def bind_bgp(style, summary):
+    """The advertised-prefix column is optional and applies only under its own heading."""
+    if style != STYLE:
+        return None
+    summary.vrf = 'default'
+
+    def header(raw, value):
+        advertised = bgp_header(value)
+        if advertised is None:
+            return False
+        summary.columns = advertised
+        return True
+
+    return header, lambda value: bgp_peers(value, summary.columns)
 
 
 def bgp_header(value):

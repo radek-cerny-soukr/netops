@@ -14,7 +14,7 @@ from netops_core.read import locate as correlation
 from netops_core.firmware_warnings import firmware_context
 
 from .audit import AuditPersistenceError
-from . import family_fortinet_locate, plugin_host, port_vlan
+from . import plugin_host, port_vlan
 from .normalization import normalize_mac, normalize_port, response_envelope, source_record
 
 MAX_TARGETS = 64
@@ -29,9 +29,9 @@ MAX_SECONDS = 59.5
 # catalogue equivalents (its module names them) with the same declared types. A target also needs
 # the matching query in enabled_queries.
 L3_TYPES = ('router', 'firewall')
-# What only one family has: its file of the role or its plugin module, by catalogue profile. A common step asks it for
-# a rule or a property by name; a family without the name follows the common course.
-_ROLE_STEPS = {platform: family_fortinet_locate for platform in family_fortinet_locate.PLATFORMS}
+# Profiles with dedicated layer names use the existing registry mapping.
+# The shared location layer supplies the remaining profile selection and
+# the services bound to the current read.
 _PLUGIN_STEPS = {'exos': 'read.locate_exos', 'linux': 'read.locate_linux', 'ruckus_unleashed': 'read.locate_ruckus'}
 
 
@@ -49,7 +49,60 @@ def family(platform):
     """The steps of the family that serves a catalogue profile; None without steps of its own."""
     if platform in _PLUGIN_STEPS:
         return plugin_host.family_layer(platform, _PLUGIN_STEPS[platform])
-    return _ROLE_STEPS.get(platform)
+    rules = plugin_host.family_layer("fortinet", "read.locate")
+    if rules.serves_location(platform):
+        return _LocationBindings(rules)
+    return None
+
+
+class _LocationBindings:
+    """Bind the engine's existing hooks to individual services for the shared location layer."""
+
+    def __init__(self, rules):
+        self.rules = rules
+        self.endpoint_target = rules.endpoint_target
+        self.managed_switch_reader = rules.managed_switch_reader
+
+    def name_reads(self, auth, name):
+        return self.rules.enrolled_name_reads(auth, fortinet)
+
+    def resolve_name(self, evidence, leases):
+        return self.rules.resolve_binding(evidence, leases, fortinet)
+
+    def verify_lease(self, evidence, mac):
+        return self.rules.verify_binding(evidence, mac, fortinet)
+
+    def connection_reader(self, engine, auth, connections):
+        return self.rules.connection_reader(auth, connections, plugin_host.capability, engine._reader_services)
+
+    def firmware(self, engine, profile, status):
+        return self.rules.firmware(status, engine._planned_ft)
+
+    def read_scope(self, engine, auth, profile, query, table, status):
+        readers = plugin_host.locate_readers(auth, profile, {}, engine._planned_ft)
+        return self.rules.read_scope(readers, auth.read_inventory, query, table, status)
+
+    def context_read(self, engine, auth, profile, command, holder):
+        readers = plugin_host.locate_readers(auth, profile, holder, engine._planned_ft)
+        return self.rules.context_read(readers, command, plugin_host.capability)
+
+    def port_vlan(self, auth, parameters, read):
+        return self.rules.port_vlan(auth, parameters, read, plugin_host.plugin_call)
+
+    def raw_text(self, engine, output, command):
+        return self.rules.raw_text(output, command, engine._planned_ft)
+
+    def cleaned_text(self, engine, profile, query, parameters, cleaned, holder, table):
+        return engine._fortiswitch_configuration_output(profile, query, parameters, cleaned, holder, table=table)
+
+    def scoped_table(self, engine, auth, result, holder, profile, table, query, command, cleaned):
+        return engine._vdom_scoped_table(auth, result, holder, profile, table, query, command, cleaned)
+
+    def refusals(self):
+        return self.rules.refusals(plugin_host.capability)
+
+    def refused_table(self, engine, profile, table, query, refused):
+        return engine._vdom_refused_table(profile, table, query, refused)
 
 
 def family_of(target):
@@ -332,7 +385,8 @@ def _peer_addresses(neighbor):
 
 def peer_kind(neighbor, aliases, hosts=frozenset()):
     from . import tables
-    return correlation.peer_kind(neighbor, aliases, hosts, addresses=_peer_addresses(neighbor), tables=tables)
+    return correlation.peer_kind(neighbor, aliases, hosts, addresses=_peer_addresses(neighbor), tables=tables,
+                                 ap_name=plugin_host.family_layer("fortinet", "read.locate").ap_name)
 
 
 def system_name(value):

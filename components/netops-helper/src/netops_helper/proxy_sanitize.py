@@ -18,12 +18,15 @@ from netops_core.secret_classes import SNMP_HOST_START, SNMP_LABELED_COMMUNITY_P
 from . import deferred
 from .plugin_host import cs_proxy as _cs
 from .sanitize import edits, sub, replace, loads, dumps
-from .sanitize import _wtp_128_length_password_capability, redact_snmp_credentials, _replace_credential, _SNMP_PREFIX
+from .sanitize import _exos, _wtp_128_length_password_capability, redact_snmp_credentials, _replace_credential, _SNMP_PREFIX
 from .sanitize import _LINE_CREDENTIAL, _SECRET_WORD_TYPE, _replace_forti_enc, _replace_value, SHADOW_HASH
 from .sanitize import _URL_TOKEN_PREFIX, _URL_TOKEN_VALUE, PRIVATE_PEM  # PRIVATE_PEM: the rule of the Core
 
 
-FORTI_ENC = re.compile(r"\bENC\s+[^\s\\]+")
+@deferred.once
+def _proxy_enc():
+    # Embedded text also needs this rule when the role has no Fortinet profile.
+    return layer(Family.FORTINET, "disclosure.sanitize_forti").PROXY_ENC
 
 
 @deferred.once
@@ -37,7 +40,8 @@ def _typed_secret():
 
 
 __getattr__ = deferred.attributes(
-    __name__, _CISCO_SECRET_SUFFIX=lambda: _cs().proxy_sanitize___CISCO_SECRET_SUFFIX,
+    __name__, FORTI_ENC=_proxy_enc,
+    _CISCO_SECRET_SUFFIX=lambda: _cs().proxy_sanitize___CISCO_SECRET_SUFFIX,
     CISCO_SECRET=lambda: _cs().proxy_sanitize__CISCO_SECRET,
     _CISCO_SECRET_AFTER_CR=lambda: _cs().proxy_sanitize___CISCO_SECRET_AFTER_CR,
     _INLINE_CISCO_ENABLE_SECRET=_inline_enable, CISCO_TYPED_SECRET=_typed_secret)
@@ -203,7 +207,7 @@ def _proxy_rules(value, secrets, typed: bool, changed=None):
     for secret in _normalize_secrets(secrets):
         value = replace(value, secret, "<REDACTED>")
     value = sub(PRIVATE_PEM, "<PRIVATE-KEY-REDACTED>", value)
-    value = sub(FORTI_ENC, _replace_forti_enc, value)
+    value = sub(_proxy_enc(), _replace_forti_enc, value)
     value = sub(SHADOW_HASH, lambda match: match.group(1) + "<REDACTED>", value)
     # A wrapped account rule can take the leading `snmp` of the next line as a value.
     # Mask the explicitly labeled community before applying those rules.
@@ -275,17 +279,21 @@ def _sanitize_object(value: Any, secrets: Iterable[object] = (), *, snmp=False, 
     return walk(value)
 
 
-_SNMP_CANDIDATE = re.compile(
-    r"^" + _SNMP_PREFIX + r"(?:config[ \t]+(?:system[ \t]+snmp[ \t]+(?:community|user)"
-    r"|switch-controller[ \t]+snmp-community|wireless-controller[ \t]+snmp|snmp-community)\b"
-    r"|set[ \t]+community[ \t]+|configure[ \t]+snmp(?:v3)?[ \t]+(?:add|delete)[ \t]+community\b)"
-    r"|^" + SNMP_HOST_START + r"|^" + SNMP_LABELED_COMMUNITY_PREFIX, re.I | re.M)
+@deferred.once
+def _snmp_candidate():
+    fortinet = layer(Family.FORTINET, "disclosure.sanitize_forti")
+    extreme = _exos()
+    return re.compile(
+        r"^" + _SNMP_PREFIX + r"(?:" + fortinet.SNMP_CANDIDATE + "|" + extreme.SNMP_CANDIDATE + ")"
+        r"|^" + SNMP_HOST_START + r"|^" + SNMP_LABELED_COMMUNITY_PREFIX, re.I | re.M)
+
+
 _SNMP_DOCUMENT_VALUE = re.compile(r"(?i)(?<![\w-])(?:snmp(?:-server)?[ \t]+community|r[ow]community6?)[ \t]+")
 
 
 def _contains_snmp(value, *, document=False):
     if isinstance(value, str):
-        if (_SNMP_CANDIDATE.search(value.replace("\r", "\n"))
+        if (_snmp_candidate().search(value.replace("\r", "\n"))
                 or layer(Family.JUNIPER, "disclosure.kmask").JUNOS_SNMP_BLOCK.search(value)):
             return True
         if document and _SNMP_DOCUMENT_VALUE.search(value):

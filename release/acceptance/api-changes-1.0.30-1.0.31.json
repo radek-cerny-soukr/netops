@@ -1,0 +1,165 @@
+{
+ "from": "1.0.30",
+ "to": "1.0.31",
+ "changes": [
+  {
+   "tool": "fortios_diagnostics",
+   "kind": "definition",
+   "reason": "Allow an optional real_server name for FortiADC session_list and persistence_list. The Helper matches the exact case-sensitive name locally before applying count. Other recipes reject the filter.",
+   "added_keys": {
+    "/inputSchema/properties/real_server": {
+     "sha256": "8df079e90ae598d81db07cf8abf57ab17d9efaef8841009037533af591d9bb77"
+    }
+   },
+   "changed_keys": {
+    "/description": {
+     "sha256": "af1d43351e78866d069cabdc841bf1e55671a07ee371cf42e5b95c597fca1050"
+    }
+   }
+  },
+  {
+   "tool": "read_query_catalog",
+   "kind": "response",
+   "reason": "Publish dhcp_range_usage and its metadata for FortiGate. The new read-only query accounts for the extra catalogue entry and the new catalogue digest.",
+   "added_keys": {
+    "/queries/fortinet/dhcp_range_usage": {
+     "sha256": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945"
+    },
+    "/query_metadata/fortinet/dhcp_range_usage": {
+     "sha256": "92f2b3d7a54f577b3812a6742ff30afe4c88869a72b08e3a4171a33bcebae553"
+    }
+   },
+   "changed_keys": {
+    "/catalog_sha256": {
+     "sha256": "0dc85e643b68eba0ef4a60bb8f90c66affaa7ff7b40adc87b9338e0ba288ef6e",
+     "value": "7fd08e78c66eb2ae80041b7f0605841f52be08a81d7a9b4dc3aff9a891e000aa"
+    },
+    "/total": {
+     "sha256": "3324dab86f4dcdf48ba8ed6d736dcf050f09a23bf617c7d3579224548269ba1f",
+     "value": 1314
+    }
+   }
+  }
+ ],
+ "inputs": {
+  "before": "4ec893b70f14e5abc337ca2fa6cef6f9a6cb47da3a8c1868b7ce912371ed4814",
+  "after": "78e18e55d1145c5966839070b789153531983865e0a1e5c42b4f8bc495252599"
+ },
+ "behavior": [
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "ssh_read",
+   "aspect": "command",
+   "point": "dhcp_range_usage",
+   "before": {
+    "available": false
+   },
+   "after": {
+    "available": true,
+    "requires": [
+     "dhcp_reservations",
+     "dhcp_leases_all"
+    ],
+    "deadline_seconds": 55
+   },
+   "reason": "Estimate dynamic IPv4 capacity per range from the DHCP configuration and leases in one VDOM. Count leased, excluded and reserved addresses only once. Omit estimates when the evidence is incomplete or ambiguous."
+  },
+  {
+   "families": [
+    "fortiadc"
+   ],
+   "operation": "fortios_diagnostics",
+   "aspect": "state",
+   "point": "session-and-persistence-lists",
+   "before": {
+    "real_server_filter": false
+   },
+   "after": {
+    "real_server_filter": true,
+    "filtered_fields": [
+     "real_server",
+     "matched_records"
+    ],
+    "deadline_seconds": 55
+   },
+   "reason": "Limit session_list and persistence_list to one enrolled virtual server and optionally one real server. Both recipes share a per-call time limit that includes filter cleanup."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "wifi_triage",
+   "aspect": "completeness",
+   "point": "chain.switch_port",
+   "before": {
+    "switch_port": false
+   },
+   "after": {
+    "switch_port": true,
+    "status": [
+     "confirmed",
+     "unknown"
+    ],
+    "deadline_seconds": 55
+   },
+   "reason": "When both port queries and the managed switch and port inventory are available, verify the FortiAP neighbor before reporting link, speed and counters. Mark the result incomplete if the port cannot be confirmed. All Wi-Fi triage reads share the call deadline."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "wifi_triage",
+   "aspect": "rejection",
+   "point": "rate-reservation",
+   "before": {
+    "without_rest": 7,
+    "with_rest": 15
+   },
+   "after": {
+    "without_rest": 9,
+    "with_rest": 17
+   },
+   "reason": "Reserve two additional reads per page when both switch_lldp_port and managed_switch_port_stats are enabled and both managed_switches and managed_switch_ports are nonempty. If the remaining budget cannot cover the full reservation, wifi_triage returns rate_limit."
+  },
+  {
+   "families": [
+    "fortios"
+   ],
+   "operation": "fortios_diagnostics",
+   "aspect": "audit",
+   "point": "speedtest",
+   "before": {
+    "recipe": "<invalid>"
+   },
+   "after": {
+    "recipe": "speedtest"
+   },
+   "reason": "Record the exact approved FortiOS speedtest recipe in the Helper journal so the operator can identify the diagnostic."
+  },
+  {
+   "families": [
+    "ruckus_unleashed"
+   ],
+   "operation": "auditor_import",
+   "aspect": "rejection",
+   "point": "canonical-snapshot-size",
+   "before": {
+    "check_after_encoding": false
+   },
+   "after": {
+    "check_after_encoding": true
+   },
+   "reason": "Reject a Ruckus snapshot if its canonical UTF-8 representation exceeds the existing byte limit before publication."
+  },
+  {
+   "operation": "initialize",
+   "aspect": "state",
+   "point": "instructions.audit_collect",
+   "before": "Delegates with collection permission can run fixed FortiOS SSH read commands through audit_collect and store the results in their profile.",
+   "after": "With collection permission, delegates can use audit_collect to run a read-only SSH audit of an enrolled device matching their profile's allowed catalog and store the results in that profile.",
+   "reason": "Describe the existing scope of delegated collection across the allowed catalogs. Permissions are unchanged."
+  }
+ ]
+}

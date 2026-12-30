@@ -520,3 +520,7 @@ for _platform in ("arista_eos", "cisco_ios", "cisco_xe", "cisco_nxos"):
     bad("config_diff", X, base_snapshot="baseline", other_snapshot=SNAP2, offset=5)
 bad("config_diff", dict(target=T, platform="ruckus_unleashed", base_snapshot="baseline", other_snapshot=SNAP2))
 bad("config_diff", dict(target=T, platform="juniper_junos", base_snapshot=SNAP, other_snapshot=SNAP2))
+
+
+for _recipe in ("session_list", "persistence_list"):
+    bad("fortios_diagnostics", A, recipe=_recipe, address="vs-1", real_server="rs-2")

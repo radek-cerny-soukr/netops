@@ -9,18 +9,17 @@ from __future__ import annotations
 
 import hashlib
 import re
-import sys
 import time
 from collections.abc import Callable
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass, field, replace
 from functools import partial
+from types import SimpleNamespace
 
 from . import firmware_warnings, hostkey, legacy_ssh, prompt, registry, ssh, transport_rest as rest, transport_ssh
 from .api import CollectError, Family
 from .audit_events import ChannelEvent
 from .completeness import auxiliary_visibility
-from .identity import image_banners
 from .rules import SnapshotMetadata
 from .session import SessionError
 from .transport_ssh import (SSH_IDLE_TIMEOUT_SECONDS, SSH_MAX_RESPONSE_BYTES, SSH_PORT, SSH_TIMEOUT_SECONDS,
@@ -101,7 +100,7 @@ def ssh_source(login, address, port) -> str:
     return "%s@%s:%s" % (login, address, port)
 
 
-def _ssh_step(device, request, command, clock, required, execute, *, exos_read_only=False) -> tuple:
+def _ssh_step(device, request, command, clock, required, execute, *, refusal=None) -> tuple:
     started_at = moment(clock)
 
     def failed(digest=EMPTY_SHA256, size=0):
@@ -114,10 +113,8 @@ def _ssh_step(device, request, command, clock, required, execute, *, exos_read_o
     except (ssh.SshError, SessionError) as error:
         raise CollectError("%s: %s" % (request, error), failed()) from None
     data = bytes(result.stdout)
-    # EXOS may put the SSH login banner on stderr, separately from this device reply.
-    if (exos_read_only and result.rc == 254
-            and data.strip() == b"This user does not have permissions for this command."):
-        return data, failed(hashlib.sha256(data).hexdigest(), len(data)), "permission-denied"
+    if refusal is not None and (reason := refusal(result.rc, data)):
+        return data, failed(hashlib.sha256(data).hexdigest(), len(data)), reason
     if result.rc != 0:
         raise CollectError(
             "%s ended with exit status %s; the auditor reads a snapshot only from a command"
@@ -168,13 +165,22 @@ def read_exec(execute, command, *, configuration=False, clean_stderr=False):
     # Device diagnostics may echo arbitrary secrets. Only classify their shape.
     error_lines = result.stderr.decode("utf-8", "replace").splitlines()
     first = next((line for line in stdout if line != "> " + command), "")
-    if not configuration or not first.startswith(("Building configuration", "!", "set ", "## ", "inactive:")):
-        error_lines.extend(stdout)
+
+    def diagnostic(pattern):
+        if any(pattern.match(line.strip()) for line in error_lines):
+            return True
+        line = next((line for line in stdout if pattern.match(line)), None)
+        if line is None:
+            return False
+        # A diagnostic on the first line is never part of a configuration body.
+        return (not configuration or line == first
+                or not registry.layer(Family.EXTREME, "audit.exos_collect").configuration_header(first))
+
     if PAGER.search(ANSI.sub("", answer)) or "\x08" in answer:
         return data, "", "pager"
-    if any(DENIED.match(line.strip()) for line in error_lines):
+    if diagnostic(DENIED):
         return data, "", "permission-denied"
-    if any(UNAVAILABLE.match(line.strip()) for line in error_lines):
+    if diagnostic(UNAVAILABLE):
         return data, "", "command-unavailable"
     if result.rc or clean_stderr and result.stderr.strip():
         return data, "", "transport-error"
@@ -283,22 +289,30 @@ def open_channel(device, platform, address, port, credential, host_key_fingerpri
         yield Channel(execute, source, login, clock, failed)
 
 
-def _collect_steps(layer, device, platform, opened, exos_intent) -> tuple:
+def _collect_steps(layer, device, platform, opened, intent) -> tuple:
     source, login, clock, execute = opened.source, opened.login, opened.clock, opened.execute
     execute_readback = partial(execute, readback=True)
-    services = sys.modules[__name__]
     events, payload, taken, marked = [], b"", None, False
     answers, visibility = {}, {}
-    exos_operational_readbacks = platform == EXOS and (
-        exos_intent.get("compare_saved") is True or bool(layer.exos_readback.poe_ports(exos_intent))
-    )
+    include = getattr(layer, "include_step", None)
+    classify = getattr(layer, "snapshot_refusal", None)
+    refusal = classify(intent) if classify else None
+
+    def finish(snapshot):
+        enrich = getattr(layer, "snapshot_metadata", None)
+        if enrich:
+            services = SimpleNamespace(PAGER=PAGER, DENIED=DENIED, CHANNEL_SSH=CHANNEL_SSH,
+                                       OUTCOME_FAILED=OUTCOME_FAILED, OUTCOME_OK=OUTCOME_OK,
+                                       finished=finished, moment=moment, read_exec=read_exec)
+            metadata = partial(layer.metadata, collect=services, platform=platform)
+            readbacks = partial(layer.readbacks, device, source, clock, execute_readback, intent, answers,
+                                visibility, events=events, collect=services)
+            snapshot = replace(snapshot, metadata=enrich(snapshot, answers, visibility, metadata, readbacks))
+        return snapshot, tuple(events)
+
     for step in layer.SSH_STEPS:
-        if platform == EXOS and step.section == "model":
-            version = answers.get("version", "")
-            # the release numbers of the image banners (the Core identity interface): one, and no model in them
-            releases = {banner.number for banner in image_banners(Family.EXTREME, version) if banner.number}
-            if len(releases) != 1 or layer.MODEL.search(version):
-                continue
+        if include and not include(step, answers):
+            continue
         request = "%s %s" % (source, transport_ssh.checked_command(step.command))
         if step.section and not step.snapshot:
             started = moment(clock)
@@ -309,22 +323,15 @@ def _collect_steps(layer, device, platform, opened, exos_intent) -> tuple:
                 answers[step.section] = answer
             visibility[step.section] = auxiliary_visibility(reason)
             continue
-        exos_read_only = step.snapshot and exos_operational_readbacks
         try:
             data, event, reason = _ssh_step(device, request, step.command, clock, step.snapshot, execute,
-                                            exos_read_only=exos_read_only)
+                                            refusal=refusal if step.snapshot else None)
         except CollectError as error:
             raise CollectError(str(error), error.event, tuple(events) + (error.event,)) from None
         if reason:
             snapshot = incomplete_ssh(device, platform, platform, source, login, reason, event)
             events.append(event)
-            if exos_read_only and reason == "permission-denied":
-                auxiliary = {}
-                layer.readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
-                                auxiliary, events, services)
-                snapshot = replace(snapshot, metadata=replace(snapshot.metadata, sections=visibility,
-                                                               auxiliary=auxiliary))
-            return snapshot, tuple(events)
+            return finish(snapshot)
         if step.field:
             answer = data.decode("utf-8", "replace")
             if step.prompt:
@@ -376,15 +383,7 @@ def _collect_steps(layer, device, platform, opened, exos_intent) -> tuple:
         profile=login,
         text=text,
     )
-    if platform == EXOS:
-        metadata = layer.metadata(text, answers, services, EXOS)
-        auxiliary = {}
-        if metadata.complete:
-            layer.readbacks(device, source, clock, execute_readback, exos_intent, answers, visibility,
-                            auxiliary, events, services)
-        snapshot = replace(snapshot, metadata=replace(metadata, sections={**metadata.sections, **visibility},
-                                                       auxiliary=auxiliary))
-    return snapshot, tuple(events)
+    return finish(snapshot)
 
 
 def collect_ssh(layers, device, platform, address, port, credential, host_key_fingerprint, *, legacy_ssh=None,

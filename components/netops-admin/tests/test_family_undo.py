@@ -52,13 +52,13 @@ def test_the_common_steps_name_no_moved_branch(module):
 
 
 def test_the_kinds_are_those_of_the_journal():
-    from netops_admin import family_linux, family_ruckus
+    from netops_admin import family_linux
 
     extreme = LAYERS["xt"]()
     assert (extreme.KIND, extreme.RESTART_KIND, extreme.PAIR_KIND) == (
         execute_values.FABRIC_ENGINE_KIND, execute_values.FABRIC_ENGINE_RESTART_KIND,
         execute_values.FABRIC_ENGINE_PAIR_KIND)
-    assert LAYERS["ru"]().undoes({"kind": family_ruckus.ZONEFLEX_KIND})
+    assert LAYERS["ru"]().undoes({"kind": plugin_host.ru_layer("plan.zoneflex_admin").KIND})
     assert LAYERS["lx"]().undoes({"kind": family_linux.operations().KIND})
     assert not any(LAYERS[family]().undoes({"kind": None}) for family in ("xt", "ru", "lx"))
 

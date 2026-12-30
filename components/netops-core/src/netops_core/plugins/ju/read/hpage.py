@@ -86,6 +86,11 @@ def unavailable(p):
     return p.junos_els_redundancy and p.labels.get("status") == "not_applicable"
 
 
+def refused(p):
+    p.junos_unavailable = unavailable(p)
+    return p.refused and not p.junos_unavailable
+
+
 def failed_empty(p):
     return p.junos_labels.get("status") != "not_applicable"
 

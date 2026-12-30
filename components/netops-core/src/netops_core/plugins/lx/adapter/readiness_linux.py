@@ -5,6 +5,8 @@ from __future__ import annotations
 from netops_core.api import ACTION_UNSUPPORTED, Rejected
 
 PLATFORM = "linux"
+import_state__OWN_ENROLLMENT = {"linux": ("--linux", ())}
+profiles__KEY_ONLY_TABLES = {PLATFORM: ("ip-address", "vlan", "ntp-server", "ssh-key")}
 
 # The doctor and the enrollment of the platform are its own.
 own_doctor = frozenset({PLATFORM})

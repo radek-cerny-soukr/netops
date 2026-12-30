@@ -5,7 +5,7 @@ from __future__ import annotations
 import netops_admin
 from netops_admin import family_ruckus, plugin_host
 from netops_admin.errors import (
-    ACTION_UNSUPPORTED, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, OBJECT_PROTECTED, Rejected, VALUE_INVALID,
+    ACTION_UNSUPPORTED, ANSWER_UNREADABLE, OBJECT_PROTECTED, Rejected, VALUE_INVALID,
 )
 from netops_core import firmware_warnings
 
@@ -42,19 +42,9 @@ def read_input(p):
                        reason_codes=[ACTION_UNSUPPORTED])
     fortinet.public_snapshot(p, plan_input=netops_admin.engine._fortios_plan_input)
     p.adapter = netops_admin.engine.adapter_for(p.platform)
-    p.snapshot = (fortios.load(netops_admin.engine.decode_snapshot(p.snapshot_raw), p.firmware, vdom=p.vdom) if p.vdom is not None
-                else p.adapter.load(netops_admin.engine.decode_snapshot(p.snapshot_raw), p.firmware))
-    fortinet.check_vdom(p, fortios=fortios)
+    p.snapshot = fortinet.check_vdom(p, netops_admin.engine.decode_snapshot(p.snapshot_raw), fortios=fortios)
     inputs.mark_snapshot()
-    if p.ports is not None:
-        if p.platform not in extreme.PLATFORMS:
-            raise Rejected(["a port list applies only to Extreme Switch Engine (EXOS)"],
-                           reason_codes=[ATTRIBUTE_UNSUPPORTED])
-        p.snapshot.inventory = frozenset(p.ports)
-    extreme.mark_snapshot(p)
-    # the System Type of show switch that this operation read (the identity read of every live preview and apply):
-    # it selects the builds of universal hardware (5320, 4220) with live Admin evidence; the plan names no model
-    model = (p.exos_model or firmware_warnings.observed_model(p.device)) if p.platform in extreme.PLATFORMS else getattr(p.snapshot, "model", None)
+    model = extreme.mark_snapshot(p, observed_model=firmware_warnings.observed_model)
     p.selected = profile_operation(p.platform, p.request.table, p.snapshot.firmware, p.request.op, model=model)
     fortinet.check_model(p)
     p.profile = p.selected.profile
@@ -98,20 +88,19 @@ def read_input(p):
     port_action = eos.port_action(p) or junos.port_action(p) or inputs.port_action()
     if inputs.guard_interface(port_action):
         guarded |= {name.casefold() for name in (p.protected or {}).get("interface", ())}
-    if p.profile.table == "inline-power" or extreme.port_table(p):
+    if extreme.port_table(p):
         guarded |= {name.casefold() for name in (p.protected or {}).get("ports", ())}
     guarded |= extreme.guarded(p)
     if p.action and oneshot.port_protected(p.platform, p.key, [
             *p.profile.protected_keys,
-            *(name for table in dict.fromkeys((p.profile.table, "interface", "ports", "inline-power"))
+            *(name for table in p.action_guard_tables
               for name in (p.protected or {}).get(table, ()))]):
         # One port, any spelling: abbreviation, letter case or a protected logical unit of the port.
         raise Rejected(["port %r is protected" % p.key], reason_codes=["port_protected"])
     if p.key.casefold() in guarded:
         raise Rejected(["object %r is protected" % p.key],
                        reason_codes=["port_protected"] if
-                       (p.profile.table in (*p.PORT_TABLES, extreme.STP_BINDING)
-                        or port_action or inputs.port_object() or eos.port_object(p))
+                       (p.port_key or port_action or inputs.port_object() or eos.port_object(p))
                        else inputs.protected_codes())
     extreme.check_object(p)
     p.checks.append("key is valid and not protected")

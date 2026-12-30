@@ -5,6 +5,20 @@ role arrives as a parameter."""
 
 from __future__ import annotations
 
+from . import ruckus_management_profiles, ruckus_radio_profiles, ruckus_users
+
+# E23 Ruckus Unleashed tables and the attributes their modules read and write
+E23_ATTRIBUTES = {
+    ruckus_radio_profiles.TABLE: frozenset(ruckus_radio_profiles.FIELDS),
+    ruckus_management_profiles.SNMP_TABLE: frozenset(("status", "contact", "location", "ro-community-ref")),
+    ruckus_management_profiles.AAA_TABLE: frozenset(("type", "ip-addr", "port")),
+}
+RUCKUS_PROFILE_CONTRACTS = {
+    ruckus_radio_profiles.ROAMING_TABLE: (("update",), (), frozenset(ruckus_radio_profiles.ROAMING_FIELDS)),
+    ruckus_users.TABLE: (("create", "update"), ("delete",), frozenset(("full-name", "role", "password-ref"))),
+    ruckus_management_profiles.TRAP_TABLE: (("create",), ("delete",), frozenset(("ip-addr", "community-ref"))),
+}
+
 PLATFORMS = frozenset(("ruckus", "ruckus_zoneflex"))
 # The inventory: the enrolled host public key (with the name in a refusal) and the list of the WLANs Admin may write.
 HOST_KEY_REQUIRED = {"ruckus_zoneflex": "ZoneFlex"}

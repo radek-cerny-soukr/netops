@@ -6,6 +6,9 @@ from datetime import datetime, timedelta
 import re
 
 
+IOS_LOG_COMMAND = r"%PARSER-[0-7]-CFGLOG_LOGGEDCMD:[ \t]*(?P<body>[^\r\n]*)"
+
+
 # --- EOS log history and health summaries ------------------------------------------------------------
 # Measured on cEOS 4.36.1F. These single catalogue reads include structured fields and redacted device output.
 EOS_SEVERITIES = ("emergencies", "alerts", "critical", "errors", "warnings", "notifications", "informational",

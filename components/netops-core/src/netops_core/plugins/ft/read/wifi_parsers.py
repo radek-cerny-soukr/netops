@@ -10,7 +10,7 @@ import re
 from types import SimpleNamespace
 from typing import Any, Callable
 
-from netops_core.read.wifi import _lines, _local_time, _none_if, _result, _split, classify_logdesc
+from netops_core.read.wifi import _lines, _local_time, _none_if, _result, _split
 from netops_core.read.wifi import summarize as _summarize
 
 # The rest of the wireless parsers, so that the role finds all of them in one module.
@@ -22,7 +22,7 @@ from .wifi import (  # noqa: F401
 )
 
 
-def parse_wtp_status(text: str, *, _split=_split) -> dict[str, Any]:
+def parse_wtp_status(text: str, *, _split=_split, check_uplink=False) -> dict[str, Any]:
     records: list[dict[str, Any]] = []
     unparsed: list[int] = []
     ap: dict[str, Any] | None = None
@@ -37,6 +37,7 @@ def parse_wtp_status(text: str, *, _split=_split) -> dict[str, Any]:
                   "capwap_port": int(head[4]) if head else None,
                   "state": None, "version": None, "board_mac": None, "join_time": None, "join_time_note": "SSH wall clock has no timezone; use wifi_aps_live for UTC join time", "uptime_s": None,
                   "last_failure": None, "vdom": None, "lldp": None, "radios": []}
+            seen = set()
             records.append(ap)
             section, radio = "ap", None
             continue
@@ -45,6 +46,15 @@ def parse_wtp_status(text: str, *, _split=_split) -> dict[str, Any]:
             unparsed.append(number)
             continue
         indent, key, value = pair
+        # Ambiguity invalidates only the optional uplink, never the existing WTP display or RF data.
+        if check_uplink:
+            identity = indent == 4 and section == "ap" and key in {
+                "wtp-id", "local-ip-addr", "board-mac", "connection-state"}
+            if identity or (indent == 4 and section == "lldp") or (indent == 2 and key == "LLDP"):
+                if (key in seen or (key == "LLDP" and value != "enabled (total 1)")
+                        or (key == "local-ip-addr" and ap["ip"] and value != ap["ip"])):
+                    ap["_ambiguous_uplink"] = True
+                seen.add(key)
         try:
             if indent == 2:
                 if key == "LLDP":
@@ -105,6 +115,27 @@ def parse_wtp_status(text: str, *, _split=_split) -> dict[str, Any]:
         if item["wtp_id"] is not None and item["wtp_id"] != item["serial"]:
             unparsed.append(0)
     return _result(records, unparsed)
+
+
+def classify_logdesc(logdesc: str, reason: str = "", status: str = "", action: str = "") -> str:
+    """Event class from the log description; only descriptions measured on the device are certain."""
+    text = " ".join((logdesc, reason, status, action)).lower()
+    if text.startswith("rogue ap") or "rogue" in text:
+        return "rogue_ap"
+    error = any(word in text for word in ("fail", "reject", "denied", "timeout", "no server response", "invalid", "unable", "error")) or status.lower() in {"failed", "failure", "deny"}
+    if "dhcp" in text:
+        return "client_error" if error or re.search(r"\bnak\b", text) else "client_dhcp"
+    if not any(word in text for word in ("client", "station", "auth", "handshake")):
+        return "other"
+    if any(word in text for word in ("disassociat", "deauthenticat", "disconnect", "left", "removed", "deleted")):
+        return "client_disconnect"
+    if error:
+        return "client_error"
+    if "roam" in text:
+        return "client_roam"
+    if any(word in text for word in ("associat", "authenticat", "connected", "joined", "ip address", "added", "handshake succeeded", "handshake successful", "handshake completed")):
+        return "client_connect"
+    return "client_other"
 
 
 def event_record(fields: dict, index: int, *, phy_band) -> dict:

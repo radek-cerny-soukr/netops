@@ -1630,3 +1630,46 @@ def test_admin_import_grants_for_cisco_are_named_and_local():
     assert errors(path, "from netops_core import unrelated")
     for clause in ("netops_core import registry", "netops_core.api import Family", "netops_core.domain import Role"):
         assert errors("src/netops_admin/unrelated.py", "from " + clause)
+
+
+@pytest.mark.parametrize("os,save,member,syntax", [
+    ("exos", "adapter.exos_save", "exos_syntax", "disclosure.secret_syntax_exos"),
+    ("fabric_engine", "adapter.fabric_engine_save", "voss", "disclosure.voss"),
+])
+def test_save_and_capability_share_the_masker(os, save, member, syntax):
+    assert plugin_host.XT_SECRET_SYNTAX is plugin_host._xt_bindings().GRAMMAR_LAYERS
+    assert plugin_host.XT_SECRET_SYNTAX[os] == syntax
+    grammar = plugin_host.plugin_call("secret_syntax", os, service.Grammar())
+    assert grammar is plugin_host.xt_layer(syntax)
+    assert grammar is getattr(plugin_host.xt_layer(save), member)
+    line = "sample placeholder"
+    masked = grammar.mask_values(line, ["placeholder"])[0] if os == "exos" else grammar.mask_line(line, ["placeholder"])
+    assert "placeholder" not in masked and "sample" in masked
+
+
+def test_operation_services_are_local_and_optional(monkeypatch):
+    from netops_admin import fortinet_execution
+
+    bound = plugin_host.host()
+    calls = []
+
+    def missing():
+        calls.append("snmp")
+        raise ModuleNotFoundError("optional dependency")
+
+    monkeypatch.setattr(fortinet_execution, "snmp_library", missing)
+    monkeypatch.setattr(fortinet_execution, "crypto", lambda: calls.append("crypto") or object())
+    assert plugin_host.operation_host("execution", "fortios") is bound
+    assert plugin_host.operation_host("execution", "exos") is bound
+    poe = plugin_host.operation_host("actions.read_fortios_poe", "fortios")
+    assert poe.access is not bound.access and poe.access.operation is plugin_host._operation
+    assert vars(poe).keys() == vars(bound).keys()
+    for name in ("backup", "backup-unseal", "fortios-restore"):
+        backup = plugin_host.operation_host(name, "fortios")
+        assert vars(backup).keys() - vars(bound).keys() == {"aesgcm", "invalid_tag", "ssh_identity"}
+    assert calls == []
+    with pytest.raises(ModuleNotFoundError, match="optional dependency"):
+        plugin_host.operation_host("execution", "fortiadc")
+    certificate = plugin_host.operation_host("certificate-import", "fortiadc")
+    assert vars(certificate).keys() - vars(bound).keys() == {"crypto"}
+    assert calls == ["snmp", "crypto"]

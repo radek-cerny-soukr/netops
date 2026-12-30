@@ -736,6 +736,19 @@ class SharedProductBoundaries(unittest.TestCase):
         boundaries = mock.patch.object(gate, "import_boundary_errors", _reduced_tree_boundary_errors)
         boundaries.start()
         self.addCleanup(boundaries.stop)
+        # Only the exceptions for files absent from this reduced tree are
+        # omitted. In particular the Auditor package initializer is present.
+        vendor = gate.vendor_logic
+        names = vendor.manifest(ROOT)
+        reviewed = vendor.reviewed(ROOT)
+
+        def reduced_check(root, *, components_checked, final):
+            expected = {key: row for key, row in reviewed.items() if (root / key.path).is_file()}
+            return vendor.compare(vendor.scan(root, names, components_checked=components_checked), expected, final=final)
+
+        checker = mock.patch.object(vendor, "check", reduced_check)
+        checker.start()
+        self.addCleanup(checker.stop)
         files = ["pyproject.toml", "src/netops/__init__.py", "scripts/check_release.py", "README.md",
                  ".github/workflows/ci.yml", ".github/workflows/candidate.yml", ".github/workflows/codeql.yml"]
         for role in ("core","helper","auditor","admin"):
@@ -953,6 +966,26 @@ class SharedProductBoundaries(unittest.TestCase):
         errors = gate.check(self.root)
         for path in (role, plugin):
             self.assertTrue(any(path.name in error for error in errors), errors)
+
+    def test_vendor_decision_blocks_a_normal_source_check(self):
+        relative = "src/netops/extra.py"
+        path = self.root / relative
+        path.write_text('def select(os):\n    return 1 if os == "voss" else 0\n')
+        reports = []
+        errors = gate.check(self.root, reports=reports)
+        self.assertTrue(any(f"{relative}:2: select vendor condition" in error for error in errors), errors)
+        self.assertEqual(reports, [])
+
+    def test_vendor_completion_is_required_only_for_final_release(self):
+        self.copy_release_texts()
+        for options, final in (({}, False), ({"release": True, "until_freeze": True}, False),
+                               ({"release": True}, True)):
+            with self.subTest(options=options), mock.patch.object(gate.vendor_logic, "check") as check:
+                check.return_value = ["vendor violation"]
+                reports = []
+                self.assertIn("vendor violation", gate.check(self.root, reports=reports, **options))
+                self.assertNotIn("vendor violation", reports)
+                check.assert_called_once_with(self.root, components_checked=True, final=final)
 
     def test_role_copy_is_reported_at_the_threshold_and_when_the_ratio_changes(self):
         helper = self.root / "components/netops-helper/src/netops_helper/config_cisco_ios_adapter.py"

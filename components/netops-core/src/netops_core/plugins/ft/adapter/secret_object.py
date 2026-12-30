@@ -18,7 +18,7 @@ from netops_core.profile_request import SECRET_REMOVE
 from ..disclosure import fortios_redact
 from ..plan import (digest, fortios, fortios_secrets, fortios_tab_snmp, fortios_tab_users, fortios_tab_vpn,
                     fortios_tab_wifi, fortios_tables, fortios_write_scope, normalize)
-from . import exec_fortios
+from . import exec_fortios, schema_access
 
 CHANGED = "secret_object_changed"
 ACTIVE = "secret_object_active"
@@ -26,6 +26,29 @@ UNVERIFIED = "secret_readback_unverified"
 TARGET_UNREADABLE = "secret_target_read_unreadable"
 MANUAL = ("the object can be removed only by hand outside NetOps; the operation record stays as it is")
 COMMUNITY = fortios_redact.SNMP_COMMUNITY
+
+
+def secret_mark(table):
+    return "plain" if table == COMMUNITY else "enc"
+
+
+def create_precheck(table):
+    if table == COMMUNITY:
+        return "both accounts verify the vaulted community name by its keyed tag"
+    return ("the secret is written from the vault on create only; confirmed means that an encrypted"
+            " value is set (the value itself is proved only by a live test)")
+
+
+def confirmed_meaning(table):
+    return "keyed-tag-match" if table == COMMUNITY else "encrypted-value-set"
+
+
+def needs_removal_prechecks(table):
+    return table == COMMUNITY
+
+
+def same_target(plan, table, key, vdom):
+    return plan.get("table") == table and plan.get("key") == key and plan.get("vdom") == vdom
 
 
 def matching_community_tag(snapshot, targeted, key):
@@ -150,12 +173,41 @@ def target_command(plan):
     return exec_fortios.readback_command(plan, fortios_tables.hooks(plan["table"]))
 
 
+def interface_target(plan):
+    item = derived(plan["table"])
+    if item is not None:
+        return 'show %s "%s"' % (item[0], plan["key"]), item[0], plan["key"]
+
+
 def target_lines(answer):
     return [raw.strip() for _, raw in fortios.l1_fortios.logical_lines(answer) if raw.strip()]
 
 
+def _balanced_target_body(lines) -> bool:
+    """Check the body of the one outer edit; the snapshot parser is lenient about closing commands."""
+    closing = []
+    for line in lines:
+        if line.startswith("set "):
+            continue
+        if line.startswith("config "):
+            closing.append("end")
+        elif line.startswith("edit ") and closing and closing[-1] == "end":
+            closing.append("next")
+        elif closing and line == closing[-1]:
+            closing.pop()
+        else:
+            return False
+    return not closing
+
+
+def target_status(status, answer):
+    missing = status in (0, 1) and schema_access._fortios_missing(answer)
+    balanced = status == 0 and not missing and _balanced_target_body(target_lines(answer)[2:-2])
+    return missing, balanced
+
+
 def _target_show(status, answer, table, key, *, missing, balanced, registered=False, requests):
-    """Use the role's complete missing-reply and balanced-body checks."""
+    """Parse only a confirmed absence or a complete, balanced object."""
     try:
         if status in (0, 1) and missing:
             return None, answer

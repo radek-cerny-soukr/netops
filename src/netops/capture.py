@@ -615,7 +615,12 @@ def _config_scope(scope, target):
 
 def _config_platform(platform):
     """Only the Fortinet alias differs from the platform of the stored backup."""
-    return "fortios" if platform == "fortinet" else platform
+    from netops_core.platforms import MANIFEST
+
+    spec = MANIFEST.get("fortios")
+    if platform == spec.helper and platform in spec.aliases:
+        return spec.os
+    return platform
 
 
 def _failed_receipt(result):

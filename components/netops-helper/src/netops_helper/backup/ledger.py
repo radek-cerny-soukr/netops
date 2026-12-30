@@ -17,7 +17,6 @@ _DIGEST = re.compile(r"[0-9a-f]{64}")
 _CHANGE_ID = re.compile(r"[0-9a-f]{32}")
 _FIELDS = {"start": {"op"}, "change": set(), "step": {"step"}, "result": {"status", "result"},
            "certificate-import": {"status"}, "administrative": {"action"}, "delivery": set(),
-           "exos-maintenance": {"action", "status"}, "exos-restore": {"action", "status"},
            "poe-status": {"result", "reason_code"},
            "preview-rejected": {"platform", "table", "op", "reason_code"},
            "changeset-preview": {"changeset_id", "phase", "result"},
@@ -59,7 +58,11 @@ def _event(event):
     if type(event) is not dict or not _BASE_EVENT <= set(event):
         raise ValueError("invalid ledger event")
     kind, alias, change = (event[name] for name in ("event", "device", "change_id"))
-    if (kind not in _FIELDS or set(event) - _BASE_EVENT - _FIELDS[kind]
+    allowed = _FIELDS.get(kind)
+    if allowed is None:
+        from .. import plugin_host
+        allowed = plugin_host.family_layer("exos", "read.backup_events").EVENT_FIELDS.get(kind)
+    if (allowed is None or set(event) - _BASE_EVENT - allowed
             or (alias is not None if kind in _CHANGESET_WIDE else
                 type(alias) is not str or not _ALIAS.fullmatch(alias))
             or (change is not None and (type(change) is not str or not _CHANGE_ID.fullmatch(change)))

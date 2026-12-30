@@ -14,7 +14,8 @@ from datetime import datetime, timezone
 import json
 
 from netops_core import tested
-from netops_core.plugins.ft.read import wifi_rest
+from netops_core.host import RestServices
+from netops_core.plugins.ft.read import costs, wifi_rest
 from netops_core.plugins.ft.read.wifi_rest import RestError
 
 # REST failures that the legacy triage clients know by their coarse sub-code.
@@ -125,8 +126,7 @@ def clients_result(auth, ssid=None, ap=None, mac=None, ip=None, name=None, befor
             row["ap_name"] = matches[0].get("name", row["ap_name"])
             row["ap_detail"] = matches[0]
         elif len(matches) > 1 and before_read is not None:
-            # locate_endpoint only (the one before_read caller): the same join's several
-            # matching APs, so that ambiguity is not mistaken for an unjoined AP.
+            # Bounded callers distinguish an ambiguous join from an unlisted AP.
             row["ap_matches"] = [{key: a.get(key) for key in ("serial", "wtp_id", "name", "local_addr")}
                                  for a in matches]
         row["ap"] = row.get("ap_name") or row.get("ap_serial") or row.get("ap_id")
@@ -141,6 +141,21 @@ def clients_result(auth, ssid=None, ap=None, mac=None, ip=None, name=None, befor
     del result["access_points"]
     result["filters"] = {k: v for k, v in {"ssid": ssid, "ap": ap, "mac": mac, "name": name}.items() if v is not None}
     return sanitize_object(result, (auth.fortios_rest_token, auth.secret))
+
+
+def policy_page(services: RestServices, auth, unused_only, limit, offset, max_bytes, *, run):
+    return run(dict(auth=auth, unused_only=unused_only, limit=limit, offset=offset, max_bytes=max_bytes,
+                    rest_result=lambda checked, reads: services.rest_result(reads), pages=services))
+
+
+def switch_overview(services: RestServices, auth, *, run):
+    return run(dict(auth=auth, rest_result=lambda checked, reads: services.rest_result(reads)))
+
+
+def rogue_page(services: RestServices, auth, limit, min_signal, offset, max_bytes, mac, ap, full, *, run, relevance):
+    return run(dict(auth=auth, limit=limit, min_signal=min_signal, offset=offset, max_bytes=max_bytes,
+                    mac=mac, ap=ap, full=full, rest_result=lambda checked, reads: services.rest_result(reads),
+                    pages=services, relevance=relevance))
 
 
 def firewall_policy_hits(auth, unused_only=False, limit=100, offset=0, max_bytes=16_000, *, rest_result, pages):
@@ -257,11 +272,12 @@ def wifi_rogue(auth, limit=100, min_signal=None, offset=0, max_bytes=16_000, mac
 
 def triage_wifi_fortios(auth, mac=None, ip=None, summary=False, name=None, history_limit=100, history_offset=0, *,
                         triage, read_query, policy_scope_error, run_triage, rest_result, clients_result,
-                        station_sample):
+                        station_sample, remaining=None):
     """The FortiOS branch of the Wi-Fi triage; the role keeps the platform dispatch and its multi-platform refusal.
     `read_query(query, parameters)` is the role's catalogue read of this target, `run_triage(auth, run, read,
     name)` its triage runner, `clients_result(auth, mac=, ip=, name=)`, `rest_result(auth, reads)` and
-    `station_sample(auth)` its bound reads; `policy_scope_error` is the role's permission refusal."""
+    `station_sample(auth)` its bound reads. When the role supplies `remaining`, each REST reader also takes
+    a before_read callback. `policy_scope_error` is the role's permission refusal."""
     if auth.ssh_platform != "fortinet":
         raise ValueError("unsupported_platform: wifi_triage supports FortiOS targets only")
     MONITOR = wifi_rest.MONITOR
@@ -277,15 +293,44 @@ def triage_wifi_fortios(auth, mac=None, ip=None, summary=False, name=None, histo
         except policy_scope_error:
             return {"ok": False, "reason": "permission_denied"}
 
-    live = (lambda: clients_result(auth, mac=mac, ip=ip, name=name)) if auth.fortios_rest_token else None
-    events = (lambda client_mac: rest_result(auth, (("events", wifi_rest.wireless_log_path(client_mac)),))) if auth.fortios_rest_token else None
-    result = run_triage(auth, lambda checked: triage.run(checked, lambda: datetime.now(timezone.utc), mac, ip, auth.alias, live=live,
-                                                         name=name, event_read=events, thresholds=auth.wifi_thresholds,
-                                                         neighbor_read=(lambda: rest_result(auth, (("rogue", MONITOR + "rogue_ap"),
-                                                                                                  ("interfering", MONITOR + "interfering_ap")))) if live else None,
-                                                         sample_live=(lambda: station_sample(auth)) if live else None,
-                                                         enabled_queries=auth.enabled_queries), read,
-                        "wifi_triage")
+    def before_read(checked, endpoint):
+        # Keep the ordinary request (including its default timeout) when it already fits.
+        seconds = remaining()
+        return seconds if seconds < wifi_rest.TIMEOUT else None
+
+    budget = (before_read,) if remaining is not None else ()
+
+    inventory = getattr(auth, "read_inventory", {})
+    port_options = ({"read_inventory": inventory}
+                    if costs._wifi_port_enabled(auth.enabled_queries, inventory) else {})
+
+    def clients():
+        answer = clients_result(auth, mac=mac, ip=ip, name=name, **({"before_read": before_read} if budget else {}))
+        # A non-unique join may never be used to select a switch.
+        for row in answer.get("records", ()):
+            if row.pop("ap_matches", None) and port_options:
+                answer["ambiguous_ap"] = True
+        return answer
+
+    def events(client_mac):
+        return rest_result(auth, (("events", wifi_rest.wireless_log_path(client_mac)),), *budget)
+
+    def neighbors():
+        return rest_result(auth, (("rogue", MONITOR + "rogue_ap"),
+                                  ("interfering", MONITOR + "interfering_ap")), *budget)
+
+    def run(checked):
+        live = clients if auth.fortios_rest_token else None
+        return triage.run(checked, lambda: datetime.now(timezone.utc), mac, ip, auth.alias, live=live,
+                          name=name, event_read=events if live else None, thresholds=auth.wifi_thresholds,
+                          neighbor_read=neighbors if live else None,
+                          sample_live=(lambda: station_sample(auth, *budget)) if live else None,
+                          enabled_queries=auth.enabled_queries, **port_options)
+
+    result = run_triage(auth, run, read, "wifi_triage")
     if not result.get("ok"):
+        if port_options and result.get("error_code") == "timeout":
+            result["chain"] = {"switch_port": {"status": "unknown", "reason": "timeout"}}
+            result["complete"] = False
         return result
     return triage.overview(result) if summary is True else triage.full_page(result, history_limit, history_offset)

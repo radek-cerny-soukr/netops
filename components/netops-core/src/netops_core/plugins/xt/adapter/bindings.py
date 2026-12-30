@@ -79,6 +79,14 @@ MODULES = MappingProxyType({
 # The secret grammar module of each OS (the grammar the Admin uses for it).
 GRAMMARS = MappingProxyType({"exos": SECRET_SYNTAX_EXOS, "fabric_engine": VOSS})
 
+# Layer names used for both direct grammar lookups and the save adapters' attributes.
+GRAMMAR_LAYERS = MappingProxyType({os: module.removeprefix("netops_core.plugins.xt.")
+                                   for os, module in GRAMMARS.items()})
+SAVE_GRAMMARS = MappingProxyType({
+    "adapter.exos_save": ("exos_syntax", GRAMMAR_LAYERS["exos"]),
+    "adapter.fabric_engine_save": ("voss", GRAMMAR_LAYERS["fabric_engine"]),
+})
+
 
 @dataclass(frozen=True, slots=True)
 class Target:

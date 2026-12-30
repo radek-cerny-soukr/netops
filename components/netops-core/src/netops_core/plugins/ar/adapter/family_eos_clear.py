@@ -33,6 +33,9 @@ def unsaved(access, expected):
     eos_save.compare_check(access, expected)
 
 
+CLEAR_CLOCK = "readback"
+
+
 def clear_traits(plan, target):
     """What the shared clear asks of this family (see execute_clear._execute_clear)."""
     from . import eos_clear

@@ -260,7 +260,7 @@ def _sftp_entry(auth: TargetAuth, path: str) -> core_sftp.Entry:
                 known_hosts_line=known_hosts_line, path=path, legacy_ssh=auth.legacy_ssh,
                 timeout_seconds=_engine._SSH_READ_TIMEOUT_SECONDS, roots=auth.sftp_roots)
     except core_ssh.SshError as exc:
-        if platform not in _engine._IDENTITY_PLATFORMS and platform != "fortios":
+        if not _engine._ft_transport().requires_pin(platform):
             _engine._forget_host_key_line(address, auth.port)
         raise _engine._exec_failure(auth, exc) from exc
 

@@ -82,7 +82,7 @@ def read(platform, table, key, lines):
 
 
 def names(snapshot):
-    return current_host(Role.ADMIN).admin_accounts.names(snapshot)
+    return sorted({line.split()[1] for line in snapshot.lines if line.startswith("username ") and len(line.split()) >= 2})
 
 
 def companion_lines(lines, key):
@@ -186,6 +186,66 @@ def check_companion_config(lines, key, state):
         if entry.groups() == (key, state["role"]):
             return
     raise management.refuse("the NX-OS SNMP companion configuration is ambiguous or has changed")
+
+
+def normalize_login(platform, table, changes, *, undo, local_default):
+    # A default local order has no configuration line. Preserve an explicit NX-OS order during undo.
+    if table == AAA and (local_default or (platform == "nxos" and not undo)) and changes.get("login-method") == "local":
+        changes["login-method"] = None
+
+
+def require_identity(table, ref, after):
+    if table == USER and (ref is None or not after):
+        raise management.refuse("an account write requires a password slot and a privilege or role")
+    if table == ROLE and not after:
+        raise management.refuse("the role requires one permitted show command")
+
+
+def omit_inverse(table, op, *, key_table):
+    return (table == USER or key_table) and op != "create"
+
+
+def default_state(table, state):
+    return table == AAA and state == {}
+
+
+def bind_sync(platform, table, snapshot, binding):
+    if platform == "nxos" and table == USER and snmp.NX_SYNC_OFF not in snapshot.lines:
+        binding["nxos_sync"] = True
+
+
+def check_binding(plan, binding, with_secret, reference):
+    keys = {"before", "ref", "tag"} if with_secret else {"before"}
+    if "nxos_sync" in binding:
+        if (binding["nxos_sync"] is not True or (plan["platform"], plan["table"]) != ("nxos", USER)
+                or plan["op"] not in ("create", "delete")):
+            raise management.refuse("invalid NX-OS account synchronization binding")
+        keys.add("nxos_sync")
+    if set(binding) != keys or any(not isinstance(value, str) or not re.fullmatch(
+            reference if name == "ref" else r"[0-9a-f]{64}", value)
+            for name, value in binding.items() if name != "nxos_sync"):
+        raise management.refuse("invalid Cisco identity credential binding")
+
+
+def synchronized_undo(plan):
+    return bool(plan[FIELD].get("nxos_sync") and plan["op"] == "delete")
+
+
+def check_target(plan, snapshot):
+    if plan[FIELD].get("nxos_sync"):
+        check_companion_config(companion_lines(snapshot.lines, plan["key"]), plan["key"], plan["predicted"]["after"])
+
+
+def update_expected_names(expected, plan):
+    if plan["table"] == USER:
+        if plan["op"] == "create":
+            expected.add(plan["key"])
+        elif plan["op"] == "delete":
+            expected.remove(plan["key"])
+
+
+def secret_command(attribute, placeholder):
+    return 'set %s "%s"' % (attribute, placeholder)
 
 
 def plan_change(runtime, access, device, request, text, *, undo=False):
@@ -335,11 +395,23 @@ def matches_after(runtime, adapter, access, device, record, plan, text):
 
 
 def inventory(device, baseline):
-    return current_host(Role.ADMIN).admin_accounts.inventory(device, baseline)
+    if baseline and (binding := baseline.get("cisco_inventory")) is not None:
+        if binding["configured"] != sorted(device.accounts):
+            raise management.refuse("the configured Cisco account inventory changed since enrollment")
+        return binding["names"]
+    return sorted(device.accounts)
 
 
 def transition(runtime, device, baseline, fingerprint, names_now=None):
     return current_host(Role.ADMIN).admin_accounts.transition(runtime, device, baseline, fingerprint, names_now)
+
+
+def save_inventory(device, baseline, observed, *, save_baseline):
+    """Keep the original enrollment anchor across successive account changes."""
+    anchor = (baseline.get("cisco_inventory") or {}).get("enrolled_accounts", baseline["accounts"])
+    save_baseline(device.name, observed["accounts"],
+                  cisco_inventory={"names": observed["names"], "configured": sorted(device.accounts),
+                                   "enrolled_accounts": anchor})
 
 
 def finalize(runtime, device, observed):

@@ -80,6 +80,16 @@ def _validate_role_arguments(table, interface, normalized):
     return eos
 
 
+def secondary_vlan_query(profile):
+    from .hport import CAMPUS
+
+    return "interfaces" if profile in CAMPUS else None
+
+
+def guess_platform(table, interface, normalized):
+    return "arista_eos" if _validate_role_arguments(table, interface, normalized) else None
+
+
 def _authorize(profile, table, query, args, section):
     from .eos_ports import mac_queries
 

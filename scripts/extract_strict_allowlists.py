@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 HELPER = Path("components/netops-helper/src/netops_helper")
 CORE = Path("components/netops-core/src/netops_core")
 FORTI = CORE / "plugins/ft/disclosure"
+EOS_TABLE = CORE / "plugins/ar/disclosure/eos_statements.py"
 CISCO_TABLE = CORE / "plugins/cs/disclosure/disclosure_strict/tables/cisco_ios.py"
 TABLES = CORE / "disclosure_strict/tables"
 TAG = "refs/tags/v1.0.17"
@@ -100,6 +101,8 @@ def table_paths(root=ROOT):
             if name in paths:
                 raise ValueError(f"duplicate strict table {name}")
             paths[name] = path
+    if "eos_statements.py" in paths and paths["eos_statements.py"] != root / EOS_TABLE:
+        raise ValueError(f"expected eos_statements.py at {EOS_TABLE}")
     if "cisco_ios.py" in paths and paths["cisco_ios.py"] != root / CISCO_TABLE:
         raise ValueError(f"expected cisco_ios.py at {CISCO_TABLE}")
     return paths
@@ -108,6 +111,7 @@ def table_paths(root=ROOT):
 def output_paths(root=ROOT):
     paths = table_paths(root)
     paths.setdefault("forti.py", root / FORTI / "tables/forti.py")
+    paths.setdefault("eos_statements.py", root / EOS_TABLE)
     paths.setdefault("cisco_ios.py", root / CISCO_TABLE)
     return paths
 
@@ -154,9 +158,9 @@ def extract():
                          and isinstance(node.comparators[0].value, str))
     return {
         "cisco_ios": {"fixed_sublines": literal(ios["_FIXED_SUBLINES"])},
+        "eos_statements": {"eos_local_statements": literal(indented["_EOS_LOCAL_STATEMENTS"])},
         "indented": {
             "fixed_sublines": literal(indented["_FIXED_SUBLINES"]),
-            "eos_local_statements": literal(indented["_EOS_LOCAL_STATEMENTS"]),
             "secret_text": tuple(sorted(literal(indented["_SECRET_TEXT"]))),
             "secret_tokens": literal(indented["_SECRET_TOKENS"]),
             "token_split": regex(indented["_TOKEN_SPLIT"]),
@@ -194,9 +198,27 @@ def python_data(value, indent=0):
     return text
 
 
+# Older consumers still index the shared table. A lookup must not load EOS when
+# an unrelated grammar only needs the shared keys.
+_INDENTED_COMPAT = b'''
+
+class _IndentedTables(dict):
+    def __missing__(self, key):
+        from netops_core import registry
+        from netops_core.api import Family
+
+        return registry.layer(Family.ARISTA, "disclosure.eos_statements").TABLES[key]
+
+
+TABLES = _IndentedTables(TABLES)
+'''
+
+
 def generated_files(tables):
     files = {f"{name}.py": (GENERATED + "\nTABLES = " + python_data(values) + "\n").encode("utf-8")
              for name, values in tables.items()}
+    if "indented.py" in files:
+        files["indented.py"] += _INDENTED_COMPAT
     files["__init__.py"] = (GENERATED + '\n"""Data for the strict disclosure grammars."""\n').encode("utf-8")
     return files
 

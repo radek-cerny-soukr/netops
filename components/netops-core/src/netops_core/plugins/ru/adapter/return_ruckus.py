@@ -100,6 +100,23 @@ def inverse_refusal(access, plan, verdict, snapshot_text):
     return None
 
 
+def relay_update(adapter, plan, execution):
+    """Compare the adapter views held by the role, including any operation-specific replacement."""
+    return adapter is execution and plan["table"] == ruckus.RELAY_TABLE and plan["op"] == "update"
+
+
+def relay_missing(plan, text):
+    relays = ruckus.load(text, plan["firmware"]).relays
+    return relays is not None and all(name.casefold() != plan["key"].casefold() for name in relays)
+
+
+def defer_relay_compensation(runtime, record):
+    execute = current_host(Role.ADMIN).execute
+    reason = "The DHCP relay profile may be missing. Run recover when its state can be read and restored."
+    execute.step(runtime, record, "relay_recovery_pending", reason)
+    return execute.finish(runtime, record, "unknown", reason)
+
+
 def relay_inverse(plan):
     """The lines that create a missing DHCP relay profile in its state before."""
     return ruckus.render_relay_state(plan["key"], plan["predicted"]["before"], replace=False)

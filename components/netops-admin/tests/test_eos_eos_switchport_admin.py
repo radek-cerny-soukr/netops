@@ -13,7 +13,8 @@ from test_eos import make_runtime, request, steps
 
 from netops_admin import execute, plugin_host
 from netops_admin.engine import build_plan, verify
-from netops_admin.errors import Rejected
+from netops_admin.errors import Rejected, VALUE_INVALID
+from netops_core import api
 from approved_apply import approved_apply
 
 eos = plugin_host.family_layer("eos", "plan.eos")
@@ -201,10 +202,25 @@ def test_long_description_with_diacritics_and_literal_symbols():
     ("a?b", "without '?'"), ("a\tb", "printable"), ("a b", "printable"), (" lead", "spaces"),
     ("trail ", "spaces"), ("x" * 241, "longer than 240"),
 ])
-def test_description_that_eos_would_not_store_literally_is_refused(value, fragment):
+def test_description_that_eos_would_not_store_literally_is_refused(value, fragment, monkeypatch):
+    refusals = []
+
+    def record(kind):
+        original = kind.__init__
+
+        def capture(error, reasons, **kwargs):
+            original(error, reasons, **kwargs)
+            refusals.append((kind, error.reason_codes, error.reasons))
+
+        monkeypatch.setattr(kind, "__init__", capture)
+
+    record(api.Rejected)
+    record(Rejected)
     with pytest.raises(Rejected) as caught:
         plan(key="Ethernet12", changes={"description": value})
     assert fragment in " ".join(caught.value.reasons)
+    # Only the invalid attribute and the combined change refusal, both from Admin.
+    assert refusals == [(Rejected, [VALUE_INVALID], caught.value.reasons)] * 2
 
 
 # ---- check-account parsers on the real answers ----

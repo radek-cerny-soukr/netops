@@ -1,5 +1,5 @@
 """The Extreme plugin holds the Fabric Engine read, the EXOS configuration read and the EXOS page steps; the role only
-hands them its engine."""
+binds the required services."""
 
 import ast
 from pathlib import Path
@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from conftest import _target
-from netops_helper import engine, plugin_host
+from netops_helper import engine, engine_page, plugin_host
 
 SOURCE = Path(engine.__file__).parent
 CONSTANTS = ("_EXOS_BLANK_STATUS_250_QUERIES", "_EXOS_LOG_QUERIES", "_EXOS_TRACEROUTE_QUERIES")
@@ -18,7 +18,7 @@ FUNCTIONS = {
     "read.config_read_exos": ("_exos_config_read", "_exos_identity", "_exos_dirty", "_exos_live_diff",
                               "_exos_capture"),
 }
-STEPS = ("prepare", "firmware", "read_failed", "vendor_text", "masked_text", "capture_state", "answered")
+STEPS = ("prepare", "firmware", "read_failed", "vendor_text", "masked_text", "capture_state", "answered", "response")
 MOVED = [(layer, name) for layer, names in FUNCTIONS.items() for name in names]
 
 
@@ -40,8 +40,21 @@ def test_the_plugin_defines_the_function(layer, name):
 
 @pytest.mark.parametrize("file,name", [("family_extreme_engine.py", name) for _, name in MOVED]
                          + [("family_extreme_page.py", step) for step in STEPS])
-def test_the_role_only_calls_the_plugin(file, name):
-    *imports, last = _functions(file)[name].body
+def test_the_role_only_calls_the_plugin(file, name, monkeypatch):
+    if file == "family_extreme_page.py":
+        assert not (SOURCE / file).exists()
+        page = plugin_host.xt_layer("read.page_exos")
+        assert page in engine_page._FAMILIES
+        marker = object()
+        monkeypatch.setattr(page, name, lambda *args, **kwargs: marker)
+        step = engine_page._family_step("exos", name)
+        p = SimpleNamespace(auth=_target("exos", "ports"))
+        args = {"read_failed": (p, "timeout", {}), "answered": ({}, "ok", ""), "response": (p, {})}
+        assert step(*args.get(name, (p,))) is marker
+        return
+    assert not (SOURCE / file).exists()
+    steps = plugin_host.xt_layer("read.session_steps")
+    *imports, last = _functions(Path(steps.__file__))[name].body
     assert all(isinstance(node, ast.ImportFrom) for node in imports)
     assert isinstance(last, ast.Return) and isinstance(last.value, ast.Call)
     assert last.value.func.attr == name

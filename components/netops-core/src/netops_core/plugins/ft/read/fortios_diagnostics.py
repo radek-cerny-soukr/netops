@@ -738,7 +738,9 @@ class Diagnostics:
     def validate(self, recipe, address, interface, count, timeout, max_bytes, vdom=None, *,
                  source_address=None, source_port=None, destination_port=None, protocol=None,
                  any_source_port=False, log_category=None, log_subtype=None, log_action=None, policy_id=None,
-                 sniffer_filter=None):
+                 sniffer_filter=None, real_server=None):
+        if real_server is not None:
+            raise ValueError("real_server applies only to FortiADC session_list and persistence_list")
         if not isinstance(recipe, str) or recipe not in RECIPES:
             raise ValueError("unknown diagnostic recipe")
         validate_filters(recipe, log_category=log_category, log_subtype=log_subtype, log_action=log_action,
@@ -1141,7 +1143,9 @@ class Diagnostics:
                                             speedtest_previous=speedtest_previous)
 
     def adc_validate(self, recipe, address, interface, count, timeout, max_bytes, vdom=None, health_check=None,
-                     *, source_address=None):
+                     *, source_address=None, real_server=None):
+        if real_server is not None:
+            raise ValueError("real_server applies only to FortiADC session_list and persistence_list")
         if not isinstance(recipe, str) or recipe not in ADC_RECIPES:
             raise ValueError("unknown FortiADC diagnostic recipe")
         if recipe in ADC_TARGETS:

@@ -247,6 +247,14 @@ def request(profile, interface, *, normalize_port, validate):
     return query, parameters, filters
 
 
+_JUNOS_ECHO = re.compile(r'(?:[\w.-]+@)?[\w.-]+> (?:show |\.\.\.).*')
+_JUNOS_PROMPT = re.compile(r'(?:[\w.-]+@)?[\w.-]+[#>]\s*')
+
+
+def port_errors_metadata(value):
+    return _JUNOS_ECHO.fullmatch(value) or _JUNOS_PROMPT.fullmatch(value)
+
+
 def port_errors_junos(text, interface=None, *, record, normalize_port, _metadata):
     current = junos_record(interface, record=record) if interface else None
     rows, unknown, direction = ([current] if current else []), [], None

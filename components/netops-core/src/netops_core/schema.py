@@ -7,13 +7,14 @@ import json
 import re
 import uuid
 
+from . import registry
+from .api import Family
 from .domain_schema import MAX_BYTES, ConfigInstance, SchemaError, load_schema
 
 NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]*$")
 MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$")
 VERSION = re.compile(r"^\d+\.\d+\.\d+$")
 BUILD = re.compile(r"^\d{4,6}$")
-SCOPES = ("global", "vdom", "global+vdom", None)
 STRING_TYPES = {"string", "var-string", "user", "text"}
 NETWORK_TYPES = {"ipv4-classnet", "ipv4-classnet-any", "ipv4-classnet-host"}
 VALIDATED_TYPES = STRING_TYPES | NETWORK_TYPES | {"integer", "option", "uuid", "mac-address",
@@ -113,9 +114,8 @@ def _scalar_tokens(attribute, value):
     raise SchemaError("this attribute type has no measured write validator")
 
 
-def _measured_context(value):
-    return (isinstance(value, str) and value.isprintable() and
-            (value == "global" or value.startswith("vdom:") and 1 <= len(value[5:].encode("utf-8")) <= 128))
+def _scope_rules():
+    return registry.layer(Family.FORTINET, "identity.schema_scope")
 
 
 def _holds_reference(value, depth=0):
@@ -128,19 +128,6 @@ def _holds_reference(value, depth=0):
     return False
 
 
-def _context_matches_scope(config, path, context):
-    expected = "global" if context == "global" else "vdom"
-    words = path.split(" ")
-    for index in range(1, len(words) + 1):
-        node = config.get(" ".join(words[:index]))
-        if not isinstance(node, dict) or "scope" not in node:
-            continue
-        scope = node["scope"]
-        if not isinstance(scope, str) or expected not in scope.split("+"):
-            return False
-    return True
-
-
 def _reference_condition(spec, site):
     path, name, attrs, config = site
     if not isinstance(spec, dict) or set(spec) != REFERENCE_CONDITION_FIELDS:
@@ -151,14 +138,16 @@ def _reference_condition(spec, site):
     _text(spec["equals"])
     if not isinstance(spec["evidence_sha256"], str) or not SHA256.fullmatch(spec["evidence_sha256"]):
         raise SchemaError("schema reference conditions are invalid")
+    rules = _scope_rules()
     contexts = spec["contexts"]
     if (not isinstance(contexts, list) or not 1 <= len(contexts) <= MAX_REFERENCE_CONTEXTS or
             any(not isinstance(pair, dict) or set(pair) != {"source", "target"} or
-                not _measured_context(pair["source"]) or not _measured_context(pair["target"]) for pair in contexts) or
+                not rules.measured_context(pair["source"]) or not rules.measured_context(pair["target"])
+                for pair in contexts) or
             len({pair["source"] for pair in contexts}) != len(contexts)):
         raise SchemaError("schema reference condition contexts are invalid")
-    if any(not _context_matches_scope(config, path, pair["source"]) or
-           not _context_matches_scope(config, spec["table"], pair["target"]) for pair in contexts):
+    if any(not rules.context_matches_scope(config, path, pair["source"]) or
+           not rules.context_matches_scope(config, spec["table"], pair["target"]) for pair in contexts):
         raise SchemaError("schema reference condition contexts disagree with the measured table scope")
     source = attrs.get(spec["attribute"])
     ref = source.get("ref") if isinstance(source, dict) else None
@@ -207,9 +196,10 @@ def _conditions(value, site):
     if "evidence_sha256" in value and (not isinstance(value["evidence_sha256"], str) or
                                        not SHA256.fullmatch(value["evidence_sha256"])):
         raise SchemaError("schema visibility condition evidence is invalid")
+    rules = _scope_rules()
     contexts = value.get("measured_contexts")
     if "measured_contexts" in value and (not isinstance(contexts, list) or not 1 <= len(contexts) <= 256 or
-            not all(_measured_context(item) for item in contexts) or len(set(contexts)) != len(contexts)):
+            not all(rules.measured_context(item) for item in contexts) or len(set(contexts)) != len(contexts)):
         raise SchemaError("schema visibility condition contexts are invalid")
     found = {"clauses": 0, "local": [], "references": []}
     _condition_clauses(value["any_of"], MAX_CONDITION_ALTERNATIVES, 0, site, found)
@@ -230,9 +220,11 @@ def _reaches(dependencies, start, goal):
 
 def config_instances(library, tree, include_unknown=False):
     known = set(library.paths)
+    rules = _scope_rules()
+
     def walk(current, prefix, owners, scope):
         for name, container in sorted(current.sub.items()):
-            if not prefix and name in ("global", "vdom"):
+            if rules.is_scope_container(prefix, name):
                 continue
             path = (prefix + " " + name).strip()
             inline_key = None
@@ -254,26 +246,21 @@ def config_instances(library, tree, include_unknown=False):
             node_scope = library.scope(path) if metadata else None
             for key, node in entries:
                 ownership = owners + ((path, key),) if key is not None else owners
-                actual_scope = None if metadata and node_scope == "global" else scope
+                instance_scope = rules.instance_scope(node_scope, scope)
                 if (metadata or include_unknown) and (key is not None or not metadata or metadata["kind"] == "section"):
-                    yield ConfigInstance(path, actual_scope, ownership, node)
-                yield from walk(node, path, ownership, actual_scope)
-    yield from walk(tree, "", (), "root")
-    global_node = tree.section("global")
-    if global_node is not None:
-        yield from walk(global_node, "", (), None)
-    vdom_node = tree.section("vdom")
-    if vdom_node is not None:
-        for name, node in sorted(vdom_node.entries.items()):
-            yield from walk(node, "", (), name)
+                    yield ConfigInstance(path, instance_scope, ownership, node)
+                yield from walk(node, path, ownership, instance_scope)
+
+    for node, scope in rules.roots(tree):
+        yield from walk(node, "", (), scope)
 
 
 class Library:
     def __init__(self, document, digest=None):
         if not isinstance(document, dict) or type(document.get("format")) is not int or document["format"] != 1:
             raise SchemaError("schema format 1 is required")
-        if document.get("platform") != "fortios":
-            raise SchemaError("this schema runtime requires FortiOS")
+        rules = _scope_rules()
+        rules.require_platform(document.get("platform"))
         for field, pattern in (("hardware", MODEL), ("os_version", VERSION), ("build", BUILD)):
             value = document.get(field)
             if not isinstance(value, str) or not pattern.fullmatch(value):
@@ -286,7 +273,7 @@ class Library:
             _path(path)
             if not isinstance(node, dict) or node.get("kind") not in {"table", "section"}:
                 raise SchemaError("schema node kind is invalid")
-            if node.get("scope") not in SCOPES or type(node.get("available")) not in (bool, type(None)):
+            if node.get("scope") not in rules.SCOPES or type(node.get("available")) not in (bool, type(None)):
                 raise SchemaError("schema availability or scope is invalid")
             attrs = node.get("attrs")
             if not isinstance(attrs, dict):
@@ -322,9 +309,8 @@ class Library:
                         raise SchemaError("schema unresolved reference metadata is invalid")
                     contexts = ref.get("measured_contexts")
                     if "measured_contexts" in ref and (not isinstance(contexts, list) or not contexts or len(contexts) > 256 or
-                            any(not isinstance(value, str) or not value.isprintable() or
-                                value != "global" and (not value.startswith("vdom:") or not 1 <= len(value[5:].encode("utf-8")) <= 128)
-                                for value in contexts) or len(contexts) != len(set(contexts))):
+                            any(not rules.measured_context(value) for value in contexts) or
+                            len(contexts) != len(set(contexts))):
                         raise SchemaError("schema measured reference contexts are invalid")
                     for field in ("special", "builtin"):
                         if field in ref and (not isinstance(ref[field], list) or
@@ -373,24 +359,12 @@ class Library:
         return True if measured and all(value is True for value in measured) else None
 
     def scope(self, path):
-        domains = {"global", "vdom"}
-        measured = False
-        for parent in self.chain(path):
-            node = self._document["config"][parent]
-            if "scope" not in node:
-                continue
-            measured = True
-            value = node["scope"]
-            if value is None:
-                return None
-            domains &= {"global", "vdom"} if value == "global+vdom" else {value}
-        if not measured or not domains:
-            return None
-        return "global+vdom" if len(domains) == 2 else next(iter(domains))
+        chain = self.chain(path)
+        return _scope_rules().scope(self._document["config"], chain)
 
     def read_command(self, path):
         root = self.chain(path)[0]
-        return "show full-configuration " + root
+        return registry.layer(Family.FORTINET, "read.schema_command").read_command(root)
 
     def validate(self, path, changes):
         node = self.node(path)

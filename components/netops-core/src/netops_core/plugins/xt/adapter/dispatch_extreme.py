@@ -8,6 +8,9 @@ operation asks for it.
 from __future__ import annotations
 
 PLATFORM = "exos"
+ACCOUNT_LIST_PLATFORMS = (PLATFORM,)
+SWITCH_ENGINE_FIRMWARE = (PLATFORM,)
+FABRIC_ENGINE_FIRMWARE = ("fabric_engine",)
 # The platforms whose failed change also names the answer of the device.
 ANSWER_PLATFORMS = (PLATFORM,)
 # The platforms whose operation keeps the model that it read.

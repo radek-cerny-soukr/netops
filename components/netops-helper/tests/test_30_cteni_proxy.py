@@ -612,6 +612,129 @@ def test_proxy(case_id, tmp_path, monkeypatch):
     check(case_id, lab.steps)
 
 
+class TestMovedReads:
+    """Check the role-facing failures after binding reads to their family."""
+
+    def test_ruckus_identity_outside_scope_stops_the_triage(self, monkeypatch, wire):
+        from unittest.mock import Mock
+        from test_wireless_path_ruckus import CLIENT_MAC, TRIAGE_QUERIES, ruckus_target
+
+        read = Mock(side_effect=engine.PolicyScopeError("outside policy"))
+        monkeypatch.setattr(engine, "triage_wifi_read", read)
+        auth = ruckus_target(*TRIAGE_QUERIES)
+        result = engine.triage_wifi(auth, mac=CLIENT_MAC)
+        read.assert_called_once_with(auth, "ruckus_unleashed", "system_info", None)
+        assert not result["ok"] and result["failed_step"] == "system_info"
+        assert result["error_code"] == "permission_denied"
+
+    def test_session_errors_keep_the_role_exception_and_cause(self, monkeypatch):
+        from unittest.mock import Mock
+        from conftest import _target
+        from netops_core import api
+
+        auth = _target("fortinet", "system_status")
+        for source, expected in ((api.Unparsed, ValueError),
+                                 (api.UnsupportedPlatform, engine.health_rules.UnsupportedPlatform)):
+            failure = source("unavailable")
+            monkeypatch.setattr(plugin_host, "plugin_call", Mock(side_effect=failure))
+            with pytest.raises(expected) as caught:
+                engine._ft_call("exec.fortinet_operation", auth, "fortinet")
+            assert type(caught.value) is expected
+            assert caught.value.args == failure.args and caught.value.__cause__ is failure
+
+    def test_ambiguous_binding_yields_no_location(self, monkeypatch):
+        from unittest.mock import Mock
+        from netops_helper import locate
+
+        rule = Mock(side_effect=ValueError("ambiguous"))
+        monkeypatch.setattr(locate, "fortinet", rule)
+        assert locate.family("fortinet").resolve_name(["a", "b"], []) is None
+        rule.assert_called_once_with("resolve_name", evidence=["a", "b"], leases=[])
+
+    def test_optional_monitor_failure_does_not_block_independent_reads(self, monkeypatch):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        gate = proxy.Proxy()
+        lookup = Mock(side_effect=OSError())
+        monkeypatch.setattr(gate, "_monitor_credential", lookup)
+        assert gate._planned_rest_token(SimpleNamespace(fortios_rest_credential="optional")) is None
+        lookup.assert_called_once_with("optional")
+
+    def test_planner_refusal_and_target_failure_are_distinct(self, monkeypatch):
+        from unittest.mock import Mock
+        from netops_core import tools
+        from test_vendor_hproxy import credential, device, section
+
+        gate = proxy.Proxy()
+        monkeypatch.setattr(gate, "_target_credential", lambda *args: credential())
+        planner = Mock(side_effect=[tools.PlanArgumentError("kind", "select an enrolled kind"), RuntimeError("private detail")])
+        monkeypatch.setattr(proxy, "_planner", lambda tool: planner)
+        item = {}
+        args = ("network_overview", item, device(), section("fortios", "system_status"), None, {})
+        with pytest.raises(proxy.ToolArgumentsError):
+            gate._planned_target(*args)
+        assert not item
+        assert gate._planned_target(*args) == ((), ())
+        assert item == {"reason": "internal_error"}
+
+    def test_model_and_log_supplements_may_fail_independently(self, monkeypatch):
+        from unittest.mock import Mock
+        from conftest import _target
+        from netops_core import firmware_warnings
+
+        auth = _target("exos", "switch")
+        monkeypatch.setattr(firmware_warnings, "observed_version", lambda alias: "0.0.0")
+        monkeypatch.setattr(firmware_warnings, "observed_model", lambda alias: None)
+        read = Mock(side_effect=TimeoutError())
+        engine._exos_warning_model(auth, read)
+        read.assert_called_once_with(auth, "exos", engine.READ_QUERIES["exos"]["switch"].command)
+        monkeypatch.setattr(engine, "read_from_device", read)
+        assert engine._exos_log_evidence(auth, "show switch", pytest.fail) is None
+        assert read.call_count == 2
+
+    def test_invalid_fabric_login_never_becomes_a_command(self, monkeypatch):
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+        from netops_core.plugins.xt.read import page_fabric_engine as page
+
+        auth = SimpleNamespace(login="two words", account_role="read-only")
+        capture = page._Capture(engine, auth, "version")
+        shell = Mock()
+        shell.enable.return_value.mode = "privileged_exec"
+        send = Mock(return_value=(None, "", "unsupported"))
+        monkeypatch.setattr(capture, "send", send)
+        assert capture.authorize(shell, ("software",)) is None
+        send.assert_called_once_with(shell, "boot_flags", page.fabric_engine.BOOT_FLAGS)
+        assert "account_role_unverified" in capture.envelope["warnings"]
+
+    def test_redaction_failure_does_not_expose_foreign_details(self, monkeypatch, wire):
+        from test_error_branches_helper_config_read import _fortios, _full, _identity_then
+
+        class ForeignError(ValueError):
+            reason = "private detail"
+
+        monkeypatch.setattr(configuration, "ConfigurationRedactionError", ForeignError)
+        monkeypatch.setattr(engine, "read_from_device", _identity_then(ForeignError("unexpected")))
+        with pytest.raises(ValueError) as caught:
+            _full(_fortios())
+        assert str(caught.value) == "configuration capture-failed; output withheld"
+
+    def test_adc_final_redaction_error_keeps_its_checked_location(self, monkeypatch, wire):
+        from unittest.mock import Mock
+        from conftest import FORTIADC_STATUS
+        from netops_core.formats import ConfigurationRedactionError
+        from netops_core.plugins.ft.disclosure import config_fortiadc
+        from test_error_branches_helper_config_read import _fortiadc, _full
+
+        monkeypatch.setattr(engine, "read_from_device", Mock(side_effect=[(0, FORTIADC_STATUS), (0, "")]))
+        failure = ConfigurationRedactionError("redaction-unverifiable", line=4)
+        monkeypatch.setattr(config_fortiadc.Normalizer, "finish", Mock(side_effect=failure))
+        with pytest.raises(ValueError) as caught:
+            _full(_fortiadc(), "fortiadc")
+        assert str(caught.value) == "configuration redaction-unverifiable at line 4; output withheld"
+
+
 EXPECTED = {
     'binding/ios/startup-parser': [
         {

@@ -58,6 +58,37 @@ class PlanServices:
     identity_included: Callable[[str], bool] = lambda platform: False
 
 
+def credential_names(section):
+    return (section.fortios_rest_credential,) if section.fortios_rest_credential else ()
+
+
+def rest_context(tool, section, rest_token):
+    """Only TLS and certificate reads can use the pin without a monitor token."""
+    from .costs import CERTIFICATE_PLATFORMS
+
+    fields = {}
+    needs_pin = tool == "tls_probe" or (
+        tool == "ssh_read" and section.catalog_platform() in CERTIFICATE_PLATFORMS
+        and "certificate_inventory" in section.enabled_queries
+    )
+    if needs_pin and getattr(section, "fortios_rest_certificate_sha256", None):
+        fields["fortios_rest_certificate_sha256"] = section.fortios_rest_certificate_sha256
+        fields["fortios_rest_port"] = section.fortios_rest_port
+    if rest_token is not None:
+        fields.update(fortios_rest_token=rest_token,
+                      fortios_rest_port=section.fortios_rest_port,
+                      fortios_rest_certificate_sha256=section.fortios_rest_certificate_sha256,
+                      fortios_rest_rate_limit=section.rate_limit)
+    return fields
+
+
+def locate_extra_reads(profile, section, rest_token):
+    from .costs import locate_switch_reads
+
+    # A usable token adds the Wi-Fi client's, managed AP's and device's GETs.
+    return locate_switch_reads(profile, section) + (3 if rest_token else 0)
+
+
 def overview_cost(spec, entry, section, token, *, authorize, port_allowed, rest_tools, read_cost):
     """The reserved cost of one overview read; a read outside the enrolled scope raises `PolicyScopeError`."""
     if spec.transport == "https":

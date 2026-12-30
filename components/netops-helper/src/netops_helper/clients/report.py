@@ -31,6 +31,10 @@ def _fortinet():
     return plugin_host.family_layer("fortinet", "read.topology_fortinet")
 
 
+def _clients():
+    return plugin_host.family_layer("fortinet", "read.clients")
+
+
 def plan(scope, arguments):
     """Use the overview read plan for all sources this report may admit, without reserving device reads."""
     return kinds.plan(scope, {"kinds": sorted(SOURCE_KINDS)})
@@ -362,9 +366,8 @@ def _label(target, kind, serial=None):
 
 def _units(auth, scope, wanted, stored):
     for name, serial, reason in kinds.units(scope, {"kinds": sorted(wanted)}):
-        if name == "mac" and serial is None and scope.platform not in _fortinet().PLATFORMS:
-            if reason == "unsupported_platform" and "switch" not in scope.device_types and (name, None) not in stored:
-                continue
+        if name == "mac" and serial is None and _clients().omit_local_mac(scope, reason, stored):
+            continue
         if name == "wifi_clients" and reason == "unsupported_platform":
             continue
         if name in ATTRIBUTES and reason == "unsupported_platform":

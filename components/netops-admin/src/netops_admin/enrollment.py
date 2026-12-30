@@ -16,6 +16,7 @@ from netops_admin.request import parse_request
 _ft = plugin_host.exports("readiness")
 _fortinet = plugin_host.family_layer("fortios", "adapter.readiness_fortinet")
 _extreme = plugin_host.xt_layer("adapter.readiness_extreme")
+_wireless = plugin_host.family_layer("ruckus", "adapter.prepare_ruckus")
 _eos_accounts = plugin_host.family_layer("eos", "adapter.aacct")
 _junos_accounts = plugin_host.family_layer("junos", "adapter.aacct")
 # The role's links to the families whose enrollment has steps in the role.
@@ -30,31 +31,26 @@ def _cs():
     return plugin_host.cisco_layer("adapter.aacct")
 
 
-def _interface_probes(platforms):
-    return ("eos", *platforms, "junos", "ruckus")
+def _probe_targets(cisco_platforms):
+    return (*_eos_accounts.enrollment__INTERFACE_PROBES, *cisco_platforms,
+            *_junos_accounts.enrollment__INTERFACE_PROBES, *_wireless.enrollment__INTERFACE_PROBES)
 
 
-# the object the self-test changes and leaves unconfirmed: FortiOS creates an address with the probe network,
-# ExtremeXOS a VLAN with the probe tag, EOS, IOS, IOS XE and NX-OS set the description of the probe interface (their
-# objects are only updated)
+# The families declare the self-test object and whether the supplied probe names its key.
 PROBES = {
-    "exos": lambda key, probe: ("vlan", "create", {"tag": probe}),
+    **_extreme.enrollment__PROBES,
     **_eos_accounts.enrollment__PROBES,
     **_cs().enrollment__PROBES,
     **_junos_accounts.enrollment__PROBES,
-    # wireless wlans: Unleashed creates the selected WLAN named by the probe, disabled, and returns it in the same run
-    "ruckus": lambda key, probe: ("wlan", "create", {"ssid": probe, "service": "disabled"}),
+    **_wireless.enrollment__PROBES,
 }
-# the reason of an operation whose safeguard had too little time left before the first line of the change
+INTERFACE_PROBES = _probe_targets(_cs().enrollment__INTERFACE_PROBES)
 NO_TIME_TO_WRITE = "no time left to write"
-# platforms whose probe argument names the interface whose description the self-test changes
-INTERFACE_PROBES = _interface_probes(_cs().enrollment__INTERFACE_PROBES)
-# 1.0.16 marked an EOS baseline it migrated for an enrollment issued by 1.0.15, which 1.0.17 no longer accepts.
-EOS_1_0_15_MARKER = "eos_legacy_profiles"
+EOS_1_0_15_MARKER = _eos_accounts.EOS_1_0_15_MARKER
 
 
 def eos_1_0_15_baseline(device, baseline) -> bool:
-    return _eos_accounts.enrollment__eos_1_0_15_baseline(device, baseline, EOS_1_0_15_MARKER)
+    return _eos_accounts.enrollment__eos_1_0_15_baseline(device, baseline)
 
 
 def _recovered_eos_baseline(runtime, device, accounts):
@@ -65,15 +61,14 @@ def _recovered_eos_baseline(runtime, device, accounts):
     from netops_admin import execute
 
     baseline = runtime.store.baseline_document(device.name)
-    if _eos_accounts.enrollment__recovered_eos_baseline(device, baseline, EOS_1_0_15_MARKER):
+    if _eos_accounts.enrollment__recovered_eos_baseline(device, baseline):
         return None
     enrolled = admin_accounts.account_hash(accounts)
     if baseline.get("accounts") != enrolled:
         execute._block_accounts(runtime, device)
         raise Rejected(["the administrator accounts changed since the last operation"],
                        reason_codes=[DEVICE_STATE_CHANGED])
-    document = copy.deepcopy(baseline)
-    del document[EOS_1_0_15_MARKER]
+    document = _eos_accounts.recovered_document(baseline, deepcopy=copy.deepcopy)
     _cs().enrollment___recovered_eos_baseline(runtime, device, accounts)(document, enrolled)
     return document
 
@@ -84,9 +79,9 @@ def profile_manifest():
 
 
 def _bound_profiles(manifest):
-    # Fabric Engine and ZoneFlex bind their profiles separately (fabric_engine_evidence, family_ruckus).
-    return {name: digest for name, digest in manifest.items()
-            if not name.startswith(("fabric-engine-", "ruckus-zoneflex-"))}
+    # Families with a separate enrollment bind these profiles themselves.
+    prefixes = tuple(family.OWN_PROFILE_PREFIX for family in (_extreme, _wireless))
+    return {name: digest for name, digest in manifest.items() if not name.startswith(prefixes)}
 
 
 def binding(device, accounts, firmware, config, *, legacy_fortios=False):
@@ -107,8 +102,9 @@ def binding(device, accounts, firmware, config, *, legacy_fortios=False):
     fields.pop("junos_reboot_return_seconds", None)
     fields.pop("eos_boot_wait_seconds", None)
     fields.pop("fabric_engine_isolated", None)
+    legacy = profiles.family_rule("fortios", "legacy_binding")
     profile_hashes, extra = _ft.binding(_bound_profiles(profile_manifest()),
-                                        legacy_fortios=legacy_fortios or device.platform != "fortios")
+                                        legacy_fortios=legacy(device.platform, legacy_fortios))
     value = {"protocol": PROTOCOL, "device": fields, "accounts": admin_accounts.account_hash(accounts), "firmware": firmware,
              "profiles": profile_hashes, "notify": None if config.notify is None else asdict(config.notify),
              "export_status_file": config.export_status_file}
@@ -219,9 +215,9 @@ def run(runtime, device_name, probe, *, oneshot=False, fabric_engine=False):
         table, op, key, changes = enrollment_probe(device.platform, probe)
     else:
         key = PROBE_PREFIX + secrets.token_hex(6)
-        table, op, changes = PROBES.get(device.platform, PROBES["exos"])(key, probe)
-        if device.platform in _interface_probes(_cs().enrollment__run(
-                runtime, device_name, probe, oneshot=oneshot, fabric_engine=fabric_engine)):
+        table, op, changes = PROBES.get(device.platform, _extreme.default_probe)(key, probe)
+        targets = _cs().enrollment__run(runtime, device_name, probe, oneshot=oneshot, fabric_engine=fabric_engine)
+        if device.platform in _probe_targets(targets):
             key = probe
 
     def self_test(**options):
@@ -250,9 +246,6 @@ def _too_slow(record, device) -> bool:
     seconds = execute._countdown(adapter, device, record)
     return (seconds < device.safeguard_seconds and (record.get("safeguard") or {}).get("seconds") == seconds
             and not getattr(adapter, "ENROLLMENT_PROBE_ONLY", False))
-
-
-fortiadc_probe = _fortinet.fortiadc_probe
 
 
 @plugin_host.converting()

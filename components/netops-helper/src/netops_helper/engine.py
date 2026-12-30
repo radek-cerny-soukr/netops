@@ -99,7 +99,9 @@ if tuple(core_legacy_ssh.PROFILES) != LEGACY_SSH_PROFILES:
 _TRANSPORT_EXEC = transport_lanes.TRANSPORT_EXEC
 _TRANSPORT_PTY = transport_lanes.TRANSPORT_PTY
 _PLATFORM_PREAMBLE: dict[str, tuple[str, ...]] = {}
-_CONNECTION_SPACING_SECONDS: dict[str, float] = {"fortinet": 5.0, "fortiadc": 5.0}
+_ft_transport = lambda: plugin_host.family_layer("fortinet", "read.transport_probe")
+_xt_transport = lambda: plugin_host.xt_layer("read.transport_exos")
+_xt_steps = lambda: plugin_host.xt_layer("read.session_steps")
 _SSH_READ_TIMEOUT_SECONDS = transport_lanes.SSH_READ_TIMEOUT_SECONDS
 _SSH_LOGIN_TIMEOUT_SECONDS = transport_lanes.SSH_LOGIN_TIMEOUT_SECONDS
 _HOST_KEY_SCAN_TIMEOUT_SECONDS = transport_lanes.HOST_KEY_SCAN_TIMEOUT_SECONDS
@@ -213,7 +215,7 @@ def _paced_connection(address: str, port: int, platform: str | None):
     monotonic start, so FortiOS/FortiADC starts remain at least five seconds apart
     even when consecutive reads happen in different processes.
     """
-    spacing = _CONNECTION_SPACING_SECONDS.get(platform, 0.0)
+    spacing = sys.modules[__name__]._CONNECTION_SPACING_SECONDS.get(platform, 0.0)
     deadline = time.monotonic() + _LANE_WAIT_SECONDS
     lane = _lane_for(address, port)
     with _connection_lock(lane.lock, deadline), _process_connection_lane(address, port, deadline) as descriptor:
@@ -274,10 +276,7 @@ def host_key_line(
     """Build a Fortinet pin locally, or use the cached scan for other platforms."""
     target = _resolve_target_ipv4(auth)[0] if address is None else address
     effective_platform = auth.ssh_platform if platform is None else platform
-    from . import family_fortinet_transport
-    if effective_platform in family_fortinet_transport.PINNED_KEY_PLATFORMS or (
-            getattr(auth, "host_key", None)
-            and effective_platform in plugin_host.xt_layer("read.transport_exos").ENROLLED_KEY_PLATFORMS):
+    if _ft_transport().requires_pin(effective_platform) or _xt_transport().enrolled_key(effective_platform, auth):
         # An enrolled ExtremeXOS host_key is used without a scan: ssh-keyscan asks one key type per connection, and
         # a switch with only an RSA host key logs every other type as a failed key exchange (measured on X435-8P-4S).
         return core_hostkey.pinned_line(target, auth.port, auth.host_key_fingerprint, getattr(auth, "host_key", None))
@@ -373,7 +372,7 @@ def _exec_command(
     platform: str,
     stdout_consumer=None,
 ) -> core_ssh.Result:
-    if platform in _IDENTITY_PLATFORMS:
+    if _ft_transport().uses_session(platform):
         return _fortinet_exec(auth, platform, command, stdout_consumer)
     page = plugin_host.cs_page()
 
@@ -394,7 +393,7 @@ def _exec_command(
         stream_options["suppress_login_banner"] = True
     try:
         with ExitStack() as command_stack:
-            planned_exec = _PLANNED_EXOS_EXEC.get() if platform == "exos" else None
+            planned_exec = _xt_transport().planned_exec(platform, _PLANNED_EXOS_EXEC)
             budget = _OVERVIEW_BUDGET.get()
             new_connection = planned_exec is None or "session" not in planned_exec
             if planned_exec is None:
@@ -444,7 +443,7 @@ _IDENTITY_PROBE = ContextVar("helper_identity_probe", default=False)
 
 
 def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=None) -> tuple[int | None, str]:
-    if platform in _IDENTITY_PLATFORMS:
+    if _ft_transport().uses_session(platform):
         def execute(address, pinned_line, command, platform, **options):
             return _exec_command(auth, address, pinned_line, DeviceCredential(auth), command, platform, **options)
 
@@ -452,7 +451,7 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
             try:
                 return _ft_call("exec.exec_read", auth, platform, reader=reader, platform=platform, command=command,
                                 stdout_consumer=stdout_consumer, execute=execute, identity_probe=_IDENTITY_PROBE.get(),
-                                secret_forms=lambda: _redaction_secret_forms(auth), identity_command=_IDENTITY_COMMAND)
+                                secret_forms=lambda: _redaction_secret_forms(auth), identity_command=sys.modules[__name__]._IDENTITY_COMMAND)
             except _ProductIdentityError:
                 firmware_warnings.observe(auth.alias, platform)
                 raise
@@ -510,61 +509,14 @@ def _exec_read(auth: TargetAuth, platform: str, command: str, stdout_consumer=No
 
 
 def _pty_read(auth: TargetAuth, platform: str, command: str) -> tuple[int | None, str]:
-    """Answer a device without an exec channel, discarding every byte of the login.
-
-    The reads of one audited call share one login. A login that failed is not opened again: the later reads of that
-    call raise the same failure and send nothing."""
-    ruckus = _ruckus_ssh()
-    with _RUCKUS.operation(auth) as login:
-        login.check()
-        if login.endpoint is None:
-            login.endpoint = _read_endpoint(auth, platform)
-        address, known_hosts_line = login.endpoint
-        try:
-            if login.session is None:
-                with login.guarded() as stack:
-                    stack.enter_context(_paced_connection(address, auth.port, platform))
-                    session = core_session.Session(
-                        address,
-                        auth.port,
-                        auth.login,
-                        DeviceCredential(auth),
-                        known_hosts_line,
-                        legacy_ssh=auth.legacy_ssh,
-                        timeout_seconds=_read_timeout(_SSH_READ_TIMEOUT_SECONDS),
-                    )
-                    stack.callback(session.close)
-                    budget = _active_read_budget() if _PLANNED_SOURCES.get() is not None else None
-                    for prompt, answer in (
-                        (ruckus._RUCKUS_LOGIN_PROMPT, auth.login),
-                        (ruckus._RUCKUS_PASSWORD_PROMPT, auth.secret),
-                        (ruckus._RUCKUS_USER_PROMPT, ruckus._RUCKUS_ENABLE_COMMAND),
-                    ):
-                        _, seen = session.expect([prompt], _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS))
-                        if budget is not None:
-                            # The first prompt proves that the connection is open.
-                            budget.sessions += 1
-                            budget = None
-                        session.discard(seen)
-                        _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS)
-                        session.send(answer)
-                    refused, seen = session.expect([ruckus._RUCKUS_ENABLE_PROMPT, ruckus._RUCKUS_ENABLE_BUSY],
-                                                   _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS))
-                    session.discard(seen)
-                    if refused:
-                        raise ruckus.PrivilegedUserActive()
-                    login.session = session
-            _read_timeout(_SSH_READ_TIMEOUT_SECONDS)
-            with transport_read.sending(_charge_command), login.guarded():
-                login.session.send(command)
-            with login.guarded():
-                _, answered = login.session.expect([ruckus._RUCKUS_ANSWER_END],
-                                                   _read_timeout(_SSH_READ_TIMEOUT_SECONDS))
-                ruckus.require_echo(answered, command)
-        except core_session.SessionError:
-            _forget_host_key_line(address, auth.port)
-            raise
-    return None, _pty_body(answered.rstrip(b" \t"), command, ruckus._RUCKUS_ENABLE_PROMPT)
+    return plugin_host.ru_layer("read.ssh_ruckus").pty_read(
+        auth, command, endpoint=lambda: _read_endpoint(auth, platform),
+        connect=partial(_RUCKUS.connect, auth, platform), on_open=_RUCKUS.on_open,
+        login_timeout=lambda: _read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS),
+        read_timeout=lambda: _read_timeout(_SSH_READ_TIMEOUT_SECONDS),
+        sending=lambda: transport_read.sending(_charge_command),
+        forget=lambda address: _forget_host_key_line(address, auth.port), pty_body=_pty_body,
+        discard=lambda session, seen: session.discard(seen))
 
 
 _LOCATE_BUDGET = ContextVar("helper_locate_budget", default=None)
@@ -609,33 +561,29 @@ def _optional_command() -> bool:
 def read_from_device(
     auth: TargetAuth, platform: str, command: str, *, stdout_consumer=None, prompt=False,
 ) -> tuple[int | None, str]:
-    from . import family_fortinet_transport
-
     normalized = normalize_platform(platform)
-    extreme = plugin_host.xt_layer("read.transport_exos")
+    extreme = _xt_transport()
     page = plugin_host.cs_page()
     captured = (page.engine__read_from_device(auth, platform, command, stdout_consumer=stdout_consumer,
                                              prompt=prompt, normalized=normalized)
                 or plugin_host.ar_page().read_from_device(normalized) or plugin_host.ju_page().read_from_device(normalized))
-    if stdout_consumer is not None and (not (captured or normalized in _IDENTITY_PLATFORMS
-                                             or normalized in extreme.STREAMING_PLATFORMS)
-                                        or not callable(stdout_consumer)
-                                        or captured and not sys.modules[__name__]._ios_capture_consumer(command, stdout_consumer, normalized)):
-        raise ValueError('streaming is supported only for FortiOS, FortiADC and Extreme Switch Engine (EXOS) exec reads '
-                         'and the fixed Cisco IOS configuration capture')
-    family_fortinet_transport.require_output_standard(auth, normalized, call=_ft_call)
+    plugin_host.cs_layer("read.family_cisco_transport").validate_stream(
+        normalized, command, stdout_consumer, captured,
+        streams=lambda profile: _ft_transport().uses_session(profile) or extreme.streams(profile),
+        capture_consumer=lambda *args: sys.modules[__name__]._ios_capture_consumer(*args))
+    _ft_transport().require_output_standard(auth, normalized, call=_ft_call)
     _mark_read_attempt()
     if prompt:
         result = page.prompt_read(auth, normalized, command, stdout_consumer, probe=sys.modules[__name__]._ios_probe_prompt)
         if result is None:
-            result = family_fortinet_transport.prompt_read(
-                auth, normalized, command, stdout_consumer, platforms=_IDENTITY_PLATFORMS, call=_ft_call, read=_prompt_read)
+            result = _ft_transport().prompt_read(
+                auth, normalized, command, stdout_consumer, call=_ft_call, read=_prompt_read)
         if result is None:
             raise ValueError("prompt reads require a supported CLI catalogue query")
     else:
         extreme.refuse_direct_read(normalized)
         plugin_host.ru_layer("read.transport_ruckus").refuse_direct_read(normalized)
-        if sys.modules[__name__]._SSH_TRANSPORTS[normalized] == _TRANSPORT_PTY:
+        if plugin_host.ru_layer("read.transport_ruckus").uses_terminal(sys.modules[__name__]._SSH_TRANSPORTS[normalized]):
             result = _RUCKUS.pty_read(auth, normalized, command)
         else:
             options = {"stdout_consumer": stdout_consumer} if stdout_consumer is not None else {}
@@ -662,18 +610,12 @@ def _control_refused(platform: str, output: str) -> bool:
     return _cli_refused(platform, output)
 
 
-_IDENTITY_COMMAND = "get system status"
-_IDENTITY_PLATFORMS = frozenset({"fortinet", "fortiadc"})
-
-
 class _ProductIdentityError(Exception):
     def __init__(self, platform: str, rc: int | None, reason: str = "identity_os_mismatch") -> None:
-        from . import family_fortinet_transport
-
-        message = family_fortinet_transport.identity_refusal(platform, reason)
+        message = _ft_transport().identity_refusal(platform, reason)
         if message is None:
             message = ("The live device did not identify itself as the selected product "
-                       f"({family_fortinet_transport.product_name(platform)}); no query output was returned")
+                       f"({_ft_transport().product_name(platform)}); no query output was returned")
         super().__init__(message)
         self.rc = rc
         self.reason = reason
@@ -708,7 +650,7 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
                     raise normalization.IdentityError("identity_" + (state if state != "ok" else "refused"))
                 identity = normalization.parse_identity(platform, status)
                 holder = _READ_SCOPE.get()
-                extreme = plugin_host.xt_layer("read.transport_exos")
+                extreme = _xt_transport()
                 if holder is not None:
                     version = extreme.identity_version(platform, identity["os_version"], status)
                     holder["device_identity"] = core_platforms.device_identity(platform, version, identity.get("model"))
@@ -718,10 +660,10 @@ def _check_identity(auth: TargetAuth, platform: str, read) -> tuple[str, int | N
             except normalization.IdentityError as exc:
                 raise _ProductIdentityError(platform, rc, exc.reason) from None
             return command, rc, _redact_output(status, auth)
-        rc, status = answered(_IDENTITY_COMMAND)
+        rc, status = answered(sys.modules[__name__]._IDENTITY_COMMAND)
         _ft_call("scope.confirm_identity", auth, platform, platform=platform, rc=rc, status=status,
                  holder=_READ_SCOPE.get(), refused=_cli_refused(platform, status))
-        return _IDENTITY_COMMAND, rc, _redact_output(status, auth)
+        return sys.modules[__name__]._IDENTITY_COMMAND, rc, _redact_output(status, auth)
     finally:
         _IDENTITY_PROBE.reset(token)
 
@@ -748,7 +690,7 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
         plugin_host.ju_page()._verified_read(platform, command, holder, rc, status, refusal=_ProductIdentityError,
                            clock=lambda: _triage_read(auth, platform, "uptime"), parse_identity=normalization.parse_identity)
         plugin_host.cs_page().engine___verified_read(auth, platform, command, prompt, holder=holder, _triage_read=_triage_read)
-        answered = plugin_host.xt_layer("read.transport_exos").log_history_read(
+        answered = _xt_transport().log_history_read(
             auth, platform, command, holder, read=lambda command: read_from_device(auth, platform, command),
             refused=lambda output: _cli_refused(platform, output, command=command),
             evidence=partial(_exos_log_evidence, auth), health=health_rules)
@@ -756,7 +698,7 @@ def _verified_read(auth: TargetAuth, platform: str, command: str, prompt: bool =
             return answered
         return ((rc, status) if command == identity_command else
                 read_from_device(auth, platform, command, **({"prompt": True} if prompt else {})))
-    if platform not in _IDENTITY_PLATFORMS:
+    if not _ft_transport().uses_session(platform):
         return read_from_device(auth, platform, command)
     return _ft_call(
         "scope.verified_read", auth, platform, platform=platform, command=command, prompt=prompt,
@@ -787,10 +729,9 @@ def _observed_wtp_ids(auth: TargetAuth, category: str = "wtp_ids") -> frozenset[
 def _remember_wtp_ids(auth: TargetAuth, serials: list[str], category: str = "wtp_ids") -> None:
     """Remember only identifiers the target itself listed."""
     observations = plugin_host.capability("scope.observations", "fortinet")
-    pattern = (_ruckus_ssh()._RUCKUS_WLAN_NAME if category == "wlan_names"
-               else {"wtp_ids": observations.pattern}[category])
-    clean = frozenset(item for item in serials if isinstance(item, str) and pattern.fullmatch(item)
-                      and not (category == "wlan_names" and item.casefold() == "all"))
+    clean = plugin_host.ru_layer("read.transport_ruckus").observed_ids(category, serials)
+    if clean is None:
+        clean = _ft_transport().observed_ids(category, serials, observations.pattern)
     if clean:
         key = observations.key(auth.alias, auth.host, auth.port, auth.login, category)
         with _WTP_SEEN_LOCK:
@@ -799,10 +740,8 @@ def _remember_wtp_ids(auth: TargetAuth, serials: list[str], category: str = "wtp
 
 def _read_inventory(auth: TargetAuth) -> dict[str, tuple[str, ...]]:
     """Enrolled inventory plus the access point ids (and Ruckus WLAN names) this target listed earlier."""
-    from . import family_fortinet_transport
-
     inventory = dict(auth.read_inventory)
-    categories = {**family_fortinet_transport.LISTED_CATEGORIES,
+    categories = {**_ft_transport().LISTED_CATEGORIES,
                   **plugin_host.ru_layer("read.transport_ruckus").LISTED_CATEGORIES}
     for category in categories.get(auth.ssh_platform, ()):
         inventory[category] = tuple(sorted(set(inventory.get(category, ())) | _observed_wtp_ids(auth, category)))
@@ -858,18 +797,11 @@ def _audit_rules() -> audit_fields_core.AuditRules:
 
     rules = plugin_host.read_catalogue()
 
-    def recipe_known(value, ssh_platform):
-        if value in {"ping", "traceroute", "sniffer", "sessions", "flow", "nslookup", "http_probe",
-                     "health_check_verify", "logs"}:
-            return True
-        return ssh_platform == "fortiadc" and (
-            value in rules.adc_log_recipes or value in rules.adc_state_recipes
-            or value in {"disk_usage", "ntp_status", "admin_sessions", rules.packet_capture})
-
+    recipes = plugin_host.family_layer("fortinet", "read.diagnostic_recipes")
     return audit_fields_core.AuditRules(
         normalize_platform=lambda value: normalize_platform(value),
         query_known=lambda platform, query: read_query_definition(platform, query, catalogue=READ_QUERIES) is not None,
-        recipe_known=recipe_known, probe_target=lambda address: _fortios_probe_target()(address),
+        recipe_known=partial(recipes.recipe_known, rules=rules), probe_target=lambda address: _fortios_probe_target()(address),
         wireless_paths=rules.wireless_paths, wireless_log=rules.wireless_log, log_mac=rules.log_mac,
         transport_error_codes=_TRANSPORT_ERROR_CODES, digest_text=lambda text: digest_text(text),
         probe_recorded=_probe_recorded)
@@ -1029,7 +961,7 @@ def _ssh_read_state(
     normalized = auth.require_ssh_query(platform, query)
     _check_planned_source(normalized, query, parameters)
     inventory = _read_inventory(auth) if inventory is None else inventory
-    plugin_host.xt_layer("read.transport_exos").require_snapshot_access(
+    _xt_transport().require_snapshot_access(
         normalized, query, auth, refusal=PolicyScopeError)
     plugin_host.ju_page()._ssh_read_state(normalized, query, auth, refusal=PolicyScopeError)
     plugin_host.cs_page().engine___ssh_read_state(auth, platform, query, parameters, inventory, normalized=normalized)
@@ -1061,7 +993,7 @@ def _transport_cause(exc):
 
 def _transport_failure(code, auth):
     platform = getattr(auth, "ssh_platform", None)
-    if platform in _IDENTITY_PLATFORMS:
+    if _ft_transport().uses_session(platform):
         return _ft_call("fortios.transport_failure", auth, platform, code=code, auth=auth)
     return core_transport.transport_failure(code)
 
@@ -1082,13 +1014,30 @@ def _transport_result(profile, table, query, exc, auth):
                                            parse=tables.parse, failure=_transport_failure)
 
 
-def _diagnostic_services(auth):
+def _diagnostic_services(auth, started=None):
     """The per-call bindings of the plugin's diagnostics: the role's lock, operation, failures and redaction."""
     from netops_core.target_lock import target_lock
     from . import plugin_host
+
+    @contextmanager
+    def read_deadline(end):
+        from netops_core.read.overview import Budget
+
+        # Use the same bounded resolver, pacing and login path as a composed read.
+        with ExitStack() as stack:
+            if _OVERVIEW_BUDGET.get() is None:
+                budget = Budget(end, threading.Event())
+                stack.callback(_bind_read_context(_OVERVIEW_BUDGET, budget))
+            else:
+                parent = _SSH_READ_DEADLINE.get()
+                limit = min(parent, end) if parent is not None else end
+                stack.callback(_bind_read_context(_SSH_READ_DEADLINE, limit))
+            yield
+
     host = plugin_host.host()
     family = plugin_host.capability("proxy.family", "fortinet")
     return plugin_host.capability("diagnostic_reads.DiagnosticServices", "fortinet")(
+        started=started, read_deadline=read_deadline,
         host=host, recipes=family.diagnostics(host), shell=_shell_services(),
         locked=lambda: target_lock(auth.host_key_fingerprint),
         operation=lambda: _fortinet_operation(auth, finish=True),
@@ -1133,14 +1082,17 @@ def fortios_diagnostics(auth: TargetAuth, recipe: str, address: str, interface: 
                         since: str | None = None, until: str | None = None, log_category: str | None = None,
                         log_subtype: str | None = None, log_action: str | None = None,
                         policy_id: int | None = None, sniffer_filter: str | None = None,
-                        start_line: int | None = None) -> dict[str, Any]:
+                        start_line: int | None = None, real_server: str | None = None, *,
+                        _started: float | None = None) -> dict[str, Any]:
+    started = time.monotonic() if _started is None else _started
     from . import plugin_host
     return plugin_host.plugin_call("diagnostic_reads.fortios_diagnostics", auth.ssh_platform, dict(
         auth=auth, recipe=recipe, address=address, interface=interface, count=count, timeout=timeout,
         max_bytes=max_bytes, vdom=vdom, health_check=health_check, source_address=source_address,
         source_port=source_port, destination_port=destination_port, protocol=protocol, since=since, until=until,
         log_category=log_category, log_subtype=log_subtype, log_action=log_action, policy_id=policy_id,
-        sniffer_filter=sniffer_filter, start_line=start_line), services=_diagnostic_services(auth))
+        sniffer_filter=sniffer_filter, start_line=start_line, real_server=real_server),
+        services=_diagnostic_services(auth, started))
 
 
 def _bind_read_context(variable, value):
@@ -1273,38 +1225,26 @@ _FORTINET_VALUES = {"DHCP_BINDINGS_QUERY": "read.dhcp_fortinet", "FORTIOS_LEASES
 
 
 def __getattr__(name):
+    if name in ("_IDENTITY_COMMAND", "_IDENTITY_PLATFORMS", "_CONNECTION_SPACING_SECONDS"):
+        return getattr(_ft_transport(), name[1:])
     if name == "_SSH_TRANSPORTS":
         transports = {
-            "linux": _TRANSPORT_EXEC,
-            "fortinet": _TRANSPORT_EXEC,
-            "exos": _TRANSPORT_EXEC,
-            "fabric_engine": _TRANSPORT_PTY,
+            **plugin_host.lx_layer("read.transport_linux").SSH_TRANSPORTS,
+            **_ft_transport().SSH_TRANSPORTS,
+            **_xt_transport().SSH_TRANSPORTS,
             **plugin_host.cs_page().engine____getattr__(name),
             **plugin_host.ar_page()._SSH_TRANSPORTS,
             **plugin_host.ju_page()._SSH_TRANSPORTS,
-            "ruckus_unleashed": _TRANSPORT_PTY,
-            "ruckus_zoneflex": _TRANSPORT_PTY,
-            "fortiadc": _TRANSPORT_EXEC,
+            **plugin_host.ru_layer("read.transport_ruckus").SSH_TRANSPORTS,
+            **_ft_transport().ADC_TRANSPORTS,
         }
         transport_lanes.check_transport_mapping(
-            READ_QUERIES, transports, _PLATFORM_PREAMBLE, _CONNECTION_SPACING_SECONDS)
+            READ_QUERIES, transports, _PLATFORM_PREAMBLE, sys.modules[__name__]._CONNECTION_SPACING_SECONDS)
         return transports
     if name == "_CLI_REFUSALS":
         return {
-            "fortinet": re.compile(
-                r"(?mi)^[ \t]*(?:Command fail\.(?:[ \t]+Return code[ \t]+-?[0-9]+)?"
-                r"|command parse error before[^\r\n]*+|Unknown action[ \t]+[0-9]+"
-                r"|(?:%[ \t]+)?Inbound soft reconfiguration not enabled)[ \t]*\r?$"
-            ),
-            "fortiadc": re.compile(
-                r"(?m)^[ \t]*Command fail\. Return code is [+-]?[0-9]+ \((?:[^()\r\n]+|\(null\))\)[ \t]*\r?$"
-            ),
-            "exos": re.compile(
-                r"(?mi)^[ \t]*(?:This user does not have permissions for this command\."
-                r"|Error:[ \t]+Permission denied\.?"
-                r"|Method is not implemented on this platform\."
-                r"|%%[ \t]+(?:Invalid input detected|Unrecognized command|Incomplete command|Ambiguous command)[^\r\n]*+)[ \t]*\r?$"
-            ),
+            **_ft_transport().CLI_REFUSALS,
+            **_xt_transport().CLI_REFUSALS,
             **plugin_host.cs_page().engine____getattr__(name),
             **plugin_host.ar_page()._CLI_REFUSALS(),
             **plugin_host.ju_page()._CLI_REFUSALS,
@@ -1320,12 +1260,11 @@ def __getattr__(name):
         return _diff_platforms()
     # Values of the plugins, read at each use.
     if name in ("_EXOS_BLANK_STATUS_250_QUERIES", "_EXOS_LOG_QUERIES", "_EXOS_TRACEROUTE_QUERIES"):
-        from . import family_extreme_engine
-        return getattr(family_extreme_engine._PAGE(), name)
+        return getattr(plugin_host.xt_layer("read.page_exos"), name)
     if name in _FORTINET_VALUES:
         return getattr(plugin_host.family_layer("fortinet", _FORTINET_VALUES[name]), name)
     if name == "_LINE_END_PLATFORMS":
-        return frozenset({"fortinet"}) | normalization.IDENTITY_PROFILES
+        return _ft_transport().LINE_END_PLATFORMS | normalization.IDENTITY_PROFILES
     if name == "_TRIAGE_VANTAGE":
         from . import engine_triage
         return engine_triage._TRIAGE_VANTAGE
@@ -1336,21 +1275,413 @@ def __getattr__(name):
 
 # The rest of the engine. These modules read this one through `_engine`, so they are imported last; every name
 # stays available here.
-from .family_extreme_engine import (
-    _PLANNED_EXOS_EXEC, _exos_warning_model, _exos_log_evidence, _fabric_engine_capture, _fabric_engine_ssh_read,
-    _fabric_engine_table, _exos_config_read, _exos_identity, _exos_dirty, _exos_live_diff, _exos_capture,
-)
-from .family_fortinet_engine import (
-    _FORTINET_READER, _ft_call, _reader_services, _fortinet_operation, _fortinet_exec, _prompt_read,
-    _fortiadc_diagnose_refused, _fortiadc_diagnose_advice, _session_scope, _context_read, _vdom_admin_refused_commands,
-    _vdom_unverified_operational_commands, _context_shell, _vdom_context_read, _global_context_read, _sequence_read,
-    _verified_sequence, _verified_fortiadc_interface_summary, _fortios_probe_target, _fortigate_interface_samples,
-    _ft_page_parsers, _adc_certificate_inventory, _shell_services, _FortiosDiagnosticShell, triage_vpn_read,
-    _triage_plan, _flow_session_text, triage_vpn, _overview_rest_document, _wifi_services, fortios_wifi_get,
-    _wifi_rest_result, _wifi_clients_result, _wifi_station_sample, wifi_clients, wifi_aps_live, firewall_policy_hits,
-    fortiswitch_overview, wifi_rogue, _fortinet_configuration, _adc_step_permitted, triage_slb, _vdom_tables,
-    _fortiswitch_configuration_output, _membership_commands, _vdom_refused_table, _vdom_scoped_table, _planned_ft, _probe_recorded,
-)
+from importlib import import_module
+from netops_core import target_lock
+from . import configuration, inventory, tool_visibility, wifi_common, wifi_relevance
+
+_ruckus_ssh = lambda: plugin_host.ru_layer("read.ssh_ruckus")
+_ruckus_parse = lambda: plugin_host.ru_layer("read.wifi_parse_ruckus")
+
+
+def _redact_ruckus_read(auth, query, output):
+    from .sanitize import redact_ruckus_secrets
+    cleaned = redact_ruckus_secrets(output, _redaction_secret_forms(auth))
+    return plugin_host.ru_layer("disclosure.ruckus_redaction").redact_read(query, cleaned, is_log=is_log_query)
+
+
+def _cached_capture(key):
+    with _SSH_CACHE_LOCK:
+        return _SSH_PAGE_CACHE.get(key)
+
+
+class _RuckusServices:
+    """The `services` of `_ruckus_ssh()`: what those reads need of this engine, looked up at each use.
+
+    A name is the engine's own without the leading underscore; `host` is the Helper host and `configuration` supplies
+    the bound snapshot services."""
+
+    _PUBLIC = frozenset({"DeviceCredential", "PolicyScopeError", "READ_QUERIES", "triage_wifi_read"})
+    _PRIVATE = frozenset({
+        "CONFIG_REDACTION_CHANGED", "SSH_CAPTURE_MAX_BYTES",
+        "SSH_READ_TIMEOUT_SECONDS", "SSH_SNAPSHOT_EXPIRED", "SSH_SNAPSHOT_UNNAMED", "TRANSPORT_EXCEPTIONS",
+        "charge_command", "cli_refused", "filtered_view", "firmware_fields", "label_preserving_ssh_read",
+        "load_continuation", "named_snapshot", "paced_connection", "page_text", "pagination_refused", "read_failure",
+        "read_timeout", "redact_output", "redaction_secret_forms", "remember_wtp_ids", "resolve_target_ipv4",
+        "run_triage", "ssh_read_state", "store_cached_ssh_output", "transport_error_code", "transport_failure",
+        "transport_status", "validate_pagination", "verified_read",
+    })
+
+    def __getattr__(self, name):
+        if name in self._PRIVATE:
+            return globals()["_" + name]
+        if name in self._PUBLIC:
+            return globals()[name]
+        if name == "host":
+            return plugin_host.host()
+        if name == "configuration":
+            return _snapshot_services()
+        raise AttributeError(name)
+
+    def __init__(self):
+        self._identities = {}
+        self._lock = threading.Lock()
+
+    cached_capture = staticmethod(_cached_capture)
+    operation = staticmethod(lambda auth: _ruckus_ssh().operation(auth))
+    audited = staticmethod(lambda auth: _ruckus_ssh().audited(auth))
+
+    @staticmethod
+    def connect(auth, platform, stack, address, known_hosts_line):
+        stack.enter_context(_paced_connection(address, auth.port, platform))
+        session = core_session.Session(
+            address, auth.port, auth.login, DeviceCredential(auth), known_hosts_line,
+            legacy_ssh=auth.legacy_ssh, timeout_seconds=_read_timeout(_SSH_READ_TIMEOUT_SECONDS))
+        stack.callback(session.close)
+        return session
+
+    @staticmethod
+    def on_open():
+        budget = _active_read_budget() if _PLANNED_SOURCES.get() is not None else None
+
+        def opened():
+            budget.sessions += 1
+
+        return opened if budget is not None else None
+
+    def pty_read(self, auth, platform, command):
+        return _ruckus_ssh().read_terminal(auth, platform, command, read=_pty_read,
+                                          remember=self._remember_identity, commands=READ_QUERIES, redact=_redact_output)
+
+    def _remember_identity(self, auth, model, version):
+        rules = _ruckus_ssh()
+        with self._lock:
+            for key in [key for key in self._identities if rules.same_target(key, auth)]:
+                del self._identities[key]
+            record = rules.identity_record(model, version, lambda: datetime.now(timezone.utc), _now)
+            if record is not None:
+                self._identities[rules.identity_key(auth)] = record
+
+    def remembered_identity(self, auth):
+        rules = _ruckus_ssh()
+        with self._lock:
+            known = self._identities.get(rules.identity_key(auth))
+        return rules.remembered_identity(known, _now)
+
+
+_RUCKUS = _RuckusServices()
+
+
+def _snapshot_services():
+    from . import configuration
+    fields = (
+        "ConfigurationBudgetError ConfigurationRedactionError ConfigurationRefusedError _budget bounded_consumer "
+        "capture content_digest discard_snapshot filter_digest filtered_snapshot get_full_snapshot get_snapshot "
+        "page_arguments payload profile_redaction_version response_content retain_backup scope snapshot_metadata "
+        "snapshot_redaction_current store")
+    return SimpleNamespace(**{name: getattr(configuration, name) for name in fields.split()})
+
+
+def _xt_services():
+    """Bind the existing page and configuration interfaces for this read only."""
+    from contextlib import nullcontext
+    fields = (
+        "ConfigurationRefusal DeviceCredential READ_QUERIES _CONFIG_REDACTION_CHANGED _PLANNED_COMMANDS "
+        "_SSH_CAPTURE_MAX_BYTES _SSH_LOGIN_TIMEOUT_SECONDS _SSH_READ_TIMEOUT_SECONDS _SSH_SNAPSHOT_EXPIRED "
+        "_SSH_SNAPSHOT_UNNAMED _TRANSPORT_EXCEPTIONS _active_read_budget _charge_command _check_planned_source "
+        "_cli_refused _config_firmware_fields _filtered_view _identity_refused _load_continuation _paced_connection "
+        "_pagination_refused _raise_transport _read_timeout _redact_output _redaction_secret_forms _resolve_target_ipv4 "
+        "_scope_capture _ssh_read_state _store_cached_ssh_output _transport_error_code _transport_failure "
+        "_transport_status _validate_pagination host_key_line is_log_query read_from_device redact_device_log")
+    # The Fabric page expects a context around get(). Only the role takes the real lock and sees the cache.
+    return SimpleNamespace(
+        **{name: globals()[name] for name in fields.split()},
+        _SSH_CACHE_LOCK=nullcontext(), _SSH_PAGE_CACHE=SimpleNamespace(get=_cached_capture),
+        normalization=SimpleNamespace(output_status=normalization.output_status, normalize_mac=normalization.normalize_mac,
+                                      source_record=normalization.source_record,
+                                      response_envelope=normalization.response_envelope))
+
+
+_PLANNED_EXOS_EXEC = ContextVar("helper_planned_exos_exec", default=None)
+_exos_warning_model = lambda auth, read: _xt_steps()._exos_warning_model(_xt_services(), auth, read)
+_exos_log_evidence = lambda auth, command, parse: _xt_steps()._exos_log_evidence(_xt_services(), auth, command, parse)
+_fabric_engine_capture = lambda *a, **kw: _xt_steps()._fabric_engine_capture(_xt_services(), *a, **kw)
+_fabric_engine_ssh_read = lambda *a, **kw: _xt_steps()._fabric_engine_ssh_read(_xt_services(), *a, **kw)
+_fabric_engine_table = lambda *a, **kw: _xt_steps()._fabric_engine_table(_xt_services(), *a, **kw)
+_exos_config_read = lambda *a, **kw: _xt_steps()._exos_config_read(_xt_services(), _snapshot_services(), *a, **kw)
+_exos_identity = lambda *a, **kw: _xt_steps()._exos_identity(_xt_services(), *a, **kw)
+_exos_dirty = lambda *a, **kw: _xt_steps()._exos_dirty(_xt_services(), *a, **kw)
+_exos_live_diff = lambda *a, **kw: _xt_steps()._exos_live_diff(_xt_services(), *a, **kw)
+_exos_capture = lambda *a, **kw: _xt_steps()._exos_capture(_xt_services(), _snapshot_services(), *a, **kw)
+
+
+_FORTINET_READER = ContextVar("helper_fortinet_reader", default=None)
+
+
+def _reader_services(auth):
+    def resolve(platform):
+        address = _resolve_target_ipv4(auth)[0]
+        return address, host_key_line(auth, address, platform)
+
+    @contextmanager
+    def open_session(address, platform, capture_max_bytes):
+        device = SimpleNamespace(platform=platform, port=auth.port, address=address,
+                                 legacy_ssh=auth.legacy_ssh, host_key=getattr(auth, "host_key", None),
+                                 host_key_fingerprint=auth.host_key_fingerprint)
+        with _paced_connection(address, auth.port, platform):
+            options = {}
+            if (budget := _OVERVIEW_BUDGET.get()) is not None:
+                if getattr(budget, "cancel_io", False):
+                    options["cancelled"] = budget.cancelled.is_set
+            with core_session.fortinet_session(
+                device, DeviceCredential(auth), connect_timeout_seconds=_read_timeout(_SSH_LOGIN_TIMEOUT_SECONDS),
+                capture_max_bytes=_SSH_CAPTURE_MAX_BYTES if capture_max_bytes is None else capture_max_bytes,
+                **options,
+            ) as cli:
+                if budget is not None:
+                    budget.sessions += 1
+                yield cli
+
+    return dict(resolve=resolve, open_session=open_session, shell=_FortiosDiagnosticShell)
+
+
+# Resolve layers at use time. Cache only declarations that never contain a target.
+_steps = lambda: plugin_host.family_layer("fortinet", "read.session_steps")
+_exec = lambda: plugin_host.family_layer("fortinet", "read.exec")
+_vdom = lambda: plugin_host.family_layer("fortinet", "read.fortios_vdom")
+_adc = lambda: plugin_host.family_layer("fortiadc", "read.fortiadc_catalogue")
+
+_ft_call = lambda name, device, profile, **request: _steps().call(
+    partial(plugin_host.plugin_call, name, profile, request, target=device.alias, device=device),
+    plugin_host.session_services(device, profile).current, health_rules.UnsupportedPlatform)
+
+_fortinet_operation = lambda auth, *, finish=False: _steps().operation(
+    auth, finish, services_for=partial(plugin_host.session_services, auth),
+    bind=partial(_bind_read_context, _FORTINET_READER),
+    start=partial(_ft_call, "exec.fortinet_operation", auth))
+_fortinet_exec = lambda auth, platform, command, stdout_consumer=None: _exec().execute(
+    plugin_host.session_services(auth, platform), platform, command, stdout_consumer,
+    run=partial(_ft_call, "exec.fortinet_exec", auth, platform))
+_prompt_read = lambda auth, platform, command: _exec().prompt(
+    plugin_host.session_services(auth, platform), platform, command,
+    run=partial(_ft_call, "exec.prompt_read", auth, platform))
+
+_fortiadc_diagnose_refused = lambda command, output: _steps().diagnose_refused(
+    command, output, diagnose=partial(plugin_host.plugin_call, "adc.diagnose_refused", "fortiadc"))
+_fortiadc_diagnose_advice = lambda: plugin_host.capability("adc.DIAGNOSE_NOT_PERMITTED_ADVICE", "fortiadc")
+
+_session_scope = lambda auth, status, identity: _ft_call(
+    "scope.session_scope", auth, "fortinet", holder=_READ_SCOPE.get(),
+    inventory=auth.read_inventory, status=status, identity=identity)
+_context_read = lambda auth, platform, found, commands, sequence=False: _steps().context_read(
+    plugin_host.session_services(auth, platform), _READ_SCOPE.get(), found, commands, sequence,
+    read=partial(_ft_call, "scope.context_read", auth, platform))
+
+_vdom_admin_refused_commands = cache(lambda: _vdom()._admin_refused_commands(READ_QUERIES))
+_vdom_unverified_operational_commands = cache(lambda: _vdom()._unverified_operational_commands(READ_QUERIES))
+_context_shell = lambda auth, platform: _steps().context_shell(plugin_host.session_services(auth, platform), platform)
+_require_sequence = lambda commands: plugin_host.plugin_call(
+    "read.commands.require_fortinet_sequence", "fortinet", {"commands": commands})
+_vdom_context_read = lambda auth, platform, vdom, commands, *, sequence=False, extra=(): _steps().vdom_context_read(
+    plugin_host.session_services(auth, platform), platform, vdom, commands, sequence, extra,
+    standard_verified=auth.fortios_output_standard_verified, require_sequence=_require_sequence,
+    admin_refused=_vdom_admin_refused_commands, read=partial(_ft_call, "scope.vdom_context_read", auth, "fortinet"))
+_global_context_read = lambda auth, platform, command, vdom=None: _steps().global_context_read(
+    plugin_host.session_services(auth, platform), platform, command, vdom,
+    standard_verified=auth.fortios_output_standard_verified,
+    read=partial(_ft_call, "scope.global_context_read", auth, "fortinet"))
+_sequence_read = lambda auth, platform, commands: _steps().sequence_read(
+    plugin_host.session_services(auth, platform), platform, commands, require_sequence=_require_sequence,
+    read=partial(_ft_call, "scope.sequence_read", auth, "fortinet"))
+_verified_sequence = lambda auth, platform, commands: _steps().verified_sequence(
+    plugin_host.session_services(auth, platform), platform, commands,
+    verify=partial(_ft_call, "scope.verified_sequence", auth), plain_read=partial(_sequence_read, auth, platform))
+_verified_fortiadc_interface_summary = lambda auth, commands: _adc().verified_interface_summary(
+    plugin_host.session_services(auth, "fortiadc"), commands, capture_max_bytes=_SSH_CAPTURE_MAX_BYTES,
+    verify=partial(_ft_call, "scope.verified_fortiadc_interface_summary", auth, "fortiadc"))
+
+_probe_recorded = lambda ssh_platform, recipe: _steps().probe_recorded(
+    ssh_platform, recipe, family=partial(plugin_host.capability, "proxy.family", "fortinet"))
+_fortios_probe_target = cache(lambda: plugin_host.capability(
+    "proxy.family", "fortios").diagnostics(plugin_host.host()).probe_target)
+_fortigate_interface_samples = lambda auth: _steps().interface_samples(
+    plugin_host.session_services(auth, "fortinet"), read=partial(_verified_read, auth, "fortinet"),
+    transport_cause=_transport_cause,
+    sample=lambda **request: _ft_call("ssh_result.fortigate_interface_samples", auth, "fortinet", **request))
+
+_ft_page_parsers = cache(lambda: _steps().page_parsers(
+    bindings=dhcp_bindings_summarize, leases=fortios_leases_summarize, sensors=hardware_sensors_summarize,
+    crash_log=crash_log_summarize, routes=route_database_summarize, neighbors=bgp_neighbors_summarize))
+
+_certificate_services = lambda auth: plugin_host.capability("fortiadc_catalogue.CertificateServices", "fortiadc")(
+    verified_read=_adc().certificate_reader(lambda *args: _verified_read(*args), _ProductIdentityError),
+    validate_pagination=_validate_pagination, ssh_read_state=_ssh_read_state,
+    operation=lambda: _fortinet_operation(auth), read_failure=_read_failure,
+    cli_refused=_cli_refused, login=lambda client: client.login(auth.login, auth.secret),
+    observe=firmware_warnings.observe, now=lambda: datetime.now(timezone.utc),
+    sanitize_entries=lambda entries, session: plugin_host.rest_services(auth).sanitize_object(
+        entries, (*auth.secrets, session.token, *session.cookies.values())),
+    config_firmware_fields=_config_firmware_fields)
+_adc_certificate_inventory = lambda auth, platform, query, parameters, offset, max_bytes, content_sha256: (
+    plugin_host.plugin_call("fortiadc_catalogue.certificate_inventory", "fortiadc", dict(
+        auth=auth, platform=platform, query=query, parameters=parameters, offset=offset, max_bytes=max_bytes,
+        content_sha256=content_sha256), services=_certificate_services(auth)))
+
+_shell_services = lambda: plugin_host.capability("diagnostic_reads.ShellServices", "fortinet")(
+    _overview_read_timeout, _charge_command, PlannedCostExceeded, _pty_body, _cli_refused)
+_FortiosDiagnosticShell = lambda session, platform="fortinet", answer_refusal_raises=True: (
+    plugin_host.capability("diagnostic_reads.shell", "fortinet")(
+        session, platform, answer_refusal_raises, services=_shell_services()))
+
+
+_reads = lambda: plugin_host.family_layer("fortinet", "read.engine_steps")
+_live = lambda: plugin_host.family_layer("fortinet", "read.wifi_live")
+_wifi = lambda: plugin_host.family_layer("fortinet", "read.wifi_reads")
+_slb = lambda: plugin_host.family_layer("fortiadc", "read.triage_slb_run")
+
+# Bind the platform here and resolve the requested operation only at use time.
+_operation = lambda prefix, name, request: _reads().operation(
+    prefix, name, request, invoke=partial(plugin_host.plugin_call, platform="fortinet"))
+_triage_plan = lambda name, **request: _operation("triage_plan", name, request)
+_fortinet_configuration = lambda name, **request: _operation("config_read", name, request)
+_vdom_tables = lambda name, **request: _operation("vdom_tables", name, request)
+_planned_ft = lambda name, **request: _operation("planned", name, request)
+
+_flow_session_text = lambda auth, flow, interface: _reads().flow_session_text(
+    auth, flow, interface, run=partial(plugin_host.plugin_call, "triage_plan.flow_session_text", "fortinet"),
+    diagnostics=plugin_host.capability("proxy.family", "fortinet").diagnostics(plugin_host.host()),
+    scope_error=PolicyScopeError, lock=target_lock.target_lock, operation=lambda: _fortinet_operation(auth),
+    shell=_FortiosDiagnosticShell, transport_cause=_transport_cause,
+    transport_failure=lambda code: _transport_failure(code, auth),
+    redact_output=lambda text: _redact_output(text, auth), capture_max=_SSH_CAPTURE_MAX_BYTES,
+    digest=digest_text, record=lambda platform, recipe, text: derived_visibility.record(
+        platform, None, text, kind=tool_visibility.recipe_visibility(platform, recipe)))
+
+triage_vpn_read = lambda auth, platform, query, parameters=None: _triage_read(auth, platform, query, parameters)
+triage_vpn = lambda auth, tunnel: _reads().vpn(
+    auth, tunnel, plan=partial(_triage_plan, "triage_vpn_plan"), services=_triage_services(auth),
+    read=lambda *args: triage_vpn_read(auth, *args))
+
+_transport_fields = lambda auth: dict(
+    checked_rest_port=inventory.checked_rest_port, checked_tls_ca=inventory._checked_tls_ca,
+    unique_object=inventory.unique_object, sanitize_object=plugin_host.rest_services(auth).sanitize_object,
+    observe_fortios_api=plugin_host.family_layer("fortinet", "identity.firmware_fortinet").observe_fortios_api,
+    phy_band=wifi_common.phy_band, event_record=wifi_parse.event_record, undated_event=wifi_parse.UndatedEvent)
+_wifi_services = lambda auth: plugin_host.family_layer("fortinet", "read.wifi_rest").bind_transport(
+    auth, rest_error=plugin_host.capability("wifi_rest.RestError", "fortinet"),
+    policy_hits=plugin_host.capability("table.gate.policy_hits", "fortinet"), converting=plugin_host.converting,
+    make=plugin_host.capability("wifi_rest.Services", "fortinet"), **_transport_fields(auth))
+_overview_rest_document = lambda auth, monitor, budget: _reads().overview_rest_document(
+    plugin_host.rest_services(auth), monitor, budget,
+    transport=plugin_host.capability("triage_plan.RestServices", "fortinet")(
+        auth=auth, **_transport_fields(auth), policy_hits=_wifi_services(auth).policy_hits),
+    fetch=partial(plugin_host.plugin_call, "triage_plan.overview_rest_document", "fortinet", target=auth.alias))
+
+# Resolve the active reservation for one request. The transport can only signal
+# its stages, never change the limit or access another target's budget.
+_rest_reservation = lambda budget: (
+    (counter.unsent, lambda: setattr(budget, "sessions", budget.sessions - 1))
+    if budget is not None and (counter := _PLANNED_COMMANDS.get()) is not None else None)
+_rest_budget = lambda planned: _active_read_budget() if planned else None
+_rest_get = lambda auth, endpoint, seconds, planned, budget: _reads().monitor_get(
+    endpoint, seconds, planned=planned, cancellation=lambda: None if budget is None else budget.cancelled,
+    reservation=_rest_reservation(budget), transport=partial(_wifi_services, auth), digest=digest_text,
+    get=partial(plugin_host.plugin_call, "wifi_reads.wifi_get", "fortinet"))
+fortios_wifi_get = lambda auth, endpoint, budget_seconds=None: _rest_get(
+    auth, endpoint, budget_seconds, (planned := _PLANNED_SOURCES.get() is not None), _rest_budget(planned))
+_wifi_rest_result = lambda auth, reads, before_read=None: _reads().rest_result(
+    plugin_host.rest_services(auth, before_read), auth, reads, before_read,
+    assemble=partial(plugin_host.plugin_call, "wifi_reads.rest_result", "fortinet"),
+    audited_get=lambda *args, **kwargs: fortios_wifi_get(auth, *args, **kwargs),
+    preflight_error=AuditPreflightError, egress_denied=EgressScopeError,
+    reservation=lambda: _rest_reservation(_rest_budget(_PLANNED_SOURCES.get() is not None)))
+
+_wifi_clients_result = lambda auth, ssid=None, ap=None, mac=None, ip=None, name=None, before_read=None: (
+    _reads().clients_result(plugin_host.rest_services(auth, before_read), auth, ssid, ap, mac, ip, name, before_read,
+                            join=partial(plugin_host.plugin_call, "wifi_reads.clients_result", "fortinet")))
+
+_wifi_station_sample = lambda auth: _live()._wifi_station_sample(plugin_host.rest_services(auth))
+wifi_clients = lambda auth, ssid=None, ap=None, mac=None, limit=100, offset=0, max_bytes=16_000, name=None: (
+    _live().wifi_clients(plugin_host.rest_services(auth), ssid, ap, mac, limit, offset, max_bytes, name))
+wifi_aps_live = lambda auth, summary=False, limit=100, offset=0, max_bytes=16_000: _live().wifi_aps_live(
+    plugin_host.rest_services(auth), summary, limit, offset, max_bytes)
+firewall_policy_hits = lambda auth, unused_only=False, limit=100, offset=0, max_bytes=16_000: _wifi().policy_page(
+    plugin_host.rest_services(auth), auth, unused_only, limit, offset, max_bytes,
+    run=partial(plugin_host.plugin_call, "wifi_reads.firewall_policy_hits", "fortinet"))
+fortiswitch_overview = lambda auth: _wifi().switch_overview(
+    plugin_host.rest_services(auth), auth, run=partial(plugin_host.plugin_call, "wifi_reads.fortiswitch_overview", "fortinet"))
+wifi_rogue = lambda auth, limit=100, min_signal=None, offset=0, max_bytes=16_000, mac=None, ap=None, full=False: (
+    _wifi().rogue_page(
+        plugin_host.rest_services(auth), auth, limit, min_signal, offset, max_bytes, mac, ap, full,
+        run=partial(plugin_host.plugin_call, "wifi_reads.wifi_rogue", "fortinet"),
+        relevance=SimpleNamespace(relevant_contexts=wifi_relevance.relevant_contexts,
+                                  group_bssid=wifi_relevance.group_bssid, context_status=wifi_relevance.context_status,
+                                  observation_signal=wifi_relevance.observation_signal,
+                                  scoped_observation=wifi_relevance.scoped_observation)))
+
+_adc_step_permitted = lambda auth, arguments: _slb().adc_step_permitted(
+    auth, arguments, check=partial(plugin_host.plugin_call, "triage_slb.adc_step_permitted", "fortiadc"))
+triage_slb = lambda auth, virtual_server, vdom="root": _slb().triage_slb(
+    auth, virtual_server, vdom, require=partial(configuration.require, auth, "fortiadc"),
+    now=_triage_now, steps_for=progress.Steps, vantage=partial(_triage_vantage, auth),
+    is_transport=lambda code: code in _TRANSPORT_ERROR_CODES, transport_cause=_transport_cause,
+    transport_advice=lambda code: _TRANSPORT_ADVICE[code],
+    transport_failure=lambda code: _transport_failure(code, auth),
+    status_read=lambda: read_from_device(auth, "fortiadc", sys.modules[__name__]._IDENTITY_COMMAND),
+    cli_refused=partial(_cli_refused, "fortiadc"), record_status=partial(derived_visibility.record, "fortiadc"),
+    verify_identity=partial(plugin_host.plugin_call, "config.verify_identity", "fortiadc"),
+    firmware_support=lambda *args: plugin_host.read_catalogue().adc_firmware_support(*args),
+    converting=plugin_host.converting, unsupported=configuration.UnsupportedConfigurationFirmware,
+    bind_attempt=partial(_bind_read_context, _TRIAGE_READ_ATTEMPT),
+    config_read=partial(config_read, auth, "fortiadc"), ssh_read=partial(ssh_read, auth, "fortiadc"),
+    failure=_triage_failure, record_config=partial(derived_visibility.record, "fortiadc", None,
+                                                         kind=derived_visibility.CONFIG),
+    parse_error=partial(plugin_host.capability, "triage_slb.TriageParseError", "fortiadc"),
+    missing_reasons=partial(plugin_host.capability, "triage_slb.MISSING_REASONS", "fortiadc"),
+    read_chain=partial(plugin_host.plugin_call, "triage_slb.read_chain", "fortiadc"),
+    evaluate=partial(plugin_host.plugin_call, "triage_slb", "fortiadc"), permitted=partial(_adc_step_permitted, auth),
+    support_function=lambda chain: plugin_host.capability("triage_slb.support_function", "fortiadc")(chain),
+    verdict=lambda *args: plugin_host.capability("triage_slb.verdict", "fortiadc")(*args),
+    firmware_fields=_firmware_fields)
+
+# The audit hook takes the event from the function name and binds the public
+# arguments before opening a session. Preserve both on these lazy forwards.
+for _event, _forward in (
+    ("triage_vpn_read", triage_vpn_read), ("fortios_wifi_get", fortios_wifi_get),
+    ("triage_vpn", triage_vpn), ("wifi_clients", wifi_clients), ("wifi_aps_live", wifi_aps_live),
+    ("firewall_policy_hits", firewall_policy_hits), ("fortiswitch_overview", fortiswitch_overview),
+    ("wifi_rogue", wifi_rogue), ("triage_slb", triage_slb),
+):
+    _forward.__name__ = _forward.__qualname__ = _event
+del _event, _forward
+
+triage_vpn_read = _audit_device_call(triage_vpn_read)
+triage_vpn = _audit_device_call(triage_vpn)
+fortios_wifi_get = _audit_device_call(fortios_wifi_get)
+wifi_clients = _audit_device_call(wifi_clients)
+wifi_aps_live = _audit_device_call(wifi_aps_live)
+firewall_policy_hits = _audit_device_call(firewall_policy_hits)
+fortiswitch_overview = _audit_device_call(fortiswitch_overview)
+wifi_rogue = _audit_device_call(wifi_rogue)
+triage_slb = _audit_device_call(triage_slb)
+
+
+_fortiswitch_configuration_output = lambda profile, query, parameters, text, scoped=None, *, table=None: _vdom_tables(
+    "fortiswitch_configuration_output", profile=profile, query=query, parameters=parameters, text=text,
+    scoped=scoped, table=table, cli_refused=_cli_refused, output_status=normalization.output_status)
+_membership_commands = lambda auth, profile, query, table: _vdom_tables(
+    "membership_commands", profile=profile, query=query, table=table, enabled_queries=auth.enabled_queries)
+# Tables pull in the catalogue. Resolve the parser on demand for the current read.
+_table_parser = lambda: import_module(".tables", __package__).parse
+_vdom_refused_table = lambda profile, table, query, refused: _vdom_tables(
+    "vdom_refused_table", profile=profile, table=table, query=query, refused=refused, parse=_table_parser())
+_vdom_scoped_table = lambda auth, result, holder, profile, table, query, command, cleaned: (
+    plugin_host.family_layer("fortinet", "read.vdom_tables").scoped_read(
+        auth, result, holder, profile, table, query, command, cleaned, scoped=partial(_vdom_tables, "vdom_scoped_table"),
+        parse=_table_parser(), cli_refused=_cli_refused, redact=lambda text: _redact_output(text, auth),
+        check_planned_source=_check_planned_source, record_planned_scope=_record_planned_scope,
+        source_record=normalization.source_record))
+
+
 from .engine_page import (
     _wifi_payload, _ssh_read, _ssh_read_page, _optics_payload, _normalized_identity, ssh_read, ssh_read_capture,
 )
@@ -1359,7 +1690,7 @@ from .engine_triage import (
     _triage_services, _triage_vantage, _run_triage, triage_health, triage_routing, triage_flow,
     triage_wifi, _triage_now, _triage_failure, triage_port,
 )
-from .family_ruckus_engine import _redact_ruckus_read, _ruckus_ssh, _ruckus_parse, _RuckusServices, _RUCKUS
+
 from .engine_overview import (
     _check_planned_source, _record_planned_scope, _active_read_budget, _overview_read_timeout, _overview_redact,
     _overview_identity, _overview_transport, _overview_ssh, _overview_audit_skipped, network_overview, planned_reads,
@@ -1382,3 +1713,4 @@ from .engine_locate import (
 )
 
 plugin_host.declare_engine(sys.modules[__name__])
+plugin_host.deferred.declare(sys.modules[__name__], ("_IDENTITY_COMMAND", "_IDENTITY_PLATFORMS", "_CONNECTION_SPACING_SECONDS"))

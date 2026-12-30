@@ -7,7 +7,9 @@ those of the Helper engine without the leading underscore. `services.host` is th
 
 from __future__ import annotations
 
-from contextlib import ExitStack, contextmanager
+from collections import namedtuple
+from contextlib import ExitStack, closing, contextmanager
+from contextvars import ContextVar
 from datetime import datetime, timezone
 import re
 from types import SimpleNamespace
@@ -16,6 +18,7 @@ from typing import Any
 from netops_core import firmware_warnings, session, tested
 from netops_core.formats import ContentBuilder, ContentLimitError, HiddenRecords
 from netops_core.read.normalization import source_record
+from netops_core.session import SessionError
 from netops_core.transport_read import erase_backspaces
 
 from ..disclosure.sanitize_ruckus import redact_zoneflex_security, ruckus_config_allowlist
@@ -273,8 +276,7 @@ def _zoneflex_ssh_read(auth, query, parameters, offset, max_bytes, content_sha25
             raise services.pagination_refused(services.SSH_SNAPSHOT_UNNAMED)
         key = (*key, content_sha256)
         cached = services.load_continuation(key, auth, known_secrets_only=scoped_redaction)
-        with services.SSH_CACHE_LOCK:
-            capture = services.SSH_PAGE_CACHE.get(key)
+        capture = services.cached_capture(key)
         if cached is None or capture is None:
             raise services.pagination_refused(services.SSH_SNAPSHOT_EXPIRED)
         _, text = cached
@@ -398,3 +400,104 @@ def _ruckus_config_read(auth, snapshot_id, offset, limit, view, *, persist=False
             if fresh:
                 configuration.discard_snapshot(snapshot_id)
             raise
+
+
+_UNLEASHED_LOGIN = ContextVar("helper_unleashed_login", default=None)
+_Identity = namedtuple("_Identity", "model version read_at expires")
+_IDENTITY_SECONDS = 300.0
+
+
+def identity_key(auth):
+    return auth.alias, auth.host, auth.port, auth.login, auth.host_key_fingerprint
+
+
+def same_target(key, auth):
+    return key[0] == auth.alias or key[1:3] == (auth.host, auth.port)
+
+
+def identity_record(model, version, now, clock):
+    if model and version:
+        read_at = now().isoformat(timespec="seconds")
+        return _Identity(model, version, read_at.replace("+00:00", "Z"), clock() + _IDENTITY_SECONDS)
+    return None
+
+
+def remembered_identity(known, clock):
+    return known if known is not None and clock() < known.expires else None
+
+
+def read_terminal(auth, platform, command, *, read, remember, commands, redact):
+    """Only a successful system info read refreshes the advisory firmware identity."""
+    try:
+        rc, output = read(auth, platform, command)
+    except Exception:
+        remember(auth, None, None)
+        raise
+    if command == commands[platform]["system_info"].command:
+        remember(auth, *wifi_parse.ruckus_identity(redact(output, auth)))
+    return rc, output
+
+
+def audited(auth):
+    """The operation of an audited call on Unleashed, None on another platform."""
+    return operation(auth) if getattr(auth, "ssh_platform", None) == "ruckus_unleashed" else None
+
+
+@contextmanager
+def operation(auth):
+    """Bind one Unleashed login for this caller, including its audited subcalls. The first read opens it."""
+    current = _UNLEASHED_LOGIN.get()
+    if current is not None and current.auth is auth:
+        yield current
+        return
+    login = UnleashedLogin(auth)
+    token = _UNLEASHED_LOGIN.set(login)
+    try:
+        with closing(login.stack):
+            yield login
+    finally:
+        _UNLEASHED_LOGIN.reset(token)
+
+
+def pty_read(auth, command, *, endpoint, connect, on_open, login_timeout, read_timeout, sending, forget, pty_body, discard):
+    """Discard login bytes, then accept only an answer echoing this command in the same login."""
+    with operation(auth) as login:
+        login.check()
+        if login.endpoint is None:
+            login.endpoint = endpoint()
+        address, known_hosts_line = login.endpoint
+        try:
+            if login.session is None:
+                with login.guarded() as stack:
+                    session = connect(stack, address, known_hosts_line)
+                    opened = on_open()
+                    for prompt, answer in (
+                        (_RUCKUS_LOGIN_PROMPT, auth.login),
+                        (_RUCKUS_PASSWORD_PROMPT, auth.secret),
+                        (_RUCKUS_USER_PROMPT, _RUCKUS_ENABLE_COMMAND),
+                    ):
+                        _, seen = session.expect([prompt], login_timeout())
+                        if opened is not None:
+                            # The first prompt proves that the connection is open.
+                            opened()
+                            opened = None
+                        discard(session, seen)
+                        login_timeout()
+                        session.send(answer)
+                    refused, seen = session.expect([_RUCKUS_ENABLE_PROMPT, _RUCKUS_ENABLE_BUSY],
+                                                   login_timeout())
+                    discard(session, seen)
+                    if refused:
+                        raise PrivilegedUserActive()
+                    login.session = session
+            read_timeout()
+            with sending(), login.guarded():
+                login.session.send(command)
+            with login.guarded():
+                _, answered = login.session.expect([_RUCKUS_ANSWER_END],
+                                                   read_timeout())
+                require_echo(answered, command)
+        except SessionError:
+            forget(address)
+            raise
+    return None, pty_body(answered.rstrip(b" \t"), command, _RUCKUS_ENABLE_PROMPT)

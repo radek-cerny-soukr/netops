@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 
 from . import platforms, transport_session
+from .api import Family
 
 MARKERS = "#$"
 PATTERN = r"^([^%s\n]+ [%s] )" % (MARKERS, MARKERS)
@@ -11,36 +12,35 @@ PLATFORM_EXOS = "exos"
 PLATFORM_FORTIADC = "fortiadc"
 PLATFORM_FABRIC_ENGINE = "fabric_engine"
 PLATFORM_RUCKUS_ZONEFLEX = "ruckus_zoneflex"
-RUCKUS_ZONEFLEX_PROMPT = r"(?:\r?\x1b\[J)?rkscli:[ \t]*"
-FABRIC_ENGINE_PROMPT = (
-    r"(?P<host>[A-Za-z0-9][A-Za-z0-9_.+-]{0,127}):(?P<slot>[0-9]{1,4})"
-    r"(?:\((?P<context>config(?:-[A-Za-z0-9_.:/ -]{1,96})?|router-[a-z0-9-]+|"
-    r"mgmt:(?:clip|oob|vlan)|(?:elan(?:-tp)?|vxlan):[0-9]+|route-map|mka-(?:profile|keychain))\)#"
-    r"|(?P<exec>[>#]))"
-    r"[ \t]{0,8}"
-)
-PREFIXES = {
-    PLATFORM_FORTIOS: re.compile(PATTERN),
-    PLATFORM_EXOS: re.compile(PATTERN),
-    PLATFORM_FORTIADC: re.compile(PATTERN),
-    PLATFORM_RUCKUS_ZONEFLEX: re.compile("^(" + RUCKUS_ZONEFLEX_PROMPT + ")"),
-}
-PLATFORMS = tuple(PREFIXES)
-_FABRIC_ENGINE_PREFIX = re.compile("^(" + FABRIC_ENGINE_PROMPT + ")")
+STANDARD_PREFIX = re.compile(PATTERN)
+# Preserve the public prefix table's order. Other platforms may also supply a prompt.
+PLATFORMS = tuple(spec.os for spec in sorted(platforms.MANIFEST.values(), key=lambda spec: spec.prompt_order)
+                  if spec.prompt_order)
 
 
-def prefix(platform):
+def __getattr__(name):
+    provider = dict(
+        FABRIC_ENGINE_PROMPT=lambda: platforms._constant_layer(Family.EXTREME)("identity.fabric_engine"),
+        RUCKUS_ZONEFLEX_PROMPT=lambda: platforms._constant_layer(Family.RUCKUS)("identity.ruckus_zoneflex"),
+    ).get(name)
+    if provider is not None:
+        return getattr(provider(), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _rule(platform):
     try:
         name = platforms.normalize(platform)
     except platforms.PlatformError:
-        return None
-    if name == PLATFORM_FABRIC_ENGINE:
-        return _FABRIC_ENGINE_PREFIX
-    return PREFIXES.get(name)
+        return None, False
+    provider = platforms.MANIFEST[name].prompt_layer
+    return provider().PROMPTS[name] if provider else (None, False)
+
+
+def prefix(platform):
+    return _rule(platform)[0]
 
 
 def cleaned(text, platform) -> str:
-    pattern = prefix(platform)
-    return transport_session.cleaned(
-        text, pattern, match_trailing_prompt=pattern is PREFIXES[PLATFORM_RUCKUS_ZONEFLEX]
-    )
+    pattern, trailing = _rule(platform)
+    return transport_session.cleaned(text, pattern, match_trailing_prompt=trailing)

@@ -14,7 +14,6 @@ from netops_admin import engine
 from netops_core.plugins.ft.plan import schema_runtime, schema_policy, schema_request
 from netops_admin.config import Device
 from netops_admin.errors import Rejected
-from netops_admin.prediction import fortios_text
 from netops_admin.request import parse_request
 from test_schema_plan import fixture, TEXT, op
 
@@ -40,7 +39,7 @@ def request(operations):
                                     "user_request":"perform the transaction","request_id":"schema-req-12345"}).encode())
 
 def render(tree):
-    return "\n".join(fortios_text(tree))+"\n"
+    return "\n".join(plugin_host.exports("prediction").fortios_text(tree))+"\n"
 
 def test_live_plan_roundtrip_uses_same_verifier_and_prediction(tmp_path):
     _,device=setup(tmp_path)

@@ -1,9 +1,5 @@
-"""Admin's scoped audit entry point, with the same rule engine as the Auditor."""
+"""Run the scoped catalog through the Auditor registry."""
 from .plugin_host import plugin_call
-
-
-def views(library, tree):
-    return plugin_call("scoped_fortios.views", "fortios", dict(library=library, tree=tree))
 
 
 def run(library, tree, tenant, device, policy=None):

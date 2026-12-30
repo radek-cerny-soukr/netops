@@ -30,6 +30,9 @@ assert not other_plugins()
 layer = Layer((junos.JUNOS, log_junos.GRAMMAR))
 # Computing the shared strict-layer fingerprint enumerates every family's markers.
 markers = {"netops_core.plugins.cs", "netops_core.plugins.cs.disclosure", "netops_core.plugins.cs.disclosure.kmask"}
+for family in ("ar", "ft", "ru"):
+    package = "netops_core.plugins." + family
+    markers.update({package, package + ".disclosure", package + ".disclosure.marker_rules"})
 assert other_plugins() == markers
 assert layer.project("juniper_junos", "config", "set version 1").text == "set version 1"
 assert layer.project("juniper_junos_els", "log", "unknown").text == log_junos.OPAQUE_LINE

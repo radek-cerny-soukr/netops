@@ -19,15 +19,38 @@ EVIDENCE_CLASSES: dict[str, dict[str, str]] = {
 }
 
 
+COLLECTION_NAMES = ("RUNNING", "SNMP_USERS", "ios_full_privilege")
+_DEFAULT = object()
+
+
+def collection_defaults():
+    """Load the optional command objects only for a collection request."""
+    family = registry.layer(Family.CISCO, "audit.family_cisco")
+    return tuple(getattr(family, key) for key in COLLECTION_NAMES)
+
+
+def collection_default(name):
+    """Resolve only the legacy collection attributes exposed by the role."""
+    if name not in COLLECTION_NAMES:
+        raise AttributeError(name)
+    return collection_defaults()[COLLECTION_NAMES.index(name)]
+
+
 def SSH_STEPS(family, *, RUNNING, SNMP_USERS):
     # The collection module also exports the default steps as a mapping.
     steps = getattr(family, "ssh_steps", family.SSH_STEPS)
     return steps(RUNNING=RUNNING, SNMP_USERS=SNMP_USERS)
 
 
-def FAMILY(*, RUNNING, SNMP_USERS, ios_full_privilege):
+def FAMILY(*, RUNNING=_DEFAULT, SNMP_USERS=_DEFAULT, ios_full_privilege=_DEFAULT):
     """Bind the role's command objects and privilege test for one collector."""
     family = registry.layer(Family.CISCO, "audit.family_cisco")
+    if RUNNING is _DEFAULT:
+        RUNNING = family.RUNNING
+    if SNMP_USERS is _DEFAULT:
+        SNMP_USERS = family.SNMP_USERS
+    if ios_full_privilege is _DEFAULT:
+        ios_full_privilege = family.ios_full_privilege
     return SimpleNamespace(
         __name__=family.__name__,
         SSH_STEPS=SSH_STEPS(family, RUNNING=RUNNING, SNMP_USERS=SNMP_USERS),

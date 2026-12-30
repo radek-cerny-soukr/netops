@@ -12,7 +12,7 @@ from netops_admin.plugin_host import as_api
 from netops_admin import engine
 from netops_admin.blocking import BLOCKING_REASONS
 from netops_admin.errors import Rejected
-from netops_admin.execute_values import EXOS_RUNNING_ONLY, EXPIRY_ONLY_REASONS
+from netops_admin.execute_values import EXPIRY_ONLY_REASONS
 
 
 def _return_extreme():
@@ -28,7 +28,7 @@ def _persist(runtime, adapter, access, record) -> bool:
     if restored:
         return True
     if (running_only
-            or (extreme.configures(plan) and netops_admin.execute._exos_save_mode(plan) == EXOS_RUNNING_ONLY)):
+            or (extreme.configures(plan) and extreme.running_only(netops_admin.execute._exos_save_mode(plan)))):
         netops_admin.execute._step(runtime, record, "running_configuration_only")
         return True
     try:

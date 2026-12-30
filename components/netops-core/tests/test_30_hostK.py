@@ -2,7 +2,7 @@
 
 import pytest
 
-from netops_core import failed_login, plugins, registry, tested
+from netops_core import failed_login, firmware_warnings, plugins, registry, tested
 from netops_core.api import Family
 from netops_core.disclosure_strict import projection
 from netops_core.domain import Role
@@ -57,6 +57,11 @@ def test_registry_only_exposes_registered_package_data(monkeypatch):
         for os in SYSTEMS:
             assert registry.login_patterns(os) is None
             assert registry.firmware_records(os) is None
+            assert failed_login.patterns(os) == ()
+            assert failed_login.account_names(os, "username example") == frozenset()
+            with firmware_warnings.firmware_result() as finish:
+                firmware_warnings.observe_cli("device", os, "show version", 0, "unreadable")
+                assert finish({}) == {}
     strict, _, _ = _check_grammars()
     assert strict == tuple(grammar for package in plugins.PACKAGES for grammar in package.strict_grammars())
 
@@ -65,7 +70,7 @@ def test_cisco_registration_preserves_order_and_uses_package_data(monkeypatch):
     identities = registry.tested_identities()
     builds = tuple(tested.VERIFIED_FIRMWARE.items())
     cisco = tuple(row for os in SYSTEMS for row in tested.identities(os))
-    logins = {os: failed_login._login(os) for os in SYSTEMS}
+    logins = {os: registry.login_patterns(os) for os in SYSTEMS}
     records = registry.layer(Family.CISCO, "identity.ksys").FIRMWARE_RECORDS
     other = {os: (registry.login_patterns(os), registry.firmware_records(os)) for os in MANIFEST if os not in SYSTEMS}
     grammars = _check_grammars()

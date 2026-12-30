@@ -9,7 +9,7 @@ from netops_core.config.policy import policy_digest as _digest
 from netops_core.plan_state import MAX_SNAPSHOT_BYTES, PLAN_FORMAT, SECURITY_MODES, is_isolated_plan
 # The parts reach each other through this module at call time, so every name stays available here.
 from netops_admin.engine_values import (
-    FORTINET, UNMEASURED_FIELDS, UNMEASURED_KEYS, REFERENCE_TEXT_ATTRIBUTES, EXOS_SAVE_MODE,
+    UNMEASURED_FIELDS, UNMEASURED_KEYS, REFERENCE_TEXT_ATTRIBUTES, EXOS_SAVE_MODE,
     EXOS_SAVE_MODES, PLAN_FIELDS, PLAN_TEXTS, PLAN_OPTIONAL_TEXTS, PLAN_COUNTS,
     PLAN_TEXT_LISTS, SECRET_PLAN_FIELDS, _HEX64, EXOS_AAA_REST,
 )
@@ -91,7 +91,7 @@ def adapter_for(platform: str):
 
 @cache
 def _port_tables():
-    return _adapters()["exos"].PORT_TABLES
+    return plugin_host.family_layer("exos", "plan.build_input_extreme").port_tables(_adapters().__getitem__)
 
 
 @cache
@@ -108,7 +108,8 @@ def _batch_platforms():
     first, last = plugin_host.cisco_layer("plan.aread").engine___batch_platforms()
 
     return (first, plugin_host.family_layer("eos", "plan.aread").engine__batch_platforms(),
-            plugin_host.family_layer("junos", "plan.aread").engine__batch_platforms(), "fortios", *last)
+            plugin_host.family_layer("junos", "plan.aread").engine__batch_platforms(),
+            *plugin_host.family_layer("fortios", "plan.operations_fortinet").BATCH_PLATFORMS, *last)
 
 
 @cache

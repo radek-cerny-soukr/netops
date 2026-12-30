@@ -1,0 +1,29 @@
+{
+  "cause": "account",
+  "commit": "8c3bd3b660e825d29f992ac3512c308f7318719c",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": "0253",
+    "model": null,
+    "os": "fortios",
+    "version": "8.0.3"
+  },
+  "digest": null,
+  "function": "ssh_read",
+  "id": "helper-report-dhcp-803-denial",
+  "kind": "archive",
+  "limits": "Lease command refused in 1.530 s. No estimate. Model unrecorded. Archived report without image digest.",
+  "operation": "dhcp_range_usage",
+  "origin": "archive",
+  "release": "1.0.31",
+  "result": "incomplete",
+  "role": "Helper",
+  "run": "fortinet-dhcp-803-denial-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": null,
+    "permissions": "insufficient",
+    "vdom": "root"
+  }
+}

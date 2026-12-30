@@ -38,8 +38,6 @@ LOGIN_TIMEOUT_SECONDS = 30.0
 PASSWORD_PROMPT = b"password:"
 # a "linger" step waits for a pattern that never matches: only the end of the session or the time ends it
 LINGER_NEVER = re.compile(rb"(?!)")
-JUNOS_ENCRYPTED_VALUE = family_junos_device_access.JUNOS_ENCRYPTED_VALUE
-_fortios_missing = _fortinet_access._fortios_missing
 _enter, _leave = _fortinet_access._enter, _fortinet_access._leave
 HOSTNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 CLI_PROMPT = rb"[^\r\n]{1,127}[#>] ?"
@@ -644,7 +642,7 @@ class DeviceAccess(_fortinet_access.SessionState):
         return _fortinet_access.snapshot_for_audit(self)
 
     def _require_vdom(self, shell, domain):
-        return _fortinet_access._require_vdom(self, shell, domain)
+        return plugin_host.family_layer("fortios", "adapter.device_access_fortinet")._require_vdom(self, shell, domain)
 
     def _profile_read(self, shell, command, limit, keep_refusal):
         return _fortinet_access._profile_read(self, shell, command, limit, keep_refusal)
@@ -1048,9 +1046,6 @@ class DeviceAccess(_fortinet_access.SessionState):
     def fortios_maintenance_command(self, command, *, question=None, required=False, sent=None, seconds=30):
         return _fortinet_access.fortios_maintenance_command(self, command, question=question, required=required,
                                                             sent=sent, seconds=seconds)
-
-    def _fortinet_password(self, shell, command, seconds, *, typed=None, required=False):
-        return _fortinet_access._fortinet_password(self, shell, command, seconds, typed=typed, required=required)
 
     def fortiadc_confirm_action(self, command, spec):
         return _fortinet_access.fortiadc_confirm_action(self, command, spec)

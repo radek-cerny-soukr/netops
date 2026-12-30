@@ -19,7 +19,8 @@ from . import normalization
 
 # Identity supplements that supply a host name missing from the version output.
 __getattr__ = deferred.attributes(__name__, _HOSTNAME_SUPPLEMENTS=deferred.once(
-    lambda: {"exos": "switch", **plugin_host.ar_page()._HOSTNAME_SUPPLEMENTS}))
+    lambda: {**plugin_host.family_layer("exos", "read.page_exos")._HOSTNAME_SUPPLEMENTS,
+             **plugin_host.ar_page()._HOSTNAME_SUPPLEMENTS}))
 
 
 def _locate_firmware(profile, status):

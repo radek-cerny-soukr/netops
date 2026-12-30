@@ -215,6 +215,7 @@ WEIGHTS = {
     "test_syslog_tls": 19.5,
     "test_tls_ca_guidance": 2.8,
     "test_triage_unreachable_bridge": 5.6,
+    "test_vendor_inputs": 2.1,
     "test_webhook_safeguard_redaction": 1.4,
     "test_worker_configuration_guidance": 5.6,
     "test_worker_owned_transform": 1.4,

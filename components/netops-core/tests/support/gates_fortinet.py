@@ -11,6 +11,12 @@ HELPER = "components/netops-helper/src/netops_helper/"
 AUDITOR = "components/netops-auditor/src/netops_auditor/"
 ADMIN = "components/netops-admin/src/netops_admin/"
 
+# Shared engine steps that can supply a moved definition.
+ENGINE_PARTS = (
+    CORE + "plugins/ft/read/session_steps.py",
+    CORE + "plugins/ft/read/engine_steps.py",
+)
+
 MOVES = ()
 SPLITS = ()
 SYMBOLS = (
@@ -33,7 +39,7 @@ SYMBOLS = (
          "DeviceAccess._fortios_context", "DeviceAccess._scoped_show", "DeviceAccess._require_vdom",
          "DeviceAccess._vdom_snapshot", "DeviceAccess._profile_read", "DeviceAccess._fortinet_read",
          "DeviceAccess._verify_fortinet_hostname", "DeviceAccess._writer", "DeviceAccess.fortios_maintenance_command",
-         "DeviceAccess._fortinet_password", "DeviceAccess._fortinet_apply", "DeviceAccess.fortiadc_confirm_action",
+         "DeviceAccess._fortinet_apply", "DeviceAccess.fortiadc_confirm_action",
          "DeviceAccess.fortiadc_ha_query", "DeviceAccess.fortiadc_reboot_return", "DeviceAccess._abort_block",
          "DeviceAccess.generate_api_key", "SchemaAccess",
      )),
@@ -217,9 +223,7 @@ SYMBOLS = (
     (HELPER + "clients/report.py", CORE + "plugins/ft/read/topology_fortinet.py", "1-h-prehled",
      (), ()),
     (HELPER + "engine.py", CORE + "plugins/ft/read/triage_slb_run.py", "1-h-ssh-ft-ru",
-     (
-         HELPER + "family_fortinet_engine.py",
-     ), (
+     ENGINE_PARTS, (
          "triage_slb",
      )),
     (HELPER + "triage_wifi.py", CORE + "plugins/ft/read/wifi_events.py", "1-h-smerovani-wifi",
@@ -231,9 +235,7 @@ SYMBOLS = (
          "_rest_failure_detail", "run", "overview", "full_page",
      )),
     (HELPER + "engine.py", CORE + "plugins/ft/read/wifi_live.py", "1-h-ssh-ft-ru",
-     (
-         HELPER + "family_fortinet_engine.py",
-     ), (
+     ENGINE_PARTS, (
          "_wifi_station_sample", "wifi_clients", "wifi_aps_live",
      )),
     (HELPER + "wifi_parse.py", CORE + "plugins/ft/read/wifi_parsers.py", "1-h-smerovani-wifi",

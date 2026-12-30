@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from functools import cache
+from functools import cache, partial
 import re
 
 from netops_core.read.locate import profile_of
@@ -559,12 +559,14 @@ def locate_wifi__run(auths, c9800):
     return [a for a in auths if c9800 is not None and locate__c9800_reader(a)]
 
 
-def client_reader_for(is_c9800, c9800, fallback):
-    return c9800 if is_c9800 else fallback()
+def controller_sources(auths, reader, port_reader, bind):
+    options = partial(ap_options, port_reader=port_reader)
+    return [bind(a, reader, ap_options=options) for a in locate_wifi__run(auths, reader)]
 
 
-def port_reader_for(controller, c9800_sources, c9800_port):
-    return c9800_port if any(a.alias == controller for a in c9800_sources) else None
+def ap_options(found, *, port_reader):
+    """Only an explicit local association warrants a client VLAN check."""
+    return dict(locally_switched=bool(found.get('locally_switched')), port_health=port_reader)
 
 
 def locate_wifi___locate_cli_ap(edge, wireless, miss, *, port_health):

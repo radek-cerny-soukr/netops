@@ -12,10 +12,9 @@ from test_multiplatform_collect import Transport, exec_collect, payload, session
 PACKAGES = {"family_cisco": "netops_core.plugins.cs.audit",
             "family_eos": "netops_core.plugins.ar.audit", "family_junos": "netops_core.plugins.ju.audit"}
 MOVED = {
-    "l1_cli": ("RUNNING", "SNMP_USERS"),
     "collect_exec": ("EXEC_PLATFORMS", "_frame", "_run_auxiliary", "_session_full", "_documented_end",
                      "_verified_exec", "_section_visibility", "_exec_identity", "_collect_exec"),
-    "family_cisco": ("IOS_HEADER", "NXOS_FULL_ROLES", "NXOS_VERSION", "NXOS_END"),
+    "family_cisco": ("RUNNING", "SNMP_USERS", "IOS_HEADER", "NXOS_FULL_ROLES", "NXOS_VERSION", "NXOS_END"),
     "family_eos": ("EOS_HEADER", "EOS_DEVICE"),
     "family_junos": ("JUNOS_CONFIG", "JUNOS_INHERITANCE", "JUNOS_VERSION", "JUNOS_AUTHORIZATION",
                      "JUNOS_LAST_SECTION"),
@@ -47,6 +46,15 @@ def _defined(name):
 def test_the_symbols_are_defined_in_their_new_module_only(module):
     assert set(MOVED[module]) <= _defined(module)
     assert not set(MOVED[module]) & _defined("collect")
+
+
+def test_collector_defaults_are_forwarded_from_cisco():
+    from netops_auditor import l1_cli
+    from netops_core.plugins.cs.audit import family_cisco
+
+    assert not {"RUNNING", "SNMP_USERS"} & _defined("l1_cli")
+    assert l1_cli.RUNNING is family_cisco.RUNNING
+    assert l1_cli.SNMP_USERS is family_cisco.SNMP_USERS
 
 
 @pytest.mark.parametrize("module", ("collect", "collect_exec"))

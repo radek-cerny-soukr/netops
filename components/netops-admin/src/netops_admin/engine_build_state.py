@@ -98,7 +98,7 @@ def plan_state(p):
                     p.reasons.append("attribute %s cannot change on a referenced object (%d references)"
                                    % (name, len(references)))
                     codes.append(OBJECT_IN_USE)
-            if not p.changes and not p.exos_refs:
+            if not p.changes and not xt.writes_references(p):
                 p.reasons.append("update names no attribute")
                 codes.append(VALUE_INVALID)
             if p.reasons:
@@ -115,7 +115,7 @@ def plan_state(p):
             state.update_after()
             write_only = ru.writes_only(p)
             ru.settle_after(p)
-            if p.after == p.before and not write_only and not p.exos_refs:
+            if p.after == p.before and not write_only and not xt.writes_references(p):
                 if state.cycles_poe() or xt.cycles_poe(p):
                     if p.before.get("admin-state") == "disabled":
                         raise Rejected(["inline power of port %s is already configured disabled" % p.key],

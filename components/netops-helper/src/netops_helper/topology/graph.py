@@ -40,11 +40,7 @@ def _ip(value):
 def _port(node, value, *, remote=False, protocol=None, ifname=False):
     if _name(value) is None or _MAC.fullmatch(value) or _ip(value) is not None:
         return None
-    extreme = _extreme()
-    if value.isascii() and value.isdecimal() and node.platform not in extreme.PLATFORMS:
-        return None  # LLDP ifIndex is not a port name.
-    if extreme._EXOS_PORT.fullmatch(value) and remote and protocol != "edp" and ":" not in value and not ifname:
-        # Without a verified ifName subtype, a bare number could be an ifIndex.
+    if _extreme().ambiguous_port(node.platform, value, remote=remote, protocol=protocol, ifname=ifname):
         return None
     if "_" in value:
         return value  # Exact enrolled interface name; no vendor alias conversion.

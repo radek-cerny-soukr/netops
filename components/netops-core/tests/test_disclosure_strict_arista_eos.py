@@ -10,6 +10,7 @@ from netops_core.disclosure_strict import Layer, markers, project
 from netops_core.plugins.cs.disclosure.disclosure_strict.grammars import cisco_nxos
 from netops_core.disclosure_strict.projection import default_layer, split_lines
 from netops_core.disclosure_strict.tables.indented import TABLES as INDENTED
+from netops_core.plugins.ar.disclosure import eos_statements
 from netops_core.plugins.ar.disclosure.disclosure_strict.grammars import arista_eos
 
 FIXTURES = Path(__file__).with_name("fixtures") / "disclosure-strict" / "arista_eos"
@@ -156,8 +157,19 @@ def test_unverifiable_stream_hides_all_lines(text, reason):
 
 def test_registered_eos_grammar_includes_shared_tables_and_eos_statements():
     assert default_layer().grammars[PLATFORM] is arista_eos.GRAMMAR
-    assert arista_eos.TABLES["eos_local_statements"] == INDENTED["eos_local_statements"]
+    local = eos_statements.TABLES["eos_local_statements"]
+    assert arista_eos.TABLES["eos_local_statements"] is local
+    assert INDENTED["eos_local_statements"] is local
     for key in ("fixed_sublines", "secret_text", "secret_tokens", "token_split", "crypt_hash", "type7"):
         assert arista_eos.TABLES[key] == INDENTED[key]
     assert Layer((cisco_nxos.GRAMMAR,)).strict_layer == "strict-allowlist-1:e88fccaac284"
     assert project(PLATFORM, "interfaces", "end\n").coverage == "none"
+
+
+@pytest.mark.parametrize("statement", eos_statements.TABLES["eos_local_statements"])
+def test_local_statement_requires_an_exact_match(statement):
+    lines = [statement, statement + "  ", statement + " extra", statement.upper(), statement[:-1], "end"]
+    result = _project("\n".join(lines))
+    assert result.refused is None
+    assert result.text.splitlines() == [*lines[:2], MARKER, MARKER, MARKER, "end"]
+    assert _project(result.text).text == result.text

@@ -1,6 +1,12 @@
 """The Ruckus decisions of the Admin recover; the role keeps the locks, the journal and their order."""
 
+from contextlib import ExitStack
+
+from netops_core.domain import Role
+from netops_core.host import current_host
+
 from ..plan import ruckus, zoneflex_admin
+from . import return_ruckus
 
 
 def owns(record):
@@ -23,6 +29,12 @@ def unverified_passphrase(plan, steps):
 def relay_unconfirmed(relay_update, steps):
     """A started, unconfirmed update of a DHCP relay profile: the profile may be missing on the controller."""
     return relay_update and "change_start" in steps and "confirm_start" not in steps
+
+
+def interrupted_relay(adapter, plan, steps, text, execution):
+    """Only a started replacement can have left the relay temporarily absent."""
+    return (return_ruckus.relay_update(adapter, plan, execution) and "change_start" in steps
+            and return_ruckus.relay_missing(plan, text.decode("utf-8")))
 
 
 def _generated(plan, side):
@@ -53,3 +65,23 @@ def recovers_blocked(device):
 def relay_recovery_pending(record):
     return (record and record.get("result") == "unknown"
             and any(item["step"] == "relay_recovery_pending" for item in record.get("steps", [])))
+
+
+def recover_relay(runtime, record, execution, *, open_access, snapshot):
+    """Retry a deferred return on a fresh access. Never overwrite an unrelated relay."""
+    host = current_host(Role.ADMIN)
+    execute = host.execute
+    plan = execute.stored_plan(runtime, record)
+    execute.step(runtime, record, "recovery_start")
+    with ExitStack() as stack:
+        try:
+            access = stack.enter_context(open_access())
+            text = snapshot(access, execution, plan["table"])
+            before = host.engine.verify(plan, text.encode("utf-8"), expect="before")
+            after = host.engine.verify(plan, text.encode("utf-8"), expect="after")
+        except Exception as exc:
+            execute.step(runtime, record, "recovery_access_failed", type(exc).__name__)
+            return record
+        if before["object_matches"] or after["object_matches"] or return_ruckus.relay_missing(plan, text):
+            return execute.compensate(runtime, execution, access, record, plan, "interrupted")
+    return execute.finish(runtime, record, "revert-failed", "DHCP relay profile differs from both planned states")

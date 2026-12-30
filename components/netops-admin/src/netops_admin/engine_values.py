@@ -7,7 +7,8 @@ import re
 from netops_admin import plugin_host
 
 
-FORTINET = ("fortios", "fortiadc")
+# Compatibility for readers of engine_values only.
+FORTINET = plugin_host.family_layer("fortios", "plan.state_fortinet").PLATFORMS
 
 # (platform, table): fields whose change has no live measurement (unmeasured_fields)
 UNMEASURED_FIELDS = {**plugin_host.family_layer("eos", "adapter.family_eos_state").UNMEASURED_FIELDS,
@@ -16,9 +17,11 @@ UNMEASURED_FIELDS = {**plugin_host.family_layer("eos", "adapter.family_eos_state
 UNMEASURED_KEYS = {**plugin_host.family_layer("junos", "adapter.family_junos_state").UNMEASURED_KEYS}
 REFERENCE_TEXT_ATTRIBUTES = {"vlan-membership": ("untagged",)}
 
-# the save mode of an ExtremeXOS change, bound when the plan has it (execute.EXOS_SAVE_MODE)
-EXOS_SAVE_MODE = "exos_save_mode"
-EXOS_SAVE_MODES = ("startup-config", "running-configuration-only")
+# Keep the plan and execution entry points bound to the same field declarations.
+_EXTREME_STATE = plugin_host._xt_module("identity.exos_config")
+EXOS_SAVE_MODE = _EXTREME_STATE.EXOS_SAVE_MODE
+EXOS_SAVE_MODES = _EXTREME_STATE.EXOS_SAVE_MODES
+EXOS_AAA_REST = _EXTREME_STATE.EXOS_AAA_REST
 
 
 def __getattr__(name):
@@ -47,6 +50,3 @@ PLAN_TEXT_LISTS = ("prechecks", "commands", "inverse", "ignored_attributes", "in
 # the fields of a plan of an object with a vault secret
 SECRET_PLAN_FIELDS = ("secret_operation", "secret_refs", "secret_tags", "secret_identity", "undo_of")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
-
-# the rest of the module of a Switch Engine (EXOS) secret object at its plan (aaa.module_rest_digest)
-EXOS_AAA_REST = "exos_aaa_rest_sha256"

@@ -12,11 +12,14 @@ from netops_helper import engine
 
 SOURCE = Path(engine.__file__).parent
 PARTS = ("engine_config", "engine_locate", "engine_overview", "engine_page", "engine_probes", "engine_tables",
-         "engine_triage", "family_cisco_engine", "family_eos_engine", "family_extreme_engine",
-         "family_fortinet_engine", "family_junos_engine", "family_ruckus_engine")
+         "engine_triage", "family_cisco_engine", "family_eos_engine", "family_junos_engine")
 
 # The names of the engine: those from before the split without the ones that only tests took (they are in the plugins).
 NAMES = frozenset("""
+    _adc _cached_capture _certificate_services _exec _ft_transport _live _operation
+    _reads _require_sequence _rest_budget _rest_get _rest_reservation _slb _snapshot_services _steps _table_parser
+    _transport_fields _vdom _wifi _xt_services _xt_steps _xt_transport configuration import_module inventory
+    target_lock tool_visibility wifi_common wifi_relevance
     Any AuditPostOperationError AuditPreflightError AuthenticationContextError BGP_NEIGHBOR_QUERIES
     CONFIG_PLATFORM_NOT_SUPPORTED ConfigurationRefusal ConfigurationTransportFailed ContextVar DHCP_BINDINGS_QUERY
     DeviceCredential EOS_LOG_WINDOW_QUERIES EgressScopeError ExitStack FILTER_BINDING_QUERY FORTIOS_LEASES_QUERY

@@ -5,7 +5,7 @@ from __future__ import annotations
 import netops_admin
 from netops_admin import endpoint_neighbors, gate, plugin_host
 from netops_admin.engine_values import (
-    EXOS_AAA_REST, EXOS_SAVE_MODE, EXOS_SAVE_MODES, PLAN_COUNTS, PLAN_FIELDS, PLAN_OPTIONAL_TEXTS, PLAN_TEXTS,
+    EXOS_AAA_REST, EXOS_SAVE_MODE, PLAN_COUNTS, PLAN_FIELDS, PLAN_OPTIONAL_TEXTS, PLAN_TEXTS,
     PLAN_TEXT_LISTS, SECRET_PLAN_FIELDS, _HEX64,
 )
 from netops_admin.slots import SECRET_CREATE, SECRET_REMOVE
@@ -80,7 +80,7 @@ def _read_plan(plan) -> dict:
     require_current_plan(plan)
     if (not isinstance(plan, dict)
             or set(plan) - _optional_plan_fields() != PLAN_FIELDS
-            or plan.get(EXOS_SAVE_MODE, EXOS_SAVE_MODES[0]) not in EXOS_SAVE_MODES
+            or not stored_extreme.valid_save_mode(plan)
             or plan.get("format") != PLAN_FORMAT):
         raise Rejected(["plan is not a %s document" % PLAN_FORMAT], reason_codes=[STATE_UNREADABLE])
     predicted = plan["predicted"]

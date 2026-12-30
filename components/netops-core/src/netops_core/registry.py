@@ -35,6 +35,15 @@ def native_families() -> frozenset[Family]:
     return frozenset(package.FAMILY for package in plugins.PACKAGES)
 
 
+def profile_systems() -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """Admin profile sources in release order, first native operations, then plan bindings."""
+    from . import plugins
+
+    native = tuple(os for package in plugins.PACKAGES for os in getattr(package, "NATIVE_PROFILE_SYSTEMS", ()))
+    bound = tuple(os for package in plugins.PACKAGES for os in getattr(package, "BOUND_PROFILE_SYSTEMS", ()))
+    return native, bound
+
+
 def snapshot_parser(os: str, name: str) -> Callable:
     """Resolve a file parser before a role or device session exists."""
     from . import plugins
@@ -92,17 +101,26 @@ def _package(family: Family) -> ModuleType | None:
     return found
 
 
-def layer(family: Family, name: str) -> ModuleType:
+def layer(family: Family, name: str, *, role: Role | None = None) -> ModuleType | None:
     """A layer module of a registered family package, imported on first use.
 
     `name` is relative to the package, "<layer>.<module>" with a layer of its LAYERS, e.g. "identity.fabric_engine".
     The package lists its modules itself (module(name), literal imports, so the Core import check sees every plugin
     module the registry loads) and imports only the named one. Loading a layer does not build declarations.
     """
+    if role is not None:
+        return role_layer(family, name, role)
     package = _package(family)
     if package is None or name.partition(".")[0] not in getattr(package, "LAYERS", ()):
         raise KeyError((family, name))
     return package.module(name)
+
+
+def role_layer(family: Family, name: str, role: Role) -> ModuleType | None:
+    """Resolve the package alias before the ordinary two-argument layer lookup."""
+    package = _package(family)
+    selected = getattr(package, "ROLE_LAYER_NAMES", {}).get(role, {}).get(name, name)
+    return None if selected is None else layer(family, selected)
 
 
 def role_family(platform: str, role: Role) -> Family | None:

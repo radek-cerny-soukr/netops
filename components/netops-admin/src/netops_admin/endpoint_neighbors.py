@@ -19,7 +19,6 @@ LLDP_WORDS = "|".join(re.escape(name) for name in sorted(LLDP_CAPABILITIES, key=
 LLDP_WORD_LIST = re.compile(rf"(?:{LLDP_WORDS})(?:(?: *, *| +)(?:{LLDP_WORDS}))*")
 LLDP_CODE_LIST = re.compile(r"[OPBWRTCS](?:(?:[ \t]*,[ \t]*|[ \t]+)?[OPBWRTCS])*")
 LLDP_ENDPOINT_ROLES = {"station", "wlan ap", "telephone"}
-CDP_SWITCH_ROLES = {"switch", "bridge", "trans-bridge", "phone", "host", "igmp", "filtering", "supports-stp-dispute"}
 SWITCH_CLASS = "downstream_switch"
 SWITCH_RETURN_SECONDS = 180
 
@@ -66,7 +65,7 @@ def lldp_identity(block, label="Enabled Capabilities", *, codes=False):
 
 
 def cdp_switch(roles):
-    return "switch" in roles and roles <= CDP_SWITCH_ROLES
+    return plugin_host.cisco_layer("adapter.cisco_endpoint_neighbors").cdp_switch(roles)
 
 
 def identity(protocol, chassis, name, capabilities):

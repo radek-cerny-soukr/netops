@@ -11,6 +11,9 @@ from typing import Literal
 from netops_core import prompt
 from netops_core.port_protection import FABRIC_ENGINE_PORT
 
+# Durable record identifiers must be available before Admin loads the write layers.
+JOURNAL_KINDS = ("fabric-engine-guarded", "fabric-engine-restart-restore", "fabric-engine-pair")
+
 Origin = Literal["running", "running-verbose", "startup"]
 Scope = Literal["full", "module", "excerpt"]
 SectionState = Literal["present", "empty", "absent", "unavailable"]

@@ -28,15 +28,77 @@ VAULT_PROFILES = frozenset(("fortios",))
 NO_NEIGHBOR_CLASS = frozenset(("fortios",))
 
 
+# Printable ASCII except the characters escaped by FortiOS CLI quoting.
+# WPA also accepts exactly 64 hexadecimal digits.
+profiles__SECRET_ALPHABETS = {
+    "fortios-printable": re.compile(r'[!#-/0-9:->@-\[\]-~]+'),
+    "wpa-passphrase": re.compile(r'[!#-/0-9:->@-\[\]-~]{8,63}|[0-9A-Fa-f]{64}'),
+}
+
+
+def readiness__identity_probes():
+    """The two positions in the doctor's ordered list of probes."""
+    from .readiness import IDENTITY_PROBES
+
+    return {"fortios": IDENTITY_PROBES["fortios"]}, {"fortiadc": IDENTITY_PROBES["fortiadc"]}
+
+
+def readiness__oneshot_probe(probes):
+    return probes["fortios"]
+
+
+def readiness__rights_checks(*, fortios_write, fortios_check, fortiadc_write, fortiadc_check):
+    return {"fortios": (fortios_write, fortios_check),
+            "fortiadc": (lambda access, firmware: fortiadc_write(access), fortiadc_check)}
+
+
 # The inventory -----------------------------------------------------------------------------
 
-def opt_in_platforms(table, snmp_lifecycle, shared_tables):
+# system interface and router static change the network path: opt-in and protected system interface
+IPSEC_TABLES = ("vpn ipsec phase2-interface", "ipsec-tunnel")
+NAT_TABLES = ("firewall vip", "firewall ippool")
+# router static6 is on the management path like router static; system dns changes name resolution
+# the SD-WAN members, rules and health checks select the path of the traffic (fortios_path_profiles)
+SDWAN_TABLES = ("system sdwan/members", "system sdwan/health-check", "system sdwan/service")
+PATH_TABLES = ("firewall policy", "system interface", "router static", *IPSEC_TABLES, *NAT_TABLES, "router static6",
+               *SDWAN_TABLES)
+FORTIADC_SNMP_LIFECYCLE = "system snmp user/lifecycle"
+# The SNMP agent and the URL filter entries change what the device answers or lets through
+E15_TABLES = ("system snmp sysinfo", "webfilter urlfilter/entries", "system snmp community")
+FORTIADC_OPT_IN = ("system interface", "router static", "system dns")
+FORTIOS_OPT_IN = (*PATH_TABLES, "firewall service custom", "system dns", "system ntp", "system ntp/ntpserver",
+                  "system admin")
+ADDITIONAL_OPT_IN = (FORTIADC_SNMP_LIFECYCLE, *E15_TABLES)
+
+
+def check_path(table, name, opt_in, protected, require):
+    require(table not in opt_in or protected.get("system interface") or
+            (table in (*IPSEC_TABLES, *NAT_TABLES) and protected.get("interface")),
+            "device %s: %s changes need protected system interface" % (name, table),
+            field="config.devices[].protected", code="required")
+
+
+def https_pin(data, require):
+    pin = data.get("fortiadc_https_sha256")
+    require(("fortiadc_https_port" not in data and "fortiadc_https_sha256" not in data) or
+            (data["platform"] in HTTPS_PIN and isinstance(pin, str) and re.fullmatch(r"[a-f0-9]{64}", pin) is not None),
+            "FortiADC certificate management requires a lowercase SHA-256 HTTPS certificate pin",
+            field="config.devices[].fortiadc_https_sha256", code="digest")
+    return pin
+
+
+def opt_in_platforms(table):
     """The platforms that an opt-in table belongs to and their names in a refusal."""
-    if table == snmp_lifecycle:
+    if table == FORTIADC_SNMP_LIFECYCLE:
         return ("fortiadc",), "FortiADC"
-    platforms = ("fortios", "fortiadc") if table in shared_tables else ("fortios",)
-    platform_label = "FortiOS or FortiADC" if table in shared_tables else "FortiOS"
-    return platforms, platform_label
+    if table in FORTIADC_OPT_IN:
+        return ("fortios", "fortiadc"), "FortiOS or FortiADC"
+    return ("fortios",), "FortiOS"
+
+
+def legacy_binding(platform, legacy_fortios):
+    """Only current FortiOS enrollments bind the trusthost profile."""
+    return legacy_fortios or platform != "fortios"
 
 
 def profile_vdom(data, schema_binding, *, require):

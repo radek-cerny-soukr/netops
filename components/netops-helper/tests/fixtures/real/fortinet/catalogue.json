@@ -2943,6 +2943,24 @@
     },
     "contract": {}
   },
+  "dhcp_range_usage": {
+    "kind": "Query",
+    "values": {
+      "command": "show system dhcp server",
+      "slots": [],
+      "description": "Estimate free dynamic IPv4 addresses per DHCP range in the session VDOM. Requires dhcp_reservations and dhcp_leases_all (execute dhcp lease-list). Counts active leases, exclusions and reservations without client identifiers. Disabled, ambiguous or incomplete ranges have no capacity estimate.",
+      "high_volume": true,
+      "pty": false,
+      "empty_allowed": false,
+      "requires_device_permission": null,
+      "read_only_account": null,
+      "optional_slots": [],
+      "group": null,
+      "filter_slots": [],
+      "visibility": "facts"
+    },
+    "contract": {}
+  },
   "ipsec_tunnel_statistics": {
     "kind": "Query",
     "values": {

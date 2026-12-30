@@ -15,20 +15,19 @@ from netops_core import api
 from . import engine as _engine
 from . import deferred, plugin_host
 from . import derived_visibility, progress
-from . import family_fortinet_triage
 from .plugin_host import cs_diagnostics as _hdiag
 from .auth import TargetAuth
-from . import normalization
+from . import normalization, triage_wifi as _wifi_triage
 
 _audit_device_call = _engine._audit_device_call
 
-# Where the diagnostics of a family are registered. The file of the family lists in DIAGNOSTICS the platforms that each
-# diagnostic serves and holds the steps that only this family has: a file of the role by its PLATFORMS, a module of a
-# plugin by its platform here. A diagnostic without a step of its name runs the common course below.
+# Families declare their own platforms. A diagnostic without a step of its name runs the common course below.
+_ft_steps = deferred.once(lambda: plugin_host.family_layer("fortinet", "read.triage_steps"))
+_adc_steps = deferred.once(lambda: _ft_steps().FORTIADC)
 _role_steps = deferred.once(lambda: {
     **_hdiag().engine_triage___role_steps(),
     **{platform: family for family in (
-        plugin_host.ar_page()._TRIAGE_STEPS, family_fortinet_triage, family_fortinet_triage.FORTIADC,
+        plugin_host.ar_page()._TRIAGE_STEPS, _ft_steps(), _adc_steps(),
         plugin_host.ju_page()._TRIAGE_STEPS) for platform in family.PLATFORMS},
 })
 _PLUGIN_STEPS = {"exos": "read.triage_run_exos", "fabric_engine": "read.triage_run_fabric_engine",
@@ -74,6 +73,9 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
 
     normalized, command, _ = _engine._ssh_read_state(auth, platform, query, parameters, inventory)
     family, sequence = _family(normalized), is_read_sequence(normalized, query)
+    # Wi-Fi uses the bounded resolver and shell without changing overview-only output or WTP enrollment.
+    budget = _engine._OVERVIEW_BUDGET.get()
+    overview = budget is not None and not isinstance(budget, _wifi_triage.ReadBudget)
 
     def commands():
         return render_read_sequence(normalized, query, parameters, _engine._read_inventory(auth))[1]
@@ -82,9 +84,65 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
     p = SimpleNamespace(auth=auth, normalized=normalized, query=query, parameters=parameters, command=command,
                         commands=commands, sequence=sequence, holder=_TRIAGE_SCOPE.get())
 
+    def advice():
+        messages = plugin_host.capability("fortios_vdom.ADVICE", "fortinet", services=())
+        code = plugin_host.capability("fortios_vdom.VDOM_ADMIN_GLOBAL", "fortinet", services=())
+        return messages[code]
+
+    def interface_refusal():
+        with plugin_host.converting():
+            return plugin_host.read_catalogue().adc_interface_exec_refusal(p.command, p.cleaned)
+
+    def diagnostic_step(name, run, *args):
+        if name == "prepare":
+            return run(
+                p, scope_found=lambda **fields: _engine._triage_plan("scope_found", **fields),
+                global_context_read=lambda **fields: _engine._triage_plan("global_context_read", **fields),
+                membership=lambda: _engine._membership_commands(auth, normalized, query, None),
+                admin_refused=lambda **fields: _engine._triage_plan("admin_refused", **fields),
+                refused_commands=_engine._vdom_admin_refused_commands,
+                vdom_admin_refusal=lambda **fields: _engine._triage_plan("vdom_admin_refusal", **fields), advice=advice)
+        if name == "scoped_read":
+            return run(p, context_read=lambda **fields: _engine._triage_plan("context_read", **fields),
+                       readers=plugin_host.diagnostic_readers(p))
+        if name == "refused_result":
+            return run(p, *args, result=lambda **fields: _engine._triage_plan("refused_result", **fields))
+        if name == "raw_text":
+            return run(p, redact_ipsec=lambda **fields: _engine._triage_plan("redact_ipsec", **fields))
+        if name == "cli_refusal":
+            return run(p, diagnose_refusal=lambda **fields: _engine._triage_plan("diagnose_refusal", **fields))
+        if name == "cleaned_text":
+            from . import wifi_parse
+            return run(p, has_wifi=lambda: query in wifi_parse.PARSERS,
+                       filters=lambda: render_read_sequence(normalized, query, parameters, _engine._read_inventory(auth))[2],
+                       filter_events_by_mac=lambda text, mac: plugin_host.family_layer(
+                           "fortinet", "read.wifi_parsers").filter_events_by_mac(text, mac),
+                       outside_overview=lambda: not overview,
+                       summarize=lambda text: wifi_parse.summarize(query, text),
+                       remember_wtp_ids=lambda serials: _engine._remember_wtp_ids(auth, serials))
+        if name == "result_fields":
+            return run(p, vdom_owners=lambda **fields: _engine._triage_plan("vdom_owners", **fields),
+                       redact=lambda text: _engine._redact_output(text, auth),
+                       refused_text=lambda text: _engine._cli_refused(normalized, text),
+                       vdom_result_fields=lambda **fields: _engine._triage_plan("vdom_result_fields", **fields))
+        raise KeyError(name)
+
     def step(name, *args):
         run = getattr(family, name, None)
-        return None if run is None else run(_engine, p, *args)
+        if run is None:
+            return None
+        if normalized not in _PLUGIN_STEPS:
+            if family is _ft_steps():
+                return diagnostic_step(name, run, *args)
+            if family is _adc_steps():
+                return run(p, diagnose_refused=lambda: _engine._fortiadc_diagnose_refused(p.command, p.cleaned),
+                           adc_interface_exec_refusal=interface_refusal)
+        return run(_engine, p, *args)
+
+    def refusals():
+        if normalized not in _PLUGIN_STEPS and family is _ft_steps():
+            return plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=())
+        return family.refusals() if hasattr(family, "refusals") else ()
 
     refusal = step("prepare")
     if refusal is not None:
@@ -97,7 +155,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
             rc, output = _engine._sequence_read(auth, normalized, commands())
         else:
             rc, output = _engine.read_from_device(auth, normalized, command)
-    except (family.refusals() if hasattr(family, "refusals") else ()) as refused:
+    except refusals() as refused:
         return step("refused_result", refused)
     except Exception as exc:
         code = _engine._transport_cause(exc)
@@ -114,7 +172,7 @@ def _triage_read(auth: TargetAuth, platform: str, query: str,
         return {"ok": False, "platform": normalized, "query": query, "rc": rc, "reason": "truncated"}
     # The overview adapter may recognize an exact, measured device answer (feature absent or not
     # configured) in a refused capture; other triage results keep reporting only the reason.
-    answer_text = {"text": cleaned} if _engine._OVERVIEW_BUDGET.get() is not None else {}
+    answer_text = {"text": cleaned} if overview else {}
     if getattr(family, "CLASSIFIED_OUTPUT", False):
         state = normalization.output_status(cleaned, rc=rc, profile=normalized, command=command)
         if state in {"permission_denied", "truncated", "unsupported"}:
@@ -324,24 +382,33 @@ def triage_flow(auth: TargetAuth, src: str, dst: str, port: int, proto: str,
         read_sessions=lambda port: _engine._flow_session_text(auth, flow, port))
 
 
-@_audit_device_call
+@_wifi_triage.timed_audit(_audit_device_call)
 def triage_wifi(auth: TargetAuth, mac: str | None = None, ip: str | None = None, summary: bool = False, name: str | None = None,
                 history_limit: int = 100, history_offset: int = 0) -> dict[str, Any]:
-    from . import triage_wifi as triage
+    triage = _wifi_triage
     family = _serving(auth.ssh_platform, "wifi_triage")
     if hasattr(family, "triage_wifi"):
         return family.triage_wifi(_engine, auth, triage, mac, ip, summary, name, history_limit, history_offset)
     if family is None:
         raise ValueError("unsupported_platform: wifi_triage supports FortiOS, Ruckus Unleashed and Catalyst 9800 targets")
     from . import plugin_host
-    return plugin_host.plugin_call("wifi_reads.triage_wifi_fortios", "fortinet", dict(
-        auth=auth, mac=mac, ip=ip, summary=summary, name=name, history_limit=history_limit,
-        history_offset=history_offset, triage=triage,
-        read_query=lambda query, parameters: _engine.triage_wifi_read(auth, auth.ssh_platform, query, parameters),
-        policy_scope_error=_engine.PolicyScopeError, run_triage=_engine._run_triage,
-        rest_result=lambda checked, reads: _engine._wifi_rest_result(checked, reads),
-        clients_result=lambda checked, **filters: _engine._wifi_clients_result(checked, **filters),
-        station_sample=lambda checked: _engine._wifi_station_sample(checked)))
+    budget = triage.read_budget()
+
+    def sample(checked, before_read):
+        if before_read(checked, None) is None:
+            return _engine._wifi_station_sample(checked)
+        return _engine._live()._wifi_station_sample(plugin_host.rest_services(checked, before_read))
+
+    with ExitStack() as stack:
+        stack.callback(_engine._bind_read_context(_engine._OVERVIEW_BUDGET, budget))
+        return plugin_host.plugin_call("wifi_reads.triage_wifi_fortios", "fortinet", dict(
+            auth=auth, mac=mac, ip=ip, summary=summary, name=name, history_limit=history_limit,
+            history_offset=history_offset, triage=triage, remaining=budget.remaining,
+            read_query=lambda query, parameters: _engine.triage_wifi_read(auth, auth.ssh_platform, query, parameters),
+            policy_scope_error=_engine.PolicyScopeError, run_triage=_engine._run_triage,
+            rest_result=lambda checked, reads, before: _engine._wifi_rest_result(checked, reads, before),
+            clients_result=lambda checked, **filters: _engine._wifi_clients_result(checked, **filters),
+            station_sample=sample))
 
 
 def _triage_now() -> str:

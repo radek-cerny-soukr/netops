@@ -47,6 +47,7 @@ import test_ruckus_e23 as e23
 import test_zoneflex_admin as zf
 from enrollment_helpers import certify
 from fake_fortiadc_admin import FakeADC
+from legacy_cycle import legacy_cycle
 from netops_admin import enrollment, execute, fortinet_execution, plugin_host
 from netops_admin.operation_host import Disclosure, Grammar, Pair
 from netops_admin.request import parse_request
@@ -55,7 +56,7 @@ from netops_core.api import (
     Apply, Family, MissingOperation, OperationContext, Plan, PluginResources, Preview, Undo,
 )
 from netops_core.domain import Operation, Role
-from netops_core.host import operation_context
+from netops_core.host import current_host, operation_context
 from netops_core.platforms import MANIFEST
 from netops_core.profile_request import ProfileBatch, Request
 
@@ -1347,6 +1348,84 @@ def unrelated(device):
 
 
 # --- completeness --------------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("platform", ["eos", "junos"])
+@pytest.mark.parametrize("fault, step", [
+    ("state", "port_state_unreadable"),
+    ("write", "change_failed"),
+    ("accounts", "postcheck_failed"),
+    ("snapshot", "postcheck_failed"),
+    ("incomplete", "audit_incomplete"),
+    ("audit", "audit_failed"),
+    ("observe", "check_identity_failed"),
+    ("return", "port_enable_failed"),
+])
+def test_interrupted_timed_cycle_returns_to_original_configuration(
+        platform, fault, step, legacy_cycle, tmp_path, monkeypatch):
+    """Fail once after arming. Allow the real timer, settlement and readback to run."""
+    import test_eos_eos_port_maintenance as eos
+    import test_junos_junos_port_maintenance as junos
+
+    if platform == "eos":
+        cycle, target, device = eos.eos_cycle, "lab-ceos", eos.FakeEos()
+        runtime = eos.make_runtime(tmp_path, device)
+        change = eos.bounce(endpoint_impact=eos.PORT)
+    else:
+        cycle, target, device = junos.junos_cycle, junos.NAME, junos.FakeJunos()
+        runtime = junos.make_runtime(tmp_path, device)
+        change = junos.cycle_request(cycle.BOUNCE)
+    original = list(device.lines)
+    preview = cycle.preview(runtime, target, cycle.BOUNCE, change)
+    assert preview["result"] == "ready"
+    # Patch the implementation, keeping preview and apply on the role-facing adapter.
+    module = core_registry.layer(core_registry.role_family(platform, Role.ADMIN), f"adapter.{platform}_cycle")
+    run = module.run
+    failed = []
+
+    def interrupted(runtime, adapter, access, *args, **kwargs):
+        host = current_host(Role.ADMIN)
+        member, name = {
+            "state": (module, "_state"),
+            "write": (device, "apply"),
+            "accounts": (adapter, "accounts_check"),
+            "snapshot": (device, "snapshot"),
+            "incomplete": (host.audit_gate, "evaluate"),
+            "audit": (host.audit_gate, "evaluate"),
+            "observe": (module, "_observe"),
+            "return": (module, "_guarded_write") if platform == "eos" else (adapter, "revert_now"),
+        }[fault]
+        real = getattr(member, name)
+        calls = 0
+        fail_at = 2 if platform == "eos" and fault == "return" else 1
+
+        def fail_once(*a, **kw):
+            nonlocal calls
+            calls += 1
+            if calls != fail_at:
+                return real(*a, **kw)
+            failed.append(fault)
+            if fault == "accounts":
+                return {"changed": True}
+            if fault == "incomplete":
+                raise host.audit_gate.Incomplete(["missing rule"], {"rule": "unavailable"})
+            raise TimeoutError("interrupted")
+
+        with monkeypatch.context() as patch:
+            patch.setattr(member, name, fail_once)
+            return run(runtime, adapter, access, *args, **kwargs)
+
+    monkeypatch.setattr(module, "run", interrupted)
+    record = cycle.apply(runtime, target, cycle.BOUNCE, change, expected_plan_sha256=preview["plan_sha256"])
+    assert failed == [fault], (record.get("result"), record.get("reason"))
+    steps = (eos if platform == "eos" else junos).steps(record)
+    assert step in steps and "confirm_start" not in steps
+    assert record["result"] == "reverted"
+    assert device.lines == original
+    if platform == "eos":
+        assert device.timer is None
+    else:
+        assert not device.pending()
+
 
 def test_operations_of_the_admin_registry():
     operations = plugin_host.registry().operations

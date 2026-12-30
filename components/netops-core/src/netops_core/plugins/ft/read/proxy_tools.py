@@ -35,7 +35,7 @@ FAMILY = ToolFamily(
             frozenset({"target", "recipe", "address", "interface"}),
             frozenset({"count", "timeout", "max_bytes", "vdom", "health_check", "source_address", "source_port",
                        "destination_port", "protocol", "since", "until", "start_line", "log_category", "log_subtype",
-                       "log_action", "policy_id", "sniffer_filter"}),
+                       "log_action", "policy_id", "sniffer_filter", "real_server"}),
         ),
         "triage_slb": (frozenset({"target", "virtual_server"}), frozenset({"vdom"})),
         "schema_read": (frozenset({"target", "path"}), frozenset({"view", "vdom", "owners", "offset", "max_bytes",

@@ -402,11 +402,12 @@ class PolicyParityTests(unittest.TestCase):
             "fortios", "exos", "fabric_engine", "linux", "cisco_ios", "cisco_xe", "cisco_nxos",
             "arista_eos", "juniper_junos", "juniper_junos_els", "ruckus_unleashed", "ruckus_zoneflex", "fortiadc",
         ))
+        approved = json.loads((ROOT.parent / "netops-core/tests/fixtures/approved_queries.json").read_text())
+        for query in approved:
+            self.assertIn(query["name"], read_policy.READ_QUERIES[query["platform"]])
+            expected_counts[query["platform"]] += 1
         self.assertEqual(
-            {
-                platform: len(queries)
-                for platform, queries in read_policy.READ_QUERIES.items()
-            },
+            {platform: len(queries) for platform, queries in read_policy.READ_QUERIES.items()},
             expected_counts,
         )
         expected_names = {

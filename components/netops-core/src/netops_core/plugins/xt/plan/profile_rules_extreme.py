@@ -10,6 +10,7 @@ import json
 import re
 
 from netops_core.api import Rejected, VALUE_INVALID
+from netops_core.changeset import refuse
 
 from . import exos, exos_aaa, membership
 
@@ -102,3 +103,13 @@ def canonical_name_list(platform, name, value):
                            reason_codes=[VALUE_INVALID])
         return " ".join(sorted(value))
     return None
+
+
+def check_changeset(platform, index):
+    if platform == "fabric_engine":
+        raise refuse("changeset_step_not_returnable",
+                     "Fabric Engine requires standalone safeguard and persistence approvals", index=index)
+
+
+def running_only(platform, table, *, running_tables):
+    return platform == "exos" and table in running_tables()

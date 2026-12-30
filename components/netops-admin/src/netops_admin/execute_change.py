@@ -31,9 +31,9 @@ def _postcheck_observed(runtime, adapter, access, plan, device, due, *, created_
 
 def _check_account_read(runtime, adapter, access, plan, device, due):
     """(state, observation) of the check account; the observation is None when it holds no UUID to compare."""
-    from netops_admin.fortinet_execution import exec_fortios
+    from netops_admin.fortinet_execution import Readback, exec_fortios
     ft = plugin_host.family_layer("fortios", "adapter.change_fortinet")
-    on_fortios = adapter is exec_fortios
+    on_fortios = Readback(adapter, exec_fortios).on_fortios
 
     state = ft.management_readback(on_fortios, as_api(access), plan, due, device)
     if state is not None:
@@ -167,11 +167,12 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
              approval_issued_at=None) -> dict:
     from netops_admin import audit_gate, prediction, admin_accounts, oneshot, secret_object
     from netops_admin.access import AccessError, fresh_ssh_readback
-    from netops_admin.fortinet_execution import exec_fortios
+    from netops_admin.fortinet_execution import Readback, exec_fortios
     xt = plugin_host.xt_layer("adapter.change_extreme")
     ft = plugin_host.family_layer("fortios", "adapter.change_fortinet")
     cisco = plugin_host.cisco_layer("adapter.aapply")
-    on_fortios = adapter is exec_fortios
+    readback = Readback(adapter, exec_fortios)
+    on_fortios = readback.on_fortios
 
     def rejected(reason, refusal):
         return netops_admin.execute._finish(runtime, record, "rejected", reason, **refusal)
@@ -401,8 +402,8 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
 
     # The check account reads first and the snapshot of the write account after it. A plan whose check reading needs
     # that snapshot, a batch and a change of a login read the check account after the snapshot.
-    check_reads_first = not ("batch_steps" in plan or cisco_identity_change or trusthost or api_admin or ntp_clock is not None
-                        or on_fortios and plan["table"] == secret_object.COMMUNITY or new_logins(None))
+    delayed = any(("batch_steps" in plan, cisco_identity_change, trusthost, api_admin, ntp_clock is not None))
+    check_reads_first = not (delayed or readback.needs_snapshot(plan) or new_logins(None))
     checked = check_failure = None
     if check_reads_first:
         try:
@@ -548,7 +549,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
         netops_admin.execute._step(runtime, record, "final_check_failed", type(exc).__name__)
         return netops_admin.execute._settle_after_expiry(runtime, access, record, plan, "final check unavailable", due, failure=exc)
     if (final["result"] != "match" or final.get("warnings", []) != new_identity
-            or final.get("fortios_object_uuid") != created_uuid):
+            or readback.identity_changed(final, created_uuid)):
         netops_admin.execute._step(runtime, record, "final_check_failed", "%d differences" % len(final["differences"]))
         record["final_check_differences"] = final["differences"]
         fired = (_returned_reason(adapter)
@@ -584,7 +585,7 @@ def _execute(runtime, adapter, access, record, plan, device, undo=False, *, adc_
     if completed is not None:
         return completed
     if (removed["result"] != "match" or removed.get("warnings", []) != new_identity
-            or removed.get("fortios_object_uuid") != created_uuid):
+            or readback.identity_changed(removed, created_uuid)):
         netops_admin.execute._step(runtime, record, "removal_check_failed", "%d differences" % len(removed["differences"]))
         settled = ntp_settled(ft.NTP_DIFFERS)
         if settled is not None:

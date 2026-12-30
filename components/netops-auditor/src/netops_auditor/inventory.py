@@ -25,6 +25,10 @@ Device = core.Device
 # The FortiLink of a FortiSwitch and the supplemental read of a FortiADC, in the Fortinet plugin.
 _fortinet = family_layer("fortios", "audit.inventory_role")
 FortiLink = _fortinet.FortiLink
+_PUBLIC_KEY_PLATFORMS = _fortinet.PUBLIC_KEY_PLATFORMS.union(
+    key for key in PLATFORMS
+    if key in getattr(family_layer(key, "audit.collect_role"), "PUBLIC_KEY_PLATFORMS", ())
+)
 
 
 @dataclass(frozen=True)
@@ -50,8 +54,8 @@ def section(entry) -> AuditorSection:
         raise InventoryError("%s: channel %s is unavailable for this platform" % (where, channel),
                              field="inventory.devices[].auditor.channel", code="channel")
     # Interactive sessions need the enrolled public key itself, not just its fingerprint.
-    interactive = key if key in {"fortiadc", "fabric-engine", "ruckus"} else None
-    config.check_channel_target(where, channel, entry, inherited=entry.platform == _fortinet.FORTISWITCH,
+    interactive = key if key in _PUBLIC_KEY_PLATFORMS else None
+    config.check_channel_target(where, channel, entry, inherited=_fortinet.inherited_target(entry.platform),
                                 public_key_platform=interactive)
     pin_channel = _fortinet.pin_channel(key, channel, item["tls_fingerprint"], CHANNEL_REST)
     return AuditorSection(

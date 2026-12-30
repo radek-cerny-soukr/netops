@@ -15,7 +15,7 @@ from netops_core.plugins.ft.plan import fortios
 from netops_admin.access import AccessError
 from netops_admin.changeset import run
 from netops_admin.errors import Rejected
-from netops_admin.fortinet_execution import SWITCH_INFO
+from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.request import parse_request
 from netops_core.plugins.ft.identity.fortios import tokenize
 from test_execute import make_runtime as fortios_runtime
@@ -85,15 +85,15 @@ class FortiLink(TablesMixin, FakeFortiOSNet, FirewallLab):
     def check_query(self, command):
         if command == f"show {fortios.MANAGED_SWITCH} {SERIAL}":
             return self.port_text()
-        if command == f"{SWITCH_INFO} trunk status {SERIAL}":
+        if command == f"{exec_fortios.SWITCH_INFO} trunk status {SERIAL}":
             return capture("trunk").replace("port1", "port6") if self.port_trunk else capture("trunk")
-        if command == f"{SWITCH_INFO} mac-table {SERIAL}":
+        if command == f"{exec_fortios.SWITCH_INFO} mac-table {SERIAL}":
             return capture("mac")
-        if command == f"{SWITCH_INFO} port-stats {SERIAL} port6":
+        if command == f"{exec_fortios.SWITCH_INFO} port-stats {SERIAL} port6":
             text = capture("port5").replace("port5", "port6")
             return (text.replace("SW Admin up", "SW Admin down") if self.port.get("status") == "down"
                     else text.replace("line protocol is down", "line protocol is up"))
-        if command == f"{SWITCH_INFO} lldp neighbors-summary {SERIAL}":
+        if command == f"{exec_fortios.SWITCH_INFO} lldp neighbors-summary {SERIAL}":
             capabilities, med = ("B", "Network") if self.port_bridge else ("-", "-")
             return re.sub(r"(?m)^  port6 .*", f"  port6  Up  host05  120  {capabilities}  {med}  8", capture("lldp"))
         if (answer := self.tables_show(command)) is not None:

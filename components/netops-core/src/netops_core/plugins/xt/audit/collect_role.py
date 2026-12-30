@@ -15,6 +15,7 @@ from ..identity import fabric_engine
 
 PLATFORM_EXOS = "exos"
 PLATFORM_FABRIC_ENGINE = "fabric-engine"
+PUBLIC_KEY_PLATFORMS = frozenset({PLATFORM_FABRIC_ENGINE})
 # The platforms with a delegated read; the collector checks the pinned key and the credential itself.
 DELEGATED = (PLATFORM_FABRIC_ENGINE,)
 

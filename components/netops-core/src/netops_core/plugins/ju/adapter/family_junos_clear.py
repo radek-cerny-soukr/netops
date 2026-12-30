@@ -92,6 +92,9 @@ def _verify_junos_reboot(runtime, device, record, *, now):
     return execute.finish(runtime, record, "confirmed")
 
 
+CLEAR_CLOCK = "run"
+
+
 def clear_traits(plan, target):
     """What the shared clear asks of this family (see execute_clear._execute_clear)."""
     from . import junos_maintenance

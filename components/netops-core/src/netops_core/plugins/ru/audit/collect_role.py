@@ -16,6 +16,8 @@ from netops_core.ssh_collection import EMPTY_SHA256
 from . import l1_ruckus
 from ..identity.ruckus_zoneflex import PLATFORM as ZONEFLEX_PLATFORM
 
+PUBLIC_KEY_PLATFORMS = frozenset({"ruckus"})
+
 
 def normalized(text, failed) -> str:
     """The snapshot file as its parser writes it. `failed(digest, size)` is the channel event of the refusal, which

@@ -320,3 +320,14 @@ def sessions_in_vdom(text: str, index: int) -> bool:
         if found != [str(index)]:
             return False
     return True
+
+
+# Public names here are also registered operations. These helpers serve only the session layer.
+def _admin_refused_commands(queries):
+    """Look up actual catalogue commands, including only reads present in this catalogue."""
+    catalogue = queries["fortinet"]
+    return frozenset(catalogue[query].command for query in VDOM_ADMIN_REFUSED_QUERIES if query in catalogue)
+
+
+def _unverified_operational_commands(queries):
+    return frozenset(queries["fortinet"][query].command for query in OWNER_UNVERIFIED_READS)

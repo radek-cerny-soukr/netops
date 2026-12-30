@@ -1,15 +1,19 @@
 """Switch Engine (EXOS) in an SSH read page of the Helper: the firmware warning, the log evidence and the page steps.
 
-The step functions take the state `p` of the read at the fixed points of the page. `engine` is the Helper engine; its
-names are read from it at each use."""
+Page steps receive the read state and the individual services they use."""
 
 from __future__ import annotations
+
+from functools import partial
 
 from netops_core import firmware_warnings
 from netops_core import tested as core_tested
 
 from . import log_exos, read_exos_services
 
+PLATFORMS = frozenset({"exos"})
+EMPTY_RECORDS_PLATFORMS = PLATFORMS
+_HOSTNAME_SUPPLEMENTS = {"exos": "switch"}
 _EXOS_BLANK_STATUS_250_QUERIES = frozenset({"bfd_sessions", "ospf_interfaces", "ospf_lsdb", "ospf_neighbors"})
 _EXOS_LOG_QUERIES = frozenset({"log_messages", "log_warnings"})
 
@@ -80,13 +84,13 @@ def read_failed(p, status, failure):
     return status
 
 
-def vendor_text(engine, p, mask_log_values):
+def vendor_text(p, *, services, mask_log_values):
     if p.normalized == "exos" and p.query in {"radius", "tacacs", "accounts", "netlogin", "netlogin_port", "management", "snmp_targets"}:
         p.output, p.management_complete = read_exos_services.service_output(
             p.output, mask_log_values=mask_log_values)
     if p.exos_log or p.exos_buffer_log:
-        p.exos_log_refused = engine._cli_refused(p.normalized, p.output, command=p.command)
-        p.exos_state = engine.normalization.output_status(p.output, rc=p.rc, profile=p.normalized, command=p.command)
+        p.exos_log_refused = services.cli_refused(p.normalized, p.output, command=p.command)
+        p.exos_state = services.output_status(p.output, rc=p.rc, profile=p.normalized, command=p.command)
         if p.exos_buffer_log and p.exos_state == "truncated":
             p.labels["status"] = "incomplete"
 
@@ -121,3 +125,74 @@ def answered(result, state, body):
     # Same status as the other CLI refusals that are no permission or unsupported command.
     return (state == "transport_error" and result["platform"] == "exos" and not result["ok"]
             and result.get("error_code") == "device_cli_error" and bool(body.strip()))
+
+
+def _query_flags(p):
+    from .query_catalog import extreme
+
+    p.exos_log = p.normalized == "exos" and p.query == extreme.LOG_HISTORY
+    p.exos_buffer_log = p.normalized == "exos" and p.query in _EXOS_LOG_QUERIES
+    p.exos_management = p.normalized == "exos" and p.query in {"management", "snmp_targets"}
+    p.exos_log_refused = False
+
+
+def _log(p):
+    return p.exos_log
+
+
+def _limit_status(p):
+    return {"status": "incomplete"} if p.exos_log else {}
+
+
+def _log_refused(p):
+    return p.exos_log_refused
+
+
+def _exit_failed(p, *, exit_250):
+    # An empty successful protocol read returns exactly one LF.
+    p.exos_empty_250 = (
+        p.normalized == "exos" and p.rc == 250 and p.cleaned == "\n"
+        and p.query in _EXOS_BLANK_STATUS_250_QUERIES and p.empty_allowed
+    )
+    p.exos_success_250 = p.exos_empty_250 or exit_250(p.normalized, p.rc, p.cleaned, command=p.command)
+    return p.normalized == "exos" and p.rc == 250 and not p.empty_output and not p.exos_success_250
+
+
+def _exit_warnings(p):
+    return ["exit_status_250"] if p.exos_success_250 else []
+
+
+def _capture_rc(p):
+    return 0 if p.exos_empty_250 else p.rc
+
+
+def _management_state(p):
+    if p.exos_management:
+        if p.capture_state == "ok" and not p.management_complete:
+            p.capture_state = "unparsed"
+        if p.capture_state == "unparsed":
+            p.page["complete"] = False
+
+
+def _management_labels(p, labels):
+    if p.exos_management:
+        labels["_management_complete"] = p.management_complete
+
+
+def _page_structured(scan, normalize_mac):
+    from . import exos_stack
+
+    return {"exos": {
+        name: partial(parser, scan=scan, **({"normalize_mac": normalize_mac} if parser is not exos_stack.slots else {}))
+        for name, parser in exos_stack.PARSERS.items()}}
+
+
+def response(p, result, *, parse_route):
+    if p.query not in {"route_table", "route_table_vr", "ipv6_route_table", "ipv6_route_table_vr"}:
+        return
+    # A cached final page is complete but contains only the tail of the capture.
+    if p.offset or not result["complete"] or not result["ok"] or p.capture_state != "ok":
+        return
+    parsed = parse_route()
+    if parsed["ok"] and parsed["coverage"]["complete"]:
+        result["normalized"] = parsed

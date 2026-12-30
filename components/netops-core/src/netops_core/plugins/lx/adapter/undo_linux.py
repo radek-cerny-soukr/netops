@@ -16,6 +16,11 @@ UNDO_REPORTS_REPEAT = True
 PREVIEW_REPORTS_REPEAT = True
 
 
+def direct_undo(os):
+    """Use the host return service after the role has checked the journal record."""
+    return os == "linux"
+
+
 def undoes(original) -> bool:
     return original.get("kind") == linux_admin.KIND
 

@@ -5,15 +5,12 @@ import re
 from . import domain_ports, registry
 from .api import Family
 from .domain_ports import PHYSICAL_PORT, PORT_NAME, PORT_RANGE, PortRules, vlan_identifier
-from .platforms import MANIFEST
+from .platforms import MANIFEST, _constant_layer
 
 
 _CISCO_PROFILES = frozenset(spec.admin for spec in MANIFEST.values() if spec.vendor == "cisco")
 _PORT_FAMILIES = {"eos": Family.ARISTA, "junos": Family.JUNIPER}
-EXOS_PORT = r"[1-9][0-9]{0,3}(?::[1-9][0-9]{0,3})?"
-FORTIOS_PORT = r"(?ai:S[A-Z0-9]{11,15}:port[1-9][0-9]{0,2})"
-FABRIC_ENGINE_PORT = r"(?:0|[1-9][0-9]{0,3})/[1-9][0-9]{0,3}(?:/[1-9][0-9]{0,3})?"
-_FABRIC_ENGINE_PHYSICAL = re.compile(FABRIC_ENGINE_PORT)
+_SELECTORS = {spec.os: Family[spec.vendor.upper()] for spec in MANIFEST.values() if spec.port_selectors}
 
 CLI_PORT = re.compile(r"[A-Za-z-]+[0-9]{1,3}(?:/[0-9]{1,3}){0,2}(?:\.[0-9]{1,4})?")
 
@@ -22,6 +19,9 @@ def __getattr__(name):
     # Admin imports the IOS aliases from this module during startup.
     if name == "IOS_PORT_NAMES":
         return registry.layer(Family.CISCO, "identity.ksys").IOS_PORT_NAMES
+    family = dict(EXOS_PORT=Family.EXTREME, FABRIC_ENGINE_PORT=Family.EXTREME).get(name)
+    if family is not None:
+        return getattr(_constant_layer(family)("identity.port_rules"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -30,9 +30,9 @@ def _rules(platform):
         return registry.layer(_PORT_FAMILIES[platform], "identity.ksys").port_rules()
     if platform in _CISCO_PROFILES:
         return registry.layer(Family.CISCO, "identity.ksys").port_rules(platform)
-    return PortRules(
-        physical=_FABRIC_ENGINE_PHYSICAL if platform == "fabric_engine" else None,
-    )
+    if platform in _SELECTORS:
+        return registry.layer(_SELECTORS[platform], "identity.port_rules").port_rules(platform)
+    return PortRules()
 
 
 def port_name(platform, name) -> str:
@@ -50,9 +50,8 @@ def valid_protected_port(platform, name):
         return domain_ports.valid_protected_port(junos.port_rules(), name, junos.port_pattern())
     if platform in _CISCO_PROFILES:
         pattern = registry.layer(Family.CISCO, "identity.ksys").port_pattern(platform)
-    elif platform != "eos":
-        pattern = {"exos": EXOS_PORT, "fortios": FORTIOS_PORT, "fabric_engine": FABRIC_ENGINE_PORT}[platform]
-        return domain_ports.valid_protected_port(_rules(platform), name, re.compile(pattern))
+    elif platform in _PORT_FAMILIES:
+        pattern = registry.layer(_PORT_FAMILIES[platform], "identity.ksys").port_pattern()
     else:
-        pattern = CLI_PORT
+        pattern = registry.layer(_SELECTORS[platform], "identity.port_rules").PATTERNS[platform]
     return domain_ports.valid_protected_port(_rules(platform), name, pattern)

@@ -65,6 +65,7 @@ The nat_pool_assignments CLI reference documents a pool-name argument but does n
 | `dhcp_leases` | `execute dhcp lease-list {interface}` | `interfaces.fortios_interface` | high-volume | F-CLI-768, F-CLI-802 |
 | `dhcp_leases_all` | `execute dhcp lease-list` | none | high-volume | F-CLI-768, F-CLI-802 |
 | `dhcp_reservations` | `show system dhcp server` | none | high-volume | F-CONFIG-SYSTEM-DHCP-SERVER-769 |
+| `dhcp_range_usage` | `show system dhcp server` | none | high-volume | F-CONFIG-SYSTEM-DHCP-SERVER-769, F-CLI-768, F-CLI-802 |
 | `physical_interfaces` | `get system interface physical` | none | high-volume | F-CLI-76, F-CLI-80, F-CLI-802, F-CHEAT-76, F-CHEAT-80, F-CHEAT-802 |
 | `system_interfaces` | `get system interface` | none | high-volume | F-CLI-76, F-CLI-80, F-CLI-802 |
 | `interface_details` | `diagnose netlink interface list {interface}` | `interfaces.fortios_interface` | normal | F-DIAG-INDEX-76, F-CLI-76, F-CLI-80, F-CLI-802, F-NETLINK-INTERFACE-80, F-CONFIG-SYSTEM-INTERFACE-80, F-TEXT-STRINGS-80, F-INTERFACE-SETTINGS-80, F-NIC-ADMIN-76, F-NIC-ADMIN-80, F-IPSEC-ALIAS-80 |
@@ -169,6 +170,11 @@ unknown reservation field or a reply without its closing `end` is reported as in
 left out. A read-only profile with `netgrp read` and `cli-show` ran the command on a FortiGate-60F with FortiOS 7.6.9
 build3752 (VDOM mode disabled); multi-VDOM use follows the shared VDOM context check and was not measured live. Leases
 (`dhcp_leases`, `dhcp_leases_all`) and the ARP table (`arp_table`) stay separate queries.
+
+`dhcp_range_usage` requires both `dhcp_reservations` (`show system dhcp server`) and `dhcp_leases_all`
+(`execute dhcp lease-list`) in the same session VDOM. It estimates free dynamic IPv4 addresses per range,
+counting each leased, excluded or reserved address only once. The result omits client identifiers and gives
+no estimate for disabled servers or overlapping, ambiguous or incomplete ranges.
 
 ### FortiOS query grammar and permissions
 

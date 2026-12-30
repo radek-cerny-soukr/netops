@@ -271,14 +271,18 @@ TREES = (PROFILES, PROFILES)
 COUNT_FINDING = "number of measured profiles differs from the trees"
 CHANGED_FINDING = "changed fingerprints differ from the declaration"
 ONE_SIDE_FINDING = "added or removed fingerprints differ from the declaration"
-PENDING = [["edge", "fortios"], ["switch-engine", "exos"], ["exos-pending", "fabric_engine"]]
+CISCO_INVENTORY = {"cisco": "cisco_ios", "cisco-xe": "cisco_xe", "cisco-nxos": "cisco_nxos"}
+CISCO_ADMIN = {"cisco": "ios", "cisco-xe": "iosxe", "cisco-nxos": "nxos"}
+PENDING = [[name, platform] for name, platform in CISCO_ADMIN.items()] + [
+    ["edge", "fortios"], ["switch-engine", "exos"], ["exos-pending", "fabric_engine"]]
 TRANSFER_ORDER = json.loads((HERE.parent / "tests/fixtures/transfer-order.json").read_text())
 VERSIONS = [item["version"] for item in TRANSFER_ORDER]
 XT_TARGET = VERSIONS[VERSIONS.index(SCOPED_VERSION) + 1]
 SMLT = "fabric-engine-smlt.json"
 # Frozen at publication: SMLT changed, Fabric Engine VLAN did not, and no profiles were added or removed.
 HISTORICAL_PAIR = ("1.0.27", "1.0.28")
-PENDING_FINDING = "pending enrollments after one import are not exactly edge, exos-pending, switch-engine"
+PENDING_FINDING = ("pending enrollments after one import are not exactly cisco, cisco-nxos, cisco-xe, "
+                   "edge, exos-pending, switch-engine")
 
 
 def fixture_function(name, scope):
@@ -297,14 +301,14 @@ def xt_values(declared):
                 "removed_profiles": [[name, old] for name, (old, new) in declared.items() if new is None],
                 "source_profiles": PROFILES, "target_profiles": PROFILES,
                 "pending_enrollments": PENDING,
-                "helper_platforms": {"edge": "linux", "switch-engine": "exos"},
-                "auditor_platforms": {"edge": "fortios", "fabric-engine": "fabric_engine"},
+                "helper_platforms": {"edge": "linux", "switch-engine": "exos", **CISCO_INVENTORY},
+                "auditor_platforms": {"edge": "fortios", "fabric-engine": "fabric_engine", **CISCO_INVENTORY},
                 "auditor_catalog": "fabric_engine", "summary": ["Imported NetOps export: schema 1, SHA-256 <sha256>"]}
     admin = {"identity_platform": "exos", "identity_firmware": True, "support_platforms": ["Switch Engine"],
              "supported_tables": 40,
              "enrollment_check": ["missing"], "write_refused": ["enrollment_required"], "writes_before_enrollment": 0,
              "enrollment": "valid", "write_after_enrollment": "confirmed", "vlan": "3999"}
-    return {"xt-source": {"admin_devices": 3, "enrolled": 2}, "xt-export": {"export_bytes": 9000}, "xt-import": imported,
+    return {"xt-source": {"admin_devices": len(PENDING), "enrolled": 2}, "xt-export": {"export_bytes": 9000}, "xt-import": imported,
             "xt-start": {"instance_starts": 1, "helper_events": 2}, "xt-admin": admin,
             "xt-export-unknown": {"export_bytes": 9000},
             "xt-import-unknown": {"import_rc": 2, "written_files": 0, "refusal": ["Import refused: helper: ..."]}}
@@ -402,7 +406,7 @@ class ExtremeRehearsal(unittest.TestCase):
         previous = dict.fromkeys(self.declared.keys() & before.keys())
         table = SimpleNamespace(PREDECESSOR_PROFILES={SCOPED_VERSION: previous})
         lines = ["Admin: 1 devices wait for enrollment; changes are refused until a device is enrolled:",
-                 "  exos-pending (exos): netops admin enroll --device exos-pending --probe"]
+                  "  exos-pending (exos): netops admin enroll --device exos-pending --probe"]
         if reported:
             lines.append(f"Admin: {len(reported)} profiles changed their fingerprint since NetOps {source}.")
             lines.extend(f"  {name} (exos, Switch Engine): 1 device" for name in reported)
@@ -516,7 +520,7 @@ class ExtremeRehearsal(unittest.TestCase):
         for unknown in (False, True):
             exported = "xt-export-unknown" if unknown else "xt-export"
             for step, value, finding in (
-                ("xt-source", {}, source), ("xt-source", {"admin_devices": 3}, source),
+                ("xt-source", {}, source), ("xt-source", {"admin_devices": len(PENDING)}, source),
                 ("xt-source", {"admin_devices": 0, "enrolled": 0}, source),
                 (exported, {}, export), (exported, {"export_bytes": 0}, export), (exported, {"export_bytes": True}, export),
             ):
@@ -538,10 +542,31 @@ class ExtremeRehearsal(unittest.TestCase):
         with patch.object(rehearsal, "ROOT", self.target), self.assertRaisesRegex(ValueError, "fingerprint record"):
             rehearsal.declared_profiles(*HISTORICAL_PAIR)
 
+    def test_each_cisco_device_must_keep_its_platform_after_import(self):
+        for role in ("Helper", "Auditor", "Admin"):
+            for name in CISCO_INVENTORY:
+                for replacement in (None, "linux"):
+                    with self.subTest(role=role, device=name, replacement=replacement):
+                        values = xt_values(self.declared)
+                        imported = values["xt-import"]
+                        if role == "Admin":
+                            devices = dict(imported["pending_enrollments"])
+                            finding = PENDING_FINDING
+                        else:
+                            devices = imported[role.lower() + "_platforms"]
+                            finding = f"{role} device {name} missing or wrong platform after import"
+                        if replacement is None:
+                            del devices[name]
+                        else:
+                            devices[name] = replacement
+                        if role == "Admin":
+                            imported["pending_enrollments"] = [list(row) for row in devices.items()]
+                        self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), [finding])
+
     def test_pending_devices_are_read_by_name_and_platform(self):
         pending = fixture_function("xt_pending", {"re": re})
-        lines = ["Admin: 3 devices wait for enrollment; changes are refused until a device is enrolled:"]
-        for rows, findings in ((PENDING, []), ([PENDING[0], PENDING[0], PENDING[1]], [PENDING_FINDING])):
+        lines = ["Admin: 6 devices wait for enrollment; changes are refused until a device is enrolled:"]
+        for rows, findings in ((PENDING, []), ([PENDING[0], *PENDING[:-1]], [PENDING_FINDING])):
             with self.subTest(rows=rows):
                 values = xt_values(self.declared)
                 commands = [f"  {name} ({platform}): netops admin enroll --device {name} --probe"
@@ -552,7 +577,7 @@ class ExtremeRehearsal(unittest.TestCase):
         with self.assertRaises(ValueError):
             pending(["  edge (fortios): netops admin enroll --device switch-engine --probe"])
 
-    def test_exactly_three_pending_enrollments_and_vlan_3999_are_required(self):
+    def test_exactly_six_pending_enrollments_and_vlan_3999_are_required(self):
         pending, names = PENDING_FINDING, PENDING
         refused = "Admin write not refused until the manual enrollment"
         for step, field, value, finding in (
@@ -713,11 +738,13 @@ class ExtremeRehearsal(unittest.TestCase):
         values["xt-import"]["summary"] *= 2
         self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), ["duplicate import summary"])
 
-    def test_wrong_pending_platform_fails_even_with_all_three_names(self):
+    def test_wrong_pending_platform_fails_even_with_all_six_names(self):
         pending = fixture_function("xt_pending", {"re": re})
-        rows = ["  edge (fortios): netops admin enroll --device edge --probe",
-                "  exos-pending (exos): netops admin enroll --device exos-pending --probe",
-                "  switch-engine (exos): netops admin enroll --device switch-engine --probe"]
+        rows = [f"  {name} ({platform}): netops admin enroll --device {name} --probe"
+                for name, platform in CISCO_ADMIN.items()]
+        rows += ["  edge (fortios): netops admin enroll --device edge --probe",
+                 "  exos-pending (exos): netops admin enroll --device exos-pending --probe",
+                 "  switch-engine (exos): netops admin enroll --device switch-engine --probe"]
         values = xt_values(self.declared)
         values["xt-import"]["pending_enrollments"] = pending(rows)
         self.assertEqual(rehearsal.xt_verdict(values, False, self.declared, TREES), [PENDING_FINDING])

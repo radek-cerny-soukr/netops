@@ -3,7 +3,6 @@ from pathlib import Path
 import pytest
 
 from netops_core import firmware_warnings as warnings, registry, tested
-from netops_core.plugins.cs.identity import ksys as cisco
 from netops_core.plugins.ft.identity import firmware_fortinet
 from netops_core.plugins.ju.identity import ksys as junos
 from netops_core.plugins.xt.identity import firmware_extreme
@@ -25,8 +24,7 @@ IDENTITIES = {
 
 
 def identity_commands(platform):
-    records = registry.firmware_records(platform)
-    return (cisco.FIRMWARE_RECORDS[platform] if records is None else records).commands
+    return registry.firmware_records(platform).commands
 
 
 @pytest.mark.parametrize("platform", IDENTITIES)

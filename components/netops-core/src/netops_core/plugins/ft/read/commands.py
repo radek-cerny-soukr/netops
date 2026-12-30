@@ -220,6 +220,10 @@ FORTIADC_COMMANDS = frozenset({
     "get system traffic-group-status detail",
     "diagnose llb policy list",
 })
+# Separate verified reads, never a shell command or a CLI sequence.
+_DHCP_USAGE = "dhcp_range_usage"
+_DHCP_SOURCES = ("dhcp_reservations", "dhcp_leases_all")
+
 # The only `execute` sequences a catalogue query may run, in one SSH session and in this order.
 # A sequence query is a separate template type (SequenceQuery); nothing else may contain `execute log`.
 FORTINET_SEQUENCES = frozenset({

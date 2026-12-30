@@ -101,9 +101,7 @@ def _complete_table(kind, result):
     if coverage["complete"]:
         return True
     missing = set(coverage.get("missing_fields", ()))
-    summary_platforms = _extreme().VLAN_SUMMARY_PLATFORMS
-    optional = ({"ports"} if kind == "vlan" and result["profile"] in summary_platforms
-                else TOPOLOGY_OPTIONAL.get(kind, set()))
+    optional = _extreme().optional_fields(kind, result) or TOPOLOGY_OPTIONAL.get(kind, set())
     return (bool(missing) and missing <= optional
             and not result["unparsed"] and not coverage.get("warnings"))
 
@@ -317,7 +315,7 @@ def _target(row, auth, source, cancelled, deadline, budget, now, max_age):
         return [parent]
 
     scope = sources.scope_for(auth)
-    serials = scope.read_inventory.get("managed_switches", ()) if scope.platform in _fortinet().PLATFORMS else ()
+    serials = _fortinet().managed_switches(scope)
     nodes = {None: parent, **{serial: Node(parent.target, parent.platform, serial) for serial in sorted(serials)}}
     steps = row["steps"]
     for kind, serial in unavailable(scope, [step["spec"] for step in steps]):

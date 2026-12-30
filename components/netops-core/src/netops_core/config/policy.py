@@ -8,12 +8,14 @@ import json
 import re
 from typing import Protocol
 
-from .. import security_modes as security_modes
+from .. import registry, security_modes as security_modes
+from ..api import Family
 from ..inputs import InputError, read_regular
 from ..platforms import AUDITOR_RULES
 from ..port_protection import vlan_identifier
 
 MAX_POLICY_BYTES = 262144
+MAX_POLICY_ITEMS = 4096
 INTENT_FLAGS = frozenset({"external_aaa_required", "ntp_auth_required"})
 PORT_FLAGS = frozenset({"discovery_allowed", "storm_control_required", "default_vlan_allowed"})
 INTENT_FIELDS = INTENT_FLAGS | {"syslog_severity", "management_prefixes", "trusted_dhcp_ports",
@@ -57,7 +59,7 @@ def _require(ok, message):
 
 
 def _names(value, pattern=r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}"):
-    return isinstance(value, list) and len(value) <= 4096 and all(
+    return isinstance(value, list) and len(value) <= MAX_POLICY_ITEMS and all(
         isinstance(item, str) and re.fullmatch(pattern, item)
         for item in value
     ) and len(value) == len(set(value))
@@ -71,7 +73,7 @@ def _networks(value):
             net = ipaddress.ip_network(item, strict=True)
         except ValueError:
             raise PolicyError("invalid policy network") from None
-        _require(net.version == 4, "only IPv4 policy networks are supported")
+        yield net
 
 
 def _platform_names(platform):
@@ -92,43 +94,22 @@ def validate_policy(data, adapter: PolicyAdapter):
     adapter.validate_policy(data)
     if "protected_ports" in data:
         protected = data["protected_ports"]
-        _require(isinstance(protected, list) and 0 < len(protected) <= 4096
+        _require(isinstance(protected, list) and 0 < len(protected) <= MAX_POLICY_ITEMS
                  and all(isinstance(port, str) and len(port) <= 128 and adapter.valid_protected_port(port)
                          for port in protected)
                  and len(set(protected)) == len(protected), adapter.protected_port_error)
     if "management_vlans" in data:
         vlans = data["management_vlans"]
-        _require(isinstance(vlans, list) and 0 < len(vlans) <= 4096, "invalid management VLAN list")
+        _require(isinstance(vlans, list) and 0 < len(vlans) <= MAX_POLICY_ITEMS, "invalid management VLAN list")
         vlans = [adapter.management_vlan(vlan) for vlan in vlans]
         _require(len(set(vlans)) == len(vlans), "duplicate management VLAN")
         data = {**data, "management_vlans": vlans}
-    if "protected_groups" in data:
-        _require(_names(data["protected_groups"]), "invalid protected object list")
-    if "address_networks" in data:
-        _networks(data["address_networks"])
-    if "dhcp_networks" in data:
-        _require(isinstance(data["dhcp_networks"], dict) and len(data["dhcp_networks"]) <= 4096,
-                 "dhcp_networks must map server IDs to networks")
-        for server, networks in data["dhcp_networks"].items():
-            _require(isinstance(server, str) and re.fullmatch(r"[1-9][0-9]{0,9}", server), "invalid DHCP server ID")
-            _networks(networks)
-    if "vlan_tags" in data:
-        ranges = data["vlan_tags"]
-        _require(isinstance(ranges, list) and 0 < len(ranges) <= 4096, "vlan_tags must be nonempty")
-        for pair in ranges:
-            _require(isinstance(pair, list) and len(pair) == 2 and all(type(v) is int for v in pair)
-                     and 1 <= pair[0] <= pair[1] <= 4094, "invalid VLAN tag range")
-    if "port_vlans" in data:
-        mapping = data["port_vlans"]
-        _require(isinstance(mapping, dict) and len(mapping) <= 4096, "invalid port_vlans")
-        for port, modes in mapping.items():
-            _require(isinstance(port, str) and adapter.valid_policy_port(port),
-                     "invalid policy port")
-            _require(isinstance(modes, dict) and set(modes) == {"tagged", "untagged"}
-                     and all(_names(names) for names in modes.values()), "invalid port VLAN allowlist")
-    if "description_glob" in data:
-        _require(isinstance(data["description_glob"], str) and 0 < len(data["description_glob"]) <= 128,
-                 "description_glob must be a bounded glob")
+    # Custom adapters can expose either set of fields under their own platform name.
+    registry.layer(Family.FORTINET, "audit.policy_values").validate_policy(
+        data, require=_require, names=_names, networks=_networks, max_items=MAX_POLICY_ITEMS)
+    registry.layer(Family.EXTREME, "audit.policy_values").validate_policy(
+        data, require=_require, valid_names=_names, valid_port=lambda port: adapter.valid_policy_port(port),
+        max_items=MAX_POLICY_ITEMS)
     return json.loads(json.dumps(data))
 
 

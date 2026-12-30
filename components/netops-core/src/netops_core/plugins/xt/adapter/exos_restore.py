@@ -46,6 +46,25 @@ from .sftp_exos import EXOS_CONFIG_FILE
 KIND = "exos-restore"
 
 
+RESTORE_POINT_FIELDS = ("sha256", "file", "system_mac", "system_type", "build")
+
+
+def restore_points(device, path, read):
+    # Older files may include additional fields. New points have an exact schema.
+    document = read(path, ("device",), lambda found: found["device"] == device and isinstance(
+        found.get("points"), list) and all(isinstance(point, dict) and all(
+            isinstance(point.get(name), str) for name in RESTORE_POINT_FIELDS) for point in found["points"]))
+    return [] if document is None else document["points"]
+
+
+def record_restore_point(device, point, *, previous, path, write, limit):
+    if set(point) != set(RESTORE_POINT_FIELDS) or not all(isinstance(value, str) for value in point.values()):
+        raise ValueError("invalid restore point")
+    points = [item for item in previous(device) if item["sha256"] != point["sha256"]]
+    points = (points + [dict(point)])[-limit:]
+    write(path(device), {"device": device, "points": points})
+
+
 def _digest(value):
     data = value if isinstance(value, bytes) else json.dumps(value, sort_keys=True).encode()
     return hashlib.sha256(data).hexdigest()

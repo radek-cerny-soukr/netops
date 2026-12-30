@@ -45,6 +45,7 @@ SAFE_SWITCH = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}")
 _catalogue_policy = plugin_host.cs_layer("read.family_cisco_policy")
 _catalogue_slots = plugin_host.cs_layer("read.family_cisco_slots")
 _ft = plugin_host.read_catalogue()
+_ft_policy = layer(Family.FORTINET, "read.policy")
 _xt = plugin_host.xt_layer("read.read_policy_extreme")
 _lx = plugin_host.lx_layer("read.read_policy_linux")
 _ru = plugin_host.ru_layer("read.read_policy_ruckus")
@@ -105,12 +106,9 @@ _TOKEN_PATTERNS: Mapping[str, re.Pattern[str]] = {
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
     **_ju._VLAN_PATTERNS,
     **proxy_layer()._AP_PATTERNS,
-    "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
+    **_ru.TOKEN_PATTERNS,
     "wifi_mac_literal": re.compile(r"[0-9a-f]{2}(?::[0-9a-f]{2}){5}"),
-    "extreme_physical_port": re.compile(
-        r"[1-9][0-9]{0,2}(?:(?::[1-9][0-9]{0,2}){1,2}|"
-        r"/[1-9][0-9]{0,2})?"
-    ),
+    **_xt.TOKEN_PATTERNS,
     **_ar._TOKEN_PATTERNS,
     **_ju._TOKEN_PATTERNS,
 }
@@ -119,9 +117,7 @@ _KIND_INVENTORY = {
     "acl_policy": None, **proxy_layer().read_policy___KIND_INVENTORY, "diagnostic_dns_name": None,
     **_ar._DNS_INVENTORY, **_ju._DNS_INVENTORY,
     **_ju._LOG_INVENTORY,
-    "fabric_engine_port": "interfaces", "fabric_engine_vrf": "vrfs",
-    "fabric_engine_vlan": None, "fabric_engine_mlt": None,
-    "fabric_engine_account": None, "fabric_engine_syslog_host": None,
+    **_xt.FABRIC_INVENTORY,
     "vlan_id": None, **proxy_layer()._CHANNEL_INVENTORY, "mac_literal": None, "ip_literal": None,
     "ipv4_neighbor": None, "ipv6_neighbor": None,
     "route_map": "route_maps", "vrf": "vrfs", "vr": "virtual_routers", "routing_instance": "routing_instances",
@@ -130,49 +126,28 @@ _KIND_INVENTORY = {
     "switch": "switches",
     "vlan_name": "vlans",
     **_ju._VLAN_INVENTORY,
-    "managed_switch_serial": "managed_switches",
-    "managed_switch_port": "managed_switch_ports",
-    "managed_switch_trunk": "managed_switch_trunks",
+    **_ft_policy.SWITCH_INVENTORY,
     **proxy_layer()._AP_INVENTORY,
-    "certificate_name": "certificates",
-    "fortios_address_object": "firewall_addresses",
-    "fortios_station_mac": "wireless_clients",
-    "fortios_wtp_id": "wtp_ids",
-    "ruckus_wlan_name": "wlan_names",
+    **_ft_policy.DEVICE_INVENTORY, **_ru.KIND_INVENTORY,
     "wifi_log_lines": LITERAL,
     **_ar._LOG_INVENTORY, **proxy_layer()._LOG_INVENTORY,
-    "exos_log_source": None, "exos_log_severity": None,
+    **_xt.LOG_INVENTORY,
     "wifi_mac_literal": LITERAL,
     "flow_port": "flow_ports",
     "ip_protocol": "ip_protocols",
-    "fortios_policy_type": "policy_types",
-    "fortios_nat_pool": "nat_pools",
-    "fortios_extender_serial": LITERAL,
-    "fortios_extender_modem": LITERAL,
-    "fortios_sdwan_health_check": "sdwan_health_checks",
-    "fortios_link_monitor": "link_monitors",
-    "fortios_ipsec_tunnel": "ipsec_tunnels",
-    "fortios_sdwan_member": "sdwan_members",
-    "fortios_sdwan_rule": "sdwan_rules",
-    "fortiadc_member_id": None,
-    "fortiadc_vdom": "adc_vdoms",
-    "fortiadc_virtual_server": "adc_virtual_servers",
+    **_ft_policy.KIND_INVENTORY,
     "address": "addresses",
     "ipv4_address": "addresses",
     "ipv6_address": "addresses",
     "ipv4_lookup": "addresses",
     "ipv6_lookup": "addresses",
     "lookup_prefix": "lookup_prefixes", "ipv4_prefix": "lookup_prefixes",
-    **{
-        kind: "interfaces"
-        for kind in _TOKEN_PATTERNS
-        if kind.startswith("extreme_")
-    },
+    **_xt.INTERFACE_INVENTORY,
     **_ar._KIND_INVENTORY,
     **_ju._KIND_INVENTORY,
     **{kind: "interfaces" for kind in _VENDOR_INTERFACE_CANONICALIZERS},
 }
-_INVENTORY_KINDS = {
+_CATEGORY_SLOTS = {
     "route_maps": "route_map", "vrfs": "vrf", "virtual_routers": "vr", "routing_instances": "routing_instance",
     "interfaces": "interface",
     "services": "service",
@@ -180,35 +155,16 @@ _INVENTORY_KINDS = {
     "lookup_prefixes": "lookup_prefix",
     "switches": "switch",
     "vlans": "vlan_name",
-    "managed_switches": "managed_switch_serial",
-    "managed_switch_ports": "managed_switch_port",
-    "managed_switch_trunks": "managed_switch_trunk",
-    "managed_switch_trunk_bindings": "managed_switch_trunk_binding",
-    "certificates": "certificate_name",
-    "firewall_addresses": "fortios_address_object",
-    "wireless_clients": "fortios_station_mac",
-    "wtp_ids": "fortios_wtp_id",
-    "wlan_names": "ruckus_wlan_name",
+    **_ft_policy.DEVICE_KINDS, **_ru.INVENTORY_KINDS,
     "flow_ports": "flow_port",
     **_ju._INVENTORY_KINDS,
     "ip_protocols": "ip_protocol",
-    "policy_types": "fortios_policy_type",
-    "nat_pools": "fortios_nat_pool",
-    "sdwan_health_checks": "fortios_sdwan_health_check",
-    "link_monitors": "fortios_link_monitor",
-    "ipsec_tunnels": "fortios_ipsec_tunnel",
-    "sdwan_members": "fortios_sdwan_member",
-    "sdwan_rules": "fortios_sdwan_rule",
-    "schema_paths": "fortios_config_path",
-    "diagnostic_recipes": "fortios_diagnostic_recipe",
-    "diagnostic_vdoms": "fortios_diagnostic_vdom",
+    **_ft_policy.POLICY_KINDS,
     "diagnostic_names": "diagnostic_dns_name",
     "diagnostic_http_endpoints": "diagnostic_http_url",
-    "adc_health_checks": "fortiadc_health_check",
-    "diagnostic_virtual_servers": "fortiadc_virtual_server",
+    **_ft_policy.DIAGNOSTIC_KINDS,
     "config_access": "config_permission",
-    "adc_vdoms": "fortiadc_vdom",
-    "adc_virtual_servers": "fortiadc_virtual_server",
+    **_ft_policy.ADC_KINDS,
 }
 
 _EXPECTED_PLATFORMS = frozenset(PLATFORM_MAP.values())
@@ -353,11 +309,11 @@ def _validate_slot(value: str, kind: str, *, lookup_only: bool = False) -> str:
 
 
 def validate_inventory_item(category: str, value: str) -> str:
-    if not isinstance(category, str) or category not in _INVENTORY_KINDS:
+    if not isinstance(category, str) or category not in _CATEGORY_SLOTS:
         raise ValueError("unknown inventory category")
     if not isinstance(value, str):
         raise ValueError("inventory value must be a string")
-    return _validate_slot(value, _INVENTORY_KINDS[category])
+    return _validate_slot(value, _CATEGORY_SLOTS[category])
 
 
 def validate_query_inventory(
@@ -536,9 +492,7 @@ if set(READ_QUERIES) != _EXPECTED_PLATFORMS:
 _validate_query_catalogs(READ_QUERIES)
 
 
-LOG_WINDOW_KINDS = frozenset({
-    *_ar.LOG_WINDOW_KINDS, *proxy_layer().read_policy__LOG_WINDOW_KINDS, "exos_log_source", "exos_log_severity",
-})
+LOG_WINDOW_KINDS = _ar.LOG_WINDOW_KINDS.union(proxy_layer().read_policy__LOG_WINDOW_KINDS, _xt.LOG_WINDOW_KINDS)
 
 
 def _valid_log_window_value(value: str, kind: str) -> bool:

@@ -475,6 +475,10 @@ def optics__payload(platform: str, query: str, text: str, parameters: dict[str, 
 port_errors__PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos')
 
 
+def port_errors__supports(profile):
+    return profile in port_errors__PROFILES
+
+
 def port_errors__request(profile, interface):
     query = 'interfaces_counters_errors'
     filters, parameters = {}, {}

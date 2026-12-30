@@ -689,7 +689,7 @@ def _dhcp_value(table, key, value):
     return 'type', value if value == 'mac' else False
 
 
-def _dhcp_reservations(lines, unparsed):
+def _dhcp_reservations(lines, unparsed, *, capacity=False):
     """Servers and reservations of `show system dhcp server`; the structure is config / edit / next / end."""
     records, unknown = [], 0
     if not lines or lines[0] != _DHCP_HEADER:
@@ -717,6 +717,9 @@ def _dhcp_reservations(lines, unparsed):
         if entry is not None:
             if line == 'next':
                 fields = entry['fields']
+                # An assign/block rule may have no IP. Only the capacity projection counts such rules.
+                if capacity and table == 'reserved-address' and fields.get('action') in ('assign', 'block'):
+                    fields.setdefault('ip', None)
                 if entry['bad'] or (table == 'reserved-address' and not {'ip', 'mac'} <= fields.keys()) or (
                         table != 'reserved-address' and not {'start_ip', 'end_ip'} <= fields.keys()):
                     reject(entry['index'])

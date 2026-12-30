@@ -11,7 +11,16 @@ from netops_core.platforms import MANIFEST
 
 FAMILY: Family = Family.CISCO
 SYSTEMS = tuple(spec.os for spec in MANIFEST.values() if spec.vendor == "cisco")
+BOUND_PROFILE_SYSTEMS = SYSTEMS
 LAYERS = ("identity", "read", "disclosure", "audit", "adapter", "plan")
+
+ROLE_LAYER_NAMES = {
+    Role.AUDITOR: {
+        "audit.collect_role": None,
+        "audit.cli_role": None,
+        "audit.disclosure_role": "audit.uaudit",
+    },
+}
 
 
 def module(name: str) -> ModuleType:
@@ -122,6 +131,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.cs.disclosure.kmask as found
     elif name == "disclosure.secret_syntax_cisco":
         import netops_core.plugins.cs.disclosure.secret_syntax_cisco as found
+    elif name == "disclosure.vpc_fields":
+        import netops_core.plugins.cs.disclosure.vpc_fields as found
     elif name == "identity.c9800":
         import netops_core.plugins.cs.identity.c9800 as found
     elif name == "identity.cisco_identity":
@@ -250,6 +261,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.cs.read.hdiag as found
     elif name == "read.hfam":
         import netops_core.plugins.cs.read.hfam as found
+    elif name == "read.history_rules":
+        import netops_core.plugins.cs.read.history_rules as found
     elif name == "read.hpage":
         import netops_core.plugins.cs.read.hpage as found
     elif name == "read.hport":
@@ -262,6 +275,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.cs.read.log_cisco as found
     elif name == "read.overview.cisco":
         import netops_core.plugins.cs.read.overview.cisco as found
+    elif name == "read.overview_rules":
+        import netops_core.plugins.cs.read.overview_rules as found
     elif name == "read.proxy":
         import netops_core.plugins.cs.read.proxy as found
     elif name == "read.query_catalog.cisco":

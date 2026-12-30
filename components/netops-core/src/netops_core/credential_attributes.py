@@ -23,18 +23,20 @@ from __future__ import annotations
 
 import re
 
-from .secret_classes import FORTINET_NAME_EXCEPTIONS, credential_name, credential_value_exception
+from .api import Family
+from .secret_classes import _fortinet_rules, credential_name, credential_value_exception
 
 PLATFORMS = ("fortios", "fortiadc", "junos")
 SET_LINE = re.compile(r"(?m)^[ \t]*set[ \t]+[^\r\n]*")
 _SET = re.compile(r"(?P<indent>[ \t]*)set(?P<gap>[ \t]+)(?P<rest>.*?)(?P<end>[ \t]*)")
 _WORD = re.compile(r'"(?:[^"\\]|\\.)*"|\'[^\']*\'|[^\s"\']+')
-_FORTI_BLOCK = re.compile(r"(?m)^[ \t]*config[ \t]+[A-Za-z]")
 
 
 def forti_context(text: str) -> bool:
     """Whether ``text`` holds a FortiOS or FortiADC configuration block (an indented ``set`` line is then one of it)."""
-    return _FORTI_BLOCK.search(text) is not None
+    from .registry import layer
+
+    return layer(Family.FORTINET, "disclosure.credential_steps").forti_context(text)
 
 
 def _words(rest):
@@ -61,7 +63,12 @@ def _plain(word):
 def attribute_masked(name: str, values, *, fortinet=False) -> bool:
     """Whether the values (words without their quotes, an ``ENC`` prefix removed) of the attribute ``name`` are a
     credential that this class masks; ``fortinet`` for a line of the Fortinet ``set`` syntax (FORTINET_NAME_EXCEPTIONS)."""
-    if not values or not credential_name(name) or (fortinet and name.lower() in FORTINET_NAME_EXCEPTIONS):
+    return credential_values_masked(name, values, exclude=lambda: _fortinet_rules().name_exception(name, fortinet))
+
+
+def credential_values_masked(name, values, *, exclude=None):
+    """Apply a dialect exclusion, if still needed, between the shared name and value checks."""
+    if not values or not credential_name(name) or (exclude and exclude()):
         return False
     return not credential_value_exception(name, values[0], tuple(values[1:]))
 
@@ -80,44 +87,37 @@ def mask_set_line(line: str, mask, *, platform=None, forti=None):
     'junos' the display set form; None decides by the line: an indented line is a Fortinet one when ``forti`` (the
     text holds a ``config`` block), an unindented one the display set form (for ``set <attribute> <value>`` both
     forms agree)."""
-    from .disclosure.credential_steps import _juniper_masking
+    masked, name = _mask_set_line(line, mask, platform, forti)
+    return masked, int(name is not None)
+
+
+def _mask_set_line(line, mask, platform, forti):
+    """Return the edited line and the exact attribute selected for the audit."""
+    from .registry import layer
 
     found = _SET.fullmatch(line)
     if found is None:
-        return line, 0
+        return line, None
     rest = found.group("rest")
     words = _words(rest)
     if not words:
-        return line, 0
-    if platform in ("fortios", "fortiadc"):
-        form = "forti"
-    elif platform is None and found.group("indent"):
-        form = "forti" if forti else None
-    elif (junos := _juniper_masking()).display_set(platform, found.group("indent")):
-        form = "junos"
+        return line, None
+    indent = found.group("indent")
+    steps = layer(Family.FORTINET, "disclosure.credential_steps")
+    if steps.set_line(platform, indent, forti):
+        attribute = steps.set_attribute(words)
     else:
-        return line, 0
-    if form is None:
-        return line, 0
-    if form == "forti":
-        name, first = words[0][2], 1
-        if first < len(words) and words[first][2] == "ENC":
-            first += 1
-        if first >= len(words):
-            return line, 0
-    else:
-        attribute = junos.set_attribute(words)
-        if attribute is None:
-            return line, 0
-        words, name, first = attribute
-    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.+()-]*", name) or (form == "forti" and
-                                                                 name.lower() in FORTINET_NAME_EXCEPTIONS):
-        return line, 0
+        attribute = layer(Family.JUNIPER, "disclosure.kmask").display_attribute(words, platform, indent)
+    if attribute is None:
+        return line, None
+    words, name, first = attribute
+    if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.+()-]*", name):
+        return line, None
     values = [_plain(word) for _, _, word in words[first:]]
-    if not attribute_masked(name, values):
-        return line, 0
+    if not credential_values_masked(name, values):
+        return line, None
     masked = _replace(rest, words, first, mask)
-    return line[:found.start("rest")] + masked + line[found.end("rest"):], 1
+    return line[:found.start("rest")] + masked + line[found.end("rest"):], name
 
 
 def mask_credential_attributes(text: str, mask, *, platform=None):
@@ -139,19 +139,14 @@ def hits(text: str, *, platform=None):
     """(line number, attribute name, column of the value) of every value ``mask_credential_attributes`` masks in
     ``text``; never the value (the golden audit docs/security/credential-attribute-hits.json)."""
     forti = forti_context(text) if platform is None else None
-    from .disclosure.credential_steps import _juniper_masking
 
     found = []
     for number, line in enumerate(text.split("\n"), 1):
         if "set" not in line:
             continue
         line = line.rstrip("\r")
-        masked, count = mask_set_line(line, lambda: "\x00", platform=platform, forti=forti)
-        if count:
-            parsed = _SET.fullmatch(line)
-            words = _words(parsed.group("rest"))
-            form_forti = platform in ("fortios", "fortiadc") or (platform is None and line[:1] in " \t")
-            name = words[0][2] if form_forti else _juniper_masking()._junos_words(words)[-2][2]
-            found.append((number, name, masked.index("\x00") - (1 if masked[masked.index("\x00") - 1] in "\"'"
-                                                                   else 0)))
+        masked, name = _mask_set_line(line, lambda: "\x00", platform, forti)
+        if name is not None:
+            column = masked.index("\x00")
+            found.append((number, name, column - int(masked[column - 1] in "\"'")))
     return found

@@ -2,8 +2,8 @@
 
 The classes (`Scope`, `ReadSpec`, `ReadResult`, `DeviceFacts`), the reason codes, the fact fields and the limits of the
 page are the Core's (`netops_core.domain_schema`, `netops_core.read.overview`): the Core functions of the overview
-check `isinstance` against these very classes. What stays here is what the role decides: the arguments of the tool,
-the identity query of a platform and its REST tools."""
+check `isinstance` against these very classes. The role defines the tool arguments and combines the identity
+queries and REST tools declared by the plugins."""
 
 from __future__ import annotations
 
@@ -19,7 +19,7 @@ from netops_core.read.overview import (  # noqa: F401
     encoded_size, utc_now,
 )
 
-from .. import deferred
+from .. import deferred, plugin_host
 
 MAX_MESSAGE = 4 * 1024 * 1024
 DEFAULT_TIMEOUT = 45
@@ -35,18 +35,19 @@ ARGUMENTS = frozenset({"targets", "groups", "inventory_groups", "limit", "after"
 @deferred.once
 def _identity_queries():
     return {
-        "linux": "kernel", "fortinet": "system_status", "fortiadc": "system_status",
-        "ruckus_unleashed": "system_info", "fabric_engine": "version",
-        **dict.fromkeys(("exos", *layer(Family.CISCO, "read.hpage").overview_model___identity_queries()), "version"),
+        **plugin_host.family_layer("linux", "read.overview_rules").IDENTITY_QUERIES,
+        **plugin_host.family_layer("fortinet", "read.overview_rules").IDENTITY_QUERIES,
+        **plugin_host.family_layer("ruckus_unleashed", "read.overview_rules").IDENTITY_QUERIES,
+        **plugin_host.family_layer("exos", "read.overview_rules").IDENTITY_QUERIES,
+        **plugin_host.family_layer("cisco_ios", "read.overview_rules").IDENTITY_QUERIES,
         **layer(Family.ARISTA, "read.hdiag").IDENTITY_QUERIES,
         **layer(Family.JUNIPER, "read.hdiag").IDENTITY_QUERIES,
     }
 
 
-REST_TOOLS = {
-    "switch_status": "fortiswitch_overview", "switch_health": "fortiswitch_overview",
-    "managed_ap": "wifi_aps_live", "ap_status": "wifi_aps_live",
-}
+@deferred.once
+def _rest_tools():
+    return plugin_host.family_layer("fortinet", "read.overview_rules").REST_TOOLS
 
 
 def with_identity(scope: Scope, specs: tuple[ReadSpec, ...]) -> tuple[ReadSpec, ...]:
@@ -72,4 +73,4 @@ def with_identity(scope: Scope, specs: tuple[ReadSpec, ...]) -> tuple[ReadSpec, 
     return plan
 
 
-__getattr__ = deferred.attributes(__name__, IDENTITY_QUERIES=_identity_queries)
+__getattr__ = deferred.attributes(__name__, IDENTITY_QUERIES=_identity_queries, REST_TOOLS=_rest_tools)

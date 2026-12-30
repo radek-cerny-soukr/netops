@@ -14,7 +14,7 @@ from typing import Any
 
 from netops_core import inventory as core
 
-from . import deferred
+from . import deferred, plugin_host
 from .config_limits import ConfigurationLimits
 from .plugin_host import cs_proxy as _cs
 from .query_catalog.model import DEVICE_TYPES
@@ -79,13 +79,20 @@ CATALOGUE_ROLE_BOUNDARY = "catalogue"
 
 @deferred.once
 def _admin_bounded_platforms():
-    return frozenset({"fabric_engine", "fortios", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex",
-                      *_cs().inventory__ADMIN_BOUNDED_PLATFORMS, "exos"})
+    from .read_policy import _xt
+
+    return frozenset(_cs().inventory__ADMIN_BOUNDED_PLATFORMS).union(
+        _fortinet().inventory__ADMIN_BOUNDED_PLATFORMS,
+        plugin_host.ru_layer("read.proxy_ruckus").inventory__ADMIN_BOUNDED_PLATFORMS,
+        _xt.inventory__ADMIN_BOUNDED_PLATFORMS)
 
 
 @deferred.once
 def _config_only_admin_profiles():
-    return frozenset({*_cs().inventory__CONFIG_ONLY_ADMIN_PROFILES, "exos"})
+    from .read_policy import _xt
+
+    return frozenset(_cs().inventory__CONFIG_ONLY_ADMIN_PROFILES).union(
+        _xt.inventory__CONFIG_ONLY_ADMIN_PROFILES)
 
 
 INVENTORY_PLATFORM_NAMES = core.platforms.HELPER_INVENTORY
@@ -321,20 +328,14 @@ def _checked_egress(where: str, value: Any) -> dict:
 
 def _fortinet():
     """The enrolment conditions of the Fortinet plugin, asked on use (importing this module activates no plugin)."""
-    from . import plugin_host
-
     return plugin_host.family_layer("fortinet", "read.enrolment_fortinet")
 
 
 def _fabric_engine():
-    from . import plugin_host
-
     return plugin_host.xt_layer("read.enrolment_fabric_engine")
 
 
 def _zoneflex():
-    from . import plugin_host
-
     return plugin_host.ru_layer("read.enrolment_zoneflex")
 
 
@@ -811,13 +812,7 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
             configuration_limits = ConfigurationLimits.from_mapping(item.get('configuration_limits', {}))
         except (TypeError, ValueError) as error:
             raise InventoryError('%s: %s' % (where, str(error))) from None
-    verified = item.get("fortios_output_standard_verified", False)
-    with _field("helper.fortios_output_standard_verified"):
-        if not isinstance(verified, bool):
-            raise InventoryError(
-                "%s: fortios_output_standard_verified must be true or false, got %s"
-                % (where, type(verified).__name__)
-            )
+    verified = _fortinet().output_verified(where, item, field=_field, error=InventoryError)
     with _field("helper.egress"):
         egress = _checked_egress(where, item["egress"])
     _checked_credential(where, entry, kinds)
@@ -833,19 +828,8 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
             wifi_thresholds = thresholds(item.get("wifi_thresholds"))
         except ValueError as error:
             raise InventoryError(str(error)) from None
-    with _field("helper.fortios_rest_port"):
-        rest_port = checked_rest_port(item.get("fortios_rest_port", 443))
-    rest_credential = item.get("fortios_rest_credential")
-    rest_pin = item.get("fortios_rest_certificate_sha256")
-    with _field("helper.fortios_rest_certificate_sha256"):
-        if rest_pin is not None and (not isinstance(rest_pin, str) or re.fullmatch(r"[0-9a-f]{64}", rest_pin) is None):
-            raise InventoryError("fortios_rest_certificate_sha256 must be a lowercase SHA-256 hex digest")
-    with _field("helper.fortios_rest_credential"):
-        _fortinet()._checked_rest(rest_credential, rest_pin, platform, item, kinds, error=InventoryError)
-    with _field("helper.fortios_rest_port"):
-        if rest_credential is not None and not (rest_port in egress["tcp_ports"] or any(
-                a <= rest_port <= b for a, b in egress["tcp_port_ranges"])):
-            raise InventoryError("FortiOS REST requires fortios_rest_port in TCP egress")
+    rest_port, rest_credential, rest_pin = _fortinet().rest_settings(
+        item, platform, kinds, egress, field=_field, error=InventoryError)
     with _field("helper.rate_limit"):
         rate_limit = _checked_rate_limit(where, item.get("rate_limit", {
             "requests": DEFAULT_RATE_REQUESTS,
@@ -889,14 +873,12 @@ def section(entry: Device, kinds: dict | None = None) -> HelperSection:
 
 
 def checked_rest_port(value: Any) -> int:
-    if type(value) is not int or not 1 <= value <= 65535:
-        raise InventoryError("fortios_rest_port must be a whole number from 1 to 65535")
-    return value
+    return _fortinet().checked_rest_port(value, error=InventoryError)
 
 
 @cache
 def _fortios_read_only_refused_queries():
-    return tuple(name for name, entry in READ_QUERIES["fortinet"].items() if entry.read_only_account == "refused")
+    return plugin_host.family_layer("fortinet", "read.enrolment_fortinet").read_only_refused_queries(READ_QUERIES)
 
 
 __getattr__ = deferred.attributes(

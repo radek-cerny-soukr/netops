@@ -51,8 +51,12 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.lx.audit.l1_linux as found
     elif name == "audit.linux_collect":
         import netops_core.plugins.lx.audit.linux_collect as found
+    elif name == "disclosure.class_rules":
+        import netops_core.plugins.lx.disclosure.class_rules as found
     elif name == "disclosure.sanitize_linux":
         import netops_core.plugins.lx.disclosure.sanitize_linux as found
+    elif name == "identity.login_patterns":
+        import netops_core.plugins.lx.identity.login_patterns as found
     elif name == "identity.system":
         import netops_core.plugins.lx.identity.system as found
     elif name == "identity.tested_builds":
@@ -77,10 +81,16 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.lx.plan.support as found
     elif name == "plan.syslog":
         import netops_core.plugins.lx.plan.syslog as found
+    elif name == "read.history_rules":
+        import netops_core.plugins.lx.read.history_rules as found
     elif name == "read.linux_tables":
         import netops_core.plugins.lx.read.linux_tables as found
+    elif name == "read.log_rules":
+        import netops_core.plugins.lx.read.log_rules as found
     elif name == "read.overview.overview_linux":
         import netops_core.plugins.lx.read.overview.overview_linux as found
+    elif name == "read.overview_rules":
+        import netops_core.plugins.lx.read.overview_rules as found
     elif name == "read.query_catalog.catalog_linux":
         import netops_core.plugins.lx.read.query_catalog.catalog_linux as found
     elif name == "read.query_catalog.catalog_overview_linux":
@@ -122,6 +132,11 @@ def module(name: str) -> ModuleType:
     else:
         raise KeyError((FAMILY, name))
     return found
+
+
+def login_patterns():
+    """No login lines are declared until the identity layer supplies its table."""
+    return getattr(module("identity.login_patterns"), "LOGIN_PATTERNS", {})
 
 
 def snapshot_parsers():

@@ -81,6 +81,24 @@ def cli_rows(text, vdom_mode):
     return {"ok": parsed["state"] in ("ok", "empty"), "status": parsed["state"], "records": parsed["devices"]}
 
 
+def snapshot_rows(kind, result, *, call, wifi_rows, failure):
+    """Select the client projection after an audited CLI read."""
+    if not result.get("ok"):
+        return failure(result)
+    text = result["text"]
+    if kind == "user_devices":
+        return call("clients.cli_rows", "fortinet", dict(text=text, vdom_mode=result.get("vdom_mode")))
+    return wifi_rows(text)
+
+
+def omit_local_mac(scope, reason, stored):
+    """A FortiGate always reports its local MAC coverage, even without an enrolled software switch."""
+    from .topology_fortinet import PLATFORMS
+
+    return (scope.platform not in PLATFORMS and reason == "unsupported_platform"
+            and "switch" not in scope.device_types and ("mac", None) not in stored)
+
+
 def scope_gap(label):
     """Coverage of a planned Fortinet source in the client report."""
     if label["kind"] == "mac" and not label.get("managed_switch"):

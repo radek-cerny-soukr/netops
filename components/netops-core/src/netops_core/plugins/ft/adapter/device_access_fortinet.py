@@ -321,10 +321,6 @@ def fortios_maintenance_command(access, command, *, question=None, required=Fals
                                               sent=sent, seconds=seconds)
 
 
-def _fortinet_password(access, shell, command, seconds, *, typed=None, required=False):
-    return _apply.fortinet_password(shell, access.credential.use, command, seconds, typed=typed, required=required)
-
-
 def _fortinet_apply(access, steps, spec):
     def begin_answers(answers):
         access.last_answers = answers

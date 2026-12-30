@@ -258,6 +258,19 @@ store.block('other', None, 'administrator table')
                     self.assertIn(b"docs/transfer.md", result.stderr)
                     self.assertNotIn(b"Start NetOps", result.stderr)
 
+    def test_future_volume_refused_without_transfer_advice(self):
+        series, patch = distribution("netops").version.rsplit(".", 1)
+        path = self.state / "gateway/config.json"
+        settings = json.loads(path.read_bytes())
+        settings["product_version"] = f"{series}.{int(patch) + 1}"
+        path.write_text(json.dumps(settings))
+        (self.state / "gateway/instance.lock").unlink()
+        for args in ((), ("--check",)):
+            with self.subTest(args=args):
+                result = self.export(*args, refusal=True)
+                self.assertIn(b"Use the matching release.", result.stderr)
+                self.assertNotIn(b"netops export", result.stderr)
+
     def test_current_state_missing_lock(self):
         (self.state / "gateway/instance.lock").unlink()
         self.export(refusal="Export refused: the instance lock is missing. Start NetOps once, then stop it.")

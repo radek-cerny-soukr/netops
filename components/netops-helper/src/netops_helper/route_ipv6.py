@@ -10,6 +10,8 @@ recursive routes or multi-VDOM operation.
 """
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from netops_core import registry
 from netops_core.api import Family
 from netops_core.registry import layer
@@ -19,9 +21,11 @@ from . import deferred
 # (profile, table, query) whose blank capture is not the recognized no-route answer.
 @deferred.once
 def _queries():
-    return frozenset({('fortinet', 'route', 'ipv6_route_lookup'),
-                         ('exos', 'route', 'ipv6_route_table'),
-                         ('exos', 'route', 'ipv6_route_table_vr')} | layer(Family.ARISTA, "read.hdiag").QUERIES)
+    from . import plugin_host
+    local = plugin_host.family_layer("fortinet", "read.tables_fortinet")
+    switch = plugin_host.family_layer("exos", "read.tables_hooks_extreme")
+    return frozenset().union(local.IPV6_ROUTE_QUERIES, switch.IPV6_ROUTE_QUERIES,
+                             layer(Family.ARISTA, "read.hdiag").QUERIES)
 
 
 def _plugin(name, **request):
@@ -41,7 +45,8 @@ def routes(table, text):
 
 def exos_routes(table, text):
     from . import plugin_host, tables
-    return plugin_host.xt_layer('read.routes_ipv6_exos').exos_routes(table, text, tables=tables)
+    return plugin_host.xt_layer('read.routes_ipv6_exos').exos_routes(
+        table, text, tables=SimpleNamespace(record=tables.record, matches=tables.matches, EXOS_HEADINGS=tables.EXOS_HEADINGS))
 
 
 def _tables():

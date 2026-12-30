@@ -2,6 +2,14 @@
 
 The role keeps the shared order of the checks; `platform` is the catalogue name."""
 
+import re
+
+TOKEN_PATTERNS = {
+    "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
+}
+KIND_INVENTORY = {"ruckus_wlan_name": "wlan_names"}
+INVENTORY_KINDS = {category: kind for kind, category in KIND_INVENTORY.items()}
+
 _ZONEFLEX_COMMANDS = frozenset({
     "get version", "get eth", "get ipaddr wan", "get wlanlist", "get countrycode", "get syslog info", "get snmp",
     "get ntp", "get telnet",

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from functools import cache
 import ipaddress
 import json
 import re
@@ -16,7 +17,6 @@ MAX_KEY_LENGTH = 128
 MAX_CHANGES = 16
 MAX_BATCH_STEPS = 32
 BATCH = "batch"
-FORTIOS_POLICY_MAX_CHANGES = 32
 MAX_REASON = 500
 MAX_USER_REQUEST = 4000
 REQUEST_FIELDS = frozenset(("device", "table", "op", "key", "changes", "reason", "user_request", "request_id", "endpoint_impact"))
@@ -25,12 +25,29 @@ REQUEST_ID = re.compile(r"^[A-Za-z0-9._:-]{8,64}$")
 DEVICE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ATTRIBUTE_NAME = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
 TEXT_VALUE = re.compile(r'^[\x20-\x21\x23-\x5b\x5d-\x7e]*$')
-QUOTED_TEXT_VALUE = re.compile(r'^[\x20-\x7e]*$')
-QUOTED_TEXT_PLATFORMS = ("fortios",)
-UNICODE_TEXT = _eos.request__UNICODE_TEXT
 MAC_ADDRESS = r"(?:[0-9a-f]{2}:){5}[0-9a-f]{2}"
 MAC_RANGE = re.compile(rf"({MAC_ADDRESS})(?:-({MAC_ADDRESS}))?", re.IGNORECASE)
 OBJECT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,78}")
+
+
+@cache
+def _operations():
+    return plugin_host.family_layer("fortios", "plan.operations_fortinet")
+
+
+@cache
+def _text_validators():
+    forwarding = plugin_host.family_layer("eos", "plan.eos_forwarding_profiles")
+    return {key: forwarding.is_literal_description for key in _eos.request__UNICODE_TEXT}
+
+
+_LAZY = dict(_fortinet=_operations, TEXT_VALIDATORS=_text_validators)
+
+
+def __getattr__(name):
+    if name not in _LAZY:
+        raise AttributeError(name)
+    return _LAZY[name]()
 
 
 def inverse_profile_changes(op, before, after):
@@ -125,11 +142,8 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
         raise Rejected(["device must be an inventory alias"], reason_codes=[VALUE_INVALID])
     table = _text(data["table"], "table", 64)
     ops = REQUEST_OPS
-    if data["op"] == "execute":
-        from netops_admin.fortinet_execution import fortiadc_ha_action, fortiadc_maintenance
-
-        if table not in fortiadc_ha_action.TABLES | fortiadc_maintenance.TABLES:
-            ops = tuple(op for op in REQUEST_OPS if op != "execute")
+    if data["op"] == "execute" and not _operations().allows_execute(table):
+        ops = tuple(op for op in REQUEST_OPS if op != "execute")
     if data["op"] not in ops:
         raise Rejected(["op must be one of %s" % ", ".join(ops)], reason_codes=[VALUE_INVALID])
     key = _text(data["key"], "key", MAX_KEY_LENGTH)
@@ -153,9 +167,7 @@ def parse_request(raw: bytes, *, _trusthost_undo=False) -> Request:
                             steps[0].user_request, steps[0].request_id)
     if not isinstance(changes, dict):
         raise Rejected(["changes must be an object"], reason_codes=[VALUE_INVALID])
-    max_changes = FORTIOS_POLICY_MAX_CHANGES if table == "firewall policy" else MAX_CHANGES
-    if _trusthost_undo and table == "system admin":
-        max_changes = 20
+    max_changes = _operations().request_limit(table, MAX_CHANGES, trusthost_undo=_trusthost_undo)
     if len(changes) > max_changes:
         raise Rejected(["changes name more than %d attributes" % max_changes], reason_codes=[VALUE_INVALID])
     for name, value in changes.items():
@@ -209,8 +221,9 @@ def canonical_value(attribute, value, platform: str) -> str:
         from netops_admin.switch_values import vlan_numbers, vlan_text
         return _cs.request__vlans(value, vlan_numbers, vlan_text)
     if attribute.type == "name-list":
-        if _junos.request__canonical_value(platform, name, value):
-            return " ".join(sorted(value))
+        names = _junos.request__canonical_names(platform, name, value)
+        if names is not None:
+            return names
         names = family_answer(platform, "canonical_name_list", platform, name, value)
         if names is not None:
             return names
@@ -323,16 +336,14 @@ def canonical_value(attribute, value, platform: str) -> str:
     if len(value) > attribute.max_length:
         raise Rejected(["attribute %s is longer than %d characters" % (name, attribute.max_length)],
                        reason_codes=[VALUE_INVALID])
-    if attribute.type == "text" and (platform, name) in UNICODE_TEXT:
-        if not value.isprintable() or "?" in value or value != value.strip():
+    is_valid = _text_validators().get((platform, name)) if attribute.type == "text" else None
+    if is_valid is not None:
+        if not is_valid(value):
             raise Rejected(["attribute %s may hold printable characters only, without '?' and without leading or "
                             "trailing spaces" % name], reason_codes=[VALUE_INVALID])
     elif _junos.request__description(attribute, platform, name):
         _junos.request__text_value(value)
-    elif attribute.type == "text" and platform in QUOTED_TEXT_PLATFORMS:
-        if not QUOTED_TEXT_VALUE.fullmatch(value):
-            raise Rejected(["attribute %s may hold printable ASCII only" % name], reason_codes=[VALUE_INVALID])
-    elif not TEXT_VALUE.fullmatch(value):
+    elif not _operations().quoted_text(attribute, platform, value) and not TEXT_VALUE.fullmatch(value):
         raise Rejected(["attribute %s may hold printable ASCII only, without quotes or backslashes" % name],
                        reason_codes=[VALUE_INVALID])
     if attribute.pattern is not None and not attribute.pattern.fullmatch(value):

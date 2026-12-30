@@ -16,6 +16,7 @@ FORTILINK_FIELDS = ("controller", "serial")
 # Core's auditor-only platform; the Auditor registers it in platforms.PLATFORMS together with its
 # rule catalog (until then `collect` refuses it for want of a catalog, collect.collect_ssh reads it).
 FORTISWITCH = "fortiswitch"
+PUBLIC_KEY_PLATFORMS = frozenset({"fortiadc"})
 FORTISWITCH_SERIAL = re.compile(r"S[0-9A-Z]{11,15}")
 # The switch inherits address, port and pin of its controller; it repeats none of them.
 INHERITED_FIELDS = ("address", "port", "host_key_fingerprint", "host_key", "legacy_ssh")
@@ -28,6 +29,10 @@ class FortiLink:
     controller: str
     serial: str
     known_switches: tuple = ()
+
+
+def inherited_target(platform) -> bool:
+    return platform == FORTISWITCH
 
 
 def _checked_fortilink(where: str, entry, channel, value):

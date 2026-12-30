@@ -61,6 +61,28 @@ STP_ROW = re.compile(r"^(?:VLAN[0-9]{4}|MST[0-9]+)\b")
 PHYSICAL = tuple(long for long, _ in IOS_PORT_NAMES if long not in ("Vlan", "Loopback", "Serial"))
 
 
+def identity_capabilities(protocol, capabilities):
+    """Translate confirmed CDP roles to enabled capabilities for the port check."""
+    if protocol != "cdp":
+        return capabilities
+    roles = set(capabilities)
+    enabled = set()
+    if roles & {"switch", "bridge"}:
+        enabled.add("bridge")
+    if "router" in roles:
+        enabled.add("router")
+    if enabled:
+        return enabled
+    if "phone" in roles:
+        return {"telephone"}
+    if "trans-bridge" in roles:
+        # Discovery already confirmed the AP platform for a standalone Trans-Bridge.
+        return {"wlan ap"}
+    if "host" in roles:
+        return {"station"}
+    return enabled
+
+
 class Unreadable(Exception):
     """A step of the reading failed; the text names the step and the reason."""
 

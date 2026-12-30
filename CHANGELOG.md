@@ -1,5 +1,31 @@
 # NetOps changelog
 
+## 1.0.31 - 2026-12-30
+
+Helper can check DHCP capacity on FortiGate, trace sessions and persistence entries to a FortiADC real server and verify the FortiSwitch uplink of a FortiAP. See the [release notes](release/notes-1.0.31.md) and [dated checks](docs/verified-support.md#device-checks-in-netops-1031).
+
+### Changes that need attention in 1.0.31
+
+- **Clean installation.** Stop 1.0.30 and [transfer its export](docs/transfer.md) into an empty installation before first start. Skip `init`. All 946 bindings matched for identical inputs. The export excludes enrollments, so re-enroll each imported Admin device with `admin enroll`.
+- **Rollback.** Keep the source image, files, key, volume, journal and local audit records. For syslog preserve the receiver archive. Before the first target change, stop the target and [restart the unchanged source](docs/quickstart-1.0.md#rollback).
+- **Read budgets.** Each diagnostic below has 55 seconds including cleanup. Check existing Wi-Fi query permissions and inventories. They can enable the two extra reads automatically.
+
+### Helper
+
+- [FortiGate DHCP](docs/helper-configuration.md#fortigate-dhcp-range-usage) adds `dhcp_range_usage` to the catalogue returned by `read_query_catalog`. Enable both source queries too. Each range counts the union of active leases, exclusions and reservations. Unreliable inputs leave estimates out.
+- [FortiADC](docs/helper-configuration.md#fortiadc-sessions-and-persistence-by-real-server) adds optional `real_server` to `fortios_diagnostics` for `session_list` and `persistence_list`. Matching is exact and case-sensitive before `count`. Check cleanup and completeness before using the rows.
+- [Wi-Fi triage](docs/helper-configuration.md#fortiap-uplink-in-wi-fi-triage) checks reciprocal LLDP and statistics before reporting the AP port. With port checks each page reserves 9 reads without REST or 17 with REST. An unconfirmed port sets `complete=false` independently of the RF verdict.
+
+### Internal changes and fixes
+
+The remaining vendor rules moved into the [seven Core plugins](docs/architecture-1.0.md#vendor-plugins) without changing behavior. The [API declaration](release/acceptance/api-changes-1.0.30-1.0.31.json) separates the functional changes from that move.
+
+- Helper records `speedtest` by name in the audit journal.
+- Auditor applies the existing byte limit after canonical UTF-8 conversion of Ruckus snapshots.
+- Gateway help describes delegated collection for the allowed catalogue without changing access.
+- The Wi-Fi qualification comment refers to the plugin's measured identities.
+- Transfer tests cover all nine combinations of Cisco IOS, IOS XE and NX-OS with Helper, Auditor and Admin.
+
 ## 1.0.30 - 2026-12-29
 
 Cisco IOS, IOS XE and NX-OS now use a native Core plugin. Route comparisons show changes to individual paths, live topology can read more of each device and the Linux audit accounts for continued rsyslog comments. See the [release notes](release/notes-1.0.30.md) for installation and the measured limits.

@@ -241,12 +241,13 @@ def test_state_validation_and_write_order(monkeypatch, tmp_path):
     state.Store.save_baseline(store, "device", digest, digest, pending="1" * 32, cisco_inventory=inventory)
     document = write.call_args.args[1]
     assert list(document) == ["device", "accounts", "trust", "fp_version", "pending_trust_change", "cisco_inventory"]
-    assert state._baseline_valid(document) and state._cisco_inventory_valid(inventory)
+    layer = registry.layer(Family.CISCO, "plan.aread")
+    assert state._baseline_valid(document) and layer.state___cisco_inventory_valid(document["cisco_inventory"])
     assert not state._baseline_valid(dict(document, cisco_inventory=dict(inventory, names=["b", "a"])))
     before = dict(accounts=digest, names=["user"], configured=[])
     after = dict(accounts=digest, names=["user"], target=digest)
     op = dict(device="device", change_id="id", request_id="request", status="running", cisco_before=before, cisco_after=after)
-    assert state._operation_valid(op, "id") and state._cisco_transition_valid(before, before=True)
+    assert state._operation_valid(op, "id") and layer.state___cisco_transition_valid(op["cisco_before"], before=True)
     assert not state._operation_valid(dict(op, cisco_after=before), "id")
     assert not state._operation_valid(dict(op, cisco_before=after), "id")
 

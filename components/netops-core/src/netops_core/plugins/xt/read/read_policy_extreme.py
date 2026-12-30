@@ -15,6 +15,23 @@ from netops_core.read.query import Slot
 
 from .query_catalog import catalog_fabric_engine, extreme
 
+auth__ADMIN_BOUNDED_PLATFORMS = ("fabric_engine",)
+inventory__CONFIG_ONLY_ADMIN_PROFILES = ("exos",)
+inventory__ADMIN_BOUNDED_PLATFORMS = (*auth__ADMIN_BOUNDED_PLATFORMS, *inventory__CONFIG_ONLY_ADMIN_PROFILES)
+TOKEN_PATTERNS = {
+    "extreme_physical_port": re.compile(
+        r"[1-9][0-9]{0,2}(?:(?::[1-9][0-9]{0,2}){1,2}|"
+        r"/[1-9][0-9]{0,2})?"
+    ),
+}
+FABRIC_INVENTORY = {
+    "fabric_engine_port": "interfaces", "fabric_engine_vrf": "vrfs",
+    "fabric_engine_vlan": None, "fabric_engine_mlt": None,
+    "fabric_engine_account": None, "fabric_engine_syslog_host": None,
+}
+INTERFACE_INVENTORY = dict.fromkeys(TOKEN_PATTERNS, "interfaces")
+LOG_WINDOW_KINDS = ("exos_log_source", "exos_log_severity")
+LOG_INVENTORY = dict.fromkeys(LOG_WINDOW_KINDS)
 DNS_NAME_PLATFORMS = frozenset({"exos"})
 LOG_RANGE_QUERIES = frozenset({("exos", extreme.LOG_HISTORY)})
 

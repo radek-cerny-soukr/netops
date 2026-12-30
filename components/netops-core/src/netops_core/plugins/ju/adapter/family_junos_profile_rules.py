@@ -5,6 +5,7 @@ profiles.py keeps the order of the checks and asks for a rule by its name at a f
 from __future__ import annotations
 
 PLATFORMS = frozenset(("junos",))
+ACCOUNT_LIST_PLATFORMS = ("junos",)
 
 
 def aaa_target(platform, table):

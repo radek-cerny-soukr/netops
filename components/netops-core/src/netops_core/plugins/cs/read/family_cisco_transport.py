@@ -127,3 +127,11 @@ def require_log_clock(platform: str, query: str, auth) -> None:
 
     if platform in {"cisco_ios", "cisco_xe"} and query == XE_LOG_HISTORY:
         auth.require_ssh_query(platform, "clock")
+
+
+def validate_stream(platform, command, consumer, captured, *, streams, capture_consumer):
+    """The fixed IOS capture needs its exact receiver even when it is callable."""
+    if consumer is not None and (not (captured or streams(platform)) or not callable(consumer)
+                                 or captured and not capture_consumer(command, consumer, platform)):
+        raise ValueError('streaming is supported only for FortiOS, FortiADC and Extreme Switch Engine (EXOS) exec reads '
+                         'and the fixed Cisco IOS configuration capture')

@@ -193,6 +193,8 @@ def _schema_read(normalized: dict[str, Any]) -> None:
 
 def _diagnostics(normalized: dict[str, Any], rules: OptionRules) -> dict[str, Any]:
     recipe = normalized["recipe"]
+    if normalized.get("real_server") is not None and recipe not in fortiadc_diagnostics.STATE_RECIPES:
+        raise _refuse("real_server", fortiadc_diagnostics.REAL_SERVER_HINT)
     if recipe == fortios_diagnostics.SPEEDTEST:
         forbidden = {"vdom", "health_check", "source_port", "protocol", "since", "until", "start_line",
                      "log_category", "log_subtype", "log_action", "policy_id", "sniffer_filter"}
@@ -223,7 +225,7 @@ def _diagnostics(normalized: dict[str, Any], rules: OptionRules) -> dict[str, An
         return normalized
     if recipe == fortiadc_diagnostics.PACKET_CAPTURE:
         return _adc_capture(normalized, rules)
-    if recipe in ("session_list", "persistence_list"):
+    if recipe in fortiadc_diagnostics.STATE_RECIPES:
         return _adc_state(normalized)
     if recipe not in _FORTIOS_RECIPES:
         raise _refuse('recipe', 'Use a diagnostic recipe listed in the tool schema')
@@ -269,6 +271,8 @@ def _adc_capture(normalized: dict[str, Any], rules: OptionRules) -> dict[str, An
 
 
 def _adc_state(normalized: dict[str, Any]) -> dict[str, Any]:
+    if not fortiadc_diagnostics.valid_real_server(normalized.get("recipe"), normalized.get("real_server")):
+        raise _refuse("real_server", fortiadc_diagnostics.REAL_SERVER_HINT)
     if (not isinstance(normalized["address"], str) or _ADC_NAME.fullmatch(normalized["address"]) is None
             or normalized["interface"] != "" or normalized.get("vdom") is not None
             or normalized.get("since") is not None or normalized.get("until") is not None

@@ -14,7 +14,16 @@ if TYPE_CHECKING:
     from netops_core.firmware_warnings import FirmwareRecords
 
 FAMILY: Family = Family.JUNIPER
+BOUND_PROFILE_SYSTEMS = ("juniper_junos",)
 LAYERS = ("identity", "read", "disclosure", "audit", "adapter", "plan")
+
+ROLE_LAYER_NAMES = {
+    Role.AUDITOR: {
+        "audit.collect_role": None,
+        "audit.cli_role": None,
+        "audit.disclosure_role": "audit.uaudit",
+    },
+}
 
 
 def module(name: str) -> ModuleType:
@@ -113,6 +122,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.ju.disclosure.disclosure_strict.tables.junos as found
     elif name == "disclosure.kmask":
         import netops_core.plugins.ju.disclosure.kmask as found
+    elif name == "disclosure.marker_rules":
+        import netops_core.plugins.ju.disclosure.marker_rules as found
     elif name == "identity.ksys":
         import netops_core.plugins.ju.identity.ksys as found
     elif name == "plan.aplan":
@@ -173,6 +184,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.ju.read.hcfg as found
     elif name == "read.hdiag":
         import netops_core.plugins.ju.read.hdiag as found
+    elif name == "read.history_rules":
+        import netops_core.plugins.ju.read.history_rules as found
     elif name == "read.hpage":
         import netops_core.plugins.ju.read.hpage as found
     elif name == "read.hport":

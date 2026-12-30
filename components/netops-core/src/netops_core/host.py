@@ -279,6 +279,88 @@ class HelperHost(Protocol):
     wifi_parse: HelperWifiParse
 
 
+# Per-call views are separate from the process host. No reader or target is cached.
+@dataclass(frozen=True, slots=True, repr=False)
+class SessionServices:
+    """One reader. The operation and open_session contexts own their respective cleanup."""
+
+    resolve: Callable
+    open_session: Callable[..., AbstractContextManager]
+    shell: Callable
+    operation: Callable[..., AbstractContextManager]
+    current: Callable
+    read: Callable
+    check_identity: Callable
+    scope_of: Callable
+    context_read: Callable
+    vdom_read: Callable
+    global_read: Callable
+    read_timeout: Callable
+    timeout_seconds: float
+    charge_command: Callable
+    mark_attempt: Callable
+    cli_refused: Callable
+    output_status: Callable
+    clock: Callable[[], float]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class RestServices:
+    """A budgeted group of audited reads and its presentation services."""
+
+    rest_result: Callable
+    clients_result: Callable
+    sanitize_object: Callable
+    redact: Callable
+    now: Callable[[], str]
+    validate: Callable
+    page: Callable
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class PageServices:
+    """One SSH page, with eviction confined to the current cache key."""
+
+    output_status: Callable
+    cli_refused: Callable
+    strip_controls: Callable
+    redact: Callable
+    redact_log: Callable
+    discard: Callable[[], None]
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class TableParsers:
+    """Read-only table parsers and row helpers."""
+
+    parse: Callable
+    record: Callable
+    lines: Callable
+    scan: Callable
+    port: Callable
+    normalize_mac: Callable
+    neighbor_line: Callable
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class LocateReaders:
+    """The approved table reader and the current operation's membership context."""
+
+    read: Callable
+    vdom_read: Callable
+    membership: Callable
+    holder: dict
+
+
+@dataclass(frozen=True, slots=True, repr=False)
+class DiagnosticReaders:
+    """Context readers bound to the diagnostic step's command and sequence."""
+
+    global_read: Callable
+    vdom_read: Callable
+    holder: dict | None
+
+
 # Auditor (U) --------------------------------------------------------------------------
 
 @runtime_checkable

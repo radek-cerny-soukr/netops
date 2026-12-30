@@ -234,6 +234,9 @@ def test_registry_has_exact_profile_and_composite_keysets() -> None:
     assert len(project) == len(catalog["linux"])
     assert len(behind_login) == sum(len(catalog[profile]) for profile in RENDERER.LOGIN_PROFILES)
     assert all(record["source_ids"] for record in vendor)
+    reads = registry["queries"]
+    assert reads["fortinet/dhcp_range_usage"]["source_ids"] == (
+        reads["fortinet/dhcp_reservations"]["source_ids"] + reads["fortinet/dhcp_leases_all"]["source_ids"])
     assert all(not record["source_ids"] for record in project)
     assert all(record["source_note"] == RENDERER.PROJECT_NOTE for record in project)
     assert all(record["source_ids"] for record in behind_login)

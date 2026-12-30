@@ -4,6 +4,13 @@ A hook that answers None says the rule is not of Linux. `s` holds the services o
 from __future__ import annotations
 
 
+def optional_fields():
+    return {'linux': {'interface': {'vlan_id', 'trunk'},
+                      'ip_interface': {'admin_status'},
+                      'neighbor_l3': {'vlan_id'},
+                      'system_support': {'system', 'version', 'major', 'base', 'build', 'network_manager', 'problem'}}}
+
+
 def table_request(s, ask):
     if ask.profile == 'linux' and ask.table == 'interface' and ask.interface is not None:
         if any(value is not None for value in (ask.vlan_id, ask.mac, ask.ip, ask.managed_switch)):

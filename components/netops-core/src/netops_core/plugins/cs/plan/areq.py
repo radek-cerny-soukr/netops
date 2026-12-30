@@ -17,7 +17,7 @@ config__PLATFORM_NAMES = {"ios": "Cisco IOS", "iosxe": "Cisco IOS XE", "nxos": "
 
 
 def config__opt_in(data, name, table, _require):
-    if table in config__CISCO_OPT_IN:
+    if table in config__OPT_IN_TABLES:
         _require(data["platform"] in ("ios", "iosxe", "nxos"),
                  "device %s: %s is a Cisco table" % (name, table),
                  field='config.devices[].opt_in', code='opt-in')

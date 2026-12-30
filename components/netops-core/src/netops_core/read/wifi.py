@@ -1,7 +1,7 @@
 """Family-neutral Wi-Fi read helpers (Core part, pure functions).
 
 Holds only the general conversions (line splitting, integers, MAC, local time, yes/no), the common
-result shape, the log-description classifier and the query dispatch. The FortiOS grammar (WTP
+result shape and the query dispatch. The FortiOS grammar (WTP
 headers, key names, the `execute log display` text) lives in netops_core.plugins.ft.read.wifi.
 
 Every parser returns {"records": [...], "unparsed": [line numbers]}: a line the parser does not
@@ -65,24 +65,11 @@ def _yes_no(value: str) -> bool:
 
 
 def classify_logdesc(logdesc: str, reason: str = "", status: str = "", action: str = "") -> str:
-    """Event class from the log description; only descriptions measured on the device are certain."""
-    text = " ".join((logdesc, reason, status, action)).lower()
-    if text.startswith("rogue ap") or "rogue" in text:
-        return "rogue_ap"
-    error = any(word in text for word in ("fail", "reject", "denied", "timeout", "no server response", "invalid", "unable", "error")) or status.lower() in {"failed", "failure", "deny"}
-    if "dhcp" in text:
-        return "client_error" if error or re.search(r"\bnak\b", text) else "client_dhcp"
-    if not any(word in text for word in ("client", "station", "auth", "handshake")):
-        return "other"
-    if any(word in text for word in ("disassociat", "deauthenticat", "disconnect", "left", "removed", "deleted")):
-        return "client_disconnect"
-    if error:
-        return "client_error"
-    if "roam" in text:
-        return "client_roam"
-    if any(word in text for word in ("associat", "authenticat", "connected", "joined", "ip address", "added", "handshake succeeded", "handshake successful", "handshake completed")):
-        return "client_connect"
-    return "client_other"
+    """Keep the original callable shared with Helper without loading a plugin during import."""
+    from netops_core import registry
+    from netops_core.api import Family
+
+    return registry.layer(Family.FORTINET, "read.wifi_parsers").classify_logdesc(logdesc, reason, status, action)
 
 
 def summarize(query: str, text: str, parsers: dict[str, Callable[[str], dict[str, Any]]]) -> dict[str, Any]:

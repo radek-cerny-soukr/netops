@@ -15,20 +15,20 @@ from netops_core.transport_read import PlannedCostExceeded
 from netops_core import transport_read
 
 from . import engine as _engine
-from . import plugin_host
-from . import family_fortinet_tables
+from . import deferred, plugin_host
 from .auth import TargetAuth
 from . import normalization
 
 _audit_device_call = _engine._audit_device_call
 
 # The families that have steps of their own here, as in engine_tables.py. The order of the steps stays here.
-_ROLE_STEPS = dict.fromkeys(family_fortinet_tables.PLATFORMS, family_fortinet_tables)
+_planned_steps = deferred.once(lambda: plugin_host.family_layer("fortinet", "read.planned").OverviewSteps)
+_role_steps = deferred.once(lambda: dict.fromkeys(_planned_steps().PLATFORMS, _planned_steps()))
 _PLUGIN_STEPS = {"exos": "read.table_read_extreme", "fabric_engine": "read.table_read_extreme",
                  "ruckus_unleashed": "read.table_read_ruckus"}
 # Lambdas, because every function defined in a part is a name that engine.py hands out.
 _family = lambda platform: (  # noqa: E731
-    plugin_host.family_layer(platform, _PLUGIN_STEPS[platform]) if platform in _PLUGIN_STEPS else _ROLE_STEPS.get(platform))
+    plugin_host.family_layer(platform, _PLUGIN_STEPS[platform]) if platform in _PLUGIN_STEPS else _role_steps().get(platform))
 # What the family of the platform does at this point of the read, or None.
 _family_step = lambda platform, name: (  # noqa: E731
     getattr(family, name) if (family := _family(platform)) is not None and platform in family.STEPS.get(name, ()) else None)
@@ -51,7 +51,7 @@ def _check_planned_source(profile, query, parameters, transport="ssh", *, used=T
 def _record_planned_scope(profile, query, parameters, result, *, transport="ssh"):
     active = _engine._PLANNED_SOURCES.get()
     if active is not None and (step := _family_step(profile, "record_planned_scope")) is not None:
-        step(_engine, active, profile, query, parameters, result, transport)
+        step(_engine._triage_plan, active, profile, query, parameters, result, transport)
 
 
 def _active_read_budget():
@@ -100,7 +100,7 @@ def _overview_ssh(auth, spec, scope):
         diagnose_refused=_engine._fortiadc_diagnose_refused, redact_output=_engine._redact_output, triage_read=_engine._triage_read,
         bind_scope=lambda value: _engine._bind_read_context(_engine._TRIAGE_SCOPE, value))
     if (step := _family_step(auth.ssh_platform, "overview_ssh")) is not None:
-        return step(_engine, auth, spec, scope, host)
+        return step(_engine._triage_plan, auth, spec, scope, host)
     return transport_read.overview_ssh(auth, spec, scope, host=host)
 
 
@@ -144,16 +144,18 @@ def _read_planned_ssh(auth, arguments):
         else:
             _, _, status = _engine._check_identity(auth, profile, _engine.read_from_device)
             if (step := _family_step(profile, "planned_scope")) is not None:
-                found, refusal = step(_engine, auth, query, status)
+                found, refusal = step(_engine._planned_ft, auth, query, status)
                 if refusal is not None:
                     return refusal
                 scope["scope"] = found
     result = _engine._overview_ssh(auth, spec, scope)
     if (step := _family_step(profile, "planned_result")) is not None:
-        result = step(_engine, result, scope.get("scope"))
+        result = step(_engine._planned_ft, result, scope.get("scope"))
     _engine._record_planned_scope(profile, query, arguments.get("parameters"), result)
     if (step := _family_step(profile, "planned_membership")) is not None:
-        step(_engine, profile, result)
+        step(_engine._planned_ft, profile, result,
+             membership_query=lambda: plugin_host.capability("fortios_vdom.MEMBERSHIP_QUERY", "fortinet", services=()),
+             check_source=_engine._check_planned_source, record_scope=_engine._record_planned_scope)
     return result
 
 

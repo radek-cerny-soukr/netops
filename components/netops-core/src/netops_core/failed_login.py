@@ -42,7 +42,7 @@ from .api import Family
 from .disclosure import failed_logins
 from .disclosure.failed_logins import (  # noqa: F401  (names of this module before 1.0.24)
     COMMON_NAMES, PLACEHOLDERS, PSEUDONYM, REASONS, VISIBLE, Decision, LinePattern, Result, is_placeholder)
-from .platforms import MANIFEST, PlatformError, normalize
+from .platforms import PlatformError, normalize
 
 
 # The anonymized fixtures widen the spaces after replaced tokens, so no pattern relies on one space.
@@ -76,18 +76,12 @@ _OPENSSH = (
 )
 
 
-def _login(platform):
-    declared = registry.login_patterns(platform)
-    if declared is None and platform in MANIFEST and MANIFEST[platform].vendor == "cisco":
-        return registry.layer(Family.CISCO, "identity.ksys").LOGIN_PATTERNS.get(platform)
-    return declared
-
-
 def __getattr__(name):
-    # Expose the Cisco plugin's login tables through the existing module attributes.
+    # Keep the historical catalog order without duplicating platform assignments.
     if name == "CATALOG":
-        rows = registry.layer(Family.CISCO, "identity.ksys").LOGIN_PATTERNS
-        return {"linux": _OPENSSH, **{os: row[0] for os, row in rows.items()}}
+        tables = (registry.layer(Family.LINUX, "identity.login_patterns").LOGIN_PATTERNS,
+                  registry.layer(Family.CISCO, "identity.ksys").LOGIN_PATTERNS)
+        return {os: row[0] for rows in tables for os, row in rows.items()}
     if name in {"_ACCOUNTS", "IOS_NAME_LENGTH"}:
         return getattr(registry.layer(Family.CISCO, "identity.ksys"), name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
@@ -101,11 +95,8 @@ def _platform(platform) -> Optional[str]:
 
 
 def patterns(platform) -> tuple:
-    os = _platform(platform)
-    declared = _login(os)
-    if declared is not None:
-        return declared[0]
-    return _OPENSSH if os == "linux" else ()
+    declared = registry.login_patterns(_platform(platform))
+    return declared[0] if declared is not None else ()
 
 
 def successful_logins(platform, text: str) -> frozenset:
@@ -133,8 +124,7 @@ def _prefixed(pattern):
 
 def account_names(platform, text: str) -> frozenset:
     """Local account names of a saved configuration (casefolded); empty for unknown platforms."""
-    os = _platform(platform)
-    declared = _login(os)
+    declared = registry.login_patterns(_platform(platform))
     return failed_logins.account_names(declared[1] if declared is not None else None, text)
 
 

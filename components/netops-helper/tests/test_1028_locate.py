@@ -14,8 +14,7 @@ PLUGINS = Path(importlib.import_module("netops_core.plugins").__file__).parent
 COMMON = ("engine_locate", "locate", "locate_wifi", "endpoint_worker")
 FILES = {
     "cisco": PLUGINS / "cs/read/family_cisco_locate.py",
-    "fortinet": SOURCE / "family_fortinet_locate.py",
-    "fortinet plugin": PLUGINS / "ft/read/locate.py",
+    "fortinet": PLUGINS / "ft/read/locate.py",
     "exos": PLUGINS / "xt/read/locate_exos.py",
     "linux": PLUGINS / "lx/read/locate_linux.py",
     "ruckus": PLUGINS / "ru/read/locate_ruckus.py",
@@ -23,9 +22,9 @@ FILES = {
 # What each family did inside the common functions before the move.
 MOVED = {
     "cisco": ("def c9800_client", "def c9800_port", "CONTROLLER_IMAGE", "c9800_client_detail", "bounded_queries"),
-    "fortinet": ("exec.FortinetReader", "fortios_vdom.contextual", "_vdom_context_read", "fortiswitch_ports.read_vlan",
-                 '"locate_scope"', '"strip_redrawn_echo"', "fortios_vdom.VdomRefused", "('resolve_name',", "('verify_lease',"),
-    "fortinet plugin": ("def _enrollment", "_LEASE_HEADER", "_LEASE_EXPIRY", "def _lease_rows"),
+    "fortinet": ("exec.FortinetReader", "fortios_vdom.contextual", "readers.vdom_read", "fortiswitch_ports.read_vlan",
+                 '"locate_scope"', '"strip_redrawn_echo"', "fortios_vdom.VdomRefused", "('resolve_name',", "('verify_lease',",
+                 "def _enrollment", "_LEASE_HEADER", "_LEASE_EXPIRY", "def _lease_rows"),
     "exos": ("33.6.1.14", "exos_exit_250", "'dns_lookup'", "'lag_summary'"),
     "linux": ("'bridge_fdb'", "host-facing interface"),
     "ruckus": ("def ruckus_read(", "summarize_ruckus", "def _ruckus_candidate", "'access_points'"),

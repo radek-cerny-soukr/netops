@@ -60,6 +60,9 @@ def test_engine_operations_select_a_unique_helper_binding():
     for call in (node for node in ast.walk(tree) if isinstance(node, ast.Call)):
         owner = owners.get(call)
         callee = ast.unparse(call.func).removeprefix("_engine.").removeprefix("engine.")
+        if callee == "partial" and len(call.args) > 1 and isinstance(call.args[1], ast.Constant):
+            callee = ast.unparse(call.args[0])
+            call = ast.Call(func=call.args[0], args=call.args[1:], keywords=call.keywords, lineno=call.lineno)
         if callee in prefixes:
             name = prefixes[callee] + literal_name(call)
             platforms = ("fortinet",)
@@ -71,14 +74,17 @@ def test_engine_operations_select_a_unique_helper_binding():
             if callee == "plugin_host.plugin_call" and owner == "_ft_call":
                 continue
             name = literal_name(call)
-            profile = call.args[2 if callee == "_ft_call" else 1]
-            platforms = (profile.value,) if isinstance(profile, ast.Constant) else ("fortinet", "fortiadc")
+            profiles = call.args[2 if callee == "_ft_call" else 1:]
+            platforms = ((profiles[0].value,) if profiles and isinstance(profiles[0], ast.Constant)
+                         else ("fortinet", "fortiadc"))
         else:
             continue
         for profile in platforms:
             operation = Operation(Role.HELPER, registry.aliases.get(profile, profile), name)
             assert registry.select(operation).role == Role.HELPER
             checked.add((profile, name))
+    assert {("fortiadc", "config.verify_identity"), ("fortinet", "wifi_reads.wifi_get"),
+            ("fortinet", "triage_plan.triage_vpn_plan"), ("fortinet", "vdom_tables.vdom_scoped_table")} <= checked
     assert ("fortinet", "ssh_result.fortigate_interface_samples") in checked
     assert {("fortinet", "ssh_page.page"), ("fortiadc", "ssh_page.page")} <= checked
 

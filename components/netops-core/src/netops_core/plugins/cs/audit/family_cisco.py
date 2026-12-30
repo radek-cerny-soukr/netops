@@ -26,7 +26,9 @@ def ssh_steps(RUNNING, SNMP_USERS):
 
 
 # The original collection entry point reads this mapping before the role supplies its steps.
-SSH_STEPS = ssh_steps("show running-config", SSHStep("show snmp user", section="snmp users"))
+RUNNING = "show running-config"
+SNMP_USERS = SSHStep("show snmp user", section="snmp users")
+SSH_STEPS = ssh_steps(RUNNING, SNMP_USERS)
 IOS_HEADER = re.compile(r"Building configuration\.\.\.\s*\n\s*Current configuration\s*:\s*[1-9][0-9]* bytes[ \t]*\n")
 NXOS_FULL_ROLES = frozenset({"network-admin", "vdc-admin"})
 NXOS_VERSION = re.compile(r"[0-9]+\.[0-9]+\([0-9A-Za-z.]+\)\S*")

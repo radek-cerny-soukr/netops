@@ -18,6 +18,35 @@ def port(interface):
     return interface
 
 
+def request(interface, *, normalize_port):
+    filters = {}
+    if interface is not None:
+        filters['port'] = normalize_port(port(interface))['name']
+    return QUERY, {}, filters
+
+
+def read_cost(profile):
+    """Reserve the complementary TX read even if RX eventually fails."""
+    return profile in PROFILES
+
+
+_EXOS_PROMPT = re.compile(r'(?:\* )?[\w.-]+\.\d+ [#>]\s*')
+
+
+def metadata(value, *, other):
+    return value.startswith('show ') or _EXOS_PROMPT.fullmatch(value) or other(value)
+
+
+def optics_payload(platform, query, text, parameters, *, transceiver, environment):
+    if platform not in PROFILES:
+        return {}
+    if query == "interface_transceiver":
+        return {"optics": transceiver(text, str((parameters or {}).get("interface", "")))}
+    if query == "temperature":
+        return {"environment": environment(text)}
+    return {}
+
+
 def read_errors(result, fetch, counters):
     return exos_ports.read_errors(result, fetch, counters)
 

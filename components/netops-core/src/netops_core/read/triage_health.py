@@ -1,9 +1,12 @@
 """Common triage coverage and text conversions."""
 
+from collections.abc import Set
+from dataclasses import dataclass
 from datetime import timezone
 import re
 
-from netops_core.api import Unparsed
+from netops_core import registry
+from netops_core.api import Family, Unparsed
 
 FAULT_FOUND = "fault_found"
 NO_FAULT = "no_fault_in_checked_data"
@@ -34,18 +37,53 @@ def key(label):
 _key = key
 
 
-REASONS = frozenset({"timeout", "truncated", "empty", "unsupported", "permission_denied",
-                     "device_cli_error", "transport_error", "unparsed", "not_applicable", "vdom_unverified",
-                     "vdom_membership_unverified", "vdom_admin_global_scope_unavailable"})
+_COMMON = frozenset({"timeout", "truncated", "empty", "unsupported", "permission_denied",
+                     "device_cli_error", "transport_error", "unparsed", "not_applicable"})
+
+
+def _extensions():
+    return registry.layer(Family.FORTINET, "read.health_parsers")
+
+
+@dataclass(frozen=True, slots=True, eq=False)
+class _Reasons(Set):
+    """The shared, immutable set is imported before any plugin may be loaded."""
+
+    base: frozenset[str] = _COMMON
+    _from_iterable = frozenset
+
+    def _all(self):
+        return self.base | _extensions().EXTRA_REASONS
+
+    def __or__(self, other):
+        # A parser can extend the set at module scope, before the registry is ready.
+        if not isinstance(other, Set):
+            return NotImplemented
+        return _Reasons(self.base.union(other))
+
+    def __contains__(self, value):
+        return value in self.base or value in _extensions().EXTRA_REASONS
+
+    def __iter__(self):
+        return iter(self._all())
+
+    def __len__(self):
+        return len(self._all())
+
+    def __hash__(self):
+        return hash(self._all())
+
+
+REASONS = _Reasons()
 
 
 def missing_read(step, answer, reasons=REASONS):
-    """The missing entry of a failed read; a transport failure and a read refused to a per-VDOM administrator
-    keep their class and fixed advice."""
+    """Keep fixed advice for transport failures and refusals designated by the plugin."""
     reason = answer.get("reason") if isinstance(answer, dict) else None
     item = {"step": step, "reason": reason if reason in reasons else "device_cli_error"}
-    if reason in ("timeout", "transport_error", "vdom_admin_global_scope_unavailable") and \
-            isinstance(answer.get("error_code"), str):
+    detail = reason in ("timeout", "transport_error") or (
+        reason not in _COMMON and reason in _extensions().DETAIL_REASONS)
+    if detail and isinstance(answer.get("error_code"), str):
         item.update(error_code=answer["error_code"], error=answer.get("error"))
     return item
 

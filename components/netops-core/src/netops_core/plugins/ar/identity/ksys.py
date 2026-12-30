@@ -1,6 +1,7 @@
 """Arista EOS connection evidence, login patterns and port selectors."""
 
 from netops_core.domain_ports import PortRules
+from netops_core.port_protection import CLI_PORT
 from netops_core.failed_login import _OPENSSH, _USERNAME, _prefixed
 from netops_core.firmware_warnings import FirmwareRecords, _MODEL, _VERSION, _one
 
@@ -36,3 +37,7 @@ def port_aliases() -> tuple[tuple[str, str], ...]:
 
 def port_rules() -> PortRules:
     return PortRules(aliases=port_aliases(), single_prefix="e")
+
+
+def port_pattern():
+    return CLI_PORT

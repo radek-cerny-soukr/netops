@@ -169,20 +169,12 @@ def _valid_account_fingerprints(document) -> bool:
                     for field in ("accounts", "trust")))
 
 
-def _cisco_inventory_valid(document):
-    return plugin_host.cisco_layer("plan.aread").state___cisco_inventory_valid(document)
-
-
 def _baseline_valid(document):
     return (isinstance(document.get("accounts"), str) and _valid_account_fingerprints(document)
             and plugin_host.cisco_layer("plan.aread").state___baseline_valid(document)
             and ("pending_trust_change" not in document
                  or isinstance(document["pending_trust_change"], str)
                  and CHANGE_NAME.fullmatch(document["pending_trust_change"]) is not None))
-
-
-def _cisco_transition_valid(document, *, before):
-    return plugin_host.cisco_layer("plan.aread").state___cisco_transition_valid(document, before=before)
 
 
 def _operation_valid(document, name: str) -> bool:
@@ -806,7 +798,6 @@ class Store:
     # passes without the admin gate only for such a file of the same switch and build (the saved file names only the
     # base release).  The newest RESTORE_POINTS entries are kept.
     RESTORE_POINTS = 64
-    RESTORE_POINT_FIELDS = ("sha256", "file", "system_mac", "system_type", "build")
 
     def _restore_points_path(self, device: str) -> Path:
         if not isinstance(device, str) or DEVICE_NAME.fullmatch(device) is None:
@@ -814,19 +805,14 @@ class Store:
         return _directory(self.root / "restore-points") / ("%s.exos.json" % device)
 
     def exos_restore_points(self, device: str) -> list:
-        path = self._restore_points_path(device)
-        document = self._document(path, ("device",), lambda found: found["device"] == device and isinstance(
-            found.get("points"), list) and all(isinstance(point, dict) and all(
-                isinstance(point.get(name), str) for name in self.RESTORE_POINT_FIELDS) for point in found["points"]))
-        return [] if document is None else document["points"]
+        return plugin_host._xt_module("adapter.exos_restore").restore_points(
+            device, self._restore_points_path(device), self._document)
 
     def record_exos_restore_point(self, device: str, point: dict) -> None:
         """Remember one saved file of the device; the caller holds the device lock."""
-        if set(point) != set(self.RESTORE_POINT_FIELDS) or not all(isinstance(value, str) for value in point.values()):
-            raise ValueError("invalid restore point")
-        points = [item for item in self.exos_restore_points(device) if item["sha256"] != point["sha256"]]
-        points = (points + [dict(point)])[-self.RESTORE_POINTS:]
-        write_atomic(self._restore_points_path(device), {"device": device, "points": points})
+        return plugin_host._xt_module("adapter.exos_restore").record_restore_point(
+            device, point, previous=self.exos_restore_points, path=self._restore_points_path,
+            write=write_atomic, limit=self.RESTORE_POINTS)
 
     def block(self, device: str, change_id: str, reason: str) -> None:
         write_atomic(self.blocks / ("%s.json" % device), {"device": device, "change_id": change_id, "reason": reason})

@@ -17,7 +17,8 @@ COMMON = ("engine_tables.py", "engine_overview.py")
 FILES = {
     "cisco": PLUGINS / "cs/read/family_cisco_tables.py",
     "eos": PLUGINS / "ar/read/family_eos_tables.py",
-    "fortinet": SOURCE / "family_fortinet_tables.py",
+    "fortinet": PLUGINS / "ft/read/tables_fortinet.py",
+    "planned": PLUGINS / "ft/read/planned.py",
     "junos": PLUGINS / "ju/read/family_junos_tables.py",
     "ruckus": PLUGINS / "ru/read/table_read_ruckus.py",
     "extreme": PLUGINS / "xt/read/table_read_extreme.py",
@@ -28,9 +29,10 @@ MOVED = {
               "_nxos_firmware", "_ios_xe_port_firmware", "add_reset_history", "def read_route_table", "route_fallback",
               "route_table_vrf", "'ip_interface_v6'"),
     "eos": ("mac_queries",),
-    "fortinet": ("_fortiadc_diagnose_advice", "vdom_membership_unverified", '"local_stp_state"',
-                 "LOCAL_SWITCH_INTERFACE_COMMAND", "fortios_vdom.VdomRefused", '_triage_plan("record_planned_scope"',
-                 '_planned_ft("planned_scope"', '"disabled_vdom_result"', '"membership_record"'),
+    "fortinet": ("s.diagnose_advice()", "vdom_membership_unverified", '"local_stp_state"',
+                 "LOCAL_SWITCH_INTERFACE_COMMAND", "s.refusal_type()", "diagnose_not_permitted"),
+    "planned": ('triage("record_planned_scope"', 'planned("planned_scope"', '"disabled_vdom_result"',
+                '"membership_record"', 'triage("overview_ssh"'),
     "junos": ("is_private_table_query", "PRIVATE_BINDINGS", "junos_non_els_source",
               "junos_non_els_identity_unqualified", "vlan_tag_join_not_enabled"),
     "ruckus": ("_read_ruckus_identity",),
@@ -58,11 +60,15 @@ def test_the_common_course_compares_no_platform():
     assert found == []
 
 
-def test_only_the_common_course_imports_the_family_steps():
+def test_family_steps_are_loaded_through_the_registry():
     names = {FILES[name].stem for name in ("cisco", "eos", "fortinet", "junos")}
     users = {path.name for path in SOURCE.rglob("*.py") for node in ast.walk(ast.parse(_text(path)))
              if isinstance(node, (ast.Import, ast.ImportFrom)) and any(name in ast.unparse(node) for name in names)}
-    assert users == set(COMMON)
+    assert not users
+    assert not (SOURCE / "family_fortinet_tables.py").exists()
+    for module, name in ((engine_tables, "fortinet"), (engine_overview, "planned")):
+        layer = plugin_host.family_layer("fortinet", "read." + FILES[name].stem)
+        assert module._family("fortinet") is (layer if name == "fortinet" else layer.OverviewSteps)
 
 
 @pytest.mark.parametrize("module", ("engine_tables", "engine_overview"))

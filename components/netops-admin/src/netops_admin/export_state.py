@@ -4,6 +4,7 @@ from pathlib import Path
 import stat
 from types import SimpleNamespace
 
+from . import plugin_host
 from .config import CONFIG_FIELDS, DEVICE_FIELDS, DEVICE_NAME
 from .state import Store
 
@@ -36,17 +37,11 @@ class _Journal(Store):
 
 def _armed(record, index):
     # A crash while installing or canceling a timer leaves its outcome uncertain.
-    if "pair_transactions" in record:
-        transaction = record["pair_transactions"][index]
-    else:
-        transaction = record.get("fabric_engine_transaction")
-    if transaction and transaction.get("mode") != "account":
-        return transaction["phase"] in {"arming", "armed", "applying", "verified", "canceling",
-                                        "unknown", "recovery_pending"}
-    if "linux_transaction" in record:
-        return record["linux_transaction"]["phase"] in {"staging", "armed", "writing", "reloaded",
-                                                        "login_verified", "confirming", "reverting",
-                                                        "awaiting_expiry", "restored"}
+    armed = plugin_host._xt_module("adapter.recover_extreme").export_armed(record, index)
+    if armed is None:
+        armed = plugin_host.lx_layer("adapter.transaction").export_armed(record)
+    if armed is not None:
+        return armed
     # ZoneFlex and host-side compensation have no on-device timer.
     guard = record.get("safeguard")
     if not guard or guard["fire_at"] == "none" or guard.get("install") in ("refused", "candidate-discarded"):

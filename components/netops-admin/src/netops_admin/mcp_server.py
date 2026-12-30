@@ -390,7 +390,7 @@ def admin_fortios_maintenance(device: str, action: str, request: dict[str, Any] 
     try:
         runtime = configured_runtime()
         body = {"device": device, "action": action, "request": request}
-        if action in ("status", "verify"):
+        if plugin_host.family_layer("fortios", "adapter.fortios_maintenance").without_preview(action):
             return execute.run_maintenance(runtime, device, action, request,
                                            expected_plan_sha256=expected_plan_sha256, change_id=change_id)
         if expected_plan_sha256 is None:
@@ -713,7 +713,7 @@ def _fabric_engine_pair(table, op, key, peers, reason, user_request, request_id,
         try:
             body = dict(table=table, op=op, key=key, peers=peers, reason=reason, user_request=user_request,
                         request_id=request_id, endpoint_impact=endpoint_impact)
-            first = peers[0].get("device") if isinstance(peers, list) and peers and isinstance(peers[0], dict) else None
+            first = fabric_engine_pair.approval_device(peers)
 
             def run():
                 requests = fabric_engine_pair.requests(**body)

@@ -11,6 +11,15 @@ from netops_core.platforms import MANIFEST
 FAMILY: Family = Family.ARISTA
 LAYERS = ("identity", "read", "disclosure", "audit", "adapter", "plan")
 OS = "arista_eos"
+BOUND_PROFILE_SYSTEMS = (OS,)
+
+ROLE_LAYER_NAMES = {
+    Role.AUDITOR: {
+        "audit.collect_role": None,
+        "audit.cli_role": None,
+        "audit.disclosure_role": "audit.uaudit",
+    },
+}
 
 
 def module(name: str) -> ModuleType:
@@ -91,8 +100,12 @@ def module(name: str) -> ModuleType:
         from .disclosure.disclosure_strict.grammars import arista_eos as found
     elif name == "disclosure.disclosure_strict.grammars.log_arista_eos":
         from .disclosure.disclosure_strict.grammars import log_arista_eos as found
+    elif name == "disclosure.eos_statements":
+        import netops_core.plugins.ar.disclosure.eos_statements as found
     elif name == "disclosure.kmask":
         from .disclosure import kmask as found
+    elif name == "disclosure.marker_rules":
+        import netops_core.plugins.ar.disclosure.marker_rules as found
     elif name == "identity.ksys":
         from .identity import ksys as found
     elif name == "plan.aplan":
@@ -157,6 +170,8 @@ def module(name: str) -> ModuleType:
         from .read import hcfg as found
     elif name == "read.hdiag":
         from .read import hdiag as found
+    elif name == "read.history_rules":
+        import netops_core.plugins.ar.read.history_rules as found
     elif name == "read.hpage":
         from .read import hpage as found
     elif name == "read.hport":

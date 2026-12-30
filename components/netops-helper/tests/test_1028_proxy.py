@@ -16,7 +16,7 @@ PLATFORMS = set(PLATFORM_MAP) | set(PLATFORM_MAP.values())
 GUESSED = {"exos", "arista_eos", "cisco_nxos", "cisco_ios"}
 FUNCTIONS = {
     "_refused_slot": set(), "_read_command": set(), "_config_diff_mode": set(), "_config_branch": set(),
-    "_authorize": set(), "_role_rate_cost": set(), "_validate_role_arguments": GUESSED,
+    "_authorize": set(), "_role_rate_cost": set(), "_validate_role_arguments": set(),
 }
 FAMILY_FILES = ("family_cisco_proxy", "family_eos_proxy", "family_junos_proxy")
 
@@ -29,11 +29,17 @@ def functions(path):
 @pytest.mark.parametrize("name", FUNCTIONS)
 def test_the_common_function_names_no_platform(name):
     parts = [functions(SOURCE / "proxy.py")[name]]
-    if name == "_validate_role_arguments":
-        parts.append(functions(Path(plugin_host.cs_layer("read.proxy").__file__))["guess_platform"])
     named = {node.value for part in parts for node in ast.walk(part)
              if isinstance(node, ast.Constant) and isinstance(node.value, str)}
     assert named & PLATFORMS == FUNCTIONS[name]
+
+
+def test_platform_guesses_belong_to_family_layers():
+    layers = (proxy._ar, proxy._extreme, plugin_host.cs_layer("read.proxy"))
+    named = {node.value for layer in layers
+             for node in ast.walk(functions(Path(layer.__file__))["guess_platform"])
+             if isinstance(node, ast.Constant) and isinstance(node.value, str)}
+    assert named & PLATFORMS == GUESSED
 
 
 def test_the_family_files_never_import_the_proxy():
@@ -232,3 +238,9 @@ def test_the_arguments_of_a_capture_keep_their_refusal(platform, changed, field)
     with pytest.raises(proxy.ToolArgumentsError) as caught:
         proxy._config_branch("config_read", arguments, None)
     assert caught.value.data["field"] == field
+
+
+def test_proxy_uses_slot_rules_without_duplicate_exports():
+    assert not hasattr(proxy, "SAFE_FORTIADC_OBJECT_VALUE")
+    assert not hasattr(proxy, "_canonical_fortios_interface")
+    assert proxy._SLOT_RULES.canonicalizers["fortios_interface"] is proxy._family.slots.canonical_fortios_interface

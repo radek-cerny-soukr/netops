@@ -4,6 +4,7 @@ The names of the engine are read through `_engine` at each use. Only engine.py i
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 
@@ -17,18 +18,17 @@ from . import engine as _engine
 from . import deferred, plugin_host
 from . import progress
 from .auth import TargetAuth
-from . import family_fortinet_tables
 from . import normalization
 
 _audit_device_call = _engine._audit_device_call
 
-# The families whose steps live in their own files: a file of the role by its PLATFORMS, a module of a plugin by its
-# platform here. STEPS of a family lists the platforms that each of its steps serves. The order of the steps stays here.
+# STEPS of each layer lists the platforms served at each point. The role keeps the order.
+_ft_steps = deferred.once(lambda: plugin_host.family_layer("fortinet", "read.tables_fortinet"))
 _cs_steps = deferred.once(lambda: plugin_host.cs_table_steps(
     family=_family, family_step=_family_step, table_step=_table_step, query_source=_engine,
     join_early=_table_join_early, join_late=_table_join_late, narrow=_table_narrow))
 _role_steps = deferred.once(lambda: {platform: family for family in (
-    _cs_steps(), plugin_host.ar_page()._TABLE_STEPS, family_fortinet_tables, plugin_host.ju_page()._TABLE_STEPS)
+    _cs_steps(), plugin_host.ar_page()._TABLE_STEPS, _ft_steps(), plugin_host.ju_page()._TABLE_STEPS)
     for platform in family.PLATFORMS})
 _PLUGIN_STEPS = {"exos": "read.table_read_extreme", "fabric_engine": "read.table_read_extreme"}
 # Lambdas, because every function defined in a part is a name that engine.py hands out.
@@ -54,8 +54,23 @@ def normalized_query(auth: TargetAuth, platform: str, query: str, table: str, pa
     """One authorized, identity-checked catalogue read, redacted before parsing."""
     from . import tables
     profile, command, _ = _engine._ssh_read_state(auth, platform, query, parameters)
-    # The state of this read, handed to the steps of the family.
+
+    def read_companion(command):
+        with _engine._scope_capture():
+            rc, output = _engine._verified_read(auth, profile, command)
+        return rc, _engine._redact_output(output, auth)
+
     services = plugin_host.junos_table_services() if profile in plugin_host.ju_page().PLATFORMS else None
+    if profile in _ft_steps().PLATFORMS:
+        # The host is cached, but the parser of this read must be the same as the final parse below.
+        services = SimpleNamespace(
+            tables=replace(plugin_host.table_parsers(), parse=tables.parse),
+            refusal_type=lambda: plugin_host.capability("fortios_vdom.VdomRefused", "fortinet", services=()),
+            refused_table=_engine._vdom_refused_table, diagnose_refused=_engine._fortiadc_diagnose_refused,
+            diagnose_advice=_engine._fortiadc_diagnose_advice, planned=_engine._planned_ft,
+            planned_active=lambda: _engine._PLANNED_SOURCES.get() is not None,
+            catalogue=plugin_host.read_catalogue, read_companion=read_companion,
+            output_status=normalization.output_status, capture_limit=lambda: _engine._SSH_CAPTURE_MAX_BYTES)
     p = SimpleNamespace(auth=auth, profile=profile, table=table, query=query, command=command, parameters=parameters,
                         tables=services.tables if services else tables)
 

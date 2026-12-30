@@ -52,6 +52,14 @@ from . import ntp_io, syslog_io
 from .reads import CLOCK, SUDO_PROBE, _b64, _read, _sudo, guards, own_file
 from ..plan import common as model
 
+def export_armed(record):
+    if "linux_transaction" not in record:
+        return None
+    return record["linux_transaction"]["phase"] in {"staging", "armed", "writing", "reloaded",
+                                                    "login_verified", "confirming", "reverting",
+                                                    "awaiting_expiry", "restored"}
+
+
 STATE_DIR = "/var/lib/netops-admin"
 UNIT_DIR = "/etc/systemd/system"
 GUARD_PREFIX = "netops-guard-"

@@ -6,6 +6,8 @@ The role keeps the order of the checks and calls these functions at the place of
 """
 from __future__ import annotations
 
+import re
+
 from netops_core import tools
 from netops_core.read.authorize import port_allowed, require
 
@@ -23,6 +25,33 @@ TRIAGE_PORT_PROFILES = tuple(TRIAGE_PORT)
 TRIAGE_PORT_KINDS = ("extreme_physical_port", "fabric_engine_port")
 LEASE_PROFILES = ("exos",)
 SWITCH_ENGINE_PROFILES = ("exos",)
+ROLE_PATTERNS = {
+    "extreme_physical_port": re.compile(
+        r"(?:[1-9][0-9]{0,2}(?::[1-9][0-9]{0,2}){0,2}|"
+        r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2})"
+    ),
+}
+TEMPLATE_KINDS = ("fabric_engine_port", "fabric_engine_vrf", "fabric_engine_vlan", "fabric_engine_mlt",
+                  "fabric_engine_account", "fabric_engine_syslog_host")
+
+
+def guess_platform(table):
+    if table in ("poe_budget", "poe_port", "optics_port", "port_utilization", "port_packets", "lacp_member"):
+        return "exos"
+    return None
+
+
+def vr_error(message):
+    # A vrf error belongs to the routing selector, not to the EXOS virtual router.
+    return re.search(r"\bvr\b", message) is not None
+
+
+def secondary_vlan_query(profile):
+    return "ports" if profile in SWITCH_ENGINE_PROFILES else None
+
+
+def locate_extra_reads(profile):
+    return int(profile in SWITCH_ENGINE_PROFILES)
 
 
 def check_triage_domain(profile, domain, services):

@@ -127,8 +127,12 @@ def without_object(lines, table, key, *, keep_vrf_default=False):
         yield line
 
 
+def is_literal_description(value: str) -> bool:
+    return bool(value) and not DESCRIPTION_REFUSED.search(value) and value.isprintable() and value == value.strip()
+
+
 def _description(value):
-    if not value or DESCRIPTION_REFUSED.search(value) or not value.isprintable() or value != value.strip():
+    if not is_literal_description(value):
         raise refusal("the description cannot be written literally")
     return value
 

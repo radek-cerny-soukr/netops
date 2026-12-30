@@ -5,7 +5,10 @@ The role keeps the shared order of the read and asks these at fixed points. What
 device read, the refusal check, the health rules, the exception class) is a parameter; `platform` is the catalogue
 name and `holder` the read scope of the call or None."""
 
+import re
+
 from netops_core import firmware_warnings
+from netops_core.transport_lanes import TRANSPORT_EXEC, TRANSPORT_PTY
 
 from . import log_exos
 from .query_catalog import catalog_fabric_engine, extreme
@@ -75,3 +78,31 @@ def log_history_read(auth, platform, command, holder, *, read, refused, evidence
         }[source]
         holder["exos_log_oldest"] = evidence(retained_command, log_exos.exos_log_oldest)
     return rc, output
+
+
+SSH_TRANSPORTS = {"exos": TRANSPORT_EXEC, "fabric_engine": TRANSPORT_PTY}
+# Prefixes for the shared output classifier, which also handles captures
+# without a known platform. The transport itself checks whole lines below.
+PERMISSION_PREFIX = r"This user does not have permissions for this command"
+UNSUPPORTED_PREFIX = r"Method is not implemented on this platform\."
+
+CLI_REFUSALS = {
+    "exos": re.compile(
+        rf"(?mi)^[ \t]*(?:{PERMISSION_PREFIX}\."
+        r"|Error:[ \t]+Permission denied\.?"
+        rf"|{UNSUPPORTED_PREFIX}"
+        r"|%%[ \t]+(?:Invalid input detected|Unrecognized command|Incomplete command|Ambiguous command)[^\r\n]*+)[ \t]*\r?$"
+    ),
+}
+
+
+def enrolled_key(platform, auth):
+    return getattr(auth, "host_key", None) and platform in ENROLLED_KEY_PLATFORMS
+
+
+def planned_exec(platform, context):
+    return context.get() if platform == "exos" else None
+
+
+def streams(platform):
+    return platform in STREAMING_PLATFORMS

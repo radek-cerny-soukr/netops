@@ -162,8 +162,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         elif request.op == "execute":
             clear_target = ft.execute_target(request, device)
     adc_role_action = ft.is_role_action(clear_target)
-    adc_clear = clear_target is not None and on_fortiadc
-    fos_clear = scoped or (clear_target is not None and on_fortios and ft.is_session_clear(request))
+    checks = ft.ClearChecks(request, clear_target, scoped, on_fortios=on_fortios, on_fortiadc=on_fortiadc)
     skip_prechecks = cs.skips_prechecks(clear_target)
     ju = preparation("juniper_junos", clear_target)
     family_junos_prepare.refuse_changeset(device, request, transaction, changeset)
@@ -178,7 +177,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         file_access = xt.file_access(adapter_key, as_api(access), request.key)
         if file_access is not None:
             access = file_access
-        scope = ft.clear_scope(fos_clear, adapter, access)
+        scope = ft.clear_scope(checks.scope, adapter, access)
         if scope is not None:
             (model, clear_firmware, hostname), checksum, profiles = scope
             accounts = _check_accounts(runtime, adapter, access, device, profiles, preview=missing is not None,
@@ -190,15 +189,15 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                 before_text = netops_admin.execute._snapshot(access, adapter, request.table)
             else:
                 before_text, audit_input = audited_snapshot
-            ha_role = ft.write_role(on_fortiadc and not adc_role_action, as_api(access), preview=missing is not None,
+            ha_role = ft.write_role(on_fortiadc, as_api(access), role_action=adc_role_action,
+                                    preview=missing is not None,
                                     unapproved=expected_plan is None and missing is None and not enrolling and not undo)
             accounts = _check_accounts(runtime, adapter, access, device, before_text, preview=missing is not None,
                                        enrolling=enrolling)
             # a clear installs no safeguard, so the safeguard of someone else's operation does not concern it
-            lease_clear = clear_target is not None and on_fortios and ft.is_lease_clear(request)
             own_clear = clear_target is not None and any(
                 family.owns(adapter) for family in (cs, family_junos_prepare, family_eos_prepare))
-            leftovers = ([] if cs.skips_leftovers(facts) or lease_clear or own_clear
+            leftovers = ([] if cs.skips_leftovers(facts) or checks.skip_leftovers or own_clear
                          else adapter.leftovers(access))
             if leftovers:
                 codes = cs.leftover_codes() or ar.leftover_codes()
@@ -206,7 +205,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                reason_codes=codes or [OPERATION_UNFINISHED])
             hostname = adapter.hostname(access, before_text)
             spec = adapter.prompt_spec(hostname)
-        if not (skip_prechecks or fos_clear):
+        if not (skip_prechecks or checks.scope):
             if clear_target is not None and (cs.clears_runtime() or ar.clears_runtime()):
                 # a clear writes no configuration: the preconditions of a timed return do not apply
                 clear_firmware, reasons = adapter.clear_device_prechecks(access, device, before_text), []
@@ -229,7 +228,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     except SSHConnectionRefused as exc:
         raise exc.rejection() from None
     except AuditSessionLost as exc:
-        unread = ft.clear_system(adc_clear, False)
+        unread = ft.clear_system(checks.adc, False)
         if unread is not None:
             raise Rejected(["the %s configuration could not be read before the clear" % unread],
                            reason_codes=["clear_readback_unreadable"]) from None
@@ -249,7 +248,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         refused = cs.read_refusal(facts, exc, transaction=transaction, saving=saving, clear_target=clear_target)
         if refused is not None:
             raise refused from None
-        unread = cs.clear_system(skip_prechecks) or ft.clear_system(adc_clear, fos_clear)
+        unread = cs.clear_system(skip_prechecks) or ft.clear_system(checks.adc, checks.scope)
         if unread is not None:
             raise Rejected(["the %s configuration could not be read before the clear" % unread],
                            reason_codes=["clear_readback_unreadable"]) from None
@@ -286,16 +285,16 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         plan = engine.build_clear_plan(device, action_text, request, clear_target, observed)
         if adc_action is not None:
             adc_action.update(target=clear_target, peer=peer_access)
-    elif adc_clear or (clear_target is not None and on_fortios and ft.verifies_clear(request)):
+    elif checks.verified:
         clear_text, observed, fields = ft.verified_clear(
             adapter, access, device, request, clear_target, before_text, on_fortiadc=on_fortiadc,
-            scope=(clear_firmware, model, checksum) if fos_clear else None, hostname=hostname)
+            scope=scope, hostname=hostname)
         plan = engine.build_clear_plan(device, clear_text, request, clear_target, observed, **fields)
     elif skip_prechecks:
         plan = cs.clear_plan(access, clear_target, before_text)
-    elif clear_target is not None and on_fortios:
+    elif checks.client:
         try:
-            observed = ft.client_clear(exec_fortios, access, device, request, clear_target)
+            observed = ft.observe_client(adapter, access, device, request, clear_target)
         except Rejected:
             raise
         except Exception as exc:
@@ -352,9 +351,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                  ports=ports, undo=undo, device=device.name, undo_plan=undo_plan,
                                  manual_policy_uuid=manual_uuid, live_fortiadc_snmp=on_fortiadc,
                                  vdom=getattr(device, "vdom", None), snmp_notify=snmp_notify,
-                                 defer_fortios_tagged_check=(on_fortios and action is not None
-                                     and (not device.check_address or device.check_address == device.address)
-                                     and gate.modes(device.name)[gate.AXIS] == gate.ENFORCE),
+                                 defer_fortios_tagged_check=ft.defer_tagged_check(
+                                     on_fortios, action, device, lambda: gate.modes(device.name)[gate.AXIS] == gate.ENFORCE),
                                  **xt.plan_options(adapter_key, access, request, before_text, hostname),
                                  **({"trusthost_key": runtime.store.secret_tag_key()}
                                     if ft.binds_trusthosts(on_fortios, request) else {}))
@@ -375,7 +373,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
     _gate(device, plan, _gate_kind(plan, undo=undo, enrolling=enrolling, transaction=transaction, batch=batch,
                                    scoped=scoped, action=action), preview=missing is not None, operation=selected_operation)
     audited = None
-    audit_export = ft.audited_export(on_fortiadc and clear_target is None, adc_step, access, plan)
+    audit_export = ft.audited_export(on_fortiadc, clear_target, adc_step, access, plan)
     if audit_export is not None:
         audited, encrypted = audit_export
         if ft.binds_credentials(plan):
@@ -383,8 +381,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         if adc_scope is not None:
             adc_scope.update(encrypted)
         plan["plan_sha256"] = engine.plan_digest(plan)
-    ft.require_early_approval(on_fortiadc and ticket is None and not (saving or clear_target or batch), plan, ha_role,
-                              expected_plan)
+    early = ft.needs_early_approval(on_fortiadc, ticket, saving, clear_target, batch)
+    ft.require_early_approval(early, plan, ha_role, expected_plan)
     try:
         # admin_gate enforce: the port check of a one-shot action decides on the facts these prechecks read
         with port_guard.observing() as port_facts:
@@ -393,8 +391,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                                  or ar.individual) else adapter.plan_prechecks(
                     access, device, plan, before_text,
                     **({"preview_details": wireless_details} if wireless_details is not None else {}),
-                    **({"undo": True} if undo and (on_fortiadc or xt.configures(adapter_key) or
-                        cs.owns(adapter) or ar.owns()) else {}))
+                    **({"undo": True} if undo and (ft.prechecks_take_undo(adapter, exec_fortiadc)
+                        or xt.configures(adapter_key) or cs.owns(adapter) or ar.owns()) else {}))
             except (Rejected, api.Rejected) as exc:
                 port_guard.before_consent(plan, port_facts, exc)
                 raise
@@ -498,8 +496,8 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         else:
             predicted_text = (prediction.audited(prediction.snapshot_after(audit_text, plan), plan)
                               if transaction or netops_admin.execute._audited_rules(adapter) else None)
-        unevaluated = ft.unevaluated_audit(plan, unaudited_clear=fos_clear and not policy, scoped=scoped,
-                                           adc_clear=adc_clear,
+        unevaluated = ft.unevaluated_audit(plan, unaudited_clear=checks.unaudited(policy), scoped=scoped,
+                                           adc_clear=checks.adc,
                                            clear_rule=plugin_host.family_layer("fortios", "adapter.dispatch_fortinet").AUDIT_CLEAR)
         if unevaluated is not None:
             rule, state, why = unevaluated
@@ -557,11 +555,16 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
                         % type(exc).__name__], reason_codes=[ANSWER_UNREADABLE]) from None
     if scoped or clear_target is not None or saving or batch or cs.skips_observation(facts) or ar.individual:
         return access, before_text, accounts, hostname, plan, audit_before, policy, coverage
+
+    def observe_secret(*, writer):
+        return ft.secret_observation(access, before_text, plan, writer=writer,
+                                     read=role_callback(secret_object.read_target),
+                                     match=role_callback(secret_object.matching_community_tag))
+
     role = "write" if ft.observed_by_writer(on_fortios, plan) else "check"
     try:
         if ft.updates_secret(on_fortios, plan):
-            observed, targeted = secret_object.read_target(access.check_query_status, plan)
-            ft.check_community(secret_object.matching_community_tag, before_text, targeted, plan)
+            observed = observe_secret(writer=False)
         else:
             observed = (adapter.observe(access, plan, before=True)
                         if "acl_attachment_links" in plan or ft.moves_policy(plan) else adapter.observe(access, plan))
@@ -581,8 +584,7 @@ def _prepared(runtime, device, adapter, request, expected_before, enrolling, sta
         raise Rejected(["the %s account sees the object in another state than the snapshot" % role],
                        reason_codes=[DEVICE_STATE_CHANGED])
     if ft.updates_secret(on_fortios, plan):
-        observed, targeted = secret_object.read_target(access.query_status, plan)
-        ft.check_community(secret_object.matching_community_tag, before_text, targeted, plan)
+        observed = observe_secret(writer=True)
         if engine.observed_state(plan, observed) != before:
             raise Rejected(["the write account sees the object in another state than the snapshot"],
                            reason_codes=[secret_object.CHANGED])

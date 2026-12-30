@@ -34,3 +34,4 @@ def access__DeviceAccess_query(step, platform, *args):
 enrollment__PROBES = {
     "junos": lambda key, probe: ("interface", "update", {"description": key}),
 }
+enrollment__INTERFACE_PROBES = tuple(enrollment__PROBES)

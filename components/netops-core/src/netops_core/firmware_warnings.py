@@ -89,8 +89,6 @@ def observe_cli(target, profile, command, status, output):
             if model is not None:
                 support.observe_model(target, platform, model)
         return
-    if records is None and platform in platforms.MANIFEST and platforms.MANIFEST[platform].vendor == "cisco":
-        records = registry.layer(Family.CISCO, "identity.ksys").FIRMWARE_RECORDS.get(platform)
     commands = () if records is None else records.commands
     if platform not in tested.VERIFIED_FIRMWARE or command not in commands:
         return

@@ -3951,5 +3951,23 @@
    "platform": "juniper_junos",
    "target": "fg-1"
   }
+ },
+ "522-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "real_server": "rs-2",
+   "recipe": "session_list",
+   "target": "fg-1"
+  }
+ },
+ "523-fortios_diagnostics": {
+  "ok": {
+   "address": "vs-1",
+   "interface": "",
+   "real_server": "rs-2",
+   "recipe": "persistence_list",
+   "target": "fg-1"
+  }
  }
 }

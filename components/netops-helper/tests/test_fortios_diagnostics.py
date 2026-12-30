@@ -1818,12 +1818,12 @@ def test_fortiadc_state_list_refuses_existing_filter_before_mutation():
     assert shell.commands == adc_state_sequence("session")[:2]
 
 
-def test_fortiadc_state_list_clears_after_unexpected_filter_readback():
+def test_fortiadc_state_list_leaves_another_virtual_servers_filter_untouched():
     shell = ADCStateShell("persistence", selected_vs="OTHER_VS")
     result = adc.run_state_list(shell, "persistence_list", ADC_VS, 3, 10, verify_identity=verify_identity)
-    assert not result["ok"] and result["state"] == "incomplete" and result["cleanup"] == "verified"
+    assert not result["ok"] and result["state"] == "incomplete" and result["cleanup"] == "unverified"
     sequence = adc_state_sequence("persistence")
-    assert shell.commands == sequence[:4] + sequence[5:]
+    assert shell.commands == sequence[:4]
 
 
 def test_fortiadc_state_list_reports_unverified_restore():

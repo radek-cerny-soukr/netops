@@ -5,7 +5,7 @@ import re
 
 from netops_core.audit_shared import hit as _hit
 
-from .fortios_rules import declarations
+from .fortios_rules import FORTIOS_PREFIX as FORTIOS_PREFIX, PLATFORM, declarations, management_checks
 
 check, checks = declarations()
 
@@ -29,6 +29,19 @@ FACTORY_ADDRESSES = {"all": ipaddress.IPv4Network("0.0.0.0/0"), "none": ipaddres
 UNNAMED_PARTS = ("password", "passwd", "passphrase", "pwd", "secret", "psk", "key", "community", "token",
                  "comment", "description")
 UNNAMED_ATTRIBUTES = {("system snmp community",): ("name",)}
+
+
+def catalog_checks(engine) -> dict:
+    entries = ((rule.id, rule) for rule in engine.load_catalog(PLATFORM))
+    return management_checks(entries, lambda rule: engine.checks[rule.check])
+
+
+def rule_names(checks) -> dict:
+    return {PLATFORM: tuple(checks)}
+
+
+def handles(platform) -> bool:
+    return platform == PLATFORM
 
 
 def named_values(node):

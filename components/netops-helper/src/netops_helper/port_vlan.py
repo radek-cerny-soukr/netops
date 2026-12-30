@@ -33,7 +33,7 @@ def _campus():
 def _bindings():
     return {**_cs().port_vlan___bindings(), **dict.fromkeys(_ar().CAMPUS, 'interfaces_trunk'),
             **_ju().port_vlan_BINDINGS,
-            'exos': 'vlan_detail'}
+            **{profile: _family(profile).MEMBERSHIP_QUERY for profile in PLUGIN_LAYERS}}
 
 
 @deferred.once
@@ -165,7 +165,7 @@ def parse(profile, query, text):
                                    scan=tables.scan, row=row)
     if (family := _family(profile)) is not None:
         from . import tables
-        return family.exos(text, tables=tables, row=row)
+        return family.exos(text, port=tables.port, scan=tables.scan, row=row)
     return [], []
 
 
@@ -241,42 +241,17 @@ def membership(item, vlan_id):
     return {'carries_vlan': False, 'tagging': None}
 
 
+def _read_enabled(auth, read_query):
+    def read(query, table):
+        if query in auth.enabled_queries:
+            return read_query(query, table)
+        return None
+    return read
+
+
 def join_interfaces(auth, result, read_query):
-    """EXOS tagging comes from VLAN membership, never from a count of VLANs."""
-    if 'ports_description' in auth.enabled_queries:
-        descriptions = read_query('ports_description', 'interface')
-        named = {row['name']: row['description'] for row in descriptions['records']}
-        for row in result['records']:
-            if row['name'] in named:
-                row['description'] = named[row['name']]
-        # This auxiliary query intentionally supplies descriptions only.
-        descriptions['coverage']['missing_fields'] = []
-        descriptions['coverage']['complete'] = descriptions['status'] in ('ok', 'empty') and not descriptions['unparsed']
-        descriptions['warnings'] = [w for w in descriptions['warnings'] if w != 'fields_absent_in_catalogue_output']
-        combine(result, descriptions)
-    else:
-        result['warnings'].append('interface_description_join_not_enabled')
-    if 'vlan_detail' not in auth.enabled_queries:
-        for row in result['records']:
-            row['trunk'] = None
-        result['warnings'].append('interface_vlan_join_not_enabled')
-        result['coverage']['complete'] = False
-        return result
-    membership = read_query('vlan_detail', 'port_vlan')
-    members = {row['port']: row for row in membership['records']}
-    for row in result['records']:
-        item = members.get(row['name'])
-        row['trunk'] = bool(item['tagged_vlans']) if item else None
-        row['vlan_id'] = (item['native_vlan'] if item['mode'] == 'trunk' else item['access_vlan']) if item else None
-    combine(result, membership)
-    result['coverage']['parsed_records'] = len(result['records'])
-    result['coverage']['missing_fields'] = [field for field in result['coverage']['missing_fields']
-        if all(row.get(field) is None for row in result['records'])]
-    result['coverage']['complete'] = (result['status'] in ('ok', 'empty') and not result['unparsed']
-        and not result['coverage']['missing_fields'] and membership['coverage']['complete'])
-    if not result['coverage']['missing_fields']:
-        result['warnings'] = [w for w in result['warnings'] if w != 'fields_absent_in_catalogue_output']
-    return result
+    return plugin_host.family_layer('exos', 'read.port_vlan_exos').join_interfaces(
+        result, read_enabled=_read_enabled(auth, read_query), combine=combine)
 
 
 def _moved(name):

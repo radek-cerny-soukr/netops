@@ -182,7 +182,8 @@ def test_catalog_has_patterns_only_for_platforms_with_a_real_fixture():
     declared = {platform: rows[0] for module in (failed_login_fortios, failed_login_exos, eos, junos)
                 for platform, rows in module.LOGIN_PATTERNS.items()}
     assert set(declared) == {"fortios", "exos", "arista_eos", "juniper_junos", "juniper_junos_els"}
-    remaining = {"linux": failed_login._OPENSSH, **{os: row[0] for os, row in cisco.LOGIN_PATTERNS.items()}}
+    remaining = failed_login.CATALOG
+    assert remaining == {"linux": failed_login._OPENSSH, **{os: row[0] for os, row in cisco.LOGIN_PATTERNS.items()}}
     assert not set(declared) & set(remaining)
     assert set(remaining) | set(declared) == captured | {"exos", "juniper_junos_els"}
     for platform, catalog in {**remaining, **declared}.items():

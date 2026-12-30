@@ -31,8 +31,8 @@ from typing import Any
 
 from netops_core import api
 from netops_core.history_kinds import (
-    INCOMPLETE_WARNINGS, KINDS, OVERVIEW_FACTS, Kind, compared, requested, required, row_value, sort_key, step_id,
-    table_step, unmeasured_by_source, window,
+    INCOMPLETE_WARNINGS, KINDS, OVERVIEW_FACTS, ROUTE_PATH_KINDS, Kind, compared, requested, required, row_value,
+    sort_key, step_id, table_step, unmeasured_by_source, window,
 )
 
 from . import fortios_vdom
@@ -43,6 +43,7 @@ from .triage_plan import needs_fortios_scope
 SCOPE_FIELDS = ("vrf", "vdom")
 
 FORTINET = "fortinet"
+ROUTE_KINDS = {FORTINET: ROUTE_PATH_KINDS}
 LINK_KINDS = ("lldp", "interface", "lag", "port_vlan", "vlan")
 
 # Compared values that a FortiOS catalogue source never prints, verified on its real output format. They stay None in
@@ -437,6 +438,11 @@ def comparable(one: dict[str, Any], two: dict[str, Any]) -> bool:
 # --- the units of a window --------------------------------------------------------------------------------------
 
 Unit = tuple[str, str | None]
+
+
+def enrolled_switches(platform: str, read_inventory: Mapping[str, Any]) -> set[str]:
+    """Only a FortiGate enrollment can disclose managed switch serials in a history window."""
+    return set(read_inventory.get("managed_switches", ())) if platform == FORTINET else set()
 
 
 def window_units(*, authorized: set[Unit], explicit: frozenset[str], wanted: list[str], default_kinds: Iterable[str],

@@ -190,6 +190,21 @@ class SyslogConfiguration(unittest.TestCase):
 
 
 class GatewayServerConfig(unittest.TestCase):
+    def test_collection_instructions_and_results_only_grant(self):
+        from netops import auditor_delegation
+
+        with patch.object(gateway, "FastMCP", wraps=gateway.FastMCP) as server, patch.object(gateway, "Audit"):
+            asyncio.run(gateway.application({"audit": {}}, [], []))
+        instructions = server.call_args.kwargs["instructions"]
+        self.assertIn("With collection permission, delegates can use audit_collect", instructions)
+        self.assertIn("read-only SSH audit of an enrolled device matching their profile's allowed catalog", instructions)
+        self.assertNotIn("FortiOS", instructions)
+
+        tool = gateway.RemoteTool(name="audit_collect", role="auditor", parameters={"type": "object"})
+        grant = auditor_delegation.Grant("reader", "example", collect=False)
+        self.assertEqual(gateway.AuditorDelegationMiddleware.refusal(tool, grant),
+                         auditor_delegation.COLLECTION_DENIED)
+
     def test_uvicorn_serves_without_websocket_protocol(self):
         captured = {}
         class Stop(Exception):

@@ -23,7 +23,7 @@ def test_registered_layer_contract():
     selected = sorted(".".join(path.relative_to(root).with_suffix("").parts)
                       for path in root.rglob("*.py") if path.name != "__init__.py"
                       and path.relative_to(root).parts[0] not in ("adapter", "plan"))
-    assert len(set(selected)) == len(selected) == 58
+    assert len(set(selected)) == len(selected) == 61
     for name in selected:
         module = cs.module(name)
         assert module.__name__ == prefix + name

@@ -28,7 +28,13 @@ def module(name: str) -> ModuleType:
     The imports are literal, so the import checks see every module that the registry loads. An empty module is the
     reserved target of a pending move.
     """
-    if name == "identity.banner":
+    if name == "adapter.bindings":
+        import netops_core.plugins.xt.adapter.bindings as found
+    elif name == "audit.policy_fields":
+        import netops_core.plugins.xt.audit.policy_fields as found
+    elif name == "audit.policy_values":
+        import netops_core.plugins.xt.audit.policy_values as found
+    elif name == "identity.banner":
         from .identity import banner as found
     elif name == "identity.exos_config":
         from .identity import exos_config as found
@@ -56,6 +62,10 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.xt.disclosure.secret_syntax_exos as found
     elif name == "disclosure.voss":
         import netops_core.plugins.xt.disclosure.voss as found
+    elif name == "identity.port_rules":
+        import netops_core.plugins.xt.identity.port_rules as found
+    elif name == "read.backup_events":
+        import netops_core.plugins.xt.read.backup_events as found
     elif name == "read.edp":
         from .read import edp as found
     elif name == "read.exos_ports":
@@ -70,18 +80,24 @@ def module(name: str) -> ModuleType:
         from .read import fabric_engine_reads as found
     elif name == "read.fabric_engine_tables":
         from .read import fabric_engine_tables as found
+    elif name == "read.history_rules":
+        import netops_core.plugins.xt.read.history_rules as found
     elif name == "read.log_exos":
         from .read import log_exos as found
     elif name == "read.overview.overview_exos":
         from .read.overview import overview_exos as found
     elif name == "read.overview.overview_fabric_engine":
         from .read.overview import overview_fabric_engine as found
+    elif name == "read.overview_rules":
+        import netops_core.plugins.xt.read.overview_rules as found
     elif name == "read.query_catalog.catalog_fabric_engine":
         from .read.query_catalog import catalog_fabric_engine as found
     elif name == "read.query_catalog.extreme":
         from .read.query_catalog import extreme as found
     elif name == "read.read_exos_services":
         from .read import read_exos_services as found
+    elif name == "read.session_steps":
+        import netops_core.plugins.xt.read.session_steps as found
     elif name == "read.switch_mlag_exos":
         from .read import switch_mlag_exos as found
     elif name == "adapter.backup_exos":

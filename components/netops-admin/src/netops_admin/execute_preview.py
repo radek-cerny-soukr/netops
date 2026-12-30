@@ -85,9 +85,7 @@ def preview(runtime, device_name: str, request, *, allow_lab=False) -> dict:
                 netops_admin.execute._budgets(runtime, device)
                 with netops_admin.execute._fabric_engine_session(runtime, device) as (writer, checker):
                     _, _, plan, _ = netops_admin.execute._fabric_engine_prepared(runtime, device, request, writer, checker, preview_only=True)
-            # beside the plan: the approval hash binds the plan; the plan of a save has its own text
-            evidence = {} if request.op == "save" else {
-                "rollback_evidence": find_profile(device.platform, plan["table"], plan["firmware"]).rollback_evidence}
+            evidence = extreme.preview_evidence(request, device.platform, plan, plugin_host._service(find_profile))
             return {"result": "ready", "plan": plan, "plan_sha256": plan["plan_sha256"], **evidence}
         if device is not None and linux.runs_apply(device.platform):
             netops_admin.execute._target(runtime, device_name, request)

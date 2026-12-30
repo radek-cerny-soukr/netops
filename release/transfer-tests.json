@@ -12,6 +12,7 @@
       "ExportTests.test_all_problems",
       "ExportTests.test_lock",
       "ExportTests.test_old_volumes_refused_before_lock_or_export",
+      "ExportTests.test_future_volume_refused_without_transfer_advice",
       "ExportTests.test_current_state_missing_lock",
       "ExportTests.test_bad_keys",
       "ExportTests.test_terminal",

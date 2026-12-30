@@ -9,6 +9,8 @@ from netops_core.disclosure.sanitize_rules import ANSI_CONTROL, _MARKER, _MARKER
 
 from .ruckus_redaction import SECRET_LINE as RUCKUS_SECRET_LINE, SECRET_STATE as _RUCKUS_SECRET_STATE
 
+PASSPHRASE = re.compile(r"(?im)^([ \t]*passphrase[ \t]*=[ \t]*)[^\r\n]*")
+
 _MIN_SECRET_BYTES = 3
 
 # ZoneFlex security getters use whole-line fields. Neither the separator nor

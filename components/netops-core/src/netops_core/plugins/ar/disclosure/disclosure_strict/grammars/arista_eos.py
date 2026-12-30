@@ -6,11 +6,12 @@ import re
 from typing import Any, Mapping, Sequence
 
 from netops_core.disclosure_strict.projection import Decision, Refusal
-from netops_core.disclosure_strict.tables.indented import TABLES as INDENTED
 from netops_core.disclosure_strict.grammars.indented import (
     PATTERNS as SHARED_PATTERNS, SHARED_TABLES, IndentedStream, _IFNAME, _IPV4, _LEAF,
     _LEN4, _LEN6, _NAME, _T, _V6, _Refused, _address, _ipv6, _neighbor_match,
 )
+
+from ...eos_statements import TABLES as EOS_STATEMENTS
 
 PLATFORM = "arista_eos"
 UNIT = 3
@@ -57,7 +58,7 @@ TABLES = {
     "patterns": {**SHARED_PATTERNS, **_EOS_PATTERNS},
     "eof": IndentedStream.EOF,
     "acl_counters": "counters per-entry",
-    "eos_local_statements": INDENTED["eos_local_statements"],
+    "eos_local_statements": EOS_STATEMENTS["eos_local_statements"],
     **SHARED_TABLES,
 }
 _EOS = {name: re.compile(pattern, flags) for name, (pattern, flags) in _EOS_PATTERNS.items()}

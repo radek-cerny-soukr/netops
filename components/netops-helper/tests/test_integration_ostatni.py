@@ -110,7 +110,7 @@ def _plain(value):
 
 
 # The queries added since the pinned release.
-ADDED_QUERIES = {"fabric_engine": {
+ADDED_QUERIES = {"fortinet": {"dhcp_range_usage"}, "fabric_engine": {
     "khi_performance_cpu", "khi_performance_memory", "khi_resource_scaling", "sys_info_power", "sys_info_fan",
     "port_errors_all", "poe_main", "poe_power_measurement"}}
 

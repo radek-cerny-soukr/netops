@@ -40,7 +40,7 @@ assert imported == {prefix + name for name in names}
 print(json.dumps({'count': len(imported), 'loaded': loaded}))
 """, json.dumps(sorted(LOADED_IN_1_0_27))))
     assert found["loaded"] == {}
-    assert found["count"] == 87
+    assert found["count"] == 75
 
 
 def test_the_names_of_the_plugins_stay_available_and_load_on_first_use():

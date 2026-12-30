@@ -6,6 +6,7 @@ which the role converts; what a step needs from the role comes from the host or 
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import asdict
 
 from netops_core.api import ACTION_UNSUPPORTED, OBJECT_PROTECTED, Rejected
@@ -21,6 +22,24 @@ from . import fabric_engine_save
 
 EXOS = "exos"
 FABRIC_ENGINE = "fabric_engine"
+OWN_PROFILE_PREFIX = "fabric-engine-"
+import_state__OWN_ENROLLMENT = {"fabric_engine": ("--fabric-engine", ("fabric-engine-",))}
+
+
+# CLI word without spaces, quotes, backslash, help, comments or script expansion.
+profiles__SECRET_ALPHABETS = {"exos-word": re.compile(r'[A-Za-z0-9_.,:;@%+=~^*!-]+')}
+profiles__KEY_ONLY_TABLES = {EXOS: ("ntp-server", "dns-server", "dns-suffix", "virtual-router",
+                                    "dhcp-trusted-port", "netlogin-port")}
+profiles__MAINTENANCE = {EXOS: {"exos-restore": ("restore",),
+                                "exos-maintenance": ("status", "download", "select-image", "restart")}}
+readiness__IDENTITY_PROBES = {EXOS: ("vlan", "Default")}
+
+
+def default_probe(key, probe):
+    return "vlan", "create", {"tag": probe}
+
+
+enrollment__PROBES = {EXOS: default_probe}
 
 # The doctor and the enrollment of the platform are its own.
 own_doctor = frozenset({FABRIC_ENGINE})

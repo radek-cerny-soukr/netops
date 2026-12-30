@@ -11,6 +11,7 @@ INCOMPLETE = re.compile(r"--more--|cmd exec error", re.I)
 MAC = re.compile(r"(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}|(?:[0-9a-f]{4}\.){2}[0-9a-f]{4}|[0-9a-f]{12}", re.I)
 CDP_CAPABILITY_LINE = re.compile(r"(?im)^Platform:[ \t]*(.*?),[ \t]*Capabilities:[ \t]*(.*)$")
 CDP_AP = re.compile(r"(?:Cisco[ \t]+)?(?:AIR-(?:AP|CAP|LAP)\d[\w-]*|(?:C|CW)91\d{2}[\w-]*)", re.I)
+CDP_SWITCH_ROLES = {"switch", "bridge", "trans-bridge", "phone", "host", "igmp", "filtering", "supports-stp-dispute"}
 CDP_ROLES = {
     "router": "router", "r": "router", "switch": "switch", "s": "switch", "bridge": "bridge", "b": "bridge",
     "source-route-bridge": "bridge", "source route bridge": "bridge", "trans-bridge": "trans-bridge",
@@ -23,6 +24,10 @@ CDP_ROLES = {
 }
 CDP_WORDS = "|".join(re.escape(name) for name in sorted(CDP_ROLES, key=len, reverse=True))
 CDP_WORD_LIST = re.compile(rf"(?:{CDP_WORDS})(?:(?: *, *| +)(?:{CDP_WORDS}))*")
+
+
+def cdp_switch(roles):
+    return "switch" in roles and roles <= CDP_SWITCH_ROLES
 
 
 def _cdp_capabilities(block):

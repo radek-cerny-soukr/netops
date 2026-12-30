@@ -62,7 +62,7 @@ def _execute_clear(runtime, access, record, request) -> dict:
     target = netops_admin.execute._clear_target(platform, request)
     fortinet = plugin_host.family_layer("fortios", "adapter.clear_fortinet")
     extreme = plugin_host.xt_layer("adapter.clear_extreme")
-    run_clock = readback_clock = False
+    clock = None
     cisco = None
     if platform in fortinet.PLATFORMS:
         family = fortinet
@@ -71,18 +71,20 @@ def _execute_clear(runtime, access, record, request) -> dict:
     else:
         junos = plugin_host.family_layer("junos", "adapter.family_junos_dispatch")
         eos = plugin_host.family_layer("eos", "adapter.family_eos_dispatch")
-        if platform in junos.clear_kinds():
-            family = plugin_host.family_layer(platform, "adapter.family_junos_clear")
-            run_clock = True
-        elif platform in eos.clear_kinds():
-            family = plugin_host.family_layer(platform, "adapter.family_eos_clear")
-            readback_clock = True
+        for dispatch, load in (
+            (junos, lambda: plugin_host.family_layer(platform, "adapter.family_junos_clear")),
+            (eos, lambda: plugin_host.family_layer(platform, "adapter.family_eos_clear")),
+        ):
+            if platform in dispatch.clear_kinds():
+                family = load()
+                clock = family.CLEAR_CLOCK
+                break
         else:
             cisco = plugin_host.cisco_layer("adapter.aapply").execute_clear___execute_clear()
             family = plugin_host.cisco_steps(cisco)
     traits = family.clear_traits(plan, target)
     if "own-run" in traits:
-        options = {"now": netops_admin.execute.time.time} if run_clock else {}
+        options = {"now": netops_admin.execute.time.time} if clock == "run" else {}
         runner_access = plugin_host.cisco_access(access) if cisco is not None else access
         return family.run_clear(runtime, runner_access, record, target, request, **options)
     spec = netops_admin.execute._spec(record)
@@ -139,7 +141,7 @@ def _execute_clear(runtime, access, record, request) -> dict:
     netops_admin.execute._step(runtime, record, "change_applied")
     try:
         fresh_ssh_readback(access)
-        options = {"now": netops_admin.execute.time.time} if readback_clock else {}
+        options = {"now": netops_admin.execute.time.time} if clock == "readback" else {}
         matches, current_hash = family.read_back_clear(runtime, plugin_host.as_api(access) if options else access,
                                                        record, target, spec=spec, sent=sent, before=before, **options)
         if current_hash is None:

@@ -8,12 +8,13 @@ from types import MappingProxyType
 
 from netops_core.api import Family
 from netops_core.platforms import MANIFEST
+from netops_core.read import query as core_query
 from netops_core.registry import layer
 
 from .. import deferred
 from ..plugin_host import cs_page as _page, lx_layer, read_catalogue, ru_layer, xt_layer
 from . import model
-from .model import Query, slot_contract
+from .model import Query, slot_contract as slot_contract
 
 
 @dataclass(frozen=True, slots=True, eq=False)
@@ -118,20 +119,11 @@ def __getattr__(name):
     return READ_QUERIES[profiles[name]]
 
 
-# Fixed reads that the proxy authorizes through enrollment and the read policy, not through the general query list.
-PROXY_EXCLUDED = frozenset({("linux", "overview_link_statistics")})
-
-
 def proxy_read_tables(
     catalog: Mapping[str, Mapping[str, Query]] = READ_QUERIES,
 ) -> tuple[dict[str, frozenset[str]], dict[str, dict[str, dict[str, dict[str, object]]]]]:
     """The query names and slot contracts of every platform for the proxy, derived from the Query declarations."""
-    names = {platform: frozenset(name for name in queries if (platform, name) not in PROXY_EXCLUDED)
-             for platform, queries in catalog.items()}
-    slots = {platform: {name: slot_contract(query) for name, query in queries.items()
-                        if query.slots and (platform, name) not in PROXY_EXCLUDED}
-             for platform, queries in catalog.items()}
-    return names, slots
+    return core_query.proxy_read_tables(catalog, lx_layer("read.query_catalog.catalog_linux").PROXY_EXCLUDED)
 
 
 # Declarations are independent of the overview adapters. The base catalogue stays
@@ -147,17 +139,6 @@ def _overview_query_modules():
 
 def compose(fragments: Mapping[str, Mapping[str, Query]]) -> Mapping[str, Mapping[str, Query]]:
     """Compose already imported declarations with the base catalogue for verification."""
-    _LinuxQueries = lx_layer("read.query_catalog.catalog_linux")._LinuxQueries
-
-    if unknown := fragments.keys() - _overview_query_modules().keys():
-        raise ValueError(f"unapproved overview query platform: {sorted(unknown)}")
-    catalog = dict(READ_QUERIES)
-    for platform, additions in fragments.items():
-        base = catalog[platform]
-        if overlap := (base.keys() | ({"version"} if platform == "linux" else set())) & additions.keys():
-            raise ValueError(f"duplicate {platform} queries: {sorted(overlap)}")
-        if any(not isinstance(query, Query) for query in additions.values()):
-            raise ValueError(f"invalid query declaration for {platform}")
-        merged = {**base, **additions}
-        catalog[platform] = _LinuxQueries(merged) if isinstance(base, _LinuxQueries) else MappingProxyType(merged)
-    return MappingProxyType(catalog)
+    rules = lx_layer("read.query_catalog.catalog_linux")
+    return core_query.compose(fragments, catalog=READ_QUERIES, approved=_overview_query_modules(),
+                              reserved=rules.RESERVED, wrappers=rules.WRAPPERS)

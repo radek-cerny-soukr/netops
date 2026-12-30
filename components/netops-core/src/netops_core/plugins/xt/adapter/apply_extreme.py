@@ -30,6 +30,13 @@ def refuse_shared(shared) -> None:
         raise Rejected(["Fabric Engine operations need standalone approval"], reason_codes=["action_unsupported"])
 
 
+def preview_evidence(request, platform, plan, find_profile):
+    # A save already includes its own text in the bound plan.
+    if request.op == "save":
+        return {}
+    return {"rollback_evidence": find_profile(platform, plan["table"], plan["firmware"]).rollback_evidence}
+
+
 def require_save_preview(platform) -> None:
     """A save without the approved hash."""
     if platform == "exos":
@@ -37,10 +44,11 @@ def require_save_preview(platform) -> None:
                        reason_codes=["exos_save_preview_required"])
 
 
-def bind_file_plan(adapter_key, access, plan) -> None:
-    """The access of a policy file operation writes only the file of its plan."""
+def bind_file_plan(adapter_key, access, plan) -> bool:
+    """Bind policy writes to their file and report whether this adapter owns configuration saves."""
     if adapter_key == "exec_exos_acl":
         access.bind_plan(plan)
+    return adapter_key == "exec_exos"
 
 
 # --- action -------------------------------------------------------------------------------------------------------

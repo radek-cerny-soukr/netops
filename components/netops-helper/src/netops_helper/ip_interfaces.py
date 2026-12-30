@@ -10,7 +10,7 @@ subinterface number. On an IOS/IOS XE router the `interface` table comes from th
 """
 from __future__ import annotations
 
-import ipaddress
+import ipaddress  # noqa: F401  (keep the shared gateways and masks namespace aligned with Core)
 import re
 
 from netops_core.api import Family
@@ -39,10 +39,19 @@ def _cs():
     return layer(Family.CISCO, "read.hport")
 
 
+def _xt():
+    return plugin_host.xt_layer('read.ip_interfaces_exos')
+
+
+def _ft():
+    return plugin_host.family_layer('fortinet', 'read.ip_interfaces_fortinet')
+
+
 # The catalogue output each profile reads for the table.
 @deferred.once
 def _queries():
-    return {**_cs().ip_interfaces___queries(), **_ar().QUERIES, 'exos': 'ipconfig', **_ju().QUERIES, 'fortinet': 'system_interfaces'}
+    return {**_cs().ip_interfaces___queries(), **_ar().QUERIES, **_xt().QUERIES,
+            **_ju().QUERIES, **_ft().QUERIES}
 
 
 SVI = re.compile(r'(?:Vlan|Vl|vlan|irb\.)([0-9]+)')
@@ -87,31 +96,23 @@ def _ip_parsers(parsers, *, logical=False):
 def exos(table, text):
     from . import tables as t
 
-    return plugin_host.xt_layer('read.ip_interfaces_exos').exos(table, text, tables=t, address=address, name=name)
+    return _xt().exos(table, text, scan=t.scan, address=address, name=name)
 
 
 def fortinet(table, text):
-    return plugin_host.family_layer('fortinet', 'read.ip_interfaces_fortinet').fortinet(table, text, plugin_host=plugin_host)
+    return _ft().fortinet(table, text, plugin_call=plugin_host.plugin_call)
 
 
 @deferred.once
 def _parsers():
-    return {**_cs().ip_interfaces___parsers(), **_ip_parsers(_ar().PARSERS), 'exos': exos,
-            **_ip_parsers(_ju().PARSERS, logical=True), 'fortinet': fortinet}
-
-
-def tags(rows, vlans):
-    """EXOS: the routed interface is the VLAN itself; its tag comes from the VLAN table by name."""
-    for row in rows:
-        ids = {vlan['vlan_id'] for vlan in vlans if vlan['name'] == row['interface']}
-        if len(ids) == 1 and row['vlan_id'] is None:
-            row['vlan_id'] = ids.pop()
+    return {**_cs().ip_interfaces___parsers(), **_ip_parsers(_ar().PARSERS), **_xt().parsers(exos),
+            **_ip_parsers(_ju().PARSERS, logical=True), **_ft().parsers(fortinet)}
 
 
 # The second read that supplies what the main output lacks: (query, table, fill).
 @deferred.once
 def _joins():
-    return {'linux': ('routes', 'route', gateways), **_cs().ip_interfaces__JOINS, 'exos': ('vlan_summary', 'vlan', tags)}
+    return {**plugin_host.lx_layer('read.ip_interfaces_linux').JOINS, **_cs().ip_interfaces__JOINS, **_xt().JOINS}
 
 
 # Platforms with additional reads that a layer of their plugin names.
@@ -126,15 +127,6 @@ def join_query(profile, enabled_queries):
     """The query of the second read when it will run (for the rate cost), else None."""
     query = _joins().get(profile, (None,))[0]
     return query if query in enabled_queries else None
-
-
-def link_addresses(rows, links):
-    """Join the printed MAC and administrative state by the Linux interface name."""
-    for row in rows:
-        matches = [link for link in links if link['name'] == row['interface']]
-        if len(matches) == 1:
-            row['mac'] = matches[0]['mac']
-            row['admin_status'] = matches[0]['admin_status']
 
 
 def join_queries(profile, enabled_queries):
@@ -152,7 +144,7 @@ def join(profile, result, enabled_queries, read):
     if profile not in _joins() or not result['records']:
         return result
     family = _family(profile)
-    joins = [(*family.LINKS, link_addresses), _joins()[profile]] if family is not None else [_joins()[profile]]
+    joins = family.joins(_joins()[profile]) if family is not None else (_joins()[profile],)
     for query, table, fill in joins:
         if query not in enabled_queries:
             result['warnings'].append(query + '_join_not_enabled')
@@ -160,26 +152,11 @@ def join(profile, result, enabled_queries, read):
         other = read(query, table)
         result['sources'].extend(other['sources'])
         # Keep recognized gateways even when other routes cannot be parsed.
-        # Only unknown defaults can affect the gateway join.
         partial_routes = family is not None and query == family.PARTIAL_QUERY and other['status'] == 'unparsed'
         if other['status'] in ('ok', 'empty') or partial_routes:
             fill(result['records'], other['records'])
             if partial_routes:
-                defaults = [line['text'].strip() for line in other['unparsed']
-                            if re.match(r'default(?:\s|$)', line['text'].strip())]
-                if defaults:
-                    result['warnings'].append('routes_partial')
-                    devices = [set(re.findall(r'(?:^|\s)dev\s+(\S+)', line)) for line in defaults]
-                    affected = set().union(*devices)
-                    # A multipath default has no device in its header. Its unreadable hop
-                    # can affect any IPv4 interface, including one with a known next hop.
-                    unscoped = any(not names for names in devices)
-                    ipv4_rows = [row for row in result['records'] if ipaddress.ip_address(row['ip']).version == 4]
-                    if unscoped:
-                        for row in ipv4_rows:
-                            row['gateway'] = None
-                    if any(row['gateway'] is None and (unscoped or row['interface'] in affected) for row in ipv4_rows):
-                        result['coverage'].setdefault('warnings', []).append('routes_partial')
+                family.partial_routes(result, other['unparsed'])
         elif result['status'] in ('ok', 'empty'):
             result['status'] = other['status']
             # The failed join read names its cause, as a direct read would.

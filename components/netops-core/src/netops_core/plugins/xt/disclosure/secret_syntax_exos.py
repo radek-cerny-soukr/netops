@@ -299,3 +299,30 @@ class Masker:
         if opens:
             self.block, self._key_lines = "key", 0
         return text
+
+
+COMMUNITY_COMMAND = r"configure[ \t]+snmp[ \t]+add[ \t]+community[ \t]+(?:readonly|readwrite)(?:[ \t]+(?:encrypted|hex))?"
+
+
+def community_rules(_rule):
+    return (
+        ("snmp-community", "exos-snmpv3-community",
+         _rule(r"snmpv3\s+(?:add|delete)\s+community\s+(?:\"[^\"]*\"\s+|\S+\s+)?(?:encrypted\s+)?(?:name\s+)?\"?")),
+        ("snmp-community", "exos-snmp-community",
+         _rule(r"snmp\s+(?:add|delete)\s+community\s+(?:readonly|readwrite)\s+(?:encrypted\s+)?\"?")),
+    )
+
+
+def account_rules(_rule):
+    return (
+        ("password-hash", "exos-account", _rule(r"account\s+(?:(?:admin|user)\s+)?\S+\s+encrypted\s+\"?")),
+        # EXOS `configure account <name> {encrypted} {<password>}`, `create account <type> <name> <password>` and the
+        # Admin rotation `configure account <name> password <old> <new>`: a password typed right after the name.
+        ("password-hash", "exos-account-clear",
+         _rule(r"(?:^|\s)(?:configure\s+account\s+(?!all\s)|create\s+account\s+(?:admin|user|lawful-intercept)\s+)"
+               r"[^\s\"]+\s+(?:password\s+(?:\S+\s+)?)?\"?")),
+    )
+
+
+def account_context(rule, head):
+    return not (rule == "exos-account-clear" and head.lower() in ("password-policy", "encrypted", "password"))

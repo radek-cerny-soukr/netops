@@ -33,6 +33,18 @@ def history_plan(scope, arguments, *, store, call):
                                        utc_text=store.utc_text))
 
 
+def managed_switches(scope):
+    return scope.read_inventory.get("managed_switches", ()) if scope.platform in PLATFORMS else ()
+
+
+def redundancy_specs(platform, *, capability, read_spec):
+    """Seed the plan from the history declaration before the overview adds its reads."""
+    if platform not in PLATFORMS:
+        return {}
+    spec = read_spec(*capability("history.REDUNDANCY_READ", FORTINET))
+    return {spec.id: spec}
+
+
 def topology_plan(scope, *, switch_sources, ssh_step, redundancy, call):
     return call("history.topology_plan", FORTINET, dict(
         scope=scope, switch_sources=switch_sources, ssh_step=ssh_step,

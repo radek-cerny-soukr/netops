@@ -1,0 +1,831 @@
+{
+  "components/netops-admin/src/netops_admin/access.py": [
+    {"symbol":"<module>","family":"ft","rule":"collection","fingerprint":"9bf71e2767b8f7d2b1565a819134e70d1a8dcfcde856498760b114a561b73563","count":1,"line":43,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"DeviceAccess.__init__","family":"ru","rule":"condition","fingerprint":"8f16b91e27e9f21299aa9f503b9691a25f8c4b8ddb6c36979a99faf4f364d108","count":1,"line":308,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess._held_read","family":"cli","rule":"command","fingerprint":"4a6172283c2705bd31ed05c57dea873f003090265a269ee067d0de864fb653d3","count":1,"line":512,"status":"trvalá","reason":"B: shared format validation or display syntax"},
+    {"symbol":"DeviceAccess._host_key","family":"xt","rule":"condition","fingerprint":"f275961432ae39418a97782da14725d89e4d412a33e457ab79c5443dfc4635c1","count":1,"line":588,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess._query","family":"ru","rule":"condition","fingerprint":"87271eca221e2d1160cfc89a71e5fc25c5700540ec4af54f745eb8b609e23347","count":1,"line":717,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess._session_family","family":"ft","rule":"condition","fingerprint":"3df21da458adeab6898ff7d19ba082c80778cfea9b444a05a33145f788775b4e","count":1,"line":329,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess._write_session","family":"ru","rule":"condition","fingerprint":"7b3dab9fd0ebc08e13f9438b7ffef459c32254d1f3d65d58dbd023ab24740f11","count":1,"line":830,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess.fresh_ssh_readback","family":"ru","rule":"condition","fingerprint":"5c05539f9df0c33f488e74390e5203353f7073382cac821010a99f8e2751ce34","count":1,"line":388,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess.login_query_status","family":"xt","rule":"condition","fingerprint":"944d5c9e38964fbe96e636660837a8901c3ce5393c1216ca0464429591668483","count":1,"line":683,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess.operation","family":"ft","rule":"condition","fingerprint":"685e38f9044262b42c7b83da7f1393646ef92e0de6adf4da3de9407014364068","count":1,"line":351,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"DeviceAccess.operation","family":"ru","rule":"condition","fingerprint":"be01b069f392d2862c5fd7abec45690a0500707f61031953a4803482d44054e5","count":1,"line":347,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/admin_accounts.py": [
+    {"symbol":"observe","family":"ft","rule":"condition","fingerprint":"9d914960ac554bf4f4b0748fc5570580ad46361f7e87f59c34eefe93ea281ab5","count":1,"line":39,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/approval.py": [
+    {"symbol":"APPLY_TOOLS","family":"xt","rule":"mapping","fingerprint":"f51efe8ed9b363a47c3c4b2c50f594362e927cab78278efb0bf2bb9c0e1580d3","count":1,"line":48,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-admin/src/netops_admin/audit.py": [
+    {"symbol":"EVENT_FIELDS","family":"xt","rule":"mapping","fingerprint":"629ce4bb7a5f2dc04f2335445d05f04d924bdfa18feb287782a50bd09b6643d1","count":1,"line":39,"status":"trvalá","reason":"B: existing host metadata and result codes"},
+    {"symbol":"EVENT_FIELDS","family":"xt","rule":"mapping","fingerprint":"ce1793a560a783570f034e066acf96c072a9008e352c11fdc35b7887e74b9a6a","count":1,"line":41,"status":"trvalá","reason":"B: existing host metadata and result codes"}
+  ],
+  "components/netops-admin/src/netops_admin/audit_gate.py": [
+    {"symbol":"CHECKS","family":"ft/xt","rule":"collection","fingerprint":"7be6ad5a190bb62e7abc64e9718e9bb5309d9da2c6c877ef6fa3e9c277a74a9c","count":1,"line":45,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"ft","rule":"mapping","fingerprint":"cac808d43f1115b2cd0537e101c561ca2317728cb7187410228c52288a9b4eca","count":1,"line":48,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"ft","rule":"mapping","fingerprint":"cf8e7da9b98eab3647e763b5f32136e5bbbaf7323c6ff3de07e7cc2fe3d57f8d","count":1,"line":48,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"ju","rule":"mapping","fingerprint":"7130cb4b164f9f9dc441fdcbfd9ac6f5e86e6b18f2b2d76627880f21782caa1a","count":1,"line":50,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"lx","rule":"mapping","fingerprint":"a06d65093d2b9dddcd87ba73daf6c55640bd3971a797dbd708f3cc516e804dfe","count":1,"line":50,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"ru","rule":"mapping","fingerprint":"4830d9dae62f47171999bf3aea370feef1d6bbce02588b18625d25a4b04da0a6","count":1,"line":51,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"ru","rule":"mapping","fingerprint":"93c4538d093442def75ea37832e6b3e16d91cc1ebcceb6afaa7d4dc5f48d5627","count":1,"line":51,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"xt","rule":"mapping","fingerprint":"4c1acc4b79428948d7addd314da08ef773bda3dbbbe293c78779b5096a034d13","count":1,"line":49,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"READINESS_LAYERS","family":"xt","rule":"mapping","fingerprint":"bdf071fbdee4a6e59fc67b0b08286060d2804f707325b9e10e718cb3b07af75e","count":1,"line":49,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_fortinet","family":"ft","rule":"lookup","fingerprint":"4c90a0314eac572861b4a3504a03a262999a44bc265186f6bde41c07f0aa0b94","count":1,"line":52,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"_own","family":"ft","rule":"boolean","fingerprint":"4181f4fd88dd2410de1da5c97348ad9279ac29309bd277c06565392d89a918d8","count":1,"line":232,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_own","family":"ft","rule":"comparison","fingerprint":"dd773fe4a2208af07a2869537b09b4ed3dff55f17d8a8606392a0bfa3a1f500b","count":1,"line":232,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/audit_projection.py": [
+    {"symbol":"_PUBLIC_FIELDS","family":"xt","rule":"mapping","fingerprint":"bade3f0329909edcee017d5d71782def07bede37c0c57e16108f22063b6c19fd","count":1,"line":22,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_PUBLIC_FIELDS","family":"xt","rule":"mapping","fingerprint":"e16c344161cd27c42d9b7c9d4978b3cc69a49b33cc193301426c6201cbdf0c64","count":1,"line":22,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-admin/src/netops_admin/changeset/model.py": [
+    {"symbol":"CHILD_USER_REQUEST","family":"cli","rule":"command","fingerprint":"c2593888daf57b489201b186a6836c877d35616a9dfe361e95a5cded8b1d134d","count":1,"line":17,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"check_trunk_addition","family":"ar/ju","rule":"condition","fingerprint":"8dcc02d4e89530e82e24697afa687c5b977cebfd5cc4969510df033725395c49","count":1,"line":139,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"check_trunk_addition","family":"ju","rule":"condition","fingerprint":"e2868e93a9fd92dff26c675a4d82e22a04cb8fb1ec8ac68cf584afcbca403d44","count":1,"line":158,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/cli.py": [
+    {"symbol":"_main","family":"ft","rule":"condition","fingerprint":"688f7e4db7d5045b28f304b199fc0e8f9d90b9d01a349fe33a082a9911b6b686","count":1,"line":798,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_main","family":"ft","rule":"condition","fingerprint":"effc7dff0478fc6e5298d77ade134416d279ae4c95f2c6b703d3e5c85089a344","count":1,"line":806,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_main","family":"ru","rule":"condition","fingerprint":"6a5145a6ae2b0a4cafdf702536e4681bc9e89ed58bbc6355ce311a47685077de","count":1,"line":817,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_main","family":"xt","rule":"condition","fingerprint":"3ede86e9967bf03293f70cec852dc2ff8e9ab99b31f11f6f12528cc9bfdba91d","count":1,"line":833,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_main","family":"xt","rule":"condition","fingerprint":"8015bf7f987c919eb78f0410ec2e37c9ac5463b837c12b9069d1097d1fd3b27d","count":1,"line":786,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_main","family":"xt","rule":"condition","fingerprint":"cd5bdea4db46a03254c5abf7c4b8155cffce63b2016c82fa2a3de862e5aa42b4","count":1,"line":724,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_operate","family":"ju","rule":"condition","fingerprint":"78c5f0b6e82af125ec71024ab359787d81557227b92fa21dfdbb9bbf0afebbd0","count":1,"line":207,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/config.py": [
+    {"symbol":"DEVICE_FIELDS","family":"ar/ft/ju/xt","rule":"collection","fingerprint":"29dc1cbf6be20c6792f1f68ae84537186998416dceee96f8074fb400a5b06a3a","count":1,"line":29,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PLATFORM_NAMES","family":"xt","rule":"lookup","fingerprint":"5cd50a3f522c3b252200450c9399a4fd5fe6ef34a40343ade30b5a74fc4c0b0a","count":1,"line":64,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PLATFORM_NAMES","family":"xt","rule":"lookup","fingerprint":"6b9c42d199157ab7d8c0d5e330a498eb1a61832d3777b5cc214a6c24a1daca3a","count":1,"line":66,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PLATFORM_NAMES","family":"xt","rule":"mapping","fingerprint":"22072e19536f71a59273df76eb4688bd7551972ac5afb4978c30d821422756df","count":1,"line":64,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PLATFORM_NAMES","family":"xt","rule":"mapping","fingerprint":"6bbdfbd71d3346907af1132bc061b63eaa19c9eda44446821ea107ea24ed95e8","count":1,"line":66,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_device","family":"ar/ft/ju/xt","rule":"boolean","fingerprint":"a4990daf396fabe649bd2b9f01bcb5a244c99712f8af749aba1771b44dd58c9b","count":1,"line":204,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"_device","family":"ft/ju","rule":"boolean","fingerprint":"114a7accbb35d641fcb7e02e5cadf0914331872960d88ddff8130327c807293a","count":1,"line":240,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_device","family":"ft/ju","rule":"comparison","fingerprint":"25c29cffc4d420ac9437b92a27b4b8f25b7dd505983ba301e2ab3cedba81eebe","count":1,"line":240,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_device","family":"xt","rule":"boolean","fingerprint":"8c7fe388f94bae3a4cff48cc920ea97cf7e05eba63166af0c2c68654e71046be","count":1,"line":232,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_device","family":"xt","rule":"comparison","fingerprint":"16ec0b14e5203a8e3ebfcc95c7b9f77dd82742e80f69c962f8bf1e2b767943fa","count":1,"line":232,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"policy_facts","family":"ft","rule":"mapping","fingerprint":"c6f84813a7691cd74a7c10c86f8105193370015e7453936c840ba887be4fd45e","count":1,"line":154,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"policy_facts","family":"xt","rule":"mapping","fingerprint":"76fea127c5b6fa9b8568e5611c8ed9e60a57917f05f6f7fea86d70a7f7f09a10","count":1,"line":154,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/endpoint_neighbors.py": [
+    {"symbol":"valid","family":"cs","rule":"condition","fingerprint":"f0f36da856e96e6c7f4ff0617169c03eaa2d43c9ac857348330ab961df637ebf","count":1,"line":221,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine.py": [
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"0cf35a8f3acfce3c639a1c27c88d14ac4e5564ea5c47fee8456615c3e44187ee","count":1,"line":50,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"38e77520dc94fce37ae40ba3e3943981ed591a26606c9ab5c9e8d7605d152f5c","count":1,"line":48,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"6332157fc2a9015dde3f70e63a9fd5d7127d757f47f597d1e79f39fa9086f425","count":1,"line":44,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"a31bb54e4bacddedb17ba349ad8ee7d7ce009b8b6a9931b261b57de6c7e7afe8","count":1,"line":46,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"fa7e32476a921918d4737b75c3aec8dae44562e025e20d5d034a68ee75616723","count":1,"line":52,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"ju","rule":"condition","fingerprint":"4257d41821214efcf2058c092e2d0c4b2f8cd015b7c2362b0bc5d1a8280b37ab","count":1,"line":54,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"ju","rule":"condition","fingerprint":"b9632017f91fdda158783a6ec746948e015acc2e5b3d4497ea7e94060b9d2fa5","count":1,"line":56,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_adapters","family":"ar","rule":"mapping","fingerprint":"5a21ba729dba0badc8fcdae6edcfdf06dcc0263eb4de9ddd6da8c521362feaa4","count":1,"line":81,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_adapters","family":"ft","rule":"mapping","fingerprint":"c6f84813a7691cd74a7c10c86f8105193370015e7453936c840ba887be4fd45e","count":1,"line":81,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_adapters","family":"ft","rule":"mapping","fingerprint":"d8a57dbc9bfd3ca1f25fbcf3919522330ef565414051188b1c248d81ef8e638c","count":1,"line":82,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_adapters","family":"ju","rule":"mapping","fingerprint":"94431d49c822a83d27a0dd822708bca1b37c57be03813259c8b254344349d590","count":1,"line":82,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_adapters","family":"ru","rule":"mapping","fingerprint":"8b337850e27dbe08074c3f61bb882183d7180a213ada1a6979d7e8ddc4fda94f","count":1,"line":82,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_build_document.py": [
+    {"symbol":"write_document","family":"xt","rule":"condition","fingerprint":"553e23dcc54b8cd9a0a7b6499fc05d4e4c6886c5a74ee2197d25aee305f2f650","count":1,"line":90,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_build_input.py": [
+    {"symbol":"read_input","family":"xt","rule":"lookup","fingerprint":"7d9bb14964bc78de5954bf8cae90696597a9655d1fba996141b98fc752639541","count":1,"line":29,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_build_state.py": [
+    {"symbol":"plan_state","family":"xt","rule":"condition","fingerprint":"12eec79748a21290f4b42270637c570fe18d1161486bf8242a2b431f93f792f2","count":1,"line":65,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_digest.py": [
+    {"symbol":"plan_digest","family":"ft","rule":"condition","fingerprint":"f268c3be3fb6bef37c9fdd6d25cce8438831f2b15272923b426ed86927d15c31","count":1,"line":24,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_operations.py": [
+    {"symbol":"_batch_firmware","family":"ft","rule":"condition","fingerprint":"5c2912bbd3d27b043da572ef1b59096516d508d5c4a3641c772365ccd234def0","count":1,"line":108,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_batch_step_restored","family":"ft","rule":"condition","fingerprint":"80869498c013be1c4bfc58238fddcd73e9cb0ca10998c9c534a599d1c97e3e9a","count":1,"line":132,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_snapshot_after","family":"ft","rule":"condition","fingerprint":"e7b0b963e9d1bef9a84ff79c226e1ad692092adf0f8ec0654c36fc8e1d0c457b","count":1,"line":115,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_read.py": [
+    {"symbol":"_optional_plan_fields","family":"ar/ft/ju/ru/xt","rule":"set","fingerprint":"2b25b7e78d7e0635ef2d258024464bf21489e1dedb69c76945d95bb861e880af","count":1,"line":53,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_read_plan","family":"ar/ju","rule":"collection","fingerprint":"574a447b3cc2b90190a413d40bf98fd91b6de055a91d611d3b531f1234eead70","count":1,"line":216,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_read_plan","family":"ar/ju","rule":"condition","fingerprint":"1b87d353228c17d70d89edbb1ae3425e1d1263855560c207c019eb49d97a564d","count":1,"line":219,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_read_plan","family":"ft","rule":"condition","fingerprint":"ace83ecf253a45846c8317af91f524a4af47855d593578f98078096791c219e3","count":1,"line":98,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_state.py": [
+    {"symbol":"_entry_state","family":"ft","rule":"condition","fingerprint":"79be0fd0ffd7132e9a711f442ddc52b75080f5052c07350b005236ed90df07c8","count":1,"line":148,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_protected_references","family":"ft","rule":"condition","fingerprint":"e4214f6e5b3243290b1695953dcc3001a98db05b0f200971fee1416da7715561","count":1,"line":241,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"canonical_changes","family":"ft","rule":"condition","fingerprint":"7890b1ba9fdf1f0185d6885cc2534c04a2379f087fb2877036d96b208e16151e","count":1,"line":166,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"normalize","family":"ft","rule":"condition","fingerprint":"cae6ed288a9cfa9b097d7b74f2b625b20fe0ea9f6bf336421f58d4438995edb8","count":1,"line":44,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/engine_verify.py": [
+    {"symbol":"_verify","family":"ft","rule":"mapping","fingerprint":"eb2fdb01603c32cb5282cb74373765efc43a55842229fbeb04ac324c984d66ce","count":1,"line":175,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/enrollment.py": [
+    {"symbol":"_LINKS","family":"lx","rule":"mapping","fingerprint":"a3e99c73e147a3843e334e762c72af9c5fb0ecb0c0f5f5eb91a048eae41b476a","count":1,"line":22,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LINKS","family":"ru","rule":"mapping","fingerprint":"1e77900c14c7935e02e293e92eaf57ca0da1773d2d73e6e6e4fd4bccd767bc01","count":1,"line":22,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"require","family":"ft","rule":"condition","fingerprint":"773e639ab86df1bd0b44a837549f954df6d7512a32c784b34bf7f2f378319626","count":1,"line":151,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"run","family":"xt","rule":"condition","fingerprint":"28e96576c77a8e31b93b7cd7dcf7460c838c21e43afc0a1f973ee53bd4e31873","count":1,"line":209,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"run","family":"xt","rule":"condition","fingerprint":"b73c9a370cf8f9a7ef03ecae7c4fc798d49cb97db2c3f767468c746e2262df81","count":1,"line":208,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_adapters.py": [
+    {"symbol":"_adapters","family":"ru","rule":"mapping","fingerprint":"03cbfbc16ee16ec0c74437180349a35be55fd2bdab61848facc029c4a81844c2","count":1,"line":37,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_exos_prompt_spec","family":"xt","rule":"lookup","fingerprint":"7ef162f1e04842bf6852a0f6854e55e59d7d3d91f774d94f44ef4da0039bd856","count":1,"line":84,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"_ft_adapters","family":"ft","rule":"mapping","fingerprint":"25bdfc9692a5a2f3bb6bf3c69bb53457f15665ae0b000354987b53fc50dbca60","count":1,"line":141,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ft_adapters","family":"ft","rule":"mapping","fingerprint":"83499c75bb1f2ac0ef400a47b1d4d42444b7c361c44ebc64a7f5765cf1c7e2a1","count":1,"line":141,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ft_adapters","family":"ft","rule":"mapping","fingerprint":"b154509939ed1800e872066f14e90b4d493ab0b34c5594097864075e5599f8e9","count":1,"line":141,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_other_clear_kinds","family":"xt","rule":"selector","fingerprint":"a84d8e8b3bb4656857e77c96b215d15e52036b77d74e803d1b0a658e1b0c1959","count":1,"line":151,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_apply.py": [
+    {"symbol":"_apply","family":"ft","rule":"collection","fingerprint":"18dcc277761ca7955bfe5eb93bc548f2332b7b842e157cd8b45a096bf5a1b8ed","count":1,"line":289,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_apply","family":"ft","rule":"comparison","fingerprint":"46e519f97dfb21dd82ed9e7c886655aa45065b5ea9cbcd817599e9e7a92493c3","count":1,"line":289,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_apply","family":"ft","rule":"comparison","fingerprint":"cb7c191665c4fea5d4156c1594d0dc4fbfa14430c7950b873cac1d18cb36c73a","count":1,"line":289,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_apply","family":"ft","rule":"condition","fingerprint":"35df06e786e4868b1592d9ace689073d5fa9fa36dcaba93420344e9efd1f3d06","count":1,"line":343,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_apply","family":"ft","rule":"condition","fingerprint":"a4d9cc7926a12ab87a0522a642fe009a72129e6e8e9981d8e57de0863a72b0e6","count":1,"line":347,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_apply","family":"ft","rule":"condition","fingerprint":"e77a22e372e6fab08f5c45f35a71d35eb6fbd57b6e77efb10752976aaa31878b","count":1,"line":416,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_apply","family":"ft","rule":"mapping","fingerprint":"c40766b900a82ba25d280b18d9fad99d068c18dc241f2b197840bbba0a974896","count":1,"line":318,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_change.py": [
+    {"symbol":"_batch_return","family":"ft","rule":"comparison","fingerprint":"cb7c191665c4fea5d4156c1594d0dc4fbfa14430c7950b873cac1d18cb36c73a","count":1,"line":139,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_clear.py": [
+    {"symbol":"_execute_clear","family":"cs","rule":"condition","fingerprint":"ba76895ae8ed27b6ab0ef2375bac48665be88dc5d429847fdda22b9514960796","count":1,"line":86,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_execute_clear","family":"ft","rule":"condition","fingerprint":"e3e79064aedea613312c16fa31335946301c9a77a80fdcbe46ec63e6648f5460","count":1,"line":67,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_execute_clear","family":"xt","rule":"condition","fingerprint":"1c04ee6ebe578b28941ed6682dd1b063e0647364e048ef730d3319c24ac12ffc","count":1,"line":69,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_execute_save","family":"cs","rule":"condition","fingerprint":"92fb129ce4b656dfc4d740c487c549011c6779152196ac15dab8894b68a2a60f","count":1,"line":23,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_execute_save","family":"cs","rule":"condition","fingerprint":"d8cdd5cec0efd27ad142b7f0708cea96c4b7bfc9ed1fdd7fbfe2bb5da9ff0f6d","count":1,"line":25,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_compensating.py": [
+    {"symbol":"_compensate","family":"ru","rule":"condition","fingerprint":"2a9007c055d69e7a27bd5d2e572373ca25c2082a9383d0b49e17e162d8506278","count":2,"line":50,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_compensate","family":"ru","rule":"condition","fingerprint":"8e2d5abf13ca87cafc4270a3468146589cfb2ab8e7c60af25870018eba49d90d","count":1,"line":73,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_compensate","family":"ru","rule":"condition","fingerprint":"a53fb11f6b6a6241f41b1e30a39ba83d34b7c61c7dee6d7a247ef4235d1a5fa3","count":1,"line":129,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_execute_compensating","family":"ft","rule":"condition","fingerprint":"79a1365882de7a029a489ca422838b02b9ce6ebc7a074532bf1b6875b4642e34","count":1,"line":208,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_journal.py": [
+    {"symbol":"_change_failure","family":"ru/xt","rule":"condition","fingerprint":"bf2abffaf43afa7610734399f8b409e6f11ff4d0eb5b65ebf0662919f48d1220","count":1,"line":84,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_keep_model","family":"xt","rule":"condition","fingerprint":"eb04a4e93138fb9ea5f90fddfb985ad01ec0fad993c21206c8086e055c2fc97a","count":1,"line":164,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_prepare.py": [
+    {"symbol":"_clear_target","family":"ft","rule":"condition","fingerprint":"b50ddc277c2c15baf4c5eb40e5b292043b8ba164747d53c142562d8b0e553caa","count":1,"line":94,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_clear_target","family":"xt","rule":"selector","fingerprint":"259593a4630e3c4590ab5910035a44bb1fa3d05dc79e552d95201b65c53be238","count":1,"line":100,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_gate","family":"ft","rule":"condition","fingerprint":"047b6a957b69ffc0dee7fbcc7d077d2c1fd0b4f1f4b7d1b9096aae6adf3fd40d","count":1,"line":652,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ar","rule":"condition","fingerprint":"091fd2e0d9d81b470fc6bcacf87f58c24c7b23852e93b43e16310c106b912a89","count":1,"line":391,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ar","rule":"condition","fingerprint":"3b2ed1038b46221abb337450d10193287c6018ab729a247b7dae27cf578323bd","count":1,"line":558,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ar","rule":"condition","fingerprint":"595c40ffc7e35cc90f7902c59bdf3ecfb7c1fc7115d3cd244bfca0e5b0574fcc","count":1,"line":221,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ar","rule":"condition","fingerprint":"714949ef0d5973337973b581dd72b9c2c113e0249d1d3aa410e8258a2e602de3","count":1,"line":324,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ar","rule":"condition","fingerprint":"869f0e9617a8f2e80e73f96bff2a2c982526fc21183b51640f6a755218100993","count":1,"line":488,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ft","rule":"boolean","fingerprint":"0a8891cb17d95a1a554418d65cd6337d2af605e566ec7ddc3f407b10838d675a","count":1,"line":528,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ft","rule":"collection","fingerprint":"18dcc277761ca7955bfe5eb93bc548f2332b7b842e157cd8b45a096bf5a1b8ed","count":1,"line":132,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ft","rule":"comparison","fingerprint":"38036256f950045dde507099ccc32703ee8e27bc812efccc2e73cc9dabb19834","count":1,"line":528,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ft","rule":"comparison","fingerprint":"46e519f97dfb21dd82ed9e7c886655aa45065b5ea9cbcd817599e9e7a92493c3","count":1,"line":132,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_prepared","family":"ft","rule":"comparison","fingerprint":"cb7c191665c4fea5d4156c1594d0dc4fbfa14430c7950b873cac1d18cb36c73a","count":1,"line":132,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"gate_refused","family":"ft","rule":"condition","fingerprint":"6b8af2605cef9558efd843766c25bea5cf57b99f9a3e1e50ac12f6d772a5e7c3","count":1,"line":661,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"gate_refused","family":"ft","rule":"condition","fingerprint":"826b1e80ee1fc5cef44afa1b1ceac9f8ca0917a4e6db1ba96711c5917f6e3274","count":1,"line":666,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"gate_refused","family":"ft","rule":"mapping","fingerprint":"babead0fdbb6be05a8b3c26d785044ae10d4ae57f5947767bafd808e7d41e9d3","count":1,"line":666,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_preview.py": [
+    {"symbol":"_preview","family":"ft","rule":"collection","fingerprint":"18dcc277761ca7955bfe5eb93bc548f2332b7b842e157cd8b45a096bf5a1b8ed","count":1,"line":132,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"ft","rule":"comparison","fingerprint":"46e519f97dfb21dd82ed9e7c886655aa45065b5ea9cbcd817599e9e7a92493c3","count":1,"line":132,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"ft","rule":"comparison","fingerprint":"cb7c191665c4fea5d4156c1594d0dc4fbfa14430c7950b873cac1d18cb36c73a","count":1,"line":132,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"ft","rule":"condition","fingerprint":"826b1e80ee1fc5cef44afa1b1ceac9f8ca0917a4e6db1ba96711c5917f6e3274","count":1,"line":193,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"ft","rule":"mapping","fingerprint":"3d3dac61f643e5cb9ffaa0f2a79a2c7e55c76f594fff8ebd01073bf82c9224a6","count":1,"line":167,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"ft","rule":"mapping","fingerprint":"babead0fdbb6be05a8b3c26d785044ae10d4ae57f5947767bafd808e7d41e9d3","count":1,"line":193,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"xt","rule":"condition","fingerprint":"835d006272299144eff82a6fd5eae9a9be83cdbd533671c1a7063680982a71e9","count":1,"line":208,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview","family":"xt","rule":"mapping","fingerprint":"2714180b5e849524509e537e1a99f509640b1ac35b6baa3ca359d8633f594e6b","count":1,"line":208,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_recover.py": [
+    {"symbol":"recover","family":"ar","rule":"condition","fingerprint":"130a7c049261c2b412187cac6f23fd7ecc74f30b4d861c5dc77e233e8fbebcab","count":1,"line":191,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"recover","family":"ar","rule":"condition","fingerprint":"cd3ff71bd029d403725ed4656013112c675c6410f913b0e1152a95fa2cd2e48b","count":1,"line":239,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_return.py": [
+    {"symbol":"_settle_after_expiry","family":"ft","rule":"comparison","fingerprint":"cb7c191665c4fea5d4156c1594d0dc4fbfa14430c7950b873cac1d18cb36c73a","count":1,"line":217,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_undo.py": [
+    {"symbol":"_preview_undo","family":"ft","rule":"condition","fingerprint":"a4ce32a8cc04db45f4a4c74b044bf712aadae10ad65752ffe603d205b6996de4","count":1,"line":293,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview_undo","family":"ru","rule":"condition","fingerprint":"7b0979a9a2abdadbb9cc9e40e8109a849cd75f7b305ebb77a40bfe0815dd68fe","count":1,"line":237,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_preview_undo","family":"ru","rule":"mapping","fingerprint":"f353e62680aa4dfec28fc387e7a5e2445e84272ece48af8408d5be0435777d07","count":1,"line":237,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_undo","family":"ft/xt","rule":"condition","fingerprint":"81bf65a2285f45f0a684c8086949a87ddba0e3c0220b77710755d4a8cf786a90","count":1,"line":188,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_undo","family":"ru","rule":"condition","fingerprint":"da562684f10995aeffdf4a41a5c3f5a9a74ede5dba9675a3e18cef32e58d0cb3","count":1,"line":157,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"_undo","family":"ru","rule":"mapping","fingerprint":"f353e62680aa4dfec28fc387e7a5e2445e84272ece48af8408d5be0435777d07","count":1,"line":158,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"_undo","family":"xt","rule":"condition","fingerprint":"1a1e98c7e52906adf91ce938157a161f9b09b2626946ed41c80d0355bdb78e07","count":1,"line":159,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-admin/src/netops_admin/execute_values.py": [
+    {"symbol":"EXPIRY_ONLY_REASONS","family":"cs","rule":"collection","fingerprint":"22a00e84891f374c3fc4b63e30e6438ecda2adeb2c7ddcf5443f2b43aaf27325","count":1,"line":58,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/family_linux.py": [
+    {"symbol":"<module>","family":"lx","rule":"family-file","fingerprint":"7c3ef74f4a7a45f72f9b28067e02e442c84c03f6ced060d9e335ff7238daa787","count":1,"line":1,"status":"trvalá","reason":"C: existing module name for the Admin plugin bridge"},
+    {"symbol":"network","family":"lx","rule":"family-definition","fingerprint":"5b533460328c64e669dad79333529257545d7a15d4d6e9037d6bacecc418d935","count":1,"line":16,"status":"trvalá","reason":"B: existing host binding to registered plugin services"},
+    {"symbol":"operations","family":"lx","rule":"family-definition","fingerprint":"c708549e725a36419a0312d6116268abdb477863866011a687a2b022ee9bdd29","count":1,"line":8,"status":"trvalá","reason":"B: existing host binding to registered plugin services"}
+  ],
+  "components/netops-admin/src/netops_admin/family_ruckus.py": [
+    {"symbol":"<module>","family":"ru","rule":"family-file","fingerprint":"4088d6dca0cd7dbd9223fb2ed8b34909ca10145915e23421213c3f2fcb2d304f","count":1,"line":1,"status":"trvalá","reason":"C: existing module name for the Admin plugin bridge"},
+    {"symbol":"execution","family":"ru","rule":"family-definition","fingerprint":"fa15d3d4ee3779d245d2c5455520a81881b669fc77c10ac620c49d3945038834","count":1,"line":27,"status":"trvalá","reason":"B: existing host binding to registered plugin services"},
+    {"symbol":"planning","family":"ru","rule":"family-definition","fingerprint":"af19cb0a056ba0d0768cb6056b973da20ba1cdb99d90920d04ec0ff84addcddb","count":1,"line":22,"status":"trvalá","reason":"B: existing host binding to registered plugin services"},
+    {"symbol":"zoneflex_execution","family":"ru","rule":"family-definition","fingerprint":"326789f66b4391106f9b99c094798f599a2ecd84ddae79e81ee9397d0753dac5","count":1,"line":32,"status":"trvalá","reason":"B: existing host binding to registered plugin services"}
+  ],
+  "components/netops-admin/src/netops_admin/gate.py": [
+    {"symbol":"CLI_COMMANDS","family":"ar","rule":"mapping","fingerprint":"74d921e42c28a88cda466442bc477b72d8e4fb67483c4461277ace693e52fc10","count":1,"line":61,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"ft","rule":"mapping","fingerprint":"5ffeb55a716f49712a7fafce540f30e979b2bfdd172209bbf3df6c9f2f52349e","count":1,"line":65,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"ft","rule":"mapping","fingerprint":"e8e2330cb28bf4a9a98721c18c9cb6c19663265d94a93aabd85c98298b089768","count":1,"line":54,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"ju","rule":"mapping","fingerprint":"7bdbd8814cecc817fc3a0262423865aae84442701e6d7e3dcbc251cd9368d24e","count":1,"line":64,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"ju","rule":"mapping","fingerprint":"a55b124d9381fd5837b9c319d2be82a7d72b9737e77570dafa152e4f8f6ed328","count":1,"line":64,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"ju","rule":"mapping","fingerprint":"dd1311092f22981453945d2949d69ba7160258cc60eda0c88676802f655340fe","count":1,"line":65,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"ru","rule":"mapping","fingerprint":"3ce15ba3b392048222417e58801f8fc507ad4c303acf4ef28775c816cf361464","count":1,"line":55,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"xt","rule":"mapping","fingerprint":"656971e9d61d9afb8dea1c6334d81d5866472cee498864e1c1ba62bf61d6470a","count":1,"line":54,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"xt","rule":"mapping","fingerprint":"6df4feccf8a627ccfd3c7159149c8e0c0f6134cf0463fc7d0a3106f30e6c243b","count":1,"line":62,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"xt","rule":"mapping","fingerprint":"b18c7f656a151876926da1884d1f053abdb63259866e03ace10a01542be0a7ce","count":1,"line":65,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"CLI_COMMANDS","family":"xt","rule":"mapping","fingerprint":"fe8403049d4c8988a620345522fddcdf328ee9988fd1a72d348f8dba65d32507","count":1,"line":62,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"MCP_TOOLS","family":"ft","rule":"mapping","fingerprint":"06f7eecba13ea6fa18f0ae9423d3d37e475547d9451c17207226fcc86abbaf81","count":1,"line":43,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"MCP_TOOLS","family":"xt","rule":"mapping","fingerprint":"4e7eb3e0a80fa37248ee02cdfd7fd69061c710491b44313d7ca00ee0d07cf474","count":1,"line":42,"status":"trvalá","reason":"B: shared command approval policy"},
+    {"symbol":"MCP_TOOLS","family":"xt","rule":"mapping","fingerprint":"6bfec091a4e784ee7b2c9be029a398112ad4a278e9e8348bedf99c9b6443c1d1","count":1,"line":42,"status":"trvalá","reason":"B: shared command approval policy"}
+  ],
+  "components/netops-admin/src/netops_admin/mcp_server.py": [
+    {"symbol":"_cycle","family":"ar/ju","rule":"condition","fingerprint":"2cb855337fff4a5cabcace49e677e736a1ca767f684ad6a309c3256e7fc2aa7a","count":1,"line":418,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_cycle","family":"ft","rule":"selector","fingerprint":"59a58baade8fbb177917af1e84d73f5cc2cf24f3ca0c4a0abe81d76f023034e2","count":1,"line":416,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_cycle","family":"xt","rule":"condition","fingerprint":"2e3451b38d8310d5037111a345406849eb0926202abf7db4457bdbd8a01a16b7","count":1,"line":428,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_fabric_engine_pair","family":"xt","rule":"condition","fingerprint":"95b7f5b30f68c3785c0cb24346181f537128e5eacd651f47b8d96c170c8446a1","count":1,"line":726,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"register_changeset","family":"ft/xt","rule":"condition","fingerprint":"a95b483091046666e3c3ee22a8926032e852dff661fed8bdaa7fc92224ce4845","count":1,"line":1150,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"summary","family":"ft","rule":"condition","fingerprint":"a26a01f05fef41c54106475cec7f70a236e56efc3d95f3b4ef30c817419da4a7","count":1,"line":315,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"summary","family":"ft","rule":"condition","fingerprint":"f099d3de2e96f133d1781e659b367a338d92508c3a86055c725c31caa73b1ad5","count":1,"line":307,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/oneshot.py": [
+    {"symbol":"driver_for","family":"xt","rule":"condition","fingerprint":"8f1c4427b499f6fe956fe09737feedb19c2397c03a024ad0b9aca05ec87483cd","count":1,"line":253,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/plugin_host.py": [
+    {"symbol":"CISCO_SYSTEMS","family":"cs","rule":"collection","fingerprint":"b7cdf481b01ee279c0322609289f1328142c2ebf58cc3e036dab67d6ee510e42","count":1,"line":56,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"CISCO_SYSTEMS","family":"cs","rule":"field","fingerprint":"b7cdf481b01ee279c0322609289f1328142c2ebf58cc3e036dab67d6ee510e42","count":1,"line":56,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"ERROR_PAIRS","family":"xt","rule":"collection","fingerprint":"a2f5400dc7de8ac9b037923651200e0edb861d59453cb68a09b192f7cca99f65","count":1,"line":65,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"RENAMED","family":"cs","rule":"mapping","fingerprint":"a11f928b8ec6cf25b9ac17f83a3ecb9887480f7b99ea619d57bc7d609b6633c9","count":1,"line":59,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_accounts","family":"cs","rule":"condition","fingerprint":"cbfb89c9eb0997495023a89f412a9b6a46369495aa4ce6dd2c33061496e761c1","count":1,"line":275,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_accounts","family":"cs","rule":"condition","fingerprint":"d9a6293a98cf9952f72fbd546082dd9d2339ef479e5f85949c039f65a13e1c9d","count":1,"line":273,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_accounts","family":"cs","rule":"selector","fingerprint":"147f7e8e2b5009b8b829aaea04805c4682babf401beb51a32067fa0fccd9a379","count":1,"line":273,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_accounts","family":"cs","rule":"selector","fingerprint":"62b9ba05bd504061019633379642e00864b186a5dd9fba0b892da7a00162d6f3","count":1,"line":275,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_family_object","family":"ar","rule":"condition","fingerprint":"94e6204caa050813cd7834d3060d0ac5a87b9f50592735fd264d7af9e74e5461","count":1,"line":477,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_family_object","family":"ar","rule":"condition","fingerprint":"f6e96b9bd68ba28cc3d4bf98e28923d2d1a6675963c6e4024ed6288184341210","count":1,"line":480,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_family_object","family":"cs","rule":"condition","fingerprint":"7d467f4a1333c59b1a6119ac4b7706a14fc7985d2d17c0df527e0345d75d9ead","count":1,"line":481,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_family_object","family":"cs","rule":"condition","fingerprint":"8c570c04db640e8c7ee85fb6f356211b9f68cf52552ccfd3c92012aeae90dfa5","count":1,"line":473,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"family_layer","family":"xt","rule":"condition","fingerprint":"0ebf051f50ddddb8be4a82b92ca528caaf067a5dbb1ea0f6abfdcd7e4329500a","count":1,"line":455,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"host","family":"ft","rule":"mapping","fingerprint":"d5f5dde53842c787c4398dfa184d965bd29f83dc69ed9f3ce2666cf5548ceaba","count":1,"line":335,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/port_guard.py": [
+    {"symbol":"<module>","family":"cs","rule":"collection","fingerprint":"5cc33ff5023df302829405347ea98551fd2ca8e8906561518cee2b9507f465e5","count":1,"line":61,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_neighbor_platforms","family":"ar/ju/xt","rule":"set","fingerprint":"3a34279247b7c73c4af377edad80d3bd8bd007600415978d71aec01a18a23577","count":1,"line":540,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_neighbor_platforms","family":"ar/ju/xt","rule":"set","fingerprint":"4ff877d606481701f8ddf40d1eded542c867edb1622a607ea2b1c5cb0cfc9652","count":1,"line":540,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"decide","family":"cs","rule":"recognizer","fingerprint":"b403bcb7ea43256cc1d7b9cec88c7b9e541ad18f37ee6cab161061b4fbebbe26","count":1,"line":337,"status":"trvalá","reason":"B: shared format validation or display syntax"}
+  ],
+  "components/netops-admin/src/netops_admin/prediction.py": [
+    {"symbol":"snapshot_after","family":"ft","rule":"condition","fingerprint":"f5fd9a02c02bfdc45cdbdb367a1545a57fe7ffe9d78781ce935b839008b4479c","count":1,"line":37,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/profiles.py": [
+    {"symbol":"PLATFORM_NAMES","family":"xt","rule":"mapping","fingerprint":"85942e0fc902484d7abb88aac3b2477144b5164d69f7dd480d883cbe6a2edb32","count":1,"line":613,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PLATFORM_NAMES","family":"xt","rule":"mapping","fingerprint":"98540a950d58b7373c1ab37d9a5fcd585a1358d496595bfbcab91f252d16425c","count":1,"line":610,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"RUNTIME_TABLES","family":"ft","rule":"mapping","fingerprint":"c47bb8c5a9a12698929f23d4736d2e82d1fb98e5713b99a8ff56d02e5aff730e","count":1,"line":62,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-admin/src/netops_admin/readiness.py": [
+    {"symbol":"_LINKS","family":"lx","rule":"mapping","fingerprint":"a3e99c73e147a3843e334e762c72af9c5fb0ecb0c0f5f5eb91a048eae41b476a","count":1,"line":20,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LINKS","family":"ru","rule":"mapping","fingerprint":"1e77900c14c7935e02e293e92eaf57ca0da1773d2d73e6e6e4fd4bccd767bc01","count":1,"line":20,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_system_type","family":"xt","rule":"condition","fingerprint":"79335c5347513c99b0e2aa81817a480d750ffed402bb7a3b452600ac2b1a9baf","count":1,"line":379,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"gate_operations","family":"xt","rule":"condition","fingerprint":"fb92d8f1d34535cd8fc927095cf364f65fb50cbd0dc4a682fbf36677d1e81f29","count":1,"line":153,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/secret_object.py": [
+    {"symbol":"execute_create","family":"ft","rule":"boolean","fingerprint":"53fdc85fa4fe4d3a987eeb95d7f1d6294fb0bbfd1812eb0a3f33728067df236e","count":1,"line":293,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"execute_create","family":"ft","rule":"comparison","fingerprint":"15356544c062697388933ebc3584648c3d060e073f051e07d67debf2de97fc42","count":1,"line":293,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"execute_create","family":"ft","rule":"condition","fingerprint":"1ce01c574632cfa286347ee418d7bb20ef0fd94e59fa32f739ab9b65342c286d","count":1,"line":296,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"execute_create","family":"ft","rule":"condition","fingerprint":"420674dcff4f690a96fdc7e13481712970e4e8bd1da9bfa8249343b0b1e51e8d","count":1,"line":295,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/state.py": [
+    {"symbol":"APPLY_SUBMISSION_TOOLS","family":"xt","rule":"collection","fingerprint":"87ecc5d189be904b077fc9ee3cf78763dbbf8b6f0e9238df56453e78421f0421","count":1,"line":49,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PREVIEW_KINDS","family":"ft","rule":"collection","fingerprint":"6f4c488b4af8d6d8b4a3a5941fd60b0f0d945ea0d0fc1eff2cf77b379cc3a7fa","count":1,"line":46,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"Store._preview_path","family":"ft","rule":"condition","fingerprint":"f8953271adf65b1ab30899f9300e95869d897e316bef77e8f2b8547e544368ec","count":1,"line":836,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Store.submission_result","family":"xt","rule":"condition","fingerprint":"637f92fe922c916fae5ce172ca1f7db13f84c263d462ea23e82108803f444142","count":1,"line":538,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-admin/src/netops_admin/switch_accounts.py": [
+    {"symbol":"TABLES","family":"ar/cs","rule":"collection","fingerprint":"d1f93ed0994fcf4eaa1ae7a4a5ba103de636606c946929e13b8c9046fd198820","count":1,"line":19,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"check_plan","family":"cs","rule":"condition","fingerprint":"7a22f4ead48b5f7d1f353d06fd6c4d6f5f7b5e0cf68d601341cd0e21e59900bc","count":1,"line":161,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"fresh_subject","family":"cs","rule":"condition","fingerprint":"3158a634a2028021aa475471255e207ffe166a2ea29b1a13a658831b79dbfcaf","count":1,"line":237,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"matches_after","family":"cs","rule":"comparison","fingerprint":"e7af164873877fa28b8a54aa7cac8ba63aa1aee85cd39b1fe7cebe939ab22c0b","count":1,"line":324,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"plan_after","family":"cs","rule":"condition","fingerprint":"0406076a57ed847d4eb744f3f33ebaaee7499fdd4ea5ad630a68c18de1dda83e","count":1,"line":308,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"plan_change","family":"cs","rule":"mapping","fingerprint":"24c5ba18a56bdcfe10a1ea48637ebe46f4bb1ab5d096f75b4af2196dddfea0dc","count":1,"line":148,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"plan_start","family":"cs","rule":"mapping","fingerprint":"e9d0f9fa3865fed29d1a1a93f3dc26e77eace55a41c02c239bceef04d79a76ef","count":1,"line":297,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"spec_for_write","family":"cs","rule":"condition","fingerprint":"8528964edf7b858a5b8e6227e6124ec81f335aabd0e59f4d6ca4a9575de2826e","count":1,"line":276,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"},
+    {"symbol":"spec_for_write","family":"cs","rule":"mapping","fingerprint":"6b1034441fb1c59037cf3112fbd1de42a6a0e919add1d3816db63886ad1eadd1","count":1,"line":279,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"transition","family":"cs","rule":"boolean","fingerprint":"5a00e76026db5aefcbe0e51007fcc5aead4761576d3fe3608b749e420e19c766","count":1,"line":344,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"transition","family":"cs","rule":"boolean","fingerprint":"e94e7e197570ab5c9c8722beac2bf687f79c1996f876de8ed1795c953544cec6","count":1,"line":341,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"transition","family":"cs","rule":"comparison","fingerprint":"3d4aefa2207379c6bbad03f43e25725efc9f48716174bf8927812fe8e5255441","count":1,"line":342,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"transition","family":"cs","rule":"comparison","fingerprint":"ac534a715094453625f2322d5fd4e6cb6111a887bc07b7a23ca88501db8063e1","count":1,"line":345,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"transition","family":"cs","rule":"comparison","fingerprint":"f33ae21bf51c93e905d54207829dcee6d6c00411e7ef21dbbd6a30e95f16d472","count":1,"line":342,"status":"trvalá","reason":"B: retain compatibility with stored Cisco journal fields"},
+    {"symbol":"verify_before","family":"cs","rule":"comparison","fingerprint":"85999e44a2afe33e2e67c07f7d394fa067a051524e403a222d552be37f4c4909","count":1,"line":201,"status":"trvalá","reason":"B: host orchestration using adapter identities and declared capabilities"}
+  ],
+  "components/netops-auditor/src/netops_auditor/__init__.py": [
+    {"symbol":"__getattr__","family":"ft","rule":"mapping","fingerprint":"19b169ab1088eda7d88b3cbbb8bce0de3e54e94a532af9f0a8ae72584d5d4531","count":1,"line":6,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"ft","rule":"mapping","fingerprint":"477c98515e25f5ff75366df337dcebcb5d571096ef55637d590ed24e214ca469","count":1,"line":6,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"ft","rule":"mapping","fingerprint":"d6b47b10f473ee504420eca016432c51676f93b3280efc257d0422ff85b41e04","count":1,"line":6,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-auditor/src/netops_auditor/cli.py": [
+    {"symbol":"PARSE_ERRORS","family":"ft/lx/ru/xt","rule":"collection","fingerprint":"2dbc21e82afe8d49c2b17ac7d2814dd9c0a3b16cb9bfd64d075c0c9a5afb4cc6","count":1,"line":61,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_command_schema_check","family":"ft","rule":"mapping","fingerprint":"2b4c25ae658ee6def837f20cb17b97d80d1d7fa792d0858beb39cb488867c8ff","count":1,"line":677,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"_gathered","family":"xt","rule":"condition","fingerprint":"0afaaddd151c5c8ea66ac7da49d0a02f50431536e7152d84c4c9e11e456cd589","count":1,"line":867,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_gathered","family":"xt","rule":"mapping","fingerprint":"0e453dcb294698b13d9cbc7663f6eaaeaf864bbe44a473208bd5e96b38ff6fac","count":1,"line":868,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-auditor/src/netops_auditor/collect.py": [
+    {"symbol":"PLATFORM_EXOS","family":"xt","rule":"field","fingerprint":"74a46306539d4c21db1aea3f46be5114478ec20df5f543dbfc6111814320c9ab","count":1,"line":41,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FABRIC_ENGINE","family":"xt","rule":"field","fingerprint":"447dee5ded3739821df598f053bf82ac566f6667acae65f8f8657f2cd12b458c","count":1,"line":42,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FORTIADC","family":"ft","rule":"field","fingerprint":"d714853cf06dd2967863cdcebff213cd30cacaa8a66c071cb41bdc72b3a48270","count":1,"line":43,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FORTIOS","family":"ft","rule":"field","fingerprint":"3a174ac38e6102f942669b17a5e1e7560ac23fec07a931503559c43595a8b24b","count":1,"line":40,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FORTISWITCH","family":"ft","rule":"field","fingerprint":"0ab2e9dee3ff2061a1427f2d58e87768fb411d75680ff6008dde29f21de38852","count":1,"line":44,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_LINUX","family":"lx","rule":"field","fingerprint":"21b8674ca0206c49b59715950ff6531f5996912803f725d1971d589afe69bbe4","count":1,"line":45,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_RUCKUS","family":"ru","rule":"field","fingerprint":"de4507c67ea515fd1b7feeb08cff21d7e57d1e228934153059ace848d512f134","count":1,"line":46,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"SECTION_HEADERS","family":"ft","rule":"mapping","fingerprint":"27afc73c81d04a5a6dcf3db9d035abc4865f1e8fbc8903bac21d6a5fe117eb2c","count":1,"line":223,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SECTION_HEADERS","family":"ft","rule":"mapping","fingerprint":"f43fc1e7a2fa4bc9470144242dccab893a0e4cc6c205951bf9b887cbe0b49bdd","count":1,"line":225,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SECTION_HEADERS","family":"xt","rule":"mapping","fingerprint":"54bb9285ac223fc792a7e748a960eca4af80034db91050dd6bb17568fdf73862","count":1,"line":224,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SECTION_PARSERS","family":"lx","rule":"mapping","fingerprint":"62a13a2706b4fa4b4c7f800989ce17eb751274a0e15479fffdf2ff16d92e6eb8","count":1,"line":218,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SECTION_PARSERS","family":"ru","rule":"mapping","fingerprint":"7e1b6acfaa4dbaddbb184e698be9d6ff29e200404763c25d6085b4917ddba438","count":1,"line":220,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SECTION_PARSERS","family":"xt","rule":"mapping","fingerprint":"21bc68f9f131576782eee807e5ea082c172c98f976d54835092495f71a9936df","count":1,"line":219,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"cs","rule":"condition","fingerprint":"0862f9f7257fd22ad5c3df27a5ed64c44ac1116647b57f5a12048c9365af221d","count":1,"line":127,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"SSH_STEPS","family":"ft","rule":"mapping","fingerprint":"411c9d5d6f4d17205a098808046d6cb3031840ada30783a8589cca8f76bc3484","count":1,"line":132,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"ft","rule":"mapping","fingerprint":"52cd3ea973d7ed8f01d15a3f728bfc720ca3d2831bdd02d80f56e22d780f4a32","count":1,"line":130,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"ft","rule":"mapping","fingerprint":"776943517db0c063a54ab6b880fa760acf77dd9109fc95e015d61dc8f87cba73","count":1,"line":125,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"lx","rule":"mapping","fingerprint":"f0aa70c338e0e672b75f7fd4bdfef357e71f66511517d3f8a1ef4ebda1556b33","count":1,"line":136,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"ru","rule":"mapping","fingerprint":"7a4d514a846ff462a74347865cf76efffc990d08aed3e9b8390cca81a4888cac","count":1,"line":134,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"xt","rule":"mapping","fingerprint":"153065e3ef9e589eb4778fa35c15158bb6bfd18a39970d680a662a5fed69fa83","count":1,"line":126,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"SSH_STEPS","family":"xt","rule":"mapping","fingerprint":"374f7f117a33a2bc07c5924865f2239bdf2b7d6efa6620caa365f9230731f177","count":1,"line":133,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-auditor/src/netops_auditor/disclosure.py": [
+    {"symbol":"_references","family":"ft","rule":"lookup","fingerprint":"21612ca4e78c25090154c20ccb60432c79f49953d45604ed15192ef189973de6","count":1,"line":66,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-auditor/src/netops_auditor/engine.py": [
+    {"symbol":"LX_CATALOGS","family":"lx","rule":"mapping","fingerprint":"99ffa216287cd691cc8dda29965fd5faa8e1b52cc086ddb6c57c9cd4828e71f1","count":1,"line":21,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"RU_CATALOGS","family":"ru","rule":"mapping","fingerprint":"71fc79c13145914094eaafd287736f24822ada34fb5f84d4e69ee5027b2b1bcf","count":1,"line":23,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"XT_CATALOGS","family":"xt","rule":"mapping","fingerprint":"99dcc07af6729ba702269b04310a8161357ab24b87745a707c83976dd72ec8b1","count":1,"line":19,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"XT_CATALOGS","family":"xt","rule":"mapping","fingerprint":"eee2228b9e7e428f3f9ff194af799278536c0033c792481cf1a7637d19aecf17","count":1,"line":19,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"rule_engine","family":"ar","rule":"mapping","fingerprint":"af26f89b78339d3999a2c9ca03cd3713847f24a24983bbb231af1f40bfc6351c","count":1,"line":44,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"rule_engine","family":"ar/cs/ju","rule":"collection","fingerprint":"9e14f599792b779a029855b61d6a3fb4d232e0cbe78a379ba0227bc9bc5c29d8","count":1,"line":48,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"rule_engine","family":"ju","rule":"mapping","fingerprint":"8842a1524a1e44bf4c5146a424ac0ee93dfa84477442f1449de6ec7b7c4eae05","count":1,"line":44,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-auditor/src/netops_auditor/inventory.py": [
+    {"symbol":"CHANNELS","family":"ft","rule":"collection","fingerprint":"ab6cf400acdb4e4c6eb52e5ebc245357a112414415ae3475446ec0cb3150e39f","count":1,"line":19,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"OPTIONAL_SECTION_FIELDS","family":"ft","rule":"recognizer","fingerprint":"e0a2151bac5327c403d12d3856c2490f2db0a73483d64cc74c5c84a19f2300c5","count":1,"line":15,"status":"trvalá","reason":"B: shared format validation or display syntax"},
+    {"symbol":"SOURCE_CHANNELS","family":"ft","rule":"collection","fingerprint":"89b349eb970b2c2541f84761b05cfef68b3b92f3534d5169d8453dbe759828b8","count":1,"line":20,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"section","family":"ft","rule":"recognizer","fingerprint":"31692fd00778c975bc9def817fc735d70bfc4d7b81948172a98525f5a430a663","count":1,"line":63,"status":"trvalá","reason":"B: shared format validation or display syntax"}
+  ],
+  "components/netops-auditor/src/netops_auditor/platforms.py": [
+    {"symbol":"PLATFORMS","family":"ar","rule":"collection","fingerprint":"725d031dc9de279bfba17ec39c98c7b824dbd7850dad62bcd25f76ba675f16e6","count":1,"line":62,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"cs","rule":"collection","fingerprint":"311f24b72a7e1298ee17d0a8c9ca9c52f668cf716878cc345d8a0fb3021e5ebb","count":1,"line":63,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"cs","rule":"collection","fingerprint":"cad3f2e771fa30e0d26446c2a07b97e739793931bec3cdcdc4d4f42378631017","count":1,"line":64,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"ft","rule":"collection","fingerprint":"8f7ed87ba532ef6f2cd2d24d602a249ffbd8af85f514acf2d4a4593ab69c8b7d","count":1,"line":70,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"ft","rule":"collection","fingerprint":"dc354f94b37d68ef898028b3e255b4acfd1577711270bb16240394a62ef05b5a","count":1,"line":68,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"ft","rule":"collection","fingerprint":"e83b6ae8416ab07f06a86512f2e5fd098883332fab4126b7fd0cc5cbbad0b32c","count":1,"line":67,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"ju","rule":"collection","fingerprint":"9dd3f2c62ec790a56dd60f085c11ef208a385b1dab4086d68f4f3397bb09954a","count":1,"line":71,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"lx","rule":"collection","fingerprint":"847ae2c3d7b703d1d80a959dab79ac2ceba0399a69d99a02831def7d50207c48","count":1,"line":72,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"ru","rule":"collection","fingerprint":"d2fce427a6f2d04e5cb4f8cb248ef591b49ee1979cc4f6e9d88471784eb37c92","count":1,"line":73,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"xt","rule":"collection","fingerprint":"07f4233ce93cb98cd165884eb7ec71fef4e85a7650fc79c94aa911bd8b56dc48","count":1,"line":65,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"PLATFORMS","family":"xt","rule":"collection","fingerprint":"f6bbef8892f631308902cc9a7a9175df5806cd2d825e82d28a5fedbf143af525","count":1,"line":66,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-auditor/src/netops_auditor/plugin_host.py": [
+    {"symbol":"cisco_collection","family":"cs","rule":"condition","fingerprint":"056c0ab35434e8784ad51caa8570f11c52238e7063dac80cd9f98dcfd18637eb","count":1,"line":115,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-auditor/src/netops_auditor/state.py": [
+    {"symbol":"<module>","family":"ft","rule":"lookup","fingerprint":"268f1eeaf2975e26427c7d77e9ac44c2cdaf742cfce46c5a7b8844a4bf13fe59","count":1,"line":41,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-core/src/netops_core/api.py": [
+    {"symbol":"Family","family":"ar","rule":"field","fingerprint":"e169eb685732b7c3f997a36ec4eafad34159d6a599f98dd79c7aa59e4be80a64","count":1,"line":21,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"Family","family":"cs","rule":"field","fingerprint":"4b0d2872ac9f7f3ed9e8b99d0a3a63e88f1f4426e9e8da9770267079620b8f12","count":1,"line":20,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"Family","family":"ft","rule":"field","fingerprint":"c298c4899b385ddbd5c97b6dd90e60abbc1a80c2a251e7ef59911c07988c1172","count":1,"line":18,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"Family","family":"ju","rule":"field","fingerprint":"f83b394bd98f1420030e2bd9e12bd0ffc3255f1fe4f819698e2b8526a8bb62be","count":1,"line":22,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"Family","family":"lx","rule":"field","fingerprint":"59a391259c33e6550f90fbc343a45f14fd9725ca34ec1f204fd7d8246c568f26","count":1,"line":24,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"Family","family":"ru","rule":"field","fingerprint":"6bd87b56521b9c70481c22f2f36cffe2b7501646566f343d9305c2811bf8c0b9","count":1,"line":23,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"Family","family":"xt","rule":"field","fingerprint":"ba4d4b6f53c0302b1dfe3d06ad8f517f64a6d660673460abeb2bcf4f5028b5bd","count":1,"line":19,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-core/src/netops_core/config/audit_policy.py": [
+    {"symbol":"PolicyAdapter.__init__","family":"ft","rule":"condition","fingerprint":"85fc475fac9c6047441740f913c6cca1dc8f37f48f817676b4d7b325b203355d","count":1,"line":206,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-core/src/netops_core/config_compare.py": [
+    {"symbol":"VISIBILITY_LIMITATIONS","family":"ft","rule":"collection","fingerprint":"46269da7c073932f75cb7a3b318fa8558a78f8eb3080a2b3f3a6aa4902b63afa","count":1,"line":244,"status":"trvalá","reason":"B: existing host metadata and result codes"},
+    {"symbol":"VISIBILITY_LIMITATIONS","family":"ft","rule":"recognizer","fingerprint":"27d163d2ff52a340683c27f9e68e9d2e9c3f3cd053770936dad68d1028b40925","count":1,"line":247,"status":"trvalá","reason":"B: existing host metadata and result codes"},
+    {"symbol":"capture_metadata","family":"ft","rule":"boolean","fingerprint":"674a310c4e37d59e293a68add42da61cc9255f77e60e41467aa9be308817ca2f","count":1,"line":264,"status":"trvalá","reason":"B: existing host metadata and result codes"},
+    {"symbol":"capture_metadata","family":"ft","rule":"comparison","fingerprint":"c6d87fddd32fc19b592d31b1f4d3ae1ef42c12a9e4ad42624ab358d6ad149825","count":1,"line":264,"status":"trvalá","reason":"B: existing host metadata and result codes"},
+    {"symbol":"capture_metadata","family":"ft","rule":"condition","fingerprint":"a69fb853b920f0d5cd1d7b6c24835fca29fcbf9cfc83ba44b249900fa2acd279","count":1,"line":260,"status":"trvalá","reason":"B: existing host metadata and result codes"}
+  ],
+  "components/netops-core/src/netops_core/credential_attributes.py": [
+    {"symbol":"PLATFORMS","family":"ft/ju","rule":"collection","fingerprint":"928b1824c3911dd115cbe8c039153837249ede24f50f7effce8c159fff3a65b2","count":1,"line":28,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-core/src/netops_core/disclosure/classes.py": [
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"0755540f18d07738adfbcc497a1b4425b5cb1dda2f69746b79c9299f78d576bc","count":1,"line":386,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"0fd5e85cfecf2f8887ed240cae16e75b88bee127bc2649aff2c9f8bda002e26a","count":1,"line":384,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"1e9f898a73b5c2fb77658470203aaf08b56d2ebb130a47b024d600f10da37732","count":1,"line":380,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"2038e97291825b9d6a50282e76a62e4323b675329beaa622d344eb12603ae9c6","count":1,"line":378,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"2c54910c8d4594bfeca5acd65f25d565c028642f8a784fbb0cdbb177fe05771b","count":1,"line":381,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"43f4f67903d0e401f06a5919dc1d48a6633de48358ed0c44e1075fe9b19a6bad","count":1,"line":391,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"82d639a1a2cc168fb7ceb2a9db8b4a3075407347d13a7cad355eedb2cba6b157","count":1,"line":362,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"8676bd5a625c767a94f9e43feb1b7f04c89596749d4ae6c0f63ffca24699f403","count":1,"line":385,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"9a770ab3c0bfe107b4744ee1a3a5d8d1e3f7aca3f04247b842f5ace6602fbbee","count":1,"line":361,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"NOT_SECRET","family":"cli","rule":"command","fingerprint":"a054efbc4b2f1ff2dce80d34dfd15b9d01dca996de425276181dbc20ecf84718","count":1,"line":382,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORMS","family":"ar/cs/ft/ju/lx/ru/xt","rule":"collection","fingerprint":"0516340481576e764c45efd42d98475317af014374e7132ee1a5bfcff54d39ff","count":1,"line":33,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-core/src/netops_core/disclosure/credential_steps.py": [
+    {"symbol":"credential_attributes","family":"ft","rule":"condition","fingerprint":"85a75895ef2fb63ff3314f3a99e81d1edd02fb161c20adb275307dfcddace351","count":1,"line":59,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-core/src/netops_core/disclosure/derived_strict.py": [
+    {"symbol":"HELPER_PROFILES","family":"ft","rule":"collection","fingerprint":"0e715e5176cae468551f39b3b2eecf14c2af275e451cfff846315b5103fa0d86","count":1,"line":90,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"HELPER_PROFILES","family":"ft","rule":"collection","fingerprint":"1a9e3b1929fb1d39a7664432ce017593ef43bc79a048215117a5d2e7a656d35b","count":1,"line":90,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"IDENTIFIER_FIELDS","family":"ft","rule":"collection","fingerprint":"da7fc1fb5e458a6ad783b6c0f7d9cfdcbacf90cda43b506b69bd9883e78fc568","count":1,"line":44,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"IDENTIFIER_FIELDS","family":"ft","rule":"set","fingerprint":"2a1f4aee72d204fc212737c7fe67a61b168fe591364a9d36f9df086f0141485b","count":1,"line":46,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"is_identifier","family":"ft","rule":"boolean","fingerprint":"86cd712054a28c45ab2eafd2cd13ee310ed99d3524133a47466187e8cb2c1c00","count":1,"line":342,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"is_identifier","family":"ft","rule":"comparison","fingerprint":"547f324177b84aa0c00cb27e8088a6f268c92c16fd17302bcd4c89022447288c","count":1,"line":342,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"project_value","family":"ft","rule":"condition","fingerprint":"04b1dd7a3939b83b3b68ed7712226dc0b3846d852920faa2e92b8bedac376936","count":1,"line":347,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-core/src/netops_core/disclosure/secret_syntax_indented.py": [
+    {"symbol":"DIALECTS","family":"ar/cs","rule":"collection","fingerprint":"c4addb697829a6e751d864d6c3b2e8729decc87107539a44eb681f6b05f2d742","count":1,"line":51,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"Masker.__init__","family":"ar/cs","rule":"condition","fingerprint":"980ba9f2cb54aee277a8f6d739165f307031b240ca666c919a72738415c12c9b","count":1,"line":340,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"command_spans","family":"ar/cs","rule":"condition","fingerprint":"980ba9f2cb54aee277a8f6d739165f307031b240ca666c919a72738415c12c9b","count":1,"line":271,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-core/src/netops_core/disclosure_strict/grammars/indented.py": [
+    {"symbol":"PATTERNS","family":"cli","rule":"command","fingerprint":"d3116fa48b72461e97c042cf783de9b095c76e51dacad0c3a040df853a59c2da","count":2,"line":57,"status":"trvalá","reason":"B: shared format validation or display syntax"}
+  ],
+  "components/netops-core/src/netops_core/disclosure_strict/markers.py": [
+    {"symbol":"EOS_MARKER","family":"ar","rule":"field","fingerprint":"e3727f9f311302e88a10dac0583db0e45570cadfd7e9a80c866972d0657571b8","count":1,"line":27,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"EXOS_MARKER","family":"xt","rule":"field","fingerprint":"cf130b88a76a4cfbaed9871e5988eb0443d088ef3a45de66831cccd7129d8ea1","count":1,"line":28,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"FORTI_UNCLASSIFIED","family":"ft","rule":"field","fingerprint":"90cbfb79ca928ab1330962a937367f5e6a7d7c125f9dea8bfa77fd4d5e0ec739","count":1,"line":30,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"FORTI_UNSUPPORTED","family":"ft","rule":"field","fingerprint":"9b13b65ae732a254135d3b5fd8e789bad65635b800038db06c31a5135abcba98","count":1,"line":31,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"JUNOS_MARKER","family":"ju","rule":"field","fingerprint":"456bff0ee25be67559cc723e3bd19d9c7cee170ae56dc257ed53d8f539309307","count":1,"line":29,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"7249f8118d88f688fcda07d6ea22425b99577578d276e1ff1d4751d3d6e34c0c","count":1,"line":167,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_tables","family":"ar","rule":"mapping","fingerprint":"361d9b079d5636a6475f0722d914a0b6475e379a4493598da466d9f2cca545c0","count":1,"line":71,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ar","rule":"mapping","fingerprint":"50de7363e24ee362d002265534d7c11ddfb38d044aae44ec8c0d3c573640fe0c","count":1,"line":54,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ar","rule":"mapping","fingerprint":"89b891ec7f400e94f16da4f6472253531c452ba0c22ec9da337f665bfb550e84","count":1,"line":42,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"cs","rule":"condition","fingerprint":"7bf48849804236e518e5f357c981e58565e129c8c6ac41a3c05cc2d6939afd35","count":1,"line":41,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_tables","family":"cs","rule":"condition","fingerprint":"b26401eb57664020e810fa294df5c1214cdc03a3abee9e6193da8de6818ff9fd","count":1,"line":53,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_tables","family":"cs","rule":"condition","fingerprint":"c51b9a4af2f92909c7dd4e16b15283e3659d5ee3a314a6b1442ae3b188d8dc68","count":1,"line":70,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_tables","family":"ft","rule":"mapping","fingerprint":"4e4a1882c80517875bc35d9c8cc5d9fda926997a8f7c62e7302b2f1585720177","count":1,"line":58,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ft","rule":"mapping","fingerprint":"771b1c6a94f4bd0985ffd8ff1201faa0ce7667345453296a70b0ad17bc4d04cd","count":1,"line":45,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ft","rule":"mapping","fingerprint":"abf9121704606830fd1d31c8737222b22ac6b12df98cbcd393d6a07a81ca4f37","count":1,"line":59,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ju","rule":"mapping","fingerprint":"05d78416df548996e2aa21cf1b9cfef5baacb2e0a9bd4ad74fb770d09a3a644d","count":1,"line":73,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ju","rule":"mapping","fingerprint":"731fc1623341e94a6b474dc8ea7b254c6127a14354d2b8ee120d4a1f298cea7e","count":1,"line":44,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ju","rule":"mapping","fingerprint":"987c73ca3e88d70a9c94d8933162a827e6fcaff7b033a342b5a028d01b6e9afe","count":1,"line":56,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ju","rule":"mapping","fingerprint":"ffe0f3608232fb21c6bace8bec3167771283d3911214651e54892c6bc3f48a61","count":1,"line":57,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ru","rule":"mapping","fingerprint":"0938aacb5ba0e843bd7d2b52899625c10c70edb5e48b6a3846005319983e986b","count":1,"line":46,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"ru","rule":"mapping","fingerprint":"bc632705dae7c49dbf62aa09dbf789a67cb99350d9f60c14c721c706c4d3b2fb","count":1,"line":60,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"xt","rule":"mapping","fingerprint":"21256f56e1a8a3f2040b54bf08b2e00b90329afc2c33ee1ca26e5e648ae95d0b","count":1,"line":61,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"xt","rule":"mapping","fingerprint":"452f488b39817d2bd6945d518711e66cd5a6ba8988869dc523ba5eb194bdc3c3","count":1,"line":43,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"xt","rule":"mapping","fingerprint":"5d6764fa362727350cfce30ee0d0ea04c392948f1946ea5b796810859b6c15c9","count":1,"line":72,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"xt","rule":"mapping","fingerprint":"cc0adfcf9e79effa4ff1343a0f34f054286813921c7d9313c473b6dc3f9c9838","count":1,"line":47,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_tables","family":"xt","rule":"mapping","fingerprint":"e1167592dfffe54452fd3ad0c10d4efb3054054b2393801fd9089aa2e03c4299","count":1,"line":55,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-core/src/netops_core/disclosure_strict/projection.py": [
+    {"symbol":"default_grammars","family":"cs/ju","rule":"collection","fingerprint":"03b30ab3c1f8efe6cbd06992fb6d7b6f7a29c298cf95ba6930eae0c95e2fabba","count":1,"line":76,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-core/src/netops_core/disclosure_strict/tables/indented.py": [
+    {"symbol":"TABLES","family":"cli","rule":"command","fingerprint":"c7fbae5b760633f8a441068293bd32fae92ca47c08048d880abd4df59c1c1372","count":1,"line":18,"status":"trvalá","reason":"B: shared format validation or display syntax"},
+    {"symbol":"TABLES","family":"cli","rule":"command","fingerprint":"d75dd1a16ddc5adaea07862c09e58a85066c50e5403d5a2ab8bb44ea77e87ba4","count":1,"line":22,"status":"trvalá","reason":"B: shared fixed syntax for indented configuration"},
+    {"symbol":"TABLES","family":"cli","rule":"command","fingerprint":"f324600d617d47030bb9ce328cead52556476b2d97d51bbd4e1ae00fba05b500","count":1,"line":23,"status":"trvalá","reason":"B: shared fixed syntax for indented configuration"}
+  ],
+  "components/netops-core/src/netops_core/failed_login.py": [
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"acffe818f3367ed084090946c28f1fae20878e48f0a4108882d6c29fb0b7675b","count":1,"line":91,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-core/src/netops_core/platforms.py": [
+    {"symbol":"HELPER_CATALOGS","family":"ft","rule":"condition","fingerprint":"690d1a62cdfee8a8cac2bc0654c08f3ce8566acdf00b4fcc743c67992c87ab27","count":1,"line":105,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"HELPER_CATALOGS","family":"lx","rule":"comparison","fingerprint":"921a0ffa37343b3a47d6293931c9b30ec32fce481f0507d01113a171d5e3fa8c","count":1,"line":104,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"HELPER_INVENTORY","family":"ft","rule":"condition","fingerprint":"e70831de55f292021397034c6bd130d961d3bb17800a8c728fa8dbe5ee6bf0a2","count":1,"line":101,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"NAMES","family":"xt","rule":"mapping","fingerprint":"24452807f3f3cc32740d2c7a0fa4fac93df5df69da2615c4a3f2e53a9c9a6dc6","count":1,"line":82,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"NAMES","family":"xt","rule":"mapping","fingerprint":"bbcae0a01f106bc921fe37aab75f2dd456de07be8306fd43a84eb78842a4db2b","count":1,"line":83,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"require_identity","family":"ru","rule":"condition","fingerprint":"d3496189e73d8cc3592a2eb6506cd17787d43a6682d54daa8080c365462dda33","count":1,"line":171,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"require_identity","family":"xt","rule":"condition","fingerprint":"1de8e5bfb2d9de78e82614b105907a79499e9c3e38318b924adc82658d6caf0c","count":1,"line":163,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"}
+  ],
+  "components/netops-core/src/netops_core/port_protection.py": [
+    {"symbol":"_CISCO_PROFILES","family":"cs","rule":"comparison","fingerprint":"ed790bcfa839f88a2344f2cd2b2164d05c42655828879f4e1b94b3bc71d877e9","count":1,"line":11,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_CISCO_PROFILES","family":"cs","rule":"field","fingerprint":"f3d0efca4e0170ca837419a6190e0668a7317a5638324e6a8e7e97d85b7ccbc1","count":1,"line":11,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_PORT_FAMILIES","family":"ar","rule":"mapping","fingerprint":"c84f93821b96711bdcf03d5b06a3e81e9671b1acd12d59438081bf2baff376ce","count":1,"line":12,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_PORT_FAMILIES","family":"ju","rule":"mapping","fingerprint":"5d394a911d622252bbaddf17b96a8e163d58c2328e3631ee14c77cefd217855c","count":1,"line":12,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"2dc348e9e50ff65a365add6563dcbbeccec8f525c32c526b22b3f625431b7f32","count":1,"line":23,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_rules","family":"cs","rule":"condition","fingerprint":"b8c075040299ec2f5240873b7e0a8b69c8502b1c04cb11c467294e38f0f4180c","count":1,"line":31,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"valid_protected_port","family":"cs","rule":"condition","fingerprint":"cfe657f5997b1fe00afe503fefe79b991cc7a1beb7fa359af5bde2d5d2dd34e4","count":1,"line":51,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"valid_protected_port","family":"ju","rule":"condition","fingerprint":"054660e6e0c7ccfbd6ed6e107743f5782e0832eef3dfd1b070250b1c2b305009","count":1,"line":48,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-core/src/netops_core/prompt.py": [
+    {"symbol":"PLATFORM_EXOS","family":"xt","rule":"field","fingerprint":"74a46306539d4c21db1aea3f46be5114478ec20df5f543dbfc6111814320c9ab","count":1,"line":10,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FABRIC_ENGINE","family":"xt","rule":"field","fingerprint":"50f803352cedd3255a5865fcb296b16bdc75129af57cc119636fe65bfbd2cd51","count":1,"line":12,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FORTIADC","family":"ft","rule":"field","fingerprint":"d714853cf06dd2967863cdcebff213cd30cacaa8a66c071cb41bdc72b3a48270","count":1,"line":11,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_FORTIOS","family":"ft","rule":"field","fingerprint":"3a174ac38e6102f942669b17a5e1e7560ac23fec07a931503559c43595a8b24b","count":1,"line":9,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"PLATFORM_RUCKUS_ZONEFLEX","family":"ru","rule":"field","fingerprint":"a2ea062dcc0e4d20e580b09e882d1ac7f712e54f97f306479b1990133b8fda63","count":1,"line":13,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-core/src/netops_core/registry.py": [
+    {"symbol":"_package","family":"ar","rule":"condition","fingerprint":"6a8824325553df86666a2890c6b71733f7eb241ceefcdca2102d76feb045f016","count":1,"line":84,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_package","family":"cs","rule":"condition","fingerprint":"b2cc04f2cb334abc84884176e067224e7ccc124c97d7bae6d00e74d4ec309d24","count":1,"line":88,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_package","family":"ft","rule":"condition","fingerprint":"8a394669d770a24555578ae612aa6f22c91fdf338e21ccfe09cce3586e53864c","count":1,"line":76,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_package","family":"ju","rule":"condition","fingerprint":"4e17bdcb9e8d5cfc749aa415a4d9a9d3738bf8124692c9946b3cc3a4fed7910f","count":1,"line":86,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_package","family":"lx","rule":"condition","fingerprint":"e6c270adf8394b5db15c193ac5c1c8c54edf8868f9238b07c6b35b04f3c3ea9d","count":1,"line":80,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_package","family":"ru","rule":"condition","fingerprint":"655a730867533e8c8ad51857ee04eadedfe643760964ef702e3cfef466991447","count":1,"line":82,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_package","family":"xt","rule":"condition","fingerprint":"83e6beeed0ca1db5329da7a6c22f487cde953bc27386c19beffd20c685a309e5","count":1,"line":78,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-core/src/netops_core/ssh_collection.py": [
+    {"symbol":"EXOS","family":"xt","rule":"field","fingerprint":"1fdb36d03d2d281e9381d9471a8a7b36d99a0cb88e33759acd9718ef3c68ebc7","count":1,"line":34,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"SSH_PLATFORMS","family":"ar/cs/ft/ju/lx/ru/xt","rule":"collection","fingerprint":"5c75f0617458eae9b6b94a651e6cf7ec0d6b4a272ad132ef4278e4571217925a","count":1,"line":36,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"collect_ssh","family":"ar/cs/ft/ju/lx/ru/xt","rule":"selector","fingerprint":"6da7e1c681b2960b6af6d0ecf9dedda778b910f5e456729650f6d9a97bac272b","count":1,"line":396,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"collect_ssh","family":"xt","rule":"boolean","fingerprint":"80bded59312ac46a9101ff1b388645bae62ba3fe572b46225e0b8a17039ec488","count":1,"line":404,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-core/src/netops_core/tested.py": [
+    {"symbol":"_RELEASE_TAIL","family":"ar/cs/ju/ru","rule":"collection","fingerprint":"ff8de25d5b0ffad33940ac55d496b9581234278017b8da8eb5671a531ebdfa52","count":1,"line":35,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"__getattr__","family":"xt","rule":"condition","fingerprint":"ec587a8978696a520a39d87941e11c92bd9e6e7f4af1882ebc9f2171fef66658","count":1,"line":67,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"_release_order","family":"ar/cs/ju/ru","rule":"comparison","fingerprint":"367e2168a817165345604c55324b22bf5eb8971d080bd4216d451fa60744bda7","count":1,"line":41,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"}
+  ],
+  "components/netops-helper/src/netops_helper/auth.py": [
+    {"symbol":"TargetAuth.decode","family":"ft","rule":"condition","fingerprint":"92eabaa32be7cb6156155654c7c4d9fcd76c8f8f6c48aa6b0ad8e1486116635d","count":1,"line":428,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"TargetAuth.decode","family":"ft","rule":"condition","fingerprint":"dce2c70c4628b4ba8cb438cf5c1c6cfe53291921f77cca127c8c80f503ba29f5","count":1,"line":516,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_ENVELOPE_KEYS","family":"ft","rule":"collection","fingerprint":"de48467706074017181412cfd2cfd3ba4b4b4df75ab8e51a25f5dacdfff6c5a2","count":1,"line":67,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/backup/ledger.py": [
+    {"symbol":"_intervals","family":"xt","rule":"condition","fingerprint":"79267f2030f32c9b61a63330b50b8b2a857b2ba410fc01cc3f8a323f39a62ba5","count":1,"line":235,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_intervals","family":"xt","rule":"condition","fingerprint":"df98e745d8d6c1eb96ed582638c4c2771e0178384cadc27cc394af48177179bf","count":1,"line":210,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/clients/capture.py": [
+    {"symbol":"lease_scopes","family":"ft","rule":"mapping","fingerprint":"d522f141ed74e6e929ec35f4ec611b3ec45402a1fd3c0ae18b756d0188f55f5f","count":1,"line":15,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"lease_scopes","family":"xt","rule":"mapping","fingerprint":"d4f4975b2d027733a6c3f958a2b8f53f91df013c48924842dcbf5efc434626bc","count":1,"line":15,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/config_indented.py": [
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"dc1c078ccdcc16b20036966006dcb0ce12a36318e18e87f856873081c181ea6a","count":1,"line":597,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/configuration.py": [
+    {"symbol":"__getattr__","family":"ft","rule":"condition","fingerprint":"690dd7a1aa0b0253dafac68cdd76f9ad3a7b819641ee0bc0f063c3df645b27d7","count":1,"line":140,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_history_services","family":"ft","rule":"condition","fingerprint":"81e9c176cb9b4b6f5c3f08cd97f67ad8f7ade16341ed419e7f1e4c10f80174aa","count":1,"line":1014,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/derived_visibility.py": [
+    {"symbol":"vpc_compare","family":"cs","rule":"implementation","fingerprint":"c61844f7db34611196a752254eb4cf5dfdd01c5ab2b33c88f51c3a99456181b3","count":1,"line":232,"status":"trvalá","reason":"B: existing host binding to registered plugin services"}
+  ],
+  "components/netops-helper/src/netops_helper/device_logs.py": [
+    {"symbol":"strip_log_output","family":"ft","rule":"condition","fingerprint":"2a31b1496959a87be2db25e72b497820d24e38ab8bd9ad4099b4f4c7c995727e","count":1,"line":77,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/engine.py": [
+    {"symbol":"_FORTINET_VALUES","family":"ft","rule":"field","fingerprint":"e91d8563802ed2fffde3c74b316c3f5b0034a6738598310c763cb79abf12b60d","count":1,"line":1202,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_FORTINET_VALUES","family":"ft","rule":"mapping","fingerprint":"92572377efd544e1f7c95dd1bb4c07647ca6aa2ef599ed50b84623622c5fc2cc","count":1,"line":1202,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_FORTINET_VALUES","family":"ft","rule":"mapping","fingerprint":"99ae4be89932497169b72a55219e1d78cd008d74e956e9f63232b045f66dd87f","count":1,"line":1202,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"ft","rule":"condition","fingerprint":"6680fca7747634d24ca422b6c839f2232b1885b0d17e2ded528b8197f9fb29af","count":1,"line":1244,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"xt","rule":"condition","fingerprint":"7236c0309074e2081d6e7b16e1a996a754c0b4184a9d8026b69cae70ba389a28","count":1,"line":1242,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_exec_read","family":"xt","rule":"condition","fingerprint":"fa19fe076feaba3f4568fbbbbb30175444bc344573fcdc6fc047ae574cd41e84","count":1,"line":479,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_store_cached_ssh_output","family":"ar","rule":"collection","fingerprint":"b5adc3c3bf82d4acad4c0772fdb201710792f893e3a4b6a9e51fb822ea789313","count":1,"line":902,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/engine_overview.py": [
+    {"symbol":"_PLUGIN_STEPS","family":"ru","rule":"mapping","fingerprint":"5424657f18627ee2f2912c85d4894613720da53c885475ee42e0e24d5ede7532","count":1,"line":28,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"c09f8594df0ff873ee426d05005a45ad1bf9b2d7be107cde23cb18721c7c364c","count":1,"line":27,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"f980e54f2f195149a56dae0b5c170b9f5594f766f9f957642573d350ff45745c","count":1,"line":27,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-helper/src/netops_helper/engine_page.py": [
+    {"symbol":"_page_refusal","family":"ft","rule":"recognizer","fingerprint":"0071f2f2e6648275001115a84f5b2c19c56395587e1304e6adaf33d7f6075308","count":1,"line":371,"status":"trvalá","reason":"B: shared format validation or display syntax"}
+  ],
+  "components/netops-helper/src/netops_helper/engine_tables.py": [
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"c09f8594df0ff873ee426d05005a45ad1bf9b2d7be107cde23cb18721c7c364c","count":1,"line":33,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"f980e54f2f195149a56dae0b5c170b9f5594f766f9f957642573d350ff45745c","count":1,"line":33,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-helper/src/netops_helper/engine_triage.py": [
+    {"symbol":"_PLUGIN_STEPS","family":"ru","rule":"mapping","fingerprint":"38627f3c88ba52ba1cdd1b3493fa22c008a7a56b83a6888f8ad23c9f6bd2b967","count":1,"line":35,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"0127e8461bc91d8b513927a9dcdcda07fb6e096b20fd21c5e4e009f97f9cf7ff","count":1,"line":34,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"a02451d91ad83fbc7626528a8b8706c6dff1a6c4ab337e8f5d851fe1a87e1099","count":1,"line":34,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_vantage","family":"ru","rule":"mapping","fingerprint":"5286ba9dbc6f31b75bedbf945904e2af7d165f1a778e863a1d9460e29b3bb3c2","count":1,"line":187,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_vantage","family":"ru","rule":"mapping","fingerprint":"74cd894feb1ee4777b795bf307e786af8f66591929420f54b4d9211aca35f7c2","count":1,"line":171,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_vantage","family":"xt","rule":"mapping","fingerprint":"78abdd2402354d536280f7b54f7844c4f3d4d121d573eee68288db82b33d722d","count":1,"line":167,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_vantage","family":"xt","rule":"mapping","fingerprint":"7ca7f561e353250af93f58a16d9f148b812053e7d566150bb2a959dc58228262","count":1,"line":178,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_vantage","family":"xt","rule":"mapping","fingerprint":"d8161ed5118ab809da8cd84bd79b1880e82382d4faab56bdaf761cd52925b650","count":1,"line":163,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_vantage","family":"xt","rule":"mapping","fingerprint":"e01208ba25a4336c15a5f1d64299a0efbfaf44d189edb621c710a3980d497d4a","count":1,"line":161,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"_vantage","family":"xt","rule":"mapping","fingerprint":"fc93ae9c31817ddfcd2c955a51c29f61fb3f27249ba1287ea6d29985f8e4c88f","count":1,"line":175,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "components/netops-helper/src/netops_helper/history/kinds.py": [
+    {"symbol":"FORTINET","family":"ft","rule":"field","fingerprint":"14dd7a8917b7534df48c068a3a4234ed012515bf317d66254688393bf1e46adb","count":1,"line":39,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_SCOPE_FIELDS","family":"ft","rule":"collection","fingerprint":"b6bdc602cf6853a8f2e015a0af20d83ef5512c0dcc4b52b4c919d80bfb5beda3","count":1,"line":42,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"availability","family":"ft","rule":"condition","fingerprint":"d4038aec62f88546a3893c2166afbfca753aa6c74e7d2bdf6ead61231e356868","count":1,"line":79,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"plan","family":"ft","rule":"condition","fingerprint":"5148d4d02681eb8cb1eda4d5acf3c60a609038b56d56fc89193592614dcfba64","count":1,"line":158,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"step","family":"ft","rule":"condition","fingerprint":"1fcf24a78cfa30a4c1fae18d6ebb10823de02de70a798ef886910ed03d68eedc","count":1,"line":120,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"units","family":"ft","rule":"condition","fingerprint":"a8025115fdc8b6c4559a4c34e76baf1bbc6cfbba4f1edd505a1c4c74dbdb8224","count":1,"line":140,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/inventory.py": [
+    {"symbol":"SECTION_FIELDS","family":"ft","rule":"collection","fingerprint":"85339158b3f9a7ca970434a6ead6fbed8ae9392f5b4cfb74f8e0fa3fbe4e5086","count":1,"line":31,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"section","family":"ft","rule":"set","fingerprint":"4b05208e7c9531a2aa2a55d519892b0f1592c2cdf6190f65e8bb87e839dc5d0b","count":1,"line":776,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/ip_interfaces.py": [
+    {"symbol":"PLUGIN_LAYERS","family":"lx","rule":"mapping","fingerprint":"44239e3bc4e2b3fe50ba2c4ff8991d093d552888cd77f19266f1442f16243774","count":1,"line":118,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"cs","rule":"collection","fingerprint":"b089b53978aacd6ae31ef4fd6b84848f389a00eb43320b941ddd2eec68ec21a6","count":1,"line":210,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/locate.py": [
+    {"symbol":"_PLUGIN_STEPS","family":"lx","rule":"mapping","fingerprint":"221be3d7a4ac6beb9e2e90c87f15e3deb2e6aacdd58203c679500ba9b0303d44","count":1,"line":35,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"ru","rule":"mapping","fingerprint":"92d0d16a84f256c4dbc5e5b7fc00c55f652873ce9ee111669a4c34b0389d613e","count":1,"line":35,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_PLUGIN_STEPS","family":"xt","rule":"mapping","fingerprint":"bf8a5441f55e61d861bce08f06e31f7e044e1cd3ff7f7b83cd2073ba4769b25b","count":1,"line":35,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-helper/src/netops_helper/locate_wifi.py": [
+    {"symbol":"run","family":"cs/ft/ru","rule":"condition","fingerprint":"6cf1bed6a2f5ee728988197a46452036502dd14410680211ea7717ef6b8a5a62","count":1,"line":90,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/login_pseudonyms.py": [
+    {"symbol":"_config_platforms","family":"ar","rule":"mapping","fingerprint":"655064f92be79be718c5e745f6bf9840ea67f8670342f855846f6d9d3d0bf74e","count":1,"line":38,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"_config_platforms","family":"ft","rule":"mapping","fingerprint":"ef4bff98efe9566b6909175e0a86d4f5c4ae77550df57436cd3a2e11366b7417","count":1,"line":36,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"_config_platforms","family":"ju","rule":"mapping","fingerprint":"676cd926983d4e692383a02f16f279602c01179b8348cb873f2cec0b5219ba44","count":1,"line":39,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"_config_platforms","family":"ju","rule":"mapping","fingerprint":"a4b4a48d57b50557ae40f9482066d2f260c1bd721a678a330c737fa96d0aafa3","count":1,"line":38,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"},
+    {"symbol":"_config_platforms","family":"xt","rule":"mapping","fingerprint":"e1167592dfffe54452fd3ad0c10d4efb3054054b2393801fd9089aa2e03c4299","count":1,"line":36,"status":"trvalá","reason":"B: mapping public inventory names and role keys in stable order"}
+  ],
+  "components/netops-helper/src/netops_helper/normalization.py": [
+    {"symbol":"PLUGIN_LAYERS","family":"lx","rule":"mapping","fingerprint":"214b9dd65078bd1a0fcdcd5d9a4f6aa83964be496fd825565192d3b992f81724","count":1,"line":50,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"PLUGIN_LAYERS","family":"xt","rule":"mapping","fingerprint":"ff43d147f9ae5cf0419efbfa44187b4d4e8f80e64ea04914a7a4e1b615ebc2c0","count":1,"line":50,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"ar/ju/lx/xt","rule":"collection","fingerprint":"bdea0989e10732ae8299554509b6548a7d014e0c2e61ad8af79ecbf68b4fbe3b","count":1,"line":39,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"ar/ju/lx/xt","rule":"set","fingerprint":"08a8b26eea2a8eea4c7be43fc767107a145f8aa9a7734e8278e9ce416d94c421","count":1,"line":40,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"8eba2f786369702065fed45cdc4f259171df44423c7c0c63079edc23ea759375","count":1,"line":36,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"f23f230ef8a16600bac9b5af8942b8208a674b866c17c997ed5b906ef245fa0d","count":1,"line":34,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/overview/__init__.py": [
+    {"symbol":"_CiscoAdapter._reader","family":"cs","rule":"lookup","fingerprint":"e00642c5e3ee501136acde9ff3e5f806a618c1dc725d0aecb1d68b738cc80ddd","count":1,"line":35,"status":"trvalá","reason":"B: shared host flow, catalogue or plugin binding"},
+    {"symbol":"_adapters","family":"cs","rule":"boolean","fingerprint":"6a4cc83f4355f68f09ee04db7498986cc88a8ac87cb43a3e1e920f600116a6e3","count":1,"line":96,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"cs","rule":"comparison","fingerprint":"ed790bcfa839f88a2344f2cd2b2164d05c42655828879f4e1b94b3bc71d877e9","count":1,"line":96,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"cs","rule":"mapping","fingerprint":"7a4114da14080a86508fea1398f26e2c47c164b2cb1ba967461097fcff1693cf","count":1,"line":104,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"ft","rule":"mapping","fingerprint":"09c3c8266213b460f6abce2b42edd6585d7ed1b302fb1f1d320457da92f574d2","count":1,"line":101,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"ft","rule":"mapping","fingerprint":"560355dd57111cd0ff0fde444020528651baf769a01e12ac35c2464f7161360c","count":1,"line":98,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"ft","rule":"mapping","fingerprint":"a2fe08d613fdb1cd37d13045cde0ec55ab71bcfc659e364eb6bfcc0f154e0b8a","count":1,"line":107,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"ft","rule":"mapping","fingerprint":"f3005e0a2c523eec04bf82b7f7ece0a9e07fb70e8e97d8ea12eb63a3bf4e1965","count":1,"line":95,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"lx","rule":"mapping","fingerprint":"7c55c3287b739b7659c37c1670e0d8bc7cdc2ecca849d51dee192d56e000b70d","count":1,"line":98,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"lx","rule":"mapping","fingerprint":"a97152c79bf208d2add66c1da8f210e636a9ee0cb1c594646fc00d811dadfec6","count":1,"line":109,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"ru","rule":"mapping","fingerprint":"704f0705d6636f472367a30a08a7995f0a2d543776d6af5fa2e741e1d9d2cb91","count":1,"line":108,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"ru","rule":"mapping","fingerprint":"8a9e7c2b153a8754a2d677e096cc0053844f396f9e54fb73167dba1af75d1560","count":1,"line":98,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"xt","rule":"mapping","fingerprint":"15002df8969f21a572dbdb85896f7a60b8d47cbd75374854afdfe7f7038a990f","count":1,"line":103,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"xt","rule":"mapping","fingerprint":"9b9ab7adeca61f0fccf8f8d5ad9b05bb22514ac45685930d7aca90da5782bfb2","count":1,"line":102,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"xt","rule":"mapping","fingerprint":"e1167592dfffe54452fd3ad0c10d4efb3054054b2393801fd9089aa2e03c4299","count":1,"line":95,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_adapters","family":"xt","rule":"mapping","fingerprint":"ec0a5bd4cc3060106d5c152c0b95401686f4acd7633da0edbcaa3abdb9518197","count":1,"line":95,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-helper/src/netops_helper/overview/runner.py": [
+    {"symbol":"_read","family":"xt","rule":"condition","fingerprint":"6c11efde9ab8d5f9896fb9b9386bd4b35f3ec2dfdf0d8ae90a464561cb087ddf","count":1,"line":67,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_refusal","family":"ft","rule":"condition","fingerprint":"44ec665d24c50053bdefde5929ecf3816cbe76696ab4100f6da58f0a016bb281","count":1,"line":41,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_target","family":"ft","rule":"comparison","fingerprint":"5c99ac88362bf4f29b3373b62e050dfc9e92438bab51177694e43ff341c39432","count":1,"line":221,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/plugin_host.py": [
+    {"symbol":"_ENGINE_EXPORTS","family":"ar","rule":"mapping","fingerprint":"324faaaf39b28b5423f635e897b051da1ef7d495384601b488ab4f3f085b52e2","count":1,"line":625,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ENGINE_EXPORTS","family":"ar","rule":"mapping","fingerprint":"3a824b02565b48395d0874e6ca0cd2a4b6c4408f86e257182b402a09b9b86b4b","count":1,"line":626,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ENGINE_EXPORTS","family":"ar","rule":"mapping","fingerprint":"9a59f4760de8df1c1f43f639b34c81e567da408f50596c48d324c6258a825855","count":1,"line":624,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ENGINE_EXPORTS","family":"ar","rule":"mapping","fingerprint":"e1bddace3ea5eac2389f3bc6e6aa2720d65226b279efe6c4bd92d3844705b48c","count":1,"line":627,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ENGINE_EXPORTS","family":"ju","rule":"mapping","fingerprint":"0680cc3a702176b7614d19897955bf813bb9f17a5ed642e923888faf231e41ea","count":1,"line":633,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ENGINE_EXPORTS","family":"ju","rule":"mapping","fingerprint":"5dc810fcaf7131fe1e41478eaa06fd553867bcff110facddb275491b072c439a","count":1,"line":631,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_ENGINE_EXPORTS","family":"ju","rule":"mapping","fingerprint":"fdb9e7569bf05ec3093fc59e1de3e2182487fd068ef785c03661f5fba65ac10e","count":1,"line":632,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_cs_export","family":"cs","rule":"condition","fingerprint":"e1d66f4cdf20b86b386eef72c807e91357dd0446205ea90534b980d0feb2b57d","count":1,"line":613,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_diagnostics","family":"ar","rule":"condition","fingerprint":"95b31762fca59af6fba58d299db5cb3b23a46b7ec787d02f18d2c875f3a69746","count":1,"line":427,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"family_layer","family":"ar","rule":"condition","fingerprint":"41c772544317b70487319a586827a8ed53d1e87a28140845cff9b2c81dddfde5","count":1,"line":177,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"family_layer","family":"ju","rule":"condition","fingerprint":"0c7b312e68fb00235ed3fbb69ed0e553ac318bdb1dd06be2928aae1f95c50b55","count":1,"line":179,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/port_errors.py": [
+    {"symbol":"PROFILES","family":"xt","rule":"collection","fingerprint":"57c93bad4f7239ac7c8994b2bd712a76761d82c1065de83398786bd1b8388f44","count":1,"line":25,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"parse","family":"xt","rule":"selector","fingerprint":"67c24866f22f0fd8ea457176e109545f6ac4f4486c579afd14c7fcf7f307f088","count":1,"line":117,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"read","family":"xt","rule":"selector","fingerprint":"67c24866f22f0fd8ea457176e109545f6ac4f4486c579afd14c7fcf7f307f088","count":1,"line":178,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"request","family":"xt","rule":"condition","fingerprint":"fa0b45263e2a214aa8fb09a4c39a69e5c734f27320de9b5054e7e9db4091bcb2","count":1,"line":49,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"request","family":"xt","rule":"selector","fingerprint":"67c24866f22f0fd8ea457176e109545f6ac4f4486c579afd14c7fcf7f307f088","count":1,"line":53,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/port_vlan.py": [
+    {"symbol":"PLUGIN_LAYERS","family":"xt","rule":"mapping","fingerprint":"5cfd830e49af5f8cc083cdf8c69d1bc4375454abb94207ff1375162a0d33f5dc","count":1,"line":46,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/proxy.py": [
+    {"symbol":"Proxy._auth_context","family":"ft","rule":"mapping","fingerprint":"19a6febdd380b16cce680346172f1b0f3407f559017dc546c4e9af3c930c18ac","count":1,"line":805,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"Proxy._authorize","family":"ru","rule":"comparison","fingerprint":"486e08acfb6a0da5d28588257a15465e216f78c799e8f756bb7fee2f1b14933d","count":1,"line":1039,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"ru","rule":"condition","fingerprint":"1a9becdf0d2b6004981eb2b7c6deeb04f27939aa8760173cb4621507b3d10e14","count":1,"line":1006,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"ru","rule":"condition","fingerprint":"ee27822f9e72399af68678edd587c5d11914d61ab588571f22cd6f09cee902bc","count":1,"line":1012,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"xt","rule":"comparison","fingerprint":"6c20cf439e01ac1cb2f079ff295e0d86f0bc754b84f141979e9d9df4f85552f9","count":1,"line":1065,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"xt","rule":"comparison","fingerprint":"9e25076248f7dcf1e7dc48d2de0fb5454074cd8f19971535565e13bace7e42f0","count":1,"line":1050,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"xt","rule":"comparison","fingerprint":"d35b2303a7c051f68e85902b71a5b786ed1a876c12de1e909a5482415e6c9862","count":1,"line":1066,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"xt","rule":"condition","fingerprint":"332f708a87b78dd11bb332b98c0bf82893c5edaeee2bf8b8ebdd2597a1b8c37c","count":1,"line":1138,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._authorize","family":"xt","rule":"set","fingerprint":"4ba0c9dd670a05844cf553162f9b96d4c1ee1b16c579135254c34210aa406687","count":1,"line":1066,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"Proxy._role_rate_cost","family":"ru","rule":"condition","fingerprint":"d418db3c035923df3f870a0a8d09eeff520821dd8db39a270b223932a5d9aaa5","count":1,"line":1336,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"Proxy._transform","family":"ft","rule":"condition","fingerprint":"0d8b9908c46fdc1002584020b75e27901e9a803c95051c30d6cd73ff4ac18589","count":1,"line":2328,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_CONFIG_FAMILIES","family":"xt","rule":"collection","fingerprint":"dd859e87573555b81121616274f0cf0ec84a4c41261def6c62a2364ce713ff9b","count":1,"line":234,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LEASE_PROFILES","family":"xt","rule":"collection","fingerprint":"ad9f5eb7ae008af076970608b63b012b04ededa544631d2c080c23d6e189ba46","count":1,"line":249,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_TRIAGE_PORT_KINDS","family":"xt","rule":"collection","fingerprint":"9167a5e474dfb0b2571e947f7496a819ea8a5e77622fa63b3cc7faf6e5963f8b","count":1,"line":243,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_TRIAGE_PORT_PROFILES","family":"xt","rule":"collection","fingerprint":"c55dd2ebb78235db00887039b308a3092bf6ac42fa4c8bc8003772d028dca797","count":1,"line":245,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_WIFI_TRIAGE_PROFILES","family":"ru","rule":"collection","fingerprint":"6cf9100dd4903ee0cdc3717822ff55791e06d7774123e5de7e3f815865c4edef","count":1,"line":247,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"a91a6816c3140cd62e5993e35c7ffd46b180fb7a018b2e328aa0dde9b7ff2bd1","count":1,"line":270,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_config_branch","family":"ru","rule":"condition","fingerprint":"0f54aad4953f64fa8ff2fd7493a5568c1a4b50f9c5d1c02fbf61a24520a6c40d","count":1,"line":477,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/query_catalog/__init__.py": [
+    {"symbol":"_Catalogue.__getitem__","family":"cs","rule":"condition","fingerprint":"2610bad8d1d19b5cea41d1034e4debcede43c06eef90d43b47961747c320add8","count":1,"line":50,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_Catalogue.__getitem__","family":"xt","rule":"condition","fingerprint":"66e3445c9c4a38159af7fb629e2602d26a19f865576601139ce6edb43a37d696","count":1,"line":59,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"__getattr__","family":"ar","rule":"mapping","fingerprint":"16881ec64e7ce4cdcaccee6a89adc93e9b097c914bc03f227dcff1ab93435d4b","count":1,"line":110,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"__getattr__","family":"ju","rule":"mapping","fingerprint":"b847b3fc15c9af15d1e0977869ef839709062da8641a5ae86162183d591de963","count":1,"line":111,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"__getattr__","family":"ju","rule":"mapping","fingerprint":"ebf097215ab675e0784710ec0af4e83547d8372a1786eb33fda5a35e7364e7b3","count":1,"line":112,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_overview_query_modules","family":"ju","rule":"mapping","fingerprint":"099277f2c26c44c8cd89e2a2b9129aaf736dfa2e0ac1c44cccfa9a2d06805a5f","count":1,"line":143,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_overview_query_modules","family":"ju","rule":"mapping","fingerprint":"a76d58dcb0ea0e323b567aa6a010e675d32125a21d7b52983ba80524d2ef2460","count":1,"line":143,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_overview_query_modules","family":"lx","rule":"mapping","fingerprint":"d57990a9c2cd3c5892283b4d6f1765f21468bca666dd539c27de65cd1d191753","count":1,"line":144,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ar","rule":"mapping","fingerprint":"a21cf8f88c2e5a25213a753af1375ce76239ef293e708a8d7c55f818c11ec40d","count":1,"line":94,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"cs","rule":"boolean","fingerprint":"6a4cc83f4355f68f09ee04db7498986cc88a8ac87cb43a3e1e920f600116a6e3","count":1,"line":93,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"cs","rule":"comparison","fingerprint":"ed790bcfa839f88a2344f2cd2b2164d05c42655828879f4e1b94b3bc71d877e9","count":1,"line":93,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ft","rule":"mapping","fingerprint":"8df4a75a341bf228d3e36b2b96b90393b333b98560b60ad8157d7bed7475671d","count":1,"line":99,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ft","rule":"mapping","fingerprint":"98ed224c973498bed2464f86e1a9f80449f957d4559c629fbb822d390285b0a6","count":1,"line":90,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ju","rule":"mapping","fingerprint":"22810476f6d0eff53720c267194b96f185a951245c81f3de8cc7209e2abcf886","count":1,"line":95,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ju","rule":"mapping","fingerprint":"ea362ab0bd5f0ef73936bef1b1c4945a54fc523f605a8f737b242627a00ac402","count":1,"line":96,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"lx","rule":"mapping","fingerprint":"7fb220925ad241e5de96a05c5c49fd7309981039dbafc62db2ea12a6d05f7d74","count":1,"line":89,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ru","rule":"mapping","fingerprint":"964a5e0334194a3d5b010c5264d156b60104847137ca18687216ab82a152b416","count":1,"line":97,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"ru","rule":"mapping","fingerprint":"f20f8c8f174cf997d731212aa42ebe927e37066de6ab4f7202c9a5119cc958f3","count":1,"line":98,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"xt","rule":"mapping","fingerprint":"374a82bb7394d7c2a7603cb426b0155b2c09646b7b09309c2b5bcfa491f090e1","count":1,"line":92,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_platforms","family":"xt","rule":"mapping","fingerprint":"498fdcc6299ac845b208a75c7436517695bbff3e8002a82be8e8de55d5e98e1f","count":1,"line":91,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-helper/src/netops_helper/query_catalog/model.py": [
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"55651a0ad41ea59f38746dc9325a53decee969f452115563f13e0b6694f34a1c","count":1,"line":33,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/read_policy.py": [
+    {"symbol":"_FORBIDDEN_SHOW_SECOND","family":"ft","rule":"recognizer","fingerprint":"97134989a0cf93bbf6ef1f088b49c5e3ef499555f128efd92cbd1a879c311f7f","count":1,"line":216,"status":"trvalá","reason":"B: shared format validation or display syntax"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"a91a6816c3140cd62e5993e35c7ffd46b180fb7a018b2e328aa0dde9b7ff2bd1","count":1,"line":70,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_validate_query_catalogs","family":"cli","rule":"command","fingerprint":"429102c3efe3fc034839e1fdf5b318224003e3aa93e87831b533adbf629a6bcc","count":1,"line":496,"status":"trvalá","reason":"B: shared format validation or display syntax"}
+  ],
+  "components/netops-helper/src/netops_helper/registry.py": [
+    {"symbol":"_CAP_LAYER_BY_VENDOR","family":"ar","rule":"mapping","fingerprint":"7504a5bfa641a33fe351cdeb5d54a4f0b789663d7f4263bf6f33b7ec74a65d22","count":1,"line":46,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_CAP_LAYER_BY_VENDOR","family":"cs","rule":"mapping","fingerprint":"2ea06733381eaa07fe21b999516ad276cc98fe01ecf644acb651bd43f1c53f7d","count":1,"line":47,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_CAP_LAYER_BY_VENDOR","family":"ft","rule":"mapping","fingerprint":"58f8f6e1abde7ccdd33d6ee2deb3f8118c070208da6773504d4efe3ad3b38c72","count":1,"line":49,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_CAP_LAYER_BY_VENDOR","family":"ju","rule":"mapping","fingerprint":"1ad458ca4544bea475803a4e3dcfb2016c1c2eae75bb9a510cbe8bfe3f7c89e4","count":1,"line":50,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"},
+    {"symbol":"_CAP_LAYER_BY_VENDOR","family":"xt","rule":"mapping","fingerprint":"3c4f6da1909b3fcefc9451b1f9fa31faaa1c4f5ac7f806c6407ac196416ffb46","count":1,"line":48,"status":"trvalá","reason":"B: catalogue and layer references supplied to the registry"}
+  ],
+  "components/netops-helper/src/netops_helper/sanitize.py": [
+    {"symbol":"_COMMAND_STEPS","family":"xt","rule":"mapping","fingerprint":"4e4f34482b9947de6b63530303d58272debc43d743c5c59f2789d59813c3dce2","count":1,"line":156,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LOG_LAST_STEPS","family":"lx","rule":"mapping","fingerprint":"5a68a4e1f0df3af0c260412a17d071c255dd7f2ddecb7706a97bf1b656357760","count":1,"line":168,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LOG_STEPS","family":"ft","rule":"collection","fingerprint":"e392b139c21b0798d7fcd484bc7a017153eaac15ea9419a691366296b76fd8b9","count":1,"line":161,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_LOG_STEPS","family":"ft","rule":"selector","fingerprint":"8a259ba16b62f1fcf15705fb7bf53f4a6c5eab2ddd06de31af05a3f76d776569","count":1,"line":161,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_LOG_STEPS","family":"lx","rule":"mapping","fingerprint":"00bf5b13d75b58217621c53841f81d8d03931beecd88b4a702fd730724f27d24","count":1,"line":162,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LOG_STEPS","family":"ru","rule":"mapping","fingerprint":"8aeccfca384e50c233c524f1405e5c8e026bac8263b4a798ec8fd97b11a032dd","count":1,"line":164,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_LOG_STEPS","family":"xt","rule":"mapping","fingerprint":"b8f66fa151de040c41b7dea6165053184d520445bdfba07698fe3628f144d420","count":1,"line":159,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"__getattr__","family":"ar","rule":"condition","fingerprint":"845ae00890143c05b519bf46320b7c9e1cf1e01a99f5e4c45e5a82a109484d67","count":1,"line":638,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"458ab47d5449e8811cafcc9b0c8299ef2bedcdd8555be1c643b6c38f6d8e4df5","count":1,"line":652,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"75997ef1a8c82644c8812cd84c19d8057d67dca4ba2a118ab3acdbc244cc08df","count":1,"line":650,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"ft","rule":"condition","fingerprint":"a19b3f1fc09e801d3ad012086ece6b38025b42f7d53fc0c2d0961b3eed3e4312","count":1,"line":634,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"__getattr__","family":"ru","rule":"condition","fingerprint":"f838c145c2766d61d6d80b0941c1729fd8279de3f2c1d7eb5ba58db02a82fe60","count":1,"line":655,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_forti_rule","family":"ft","rule":"condition","fingerprint":"3365fcdb2249f55ea2a53f90aa744457a623d6ba739cd36596f839b857907efd","count":1,"line":232,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_forti_rule","family":"ft","rule":"mapping","fingerprint":"33ff5e83dd74f20d9c4b3cb151b7a971802647126bdd160aa33c352804b9dfac","count":1,"line":235,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_forti_rule","family":"ft","rule":"mapping","fingerprint":"8489080a225d28f8cee7a8584a1e652e7548e4feed5c6c94b9a06f8e03c4909e","count":1,"line":235,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_fortinet_snmp_sections","family":"ft","rule":"condition","fingerprint":"10ffd5c9547075c58fbe9ac37b1fc6cdb91022e270a8eb187ed2e9e6b9b1dad8","count":1,"line":276,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_moved_loaders","family":"ru","rule":"mapping","fingerprint":"ed4db2fd3320e42748943be0d3cda6228d0846805ed1349d0736708a4d45ce9a","count":1,"line":610,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_moved_parts","family":"ru","rule":"condition","fingerprint":"0a4c1335e218d5d8d752f677a3e3075cde7ead832743b86285497ccb0e2578ad","count":1,"line":620,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_replace_forti_enc","family":"ft","rule":"implementation","fingerprint":"245ffb9cbfc01aa6be00e98adec1f584e2ac9f5e50dbb412e1538528b3443ade","count":1,"line":244,"status":"trvalá","reason":"B: existing host binding to registered plugin services"}
+  ],
+  "components/netops-helper/src/netops_helper/server.py": [
+    {"symbol":"SwitchTable","family":"xt","rule":"lookup","fingerprint":"5298915172d1681f53c6085531bc710361276f403f65d911e88626c14754c215","count":1,"line":72,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"SwitchTable","family":"xt","rule":"selector","fingerprint":"5b79550bc7ac6901e692f837a2c63f8825318e1cc0933d7696bd2828beb8bbb7","count":1,"line":72,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"vpc_compare","family":"cs","rule":"implementation","fingerprint":"c1ef3f03dc9883a1ffa540da1a44258b5cdeee38ad58dada699422fa71b910ec","count":1,"line":950,"status":"trvalá","reason":"B: existing host binding to registered plugin services"}
+  ],
+  "components/netops-helper/src/netops_helper/sources.py": [
+    {"symbol":"identity_query","family":"ft/ru","rule":"condition","fingerprint":"e65f67fc268a944b6526a7fb6795ed5a89c7453478059be81406c347f208f4aa","count":1,"line":120,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"switch_sources","family":"ft/xt","rule":"condition","fingerprint":"7ca1ad89dec07a3a183c7eedfc2f12c5ccd354175ea640273a8ae62316fbc943","count":1,"line":52,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/tables.py": [
+    {"symbol":"<module>","family":"xt","rule":"mapping","fingerprint":"0dacea991b50c98389f1b724754ab2c73508978c86e0e5ce097ad083596c76c9","count":1,"line":805,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"QUERY_PARSERS","family":"ft","rule":"collection","fingerprint":"2a899a92d2b547809a25cd79e2dce62d122efa63eb15ff67096c65d81d1b7399","count":1,"line":79,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"QUERY_PARSERS","family":"ft","rule":"collection","fingerprint":"2d1b091b7493ec4dc0fd1e4b581d3218c12d33b10dc7c724af7a61be8a24de27","count":1,"line":81,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"QUERY_PARSERS","family":"ft","rule":"collection","fingerprint":"e1843b76c86eeeb62e201768ca286633dda327cf5735624a2213e034284e45e0","count":1,"line":77,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"QUERY_PARSERS","family":"ft","rule":"mapping","fingerprint":"095f5589a2ee29b1b4ca1b8f0ca9665c07cea46fd800dc34a8959136a40ad640","count":1,"line":79,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"QUERY_PARSERS","family":"ft","rule":"mapping","fingerprint":"59f0b1b3d2cf51df0a686164836ac34b2c5936c424516da319af16a58cecb9bb","count":1,"line":77,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"QUERY_PARSERS","family":"ft","rule":"mapping","fingerprint":"f0e50dd9c5dc359a19ce1de50685b5a5731bf92769c76b518a5280e456054b63","count":1,"line":81,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"ospf_neighbors.handle","family":"ar","rule":"condition","fingerprint":"824af8d60bffd2098cb3751dd936bc7e5b0122f4046734f30398445a58233f4e","count":1,"line":543,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/tool_visibility.py": [
+    {"symbol":"DIAGNOSTIC_METADATA","family":"ft","rule":"set","fingerprint":"5302cfa436e2d76685999d48f94ca848f8c0ff1994a30bfd59429bd5e5051038","count":1,"line":50,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"schema_read","family":"ft","rule":"mapping","fingerprint":"01ff22be12e2d66ba7b0e2e634cb8b2dc702fb64bfb72bcfcc62f004ebec6c0f","count":1,"line":121,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/topology/collect.py": [
+    {"symbol":"FORTINET","family":"ft","rule":"field","fingerprint":"14dd7a8917b7534df48c068a3a4234ed012515bf317d66254688393bf1e46adb","count":1,"line":20,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_scope","family":"ft","rule":"condition","fingerprint":"70fca7ad06939d044a0226fa1aae27786bc2e5fae031fef8ca9f604a6aaa65dd","count":1,"line":79,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/topology/graph.py": [
+    {"symbol":"PROTOCOLS","family":"cs","rule":"collection","fingerprint":"006fc707edba3e2503568918a749fed2890756098e3449e174ceca9296bb309e","count":1,"line":16,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "components/netops-helper/src/netops_helper/topology/plan.py": [
+    {"symbol":"FORTINET","family":"ft","rule":"field","fingerprint":"14dd7a8917b7534df48c068a3a4234ed012515bf317d66254688393bf1e46adb","count":1,"line":15,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"plan","family":"ft","rule":"condition","fingerprint":"394dcb37b6f16dc3c7d0c05ab1e72311e1eae79c8c392f6a6819590a7220e224","count":1,"line":56,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"unavailable","family":"ft","rule":"condition","fingerprint":"0489b75e46d8fb327d7422a6ab171276612ad768704757a0c00e7830c35ccef4","count":1,"line":88,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "components/netops-helper/src/netops_helper/triage_flow.py": [
+    {"symbol":"_DIAGNOSTICS","family":"cs","rule":"collection","fingerprint":"9dcbd15675452940ac9e80aa625b7df4c0a23cd39c67535402599ff103435fc8","count":1,"line":53,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"9a84e0c72663fc39a389570a78c48ff2654a8eef82cfbf720b93476e112e9d3a","count":1,"line":60,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"}
+  ],
+  "components/netops-helper/src/netops_helper/triage_health.py": [
+    {"symbol":"_DIAGNOSTICS","family":"cs","rule":"collection","fingerprint":"70c4de44ea664b5f86fc41cab665d977d101c23d2c0436187ab93f99a99ac056","count":1,"line":148,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"_FHRP","family":"cs","rule":"collection","fingerprint":"1ea134daa2b913e44c6af871dacd7d1d57f7d0944364e0c107403d3908f69f49","count":1,"line":135,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"_LOG_CISCO","family":"ar/cs","rule":"collection","fingerprint":"3780331769e4e2933a18f12f7025bc7222b2962d82aecf1fa5d685dfb68fe282","count":1,"line":142,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"_LOG_CISCO","family":"cs","rule":"field","fingerprint":"3780331769e4e2933a18f12f7025bc7222b2962d82aecf1fa5d685dfb68fe282","count":1,"line":142,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"__getattr__","family":"xt","rule":"condition","fingerprint":"523c29a1dd3b87f0143315899a6de1235e72fe56e2260ef2c5c05aa1f8a346a1","count":1,"line":28,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"_diagnostic_attribute","family":"ar/cs","rule":"condition","fingerprint":"d4fe5e2083efaa4bfa5504efe31e65e3f391ef7c62ebbacc3328d7c6d6c2c16a","count":1,"line":167,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"_diagnostic_attribute","family":"cs","rule":"condition","fingerprint":"df766e7a2c31056fba0aef906ed07123426b9a3b6c692298b9fc73fd11cffd39","count":1,"line":163,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"_diagnostic_attribute","family":"cs","rule":"condition","fingerprint":"ec931e6db923591156dc9341377339afd6ec714da3f3535480b83174f702f83c","count":1,"line":165,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"}
+  ],
+  "components/netops-helper/src/netops_helper/triage_routing.py": [
+    {"symbol":"_DIAGNOSTICS","family":"cs","rule":"collection","fingerprint":"147f590456e850388bbbb17cf3a099e4f1211ea70720924345f0b2a266a6d4e3","count":1,"line":61,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"f9519186fb97a85497596dc0f67d1d0df4f99a50e10c702d82ccc0ba0fb7efd6","count":1,"line":69,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"}
+  ],
+  "components/netops-helper/src/netops_helper/triage_wifi.py": [
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"5c8300f68dc5f59f8871d16c95a15dc02f78d519dadbcbb680bd2416e943ef35","count":1,"line":28,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"},
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"d3b0a5a902233de5ed83d56c508130a82329da2603cadbc19e825b78ce4bee7e","count":1,"line":30,"status":"trvalá","reason":"B: compatibility names exported by the registered diagnostic layers"}
+  ],
+  "components/netops-helper/src/netops_helper/wifi_parse.py": [
+    {"symbol":"__getattr__","family":"cs","rule":"condition","fingerprint":"27048ceef0383098be4a9d0058889fb7d2de4f77757d84d487e2d02f1656a608","count":1,"line":48,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "src/netops/auditor_inputs.py": [
+    {"symbol":"POLICY_PLATFORMS","family":"ar/cs/ft/ju/lx/ru/xt","rule":"collection","fingerprint":"99023839e0e736904aca0b2d04ade60cecf86364bfa463595ff17d192fae9279","count":1,"line":14,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "src/netops/capture.py": [
+    {"symbol":"BACKUP_REFUSALS","family":"ft","rule":"collection","fingerprint":"6f779590cea1a9a59d7ab6eed85a84554a2f60f4c4e1a559588341f66ff41d0f","count":1,"line":86,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"BACKUP_REFUSALS","family":"ft","rule":"set","fingerprint":"731aec3c727cc1f3244ae6bfe735d0be2b01091854e572db2b0e7dc194d41fdd","count":1,"line":86,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"}
+  ],
+  "src/netops/diagnostics.py": [
+    {"symbol":"<module>","family":"ft","rule":"recognizer","fingerprint":"3e8889c04cf6546b41ef0609e3798c04ab230db30135022990d201b35d96cd6c","count":1,"line":105,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"<module>","family":"ft","rule":"recognizer","fingerprint":"53244849cec6ef0af789b88ee3188112220b59e75acbd10816d7f655b88237a1","count":1,"line":105,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"<module>","family":"ft","rule":"recognizer","fingerprint":"a5c8dda03d2ee839ad74847fcc1eed1574b08ea37379688f0db4ca3cd060076f","count":1,"line":105,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"REASONS","family":"ft","rule":"mapping","fingerprint":"733d97ec35147d7b386c729c70ef6dee1ec54742f870af6a5e49bdb0eb7f9e05","count":1,"line":67,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"REASONS","family":"ft","rule":"mapping","fingerprint":"84afee9fe0a2133c458075a57d743e5e637e95cc7a33bb7a3b329000991bc2df","count":1,"line":78,"status":"trvalá","reason":"C: display text, public identifiers or support data"},
+    {"symbol":"REASONS","family":"ft","rule":"recognizer","fingerprint":"e0a2151bac5327c403d12d3856c2490f2db0a73483d64cc74c5c84a19f2300c5","count":1,"line":77,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ],
+  "src/netops/operator.py": [
+    {"symbol":"_role_main","family":"ft/xt","rule":"collection","fingerprint":"bb65851a7fb9747c31a51c5c993ca01ff222ddd44b5232c346508b1b5b9a3f03","count":1,"line":1053,"status":"trvalá","reason":"B: shared schema, catalogue or plugin binding"},
+    {"symbol":"_role_main","family":"ft/xt","rule":"condition","fingerprint":"0e8a693688c2e46b7a202102672830e9f2d7b18aaff978b7e17d2ecb9b5a4503","count":1,"line":1057,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"},
+    {"symbol":"_validate_helper_inventory","family":"ft","rule":"condition","fingerprint":"164e4a04024cd31c444ad0fdd58108c879f7c0bd558746db745a8295e12e2f7d","count":1,"line":58,"status":"trvalá","reason":"B: shared host flow using declared profiles or results"}
+  ],
+  "src/netops/prompts.py": [
+    {"symbol":"PROMPTS","family":"ft","rule":"collection","fingerprint":"a9b39fab4cfdc0c60eb8551966f2296546745a2be2660fef1a1431291ada9448","count":1,"line":7,"status":"trvalá","reason":"C: display text, public identifiers or support data"}
+  ]
+}

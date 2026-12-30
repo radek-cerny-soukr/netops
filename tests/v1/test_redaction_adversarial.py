@@ -23,6 +23,8 @@ class BudgetExceeded(Exception):
 def exceeded(*args):
     raise BudgetExceeded()
 signal.signal(signal.SIGPROF, exceeded)
+# Initialize lazy rules outside the step count for both implementations.
+redact("passwd: synthetic-test")
 print("START", flush=True)
 signal.setitimer(signal.ITIMER_PROF, 60.0)
 try:

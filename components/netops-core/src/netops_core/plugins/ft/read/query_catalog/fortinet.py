@@ -691,6 +691,15 @@ QUERIES: dict[str, Query] = {
         "profile accepted this command.",
         high_volume=True, visibility="facts",
     ),
+    # The first command is the catalogue anchor. The page reader verifies both sources separately.
+    "dhcp_range_usage": Query(
+        "show system dhcp server",
+        NO_SLOTS,
+        "Estimate free dynamic IPv4 addresses per DHCP range in the session VDOM. Requires dhcp_reservations "
+        "and dhcp_leases_all (execute dhcp lease-list). Counts active leases, exclusions and reservations "
+        "without client identifiers. Disabled, ambiguous or incomplete ranges have no capacity estimate.",
+        high_volume=True, visibility="facts",
+    ),
     "ipsec_tunnel_statistics": Query(
         "diagnose vpn tunnel stat",
         NO_SLOTS,

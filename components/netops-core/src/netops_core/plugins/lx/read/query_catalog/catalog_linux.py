@@ -21,6 +21,13 @@ class _LinuxQueries(dict[str, Query]):
         raise KeyError(key)
 
 
+# The identity reader has an implicit key. The fixed overview read is
+# authorized separately from the proxy's general query list.
+RESERVED = {"linux": frozenset({"version"})}
+WRAPPERS = {"linux": _LinuxQueries}
+PROXY_EXCLUDED = frozenset({("linux", "overview_link_statistics")})
+
+
 # high_volume is a scheduling advisory. Global interface, route, socket,
 # service, neighbor, FDB, and recent-log collections can require continuation;
 # single-object status and inventory-bound queries deliberately remain False.

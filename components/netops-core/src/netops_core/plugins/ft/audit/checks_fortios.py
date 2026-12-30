@@ -3,6 +3,7 @@ from __future__ import annotations
 from .fortios_rules import declarations
 from .fortios_audit import ADMIN, SAFEGUARDS, effective_tree, live_admin_gap
 from netops_core.domain_schema import VISIBLE
+from netops_core.rules import UNSUPPORTED
 
 check, _checks = declarations()
 
@@ -542,9 +543,23 @@ from .checks_fortios_taxonomy import (
 
 # The FortiOS catalog rule whose finding makes the audit incomplete (a multi-VDOM export; Auditor 1.0.23
 # state.SCOPE_MARKER). The host passes it with the catalog: Catalog(path, legacy=True, scope_markers=SCOPE_MARKERS).
-SCOPE_MARKERS = (management.SCOPE_REASON,)
+MARKER_STATES = {management.SCOPE_REASON: (UNSUPPORTED, management.SCOPE_REASON)}
+SCOPE_MARKERS = tuple(MARKER_STATES)
 
 
 def checks():
     """Return all FortiOS checks in catalog registration order."""
     return _checks() + management.checks() + checks_cis.checks() + checks_fortios_taxonomy.checks()
+
+
+ADMIN_PLATFORMS = ("fortios", "fortiadc")
+
+
+def admin_parsers(parser):
+    """Both platforms use the same level-one syntax."""
+    return tuple((platform, parser) for platform in ADMIN_PLATFORMS)
+
+
+def uses_shared_tree(platform) -> bool:
+    """Only FortiOS shares the running operation's parsed configuration with the audit."""
+    return platform == "fortios"

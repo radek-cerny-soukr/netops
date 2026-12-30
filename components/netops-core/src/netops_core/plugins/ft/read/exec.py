@@ -184,3 +184,17 @@ def exec_read(reader, platform, command, stdout_consumer=None, *, execute, ident
 def prompt_read(reader, platform, command, *, read_timeout, timeout_seconds):
     shell = reader.shell(reader.session(platform), platform, answer_refusal_raises=False)
     return None, shell.command(command, read_timeout(timeout_seconds))
+
+
+def execute(services, platform, command, stdout_consumer, *, run):
+    """Keep exec and prompt reads inside the operation that owns the connection."""
+    with services.operation() as reader:
+        return run(reader=reader, platform=platform, command=command, stdout_consumer=stdout_consumer,
+                   read_timeout=services.read_timeout, timeout_seconds=services.timeout_seconds,
+                   charge_command=services.charge_command, cli_refused=services.cli_refused)
+
+
+def prompt(services, platform, command, *, run):
+    with services.operation() as reader:
+        return run(reader=reader, platform=platform, command=command, read_timeout=services.read_timeout,
+                   timeout_seconds=services.timeout_seconds)

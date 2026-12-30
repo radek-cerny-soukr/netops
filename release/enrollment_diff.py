@@ -7,7 +7,7 @@ another revision), without importing the product:
 - the enrollment protocol constant ``PROTOCOL``;
 - the code of ``binding()`` and ``require()``;
 - the declared fields of the ``Device`` and ``Notify`` dataclasses;
-- the profile selectors of the common, Fabric Engine, ZoneFlex and Linux enrollments;
+- the profile selectors and dedicated command options of the Admin enrollments;
 - the protocol constants and the code that composes the binding of the Fabric Engine, ZoneFlex and Linux enrollments,
   and the profiles that Fabric Engine and ZoneFlex would miss in the one directory that each of them reads;
 - the SHA-256 of every Admin profile file, keyed by the file name like ``profile_manifest()`` of Admin: the profile
@@ -55,12 +55,13 @@ LIST_FIELDS = ("prefixes", "unread_profiles")
 GROUPS = {"common": "Common", "fabric_engine": "Fabric Engine", "ruckus_zoneflex": "ZoneFlex", "linux": "Linux"}
 # The tracked inputs of every group. A snapshot of an older version of this tool can lack some of them.
 SELECTION_FIELDS = {
-    "common": ("_bound_profiles", "ft.binding"),
-    "fabric_engine": ("fabric_engine_evidence", "PROTOCOL", "enroll", "digest", "Identity", "prefixes",
+    "common": ("_bound_profiles", "ft.binding", "ft.legacy_binding", "xt.OWN_PROFILE_PREFIX",
+               "ru.OWN_PROFILE_PREFIX", "ru.PROFILE_PREFIX"),
+    "fabric_engine": ("fabric_engine_evidence", "PROTOCOL", "enroll", "digest", "Identity", "option", "prefixes",
                       "unread_profiles"),
     "ruckus_zoneflex": ("_profiles", "PROFILE_PREFIX", "ENROLLMENT_PROTOCOL", "WRITE_ACCOUNT", "binding",
-                        "_certificate", "digest", "prefixes", "unread_profiles"),
-    "linux": ("_binding", "PROTOCOL", "prefixes"),
+                        "_certificate", "digest", "option", "prefixes", "unread_profiles"),
+    "linux": ("_binding", "PROTOCOL", "option", "prefixes"),
 }
 SNAPSHOT_SCHEMA = "netops-enrollment-binding/1"
 RESULT_SCHEMA = "netops-enrollment-diff/1"
@@ -138,10 +139,16 @@ def _code_hashes(module, names):
             for node in module.body if isinstance(node, ast.FunctionDef) and node.name in names}
 
 
-def _literal(module, name):
+def _assignment(module, name):
     for node in module.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
-            return ast.literal_eval(node.value)
+            return node.value
+
+
+def _literal(module, name):
+    value = _assignment(module, name)
+    if value is not None:
+        return ast.literal_eval(value)
 
 
 def _field_names(module, name):
@@ -150,6 +157,43 @@ def _field_names(module, name):
         if isinstance(node, ast.ClassDef) and node.name == name:
             return ",".join(item.target.id for item in node.body
                             if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name))
+
+
+def _own_enrollments(tree, plugin):
+    """Read the layout used by this revision. Never fill gaps in a legacy table from plugins."""
+    module = ast.parse(tree.text(ADMIN + "/import_state.py") or "")
+    legacy = _assignment(module, "_OWN_ENROLLMENT")
+    if legacy is not None:
+        own = ast.literal_eval(legacy)
+        if not isinstance(own, dict):
+            raise ValueError(f"{tree.label}: invalid _OWN_ENROLLMENT")
+        return own
+    # Only use plugin declarations when the summary actually merges all three.
+    # An unrecognized loader cannot prove that the binding stayed the same.
+    loaders = [node for node in module.body if isinstance(node, ast.FunctionDef) and node.name == "_own_enrollment"]
+    expected = ast.parse("""
+if not _enrollments:
+    from . import plugin_host
+    linux = plugin_host.family_layer("linux", "adapter.readiness_linux")
+    wireless = plugin_host.family_layer("ruckus_zoneflex", "adapter.dispatch_ruckus")
+    extreme = plugin_host.family_layer("fabric_engine", "adapter.readiness_extreme")
+    _enrollments.update({**linux.import_state__OWN_ENROLLMENT, **wireless.import_state__OWN_ENROLLMENT,
+                         **extreme.import_state__OWN_ENROLLMENT})
+return _enrollments
+""")
+    if len(loaders) != 1 or _without_docstring(loaders[0]) != _canonical_ast(expected):
+        return {}
+    own = {}
+    for group, path in (("linux", "lx/adapter/readiness_linux"), ("ruckus_zoneflex", "ru/adapter/dispatch_ruckus"),
+                        ("fabric_engine", "xt/adapter/readiness_extreme")):
+        value = _assignment(plugin(path), "import_state__OWN_ENROLLMENT")
+        if value is None:
+            continue  # Leave this group's inputs unknown.
+        rules = ast.literal_eval(value)
+        if not isinstance(rules, dict) or set(rules) != {group}:
+            raise ValueError(f"{tree.label}: invalid import_state__OWN_ENROLLMENT in {path}")
+        own.update(rules)
+    return own
 
 
 def _selection(tree, functions, locations):
@@ -162,20 +206,27 @@ def _selection(tree, functions, locations):
         return _code_hashes(plugin(path), (name,)).get(name)
 
     zoneflex, zoneflex_plan = "ru/adapter/zoneflex_execution", "ru/plan/zoneflex_admin"
+    zoneflex_prefix = _literal(plugin(zoneflex_plan), "PROFILE_PREFIX")
+    # Common excludes ZoneFlex through an alias. Track both the reference and the value it points to.
+    alias = _assignment(plugin("ru/adapter/prepare_ruckus"), "OWN_PROFILE_PREFIX")
+    alias_hash = hashlib.sha256(_canonical_ast(alias).encode()).hexdigest() if alias is not None else None
     fabric_engine = "xt/plan/fabric_engine_enrollment"
-    own = _literal(ast.parse(tree.text(ADMIN + "/import_state.py") or ""), "_OWN_ENROLLMENT") or {}
-    if not isinstance(own, dict):
-        raise ValueError(f"{tree.label}: invalid _OWN_ENROLLMENT")
+    extreme = "xt/adapter/readiness_extreme"
+    own = _own_enrollments(tree, plugin)
     selection = {
         "common": {"_bound_profiles": functions.get("_bound_profiles"),
-                   "ft.binding": selector("ft/plan/readiness", "binding")},
-        "fabric_engine": {"fabric_engine_evidence": selector("xt/adapter/readiness_extreme", "fabric_engine_evidence"),
+                   "ft.binding": selector("ft/plan/readiness", "binding"),
+                   "ft.legacy_binding": selector("ft/plan/profile_rules_fortinet", "legacy_binding"),
+                   "xt.OWN_PROFILE_PREFIX": _literal(plugin(extreme), "OWN_PROFILE_PREFIX"),
+                   "ru.OWN_PROFILE_PREFIX": alias_hash,
+                   "ru.PROFILE_PREFIX": zoneflex_prefix},
+        "fabric_engine": {"fabric_engine_evidence": selector(extreme, "fabric_engine_evidence"),
                           "PROTOCOL": _literal(plugin(fabric_engine), "PROTOCOL"),
                           "enroll": selector(fabric_engine, "enroll"),
                           "digest": selector("xt/adapter/fabric_engine_save", "digest"),
                           "Identity": _field_names(plugin("xt/identity/fabric_engine"), "Identity")},
         "ruckus_zoneflex": {"_profiles": selector(zoneflex, "_profiles"),
-                            "PROFILE_PREFIX": _literal(plugin(zoneflex_plan), "PROFILE_PREFIX"),
+                            "PROFILE_PREFIX": zoneflex_prefix,
                             "ENROLLMENT_PROTOCOL": _literal(plugin(zoneflex_plan), "ENROLLMENT_PROTOCOL"),
                             "WRITE_ACCOUNT": _literal(plugin(zoneflex_plan), "WRITE_ACCOUNT"),
                             "binding": selector(zoneflex, "binding"),
@@ -187,8 +238,11 @@ def _selection(tree, functions, locations):
     readers = {"fabric_engine": "fabric_engine_evidence", "ruckus_zoneflex": "_profiles"}
     for group in GROUPS.keys() - {"common"}:
         entry = own.get(group)
-        if entry is not None and (not isinstance(entry, tuple) or len(entry) != 2 or not isinstance(entry[1], tuple)):
+        if group in own and (not isinstance(entry, tuple) or len(entry) != 2 or not isinstance(entry[0], str)
+                             or not entry[0] or not isinstance(entry[1], tuple)
+                             or not all(isinstance(prefix, str) and prefix for prefix in entry[1])):
             raise ValueError(f"{tree.label}: invalid _OWN_ENROLLMENT entry for {group}")
+        selection[group]["option"] = entry[0] if entry is not None else None
         prefixes = selection[group]["prefixes"] = list(entry[1]) if entry is not None else None
         if group in READ_DIRECTORIES:
             # Without the reading code or the prefixes of this revision the directory it reads is unknown.

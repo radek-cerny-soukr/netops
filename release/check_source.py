@@ -691,12 +691,20 @@ def helper_package_errors(root):
     return errors
 
 
+def vendor_checker():
+    # Load the checker from the release tooling even when checking another export.
+    path = Path(__file__).resolve().with_name("check_vendor_logic.py")
+    spec = importlib.util.spec_from_file_location("check_vendor_logic", path)
+    checker = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(checker)
+    return checker
+
+
+vendor_logic = vendor_checker()
+
+
 def import_boundary_errors(root):
-    # The checker belongs to the release tooling, even when checking another export.
-    path = Path(__file__).resolve().parents[1] / "components/netops-core/tests/support/check_gates.py"
-    spec = importlib.util.spec_from_file_location("core_check_gates", path)
-    gates = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(gates)
+    gates = vendor_logic.load_boundaries()
     results = gates.check(root / "components/netops-core")
     errors = []
     for detail in results["core_stdlib"]:
@@ -765,6 +773,7 @@ def check(root, release=False, until_freeze=False, private_names=None, reports=N
         if not any(isinstance(node, ast.ImportFrom) and node.module == "netops" and any(alias.name == "__version__" for alias in node.names) for node in module.body):
             errors.append("component does not import product version: " + role)
     errors.extend(import_boundary_errors(root))
+    errors.extend(vendor_logic.check(root, components_checked=True, final=release and not until_freeze))
     if release and not until_freeze:
         return errors
     if reports is not None:

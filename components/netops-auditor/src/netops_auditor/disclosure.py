@@ -32,7 +32,7 @@ from netops_core.disclosure_channels import (
     Scope, annotate, opaque as _opaque, requested_mode, same as _same, weakest as _weakest,
 )
 from netops_core.disclosure_channels import replaced as _replaced  # noqa: F401 (the channel primitives of the Auditor)
-from netops_core.disclosure_strict import Projection, markers, project
+from netops_core.disclosure_strict import Projection, project
 from netops_core.platforms import MANIFEST
 
 from .plugin_host import family_layer, lx_layer
@@ -137,15 +137,7 @@ def annotate_entries(result: dict, coverages: list) -> dict:
 
 def compare_entry(finding: dict, entry: dict, coverages: list) -> dict:
     """The comparison carries no evidence, but a dangling reference key embeds its value."""
-    if finding["rule_id"] != _references.DANGLING_REFERENCE:
-        return entry
-    value = finding["evidence"].get("value")
-    if not isinstance(value, str):
-        coverages.append(UNCLASSIFIED)
-        return {**entry, "object_key": _opaque(entry["object_key"], UNCLASSIFIED).text}
-    projected = project_value("fortios", finding, "value", value)
-    coverages.append(projected.coverage)
-    return {**entry, "object_key": _references._reference_key(finding, projected.text)}
+    return _references.compare_entry(finding, entry, project_value, coverages.append)
 
 
 def project_schema_report(report: dict) -> dict:
@@ -158,12 +150,7 @@ def project_schema_report(report: dict) -> dict:
     items = []
     for item in report["items"]:
         entry = _projected_entry("fortios", item, coverages)
-        if (item.get("rule_id") in (_references.SCHEMA_REFERENCE, _references.DANGLING_REFERENCE)
-                and "object_key" in item):
-            shown = (entry.get("evidence") or {}).get("value")
-            value = shown if isinstance(shown, str) else markers.OPAQUE_LINE
-            entry = {**entry, "object_key": _references._reference_key(item, value)}
-        items.append(entry)
+        items.append(_references.schema_entry(item, entry))
     return annotate_entries({**report, "items": items}, coverages)
 
 

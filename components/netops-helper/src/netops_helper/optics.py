@@ -57,13 +57,8 @@ def payload(platform: str, query: str, text: str, parameters: dict[str, str] | N
         return result
     if result := _cs().optics__payload(platform, query, text, parameters):
         return result
-    if platform != _PLUGIN_PLATFORM:
-        return {}
-    if query == "interface_transceiver":
-        return {"optics": transceiver(text, str((parameters or {}).get("interface", "")))}
-    if query == "temperature":
-        return {"environment": environment(text)}
-    return {}
+    return plugin_host.family_layer(_PLUGIN_PLATFORM, "read.port_errors_exos").optics_payload(
+        platform, query, text, parameters, transceiver=transceiver, environment=environment)
 
 
 def _moved(name):

@@ -12,6 +12,11 @@ HELPER = "components/netops-helper/src/netops_helper/"
 AUDITOR = "components/netops-auditor/src/netops_auditor/"
 ADMIN = "components/netops-admin/src/netops_admin/"
 
+# Shared engine steps that can supply a moved definition.
+ENGINE_PARTS = (
+    CORE + "plugins/xt/read/session_steps.py",
+)
+
 MOVES = ()
 SPLITS = ()
 SYMBOLS = (
@@ -140,9 +145,7 @@ SYMBOLS = (
          "_preserves_exos_vlan_l3", "_g43_verify",
      )),
     (HELPER + "engine.py", CORE + "plugins/xt/read/config_read_exos.py", "1-h-ssh-xt",
-     (
-         HELPER + "family_extreme_engine.py",
-     ), (
+     ENGINE_PARTS, (
          "_exos_config_read", "_exos_identity", "_exos_dirty", "_exos_live_diff", "_exos_capture",
      )),
     (HELPER + "configuration.py", CORE + "plugins/xt/read/config_rules_exos.py", "1-h-konfigurace",
@@ -175,16 +178,12 @@ SYMBOLS = (
     (HELPER + "overview/runner.py", CORE + "plugins/xt/read/overview_run_extreme.py", "1-h-prehled",
      (), ()),
     (HELPER + "engine.py", CORE + "plugins/xt/read/page_exos.py", "1-h-ssh-xt",
-     (
-         HELPER + "family_extreme_engine.py",
-     ), (
+     ENGINE_PARTS, (
          "_EXOS_BLANK_STATUS_250_QUERIES", "_EXOS_LOG_QUERIES", "_exos_warning_model", "_exos_log_evidence",
          "_EXOS_TRACEROUTE_QUERIES", "_EXOS_TRACEROUTE_TIMEOUT",
      )),
     (HELPER + "engine.py", CORE + "plugins/xt/read/page_fabric_engine.py", "1-h-ssh-xt",
-     (
-         HELPER + "family_extreme_engine.py",
-     ), (
+     ENGINE_PARTS, (
          "_fabric_engine_capture", "_fabric_engine_ssh_read", "_fabric_engine_table",
      )),
     (HELPER + "port_errors.py", CORE + "plugins/xt/read/port_errors_exos.py", "1-h-zdravi",

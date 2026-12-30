@@ -72,8 +72,8 @@ def _branches(source):
             or ast.unparse(branch) != "raise KeyError((FAMILY, name))" or ast.unparse(lookup.body[-1]) != "return found"):
         raise ValueError("invalid module lookup result")
     # Pin the reviewed names and order independently of the files in the tree being checked.
-    if len(names) != 132 or sha256(repr(names).encode()).hexdigest() != (
-            "d7bfb1bd3878196111be6bfa206047e6333d0312d05f5ea0e5fa28506e957960"):
+    if len(names) != 135 or sha256(repr(names).encode()).hexdigest() != (
+            "c4c42e1263f14ff567c7adce5c7a5dc5be4bf246200ba08be57eec8751e3c2ba"):
         raise ValueError("unexpected layer list")
     return frozenset(names)
 

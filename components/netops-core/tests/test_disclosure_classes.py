@@ -118,23 +118,27 @@ def imports(path):
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
-                yield node.lineno, alias.name
+                yield node.lineno, alias.name, ()
         elif isinstance(node, ast.ImportFrom):
+            members = tuple(alias.name for alias in node.names)
             if node.level:
                 base = ".".join(["netops_core", "disclosure"][:3 - node.level])
-                yield node.lineno, base + ("." + node.module if node.module else "")
+                yield node.lineno, base + ("." + node.module if node.module else ""), members
             else:
-                yield node.lineno, node.module or ""
+                yield node.lineno, node.module or "", members
 
 
-def test_module_imports_only_the_standard_library_and_its_own_package():
+def test_module_imports_only_the_standard_library_its_own_package_and_layer_lookup():
     # The narrow rule covers the four files of this part only; other modules of the package may import Core
     # (test_disclosure_output) and the whole package is held by the common Core boundary (next test).
     for module in CLASS_MODULES:
         path = PACKAGE / (module + ".py")
-        for line, name in imports(path):
+        for line, name, members in imports(path):
             top = name.split(".")[0]
             assert top not in ROLE_PACKAGES, (path.name, line, name)
+            if module == "classes" and name in ("netops_core.api", "netops_core.registry"):
+                assert members == (("Family",) if name == "netops_core.api" else ("layer",))
+                continue
             assert top in sys.stdlib_module_names or name.startswith("netops_core.disclosure"), (path.name, line, name)
 
 

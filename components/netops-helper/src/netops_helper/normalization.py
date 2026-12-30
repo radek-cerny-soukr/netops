@@ -2,10 +2,12 @@
 from __future__ import annotations
 
 import re
+from functools import cache
 from threading import RLock
 
 from netops_core import registry
 from netops_core.api import Family
+from netops_core.domain import Role
 from netops_core.registry import layer
 from netops_core.read.normalization import (  # noqa: F401  (the same code of the Core, under the names this module has always had)
     IDENTITY_FIELDS, IdentityError, RESULT_STATES, _one, _optional, counter_delta, source_record,
@@ -31,6 +33,10 @@ def __getattr__(name):
     with _lock:
         if name in globals():
             return globals()[name]
+        if name == "_PERMISSION":
+            return _refusal_patterns()[0]
+        if name == "_UNSUPPORTED":
+            return _refusal_patterns()[1]
         if name == "is_ios_xe":
             value = layer(Family.CISCO, "identity.cisco_identity").is_ios_xe
         elif name in ("_CISCO_RO_REFUSAL", "IOS_REFUSAL_HINT"):
@@ -45,6 +51,8 @@ def __getattr__(name):
         globals()[name] = value
         return value
 
+
+SWITCH_ENGINE_PROFILE = "exos"
 
 # Platforms whose identity is read by a layer of their plugin.
 PLUGIN_LAYERS = {"linux": "read.identity_linux", "exos": "read.identity_exos"}
@@ -150,20 +158,24 @@ def normalize_port(value: str) -> dict:
     return {'name': canonical, 'physical': parent, 'unit': int(unit) if separator else None, 'aggregate': aggregate, 'kind': kind}
 
 
-# Explicit authorization/permission refusals of every CLI.
-_PERMISSION = re.compile(
-    r'(?mi)^[^\S\n]*(?:%\s*(?:Authorization failed|Authorization denied|Permission denied|Access denied)'
-    r'|This user does not have permissions for this command'
-    r'|error:\s*permission denied'
-    r'|Line has invalid autocommand'
-    r'|Error:\s*(?:Permission denied|You do not have))'
-)
-_UNSUPPORTED = re.compile(
-    r'(?mi)^[^\S\n]*(?:Method is not implemented on this platform\.'
-    r'|%{1,2}\s*(?:Unrecognized command|Incomplete command|Ambiguous command|Invalid command|Invalid input)'
-    r'|error:\s*(?:unknown command|syntax error|the [a-z0-9-]+ subsystem is not running)'
-    r'|Syntax error while parsing)'
-)
+@cache
+def _refusal_patterns():
+    """Compile the shared CLI classifiers on first use, including unlabelled captures."""
+    transport = layer(registry.role_family(SWITCH_ENGINE_PROFILE, Role.HELPER), "read.transport_exos")
+    permission = re.compile(
+        r'(?mi)^[^\S\n]*(?:%\s*(?:Authorization failed|Authorization denied|Permission denied|Access denied)'
+        rf'|{transport.PERMISSION_PREFIX}'
+        r'|error:\s*permission denied'
+        r'|Line has invalid autocommand'
+        r'|Error:\s*(?:Permission denied|You do not have))'
+    )
+    unsupported = re.compile(
+        rf'(?mi)^[^\S\n]*(?:{transport.UNSUPPORTED_PREFIX}'
+        r'|%{1,2}\s*(?:Unrecognized command|Incomplete command|Ambiguous command|Invalid command|Invalid input)'
+        r'|error:\s*(?:unknown command|syntax error|the [a-z0-9-]+ subsystem is not running)'
+        r'|Syntax error while parsing)'
+    )
+    return permission, unsupported
 
 
 # A protocol that is not configured answers with a plain notice (IOS "% BGP not active", EOS "% BGP inactive",
@@ -200,7 +212,7 @@ def _terminal_pager(output: str) -> bool:
 
 
 def exos_exit_250(profile: str | None, rc: int | None, output: str, command: str | None = None) -> bool:
-    return _family("exos").exos_exit_250(profile, rc, output, command)
+    return _family(SWITCH_ENGINE_PROFILE).exos_exit_250(profile, rc, output, command)
 
 
 def confirmed_bgp_disabled(output: str, profile: str | None, command: str | None) -> bool:
@@ -230,11 +242,12 @@ def output_status(output: str, *, rc: int | None = 0, truncated: bool = False, p
     if truncated or _terminal_pager(output):
         return 'truncated'
     status = layer(Family.ARISTA, "read.hport").output_status(profile, output)
+    permission, unsupported = _refusal_patterns()
     if (status == 'permission_denied'
-            or _PERMISSION.search(output)
+            or permission.search(output)
             or _hfam().invalid_input(profile, output)):
         return 'permission_denied'
-    if _UNSUPPORTED.search(output) or status == 'unsupported':
+    if unsupported.search(output) or status == 'unsupported':
         return 'unsupported'
     if (_NOT_CONFIGURED.search(output)
             or rc in (0, None) and confirmed_bgp_disabled(output, profile, command)

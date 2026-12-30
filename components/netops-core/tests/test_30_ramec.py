@@ -3,6 +3,7 @@
 import ast
 import importlib
 import inspect
+import json
 import subprocess
 import sys
 from contextlib import contextmanager
@@ -54,11 +55,11 @@ def test_registered_module_inventory():
     assert imports == [prefix + name for name in names]
     files = sorted(".".join(path.relative_to(ROOT).with_suffix("").parts)
                    for path in ROOT.rglob("*.py") if path.name != "__init__.py")
-    assert len(names) == 132
+    assert len(names) == 135
     assert names == files
     # The complete set of module names from the migration inventory, in lookup order.
     assert sha256(repr(names).encode()).hexdigest() == (
-        "d7bfb1bd3878196111be6bfa206047e6333d0312d05f5ea0e5fa28506e957960")
+        "c4c42e1263f14ff567c7adce5c7a5dc5be4bf246200ba08be57eec8751e3c2ba")
     for name in ("", "read.unknown", "plan..ios", "netops_core.plugins.ar.plan.eos"):
         with pytest.raises(KeyError) as error:
             cs.module(name)
@@ -115,6 +116,28 @@ def test_layers_load_while_the_family_is_on(monkeypatch, bound):
     assert ("PACKAGES" in vars(plugins)) is bound
 
 
+def test_oneshot_checks_action_kinds_without_loading_cycle_adapters():
+    script = """
+import sys
+from netops_admin import oneshot, profiles
+modules = {"netops_core.plugins.ar.adapter.eos_cycle", "netops_core.plugins.ju.adapter.junos_cycle"}
+assert modules.isdisjoint(sys.modules)
+assert set(profiles.ACTIONS) == set(oneshot.ONESHOT)
+assert modules <= sys.modules.keys()
+"""
+    subprocess.run([sys.executable, "-B", "-c", script], check=True, timeout=120)
+
+
+def test_profile_systems_keep_release_order_and_follow_the_packages(monkeypatch):
+    from netops_admin import plugin_host
+
+    native, bound = registry.profile_systems()
+    assert native == ("fortios", "fortiadc")
+    assert bound == ("arista_eos", "juniper_junos", *plugin_host.CISCO_SYSTEMS)
+    monkeypatch.setattr(plugins, "PACKAGES", (SimpleNamespace(BOUND_PROFILE_SYSTEMS=("demo",)),))
+    assert registry.profile_systems() == ((), ("demo",))
+
+
 def test_registry_is_unchanged():
     from netops_admin import plugin_host as admin
     from netops_auditor import plugin_host as auditor
@@ -127,6 +150,13 @@ def test_registry_is_unchanged():
             assert registry.role_family(system, role) is Family.CISCO
     rows = sorted((op.role.value, op.os, op.name)
                   for service in (helper, auditor, admin) for op in service.registry().operations)
+    assert len(rows) == len(set(rows)) == 3546
+    assert sha256(repr(rows).encode()).hexdigest() == "b404eb45e0d6f0e0c98864ecc54103b06cb76a439adc1a883f59b43512320b23"
+    approved = json.loads((Path(__file__).parent / "fixtures/approved_queries.json").read_text())
+    for query in approved:
+        key = (Role.HELPER.value, query["os"], query["name"])
+        assert rows.count(key) == 1
+        rows.remove(key)
     assert len(rows) == len(set(rows)) == 3545
     assert [sum(os == system for _, os, _ in rows) for system in SYSTEMS] == [322, 364, 339]
     assert sha256(repr(rows).encode()).hexdigest() == "4b9c868ab7daffca9910cc9aeed59061a0f7f837e4092cb2d6fb82e7c1df3ab8"
@@ -153,8 +183,7 @@ _CACHES = {
     "netops_core.host": ("_interim",),
     "netops_core.disclosure_strict.projection": ("default_layer",),
     "netops_helper.plugin_host": ("host", "registry", "read_catalogue"),
-    "netops_helper.engine": ("_audit_rules",),
-    "netops_helper.family_fortinet_engine": ("_fortios_probe_target",),
+    "netops_helper.engine": ("_audit_rules", "_fortios_probe_target"),
     "netops_auditor.plugin_host": ("registry", "native_registry"),
     "netops_auditor.engine": ("rule_engine",),
     "netops_admin.plugin_host": ("host", "registry", "native_registry", "exports", "_bind_eos", "_layer_host"),
@@ -259,6 +288,7 @@ def test_nested_isolation_and_cache_restoration(monkeypatch):
     from netops_helper import engine, plugin_host as helper
 
     hosts = (helper, auditor, admin)
+    probe_target = engine._fortios_probe_target()
     audit_rules = engine._audit_rules()
     views = [service.registry() for service in hosts]
     identities = registry.tested_identities()
@@ -274,6 +304,7 @@ def test_nested_isolation_and_cache_restoration(monkeypatch):
             assert not registry.tested_identities.cache_info().currsize
             assert not admin._XT_OBJECTS and not admin._FAMILY_OBJECTS
             assert all(not service.registry.cache_info().currsize for service in hosts)
+            assert not engine._fortios_probe_target.cache_info().currsize
             assert not engine._audit_rules.cache_info().currsize
             assert "PACKAGES" not in vars(plugins)
             assert plugins.PACKAGE_NAMES is names and plugins.PACKAGES == packages
@@ -293,6 +324,7 @@ def test_nested_isolation_and_cache_restoration(monkeypatch):
         _assert_restored(before)
         assert registry.tested_identities() is identities and tested.VERIFIED_FIRMWARE is evidence
         assert all(service.registry() is view for service, view in zip(hosts, views))
+        assert engine._fortios_probe_target() is probe_target
         assert engine._audit_rules() is audit_rules
 
 

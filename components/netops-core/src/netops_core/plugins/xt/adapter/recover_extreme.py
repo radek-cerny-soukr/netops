@@ -6,6 +6,18 @@ from ..plan import exos_acl, exos_poe, fabric_engine_pair
 from . import exec_exos_acl
 
 
+def export_armed(record, index):
+    """None leaves account changes and older records to the common safeguard check."""
+    if "pair_transactions" in record:
+        transaction = record["pair_transactions"][index]
+    else:
+        transaction = record.get("fabric_engine_transaction")
+    if transaction and transaction.get("mode") != "account":
+        return transaction["phase"] in {"arming", "armed", "applying", "verified", "canceling",
+                                        "unknown", "recovery_pending"}
+    return None
+
+
 def recover_pair(runtime, record):
     return fabric_engine_pair.recover(runtime, record["change_id"], record["pair_devices"])
 

@@ -231,3 +231,38 @@ def table_claim_late(s, ask, read):
             return s.read_vlan(ask.auth, ask.parameters, read)
         return read(ask.query, ask.table, ask.parameters)
     return None
+
+
+class OverviewSteps:
+    """Steps of a planned read. The role owns the active plan and checks every additional source."""
+
+    PLATFORMS = frozenset({"fortinet", "fortios", "fortiadc"})
+    _FORTIOS = frozenset({"fortinet"})
+    STEPS = {
+        "record_planned_scope": _FORTIOS, "overview_ssh": PLATFORMS, "planned_scope": _FORTIOS,
+        "planned_result": _FORTIOS, "planned_membership": _FORTIOS,
+    }
+
+    @staticmethod
+    def record_planned_scope(triage, active, profile, query, parameters, result, transport):
+        triage("record_planned_scope", active=active, profile=profile, query=query,
+               parameters=parameters, result=result, transport=transport)
+
+    @staticmethod
+    def overview_ssh(triage, auth, spec, scope, host):
+        return triage("overview_ssh", auth=auth, spec=spec, scope=scope, host=host)
+
+    @staticmethod
+    def planned_scope(planned, auth, query, status):
+        return planned("planned_scope", status=status, inventory=auth.read_inventory, query=query)
+
+    @staticmethod
+    def planned_result(planned, result, found):
+        return planned("disabled_vdom_result", result=result, found=found)
+
+    @staticmethod
+    def planned_membership(planned, profile, result, *, membership_query, check_source, record_scope):
+        if (membership := planned("membership_record", result=result)) is not None:
+            query = membership_query()
+            check_source(profile, query, {})
+            record_scope(profile, query, {}, membership)

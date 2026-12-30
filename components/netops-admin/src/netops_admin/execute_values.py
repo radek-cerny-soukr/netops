@@ -61,14 +61,14 @@ UNVERIFIED_CYCLE = ("interrupted after an unverified confirmation; the port is b
                     "the cycle is not confirmed")
 UNPROVEN_IDENTITY = ("interrupted; the device shows the change under an identity it assigned (uuid_changed) and the"
                      " journal record of an earlier version holds no identity checked before the confirmation")
-FABRIC_ENGINE_KIND = "fabric-engine-guarded"
-FABRIC_ENGINE_RESTART_KIND = "fabric-engine-restart-restore"
-FABRIC_ENGINE_PAIR_KIND = "fabric-engine-pair"
+# The entry point exports these values before it loads any write layer.
+FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND, FABRIC_ENGINE_PAIR_KIND = (
+    plugin_host._xt_module("identity.fabric_engine_config").JOURNAL_KINDS)
 # a save keeps the reason code it had before every apply required the approved preview
 SAVE_PREVIEW_REQUIRED = {
     **plugin_host.family_layer("eos", "adapter.family_eos_dispatch").SAVE_PREVIEW_REQUIRED,
     **plugin_host.cisco_layer("adapter.aapply").execute_values__SAVE_PREVIEW_REQUIRED,
-    "exos": "exos_save_preview_required",  # importing the Admin loads no write layer of this plugin
+    **plugin_host._xt_module("identity.exos_config").SAVE_PREVIEW_REQUIRED,
 }
 FIRED_DURING_CONFIRMATION = "safeguard fired during confirmation"
 RETURNED_DURING_CONFIRMATION = "the state before the change returned during confirmation; firing not observed"

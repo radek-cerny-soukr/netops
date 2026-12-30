@@ -601,7 +601,7 @@ def fortios_diagnostics(
     since: str | None = None, until: str | None = None,
     log_category: str | None = None, log_subtype: str | None = None, log_action: str | None = None,
     policy_id: int | None = None, sniffer_filter: str | None = None,
-    start_line: PageOffset | None = None,
+    start_line: PageOffset | None = None, real_server: str | None = None,
     redaction_context: list[str] | None = None, disclosure: Disclosure = "strict",
 ) -> dict[str, Any]:
     """Run an enrolled bounded recipe; tuple direction is source to address.
@@ -631,7 +631,9 @@ def fortios_diagnostics(
     Use start_line=0 for the first FortiADC log page and next_start_line from the response for another page.
     A successful page with more data returns ok=true, complete=false, truncated=true and state=more_pages.
     since/until are inclusive device-local YYYY-MM-DD HH:MM:SS bounds applied to the current page.
-    The session_list and persistence_list recipes read one enrolled virtual server. FortiADC disk_usage and ntp_status take empty
+    The session_list and persistence_list recipes read one enrolled virtual server. On these two recipes only,
+    real_server selects an exact, case-sensitive name locally before count is applied.
+    FortiADC disk_usage and ntp_status take empty
     address/interface and no filters: disk_usage reads filesystem capacity and log rotation configuration;
     ntp_status reads configured servers, system time and runtime synchronization via diagnose system ntp;
     FortiADC ntp_status defaults to a 60-second timeout because the clock status can take longer than ten seconds.
@@ -657,15 +659,17 @@ def fortios_diagnostics(
     all ARP); interface "any" must be enrolled in interfaces and needs a host address except for arp.
     user#xxxxxxxx is a stable pseudonym of a name from a failed management login that is not an account of the target.
     """
+    started = time.monotonic()
     auth = _paged_auth(target, auth_context, redaction_context)
     result = engine_fortios_diagnostics(
         auth, recipe, address, interface, count,
         None if timeout is _RECIPE_TIMEOUT_DEFAULT else timeout, max_bytes, vdom, health_check,
         source_address=source_address, source_port=source_port, destination_port=destination_port, protocol=protocol,
         since=since, until=until, log_category=log_category, log_subtype=log_subtype, log_action=log_action,
-        policy_id=policy_id, sniffer_filter=sniffer_filter, start_line=start_line,
+        policy_id=policy_id, sniffer_filter=sniffer_filter, start_line=start_line, real_server=real_server,
+        _started=started,
     )
-    return tool_visibility.fortios_diagnostics(target, getattr(auth, "ssh_platform", None), recipe, result)
+    return tool_visibility.fortios_diagnostics(target, getattr(auth, "ssh_platform", None), recipe, result, started=started)
 
 
 @mcp.tool

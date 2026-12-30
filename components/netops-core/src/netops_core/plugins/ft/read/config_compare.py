@@ -10,6 +10,8 @@ from __future__ import annotations
 import re
 
 from netops_core import config_compare
+from netops_core.plugins.ft.disclosure.config_profile import PROFILE
+from netops_core.plugins.ft.read.config_read import FORTIADC_VISIBILITY_MISMATCH
 
 # FortiOS full profile (verification): the number of a credential marker is its order in the snapshot, not
 # configuration; the comparison key leaves it out.
@@ -20,6 +22,19 @@ FORTIADC_NON_ACCOUNT_LIMITATIONS = frozenset(('requested-section-only', 'schema-
                                               'formats-not-verified'))
 VISIBILITY_LIMITATIONS = config_compare.VISIBILITY_LIMITATIONS
 capture_metadata = config_compare.capture_metadata
+
+
+def drift_incomparable(error, incomparable):
+    return str(error) in (incomparable, FORTIADC_VISIBILITY_MISMATCH)
+
+
+def minimal_profile(profile):
+    """Only the minimal profile stores serialized markers in place of hidden records."""
+    return profile == PROFILE
+
+
+def normalize_credentials(profile, numbered):
+    return numbered and not minimal_profile(profile)
 
 
 def _credential_key(line):

@@ -20,6 +20,7 @@ from acceptance_fixture import (ACTIONS_ENGINE_ROWS, COMMIT, DELETE, FIXTURE, IN
 GATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "report_gate.py")
 CURRENT = tomllib.loads((Path(__file__).resolve().parents[2] / "pyproject.toml").read_text())["project"]["version"]
 SERIES, PATCH = CURRENT.rsplit(".", 1)
+PREVIOUS = f"{SERIES}.{int(PATCH) - 1}"
 FUTURE = f"{SERIES}.{int(PATCH) + 1}"
 DEBIAN = "acceptance-blind-install-debian-amd64.json"
 MANIFEST = "netops-1.0.13-acceptance-manifest.json"
@@ -144,6 +145,17 @@ with mock.patch.object(report_gate, "CLIENT_CHECK_SETS_FILE", sys.argv[2]):
 
 
 class ScopedSet(unittest.TestCase):
+    def test_candidate_image_and_workflow_branches_match_package(self):
+        root = Path(__file__).resolve().parents[2]
+        settings = (root / "release/acceptance/release.env").read_text().splitlines()
+        self.assertEqual([line for line in settings if line.startswith("TO_IMAGE=")],
+                         [f"TO_IMAGE=netops-candidate:{CURRENT}"])
+        for name in ("candidate.yml", "codeql.yml"):
+            with self.subTest(workflow=name):
+                lines = (root / ".github/workflows" / name).read_text().splitlines()
+                branches = [line.strip() for line in lines if line.strip().startswith("- release/")]
+                self.assertEqual(branches, [f"- release/{CURRENT}-candidate"])
+
     def collected_scopes(self):
         for case, fields, reports, expected in scope_cases(COMMIT, INDEX, PLATFORMS):
             version = NEXT_VERSION if case == NEXT_VERSION else SCOPED_VERSION
@@ -154,7 +166,7 @@ class ScopedSet(unittest.TestCase):
             import report_gate
         pair = report_gate.transfer_pair()
         self.assertEqual(pair.target, CURRENT)
-        self.assertEqual(pair.source[0], f"{SERIES}.{int(PATCH) - 1}")
+        self.assertEqual(pair.source[0], PREVIOUS)
         fields, reports = scoped_sample(COMMIT, INDEX, PLATFORMS, [], CURRENT, source=pair.source)
         yield CURRENT, CURRENT, fields, reports, 0
 
@@ -859,7 +871,9 @@ class ApprovedClientCheckSet(AcceptanceSetCase):
                     self.assertEqual(reports[row]["check_set"], dict(
                         name=name, count=len(checks), sha256=approved["sha256"]))
                 self.assertIn(NEXT_VERSION, approved["versions"])
+                self.assertIn(PREVIOUS, approved["versions"])
                 self.assertIn(CURRENT, approved["versions"])
+                self.assertNotIn(FUTURE, approved["versions"])
 
     def test_client_check_set_cannot_be_reused_for_another_candidate_version(self):
         self.set.use_local_engine_rows()

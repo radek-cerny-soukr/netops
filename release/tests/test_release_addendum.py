@@ -17,7 +17,7 @@ from unittest import mock
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from acceptance_fixture import (BUNDLE, DELETE, INDEX, SUMS, AcceptanceDir, blind_install,  # noqa: E402
                                 COMMIT, LOCAL_ENGINE_ROWS, PLATFORMS, probe, scoped_sample)
-from test_acceptance_set import set_candidate_version  # noqa: E402
+from test_acceptance_set import CURRENT, PREVIOUS, set_candidate_version  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.path.join(HERE, "..", "release_addendum.py")
@@ -325,6 +325,9 @@ class CompleteSet(Case):
         rc, out, err = run(self.set.path)
         self.assertEqual(rc, 0, err)
         self.assertIn("Overall result: PASS. All 15 reports passed.", out)
+        self.assertIn(f"`netops-{CURRENT}-acceptance-manifest.json`", out)
+        transfer_row = next(line for line in out.splitlines() if line.startswith("| `acceptance-transfer-amd64.json`"))
+        self.assertIn(f"from {PREVIOUS}", transfer_row)
         self.assertNotIn("MCP clients", out)
         self.assertIn("### Acceptance reports", out)
         self.assertEqual(out.count("| `acceptance-actions-"), 12)

@@ -113,8 +113,10 @@ def _collection(audit):
     from netops_auditor import l1_cli
 
     calls = []
+    running, users, privilege_test = audit.collection_defaults()
     family = _dependency(audit, "family_cisco")
-    family.ios_full_privilege = l1_cli.ios_full_privilege
+    family.RUNNING, family.SNMP_USERS, family.ios_full_privilege = running, users, privilege_test
+    assert l1_cli.ios_full_privilege is privilege_test
     privilege = "Current privilege level is 15\n"
     view = "Current view is root\n"
 
@@ -234,3 +236,49 @@ if __name__ == "__main__":
         {"layer": _layer, "exports": _exports, "collection": _collection,
          "missing": _missing}[fault](audit, *sys.argv[2:])
     assert Family.CISCO.value in plugins.PACKAGE_NAMES
+
+
+@pytest.mark.parametrize("platform", ["cisco-ios", "arista-eos", "juniper-junos"])
+def test_shared_auditor_layers(platform):
+    from netops_auditor import plugin_host
+
+    assert plugin_host.family_layer(platform, "audit.cli_role") is None
+    assert plugin_host.family_layer(platform, "audit.collect_role") is None
+    assert plugin_host.family_layer(platform, "audit.disclosure_role") is plugin_host.family_layer(
+        platform, "audit.uaudit")
+
+
+@pytest.mark.parametrize("level,view,complete", [
+    (15, "Current view is root", True), (14, "Current view is root", False),
+    (15, "Current view is operator", False), (15, "No view is active !", True),
+])
+def test_collection_visibility(level, view, complete):
+    from netops_auditor import plugin_host
+    from netops_core.formats import SECTIONS
+
+    collector = plugin_host.cisco_collection()
+    sections = {}
+    collector.visibility("cisco-ios", None, {"privilege": f"Current privilege level is {level}", "cli view": view},
+                         False, sections)
+    assert sections.keys() == (SECTIONS if complete else set())
+
+
+def test_collection_honors_only_explicit_overrides(monkeypatch):
+    from netops_auditor import l1_cli, plugin_host
+    from netops_core.domain_schema import SSHStep
+
+    audit = plugin_host.cisco_audit()
+    running, users, privilege = audit.collection_defaults()
+    with pytest.raises(AttributeError):
+        audit.collection_default("SSH_STEPS")
+    assert (l1_cli.RUNNING, l1_cli.SNMP_USERS, l1_cli.ios_full_privilege) == (running, users, privilege)
+    injected = SSHStep("show users", section="users")
+    calls = []
+    monkeypatch.setitem(vars(l1_cli), "SNMP_USERS", injected)
+    monkeypatch.setitem(vars(l1_cli), "ios_full_privilege", lambda *args: calls.append(args))
+    collector = plugin_host.cisco_collection()
+    assert collector.SSH_STEPS["cisco-ios"][0].command == running
+    assert collector.SSH_STEPS["cisco-ios"][3] is collector.SSH_STEPS["cisco-nxos"][1] is injected
+    collector.visibility("cisco-ios", None, {"privilege": "level", "cli view": "view"}, False, {})
+    assert calls == [("level", "view")]
+    assert audit.collection_defaults() == (running, users, privilege)

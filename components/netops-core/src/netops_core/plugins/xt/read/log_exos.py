@@ -9,6 +9,17 @@ from ..disclosure.sanitize_exos import EXOS_LOG_EMPTY, EXOS_LOG_ENTRY, EXOS_LOG_
 from .query_catalog.extreme import LOG_SEVERITIES as EXOS_LOG_SEVERITIES
 
 
+FABRIC_LOG_COMMAND = r"\bUser ran:[ \t]*(?P<voss>[^\r\n]*)"
+UNPARSED_LINES_COVERAGE = {("exos", "log_history"): "log_history"}
+
+
+def log_queries(messages):
+    return {
+        "exos": messages | {"log_warnings", "log_configuration"},
+        "fabric_engine": {"log_messages"},
+    }
+
+
 _EXOS_LOG_LEVELS = dict(zip(("Crit", "Erro", "Warn", "Noti", "Info", "Summ", "Verb", "Data"), EXOS_LOG_SEVERITIES))
 _EXOS_LOG_PORT = re.compile(r"(?i)\bport[ \t]+([0-9]+(?:(?::[0-9]+){1,2}|/[0-9]+)?)(?![\w:/.-])")
 

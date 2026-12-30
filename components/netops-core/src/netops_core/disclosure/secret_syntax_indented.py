@@ -73,6 +73,12 @@ _FREE_TEXT = _r(r'(?:!|description\b|remark\b|snmp-server\s+(?:location|contact)
 
 # Supplied by the disclosure package without importing a registry or role here.
 _dialect_rules: Callable
+_command_layer: Callable
+
+
+@cache
+def _command_rules():
+    return _command_layer()
 
 
 @cache
@@ -99,8 +105,7 @@ def _rules():
         ('fhrp-md5', _r(r'(?:^|\s)authentication\s+(?:ietf-)?md5\s+key-string' + _T + r'\s+' + _V), 'token'),
         ('fhrp-text', _r(r'(?:^|\s)authentication\s+text' + _T + r'\s+' + _V), 'token'),
         ('key-string', _r(r'(?:^|\s)key-string' + _T + r'\s+' + _V), 'rest-ios'),
-        # NX-OS ``key chain KC macsec`` / ``key 1000`` / ``key-octet-string [0|7] <cak> cryptographic-algorithm A``.
-        ('key-octet-string', _r(r'(?:^|\s)key-octet-string' + _T + r'\s+' + _V), 'token'),
+        _command_rules().octet_rule(_r, _T, _V),
         isis,
         # IKEv2 profile: ``authentication local|remote pre-share key [0|6] <psk>``.
         ('ikev2-psk', _r(r'(?:^|\s)authentication\s+(?:local|remote)\s+pre-share\s+key' + _T + r'\s+' + _V), 'rest-ios'),
@@ -170,9 +175,6 @@ _CRYPT_HASH = re.compile(r'(?<![\w$])\$(?:1|2[abxy]?|5|6|7|8|9|y|gy|sha1|md5|arg
 _URL_PASSWORD = _r(r'\b[a-z][a-z0-9+.-]*://[^/\s:@"\']*:(?P<v>[^@\s/"\']+)@')
 _PEM_PRIVATE = re.compile(r'-----BEGIN ([A-Z0-9 ]*PRIVATE KEY)-----')
 _PEM_END = '-----END'
-# Public multi-line data of IOS: certificate bodies and pubkey-chain key-strings, indented, up to their `quit`.
-_PUBLIC_BLOCK = _r(r'(?:certificate(?:\s+(?:self-signed|ca))?\s+[0-9A-Fa-f]{1,40}|key-string)\s*')
-_QUIT = _r(r'quit\s*')
 
 
 def _word(match):
@@ -186,7 +188,7 @@ def _secret_word(word):
 
 def _extent(statement, match, extent, dialect):
     start, end = match.span('v')
-    if extent == 'rest' or (extent == 'rest-ios' and dialect == 'ios'):
+    if extent == 'rest' or _command_rules().to_end(extent, dialect):
         end = len(statement.rstrip())
     return start, end
 
@@ -219,8 +221,8 @@ def _rule_spans(statement, dialect):
             return [], True
         if label == 'password' and value.lower() in _SETTINGS:
             return [], True
-        if label == 'macsec-key' and dialect == 'ios':
-            continue  # IOS has no such statement; its `key` rule masks the rest of the line
+        if _command_rules().skip_rule(label, dialect):
+            continue
         if label == 'psk' and value.lower() == 'key-chain':
             return [], True  # MACsec `mka pre-shared-key key-chain NAME`
         if (label == 'key' and match.group('t') is None and _DIGITS.fullmatch(value)
@@ -378,13 +380,13 @@ class Masker:
         offset = len(line) - len(body)
         spans = self._always(line)
         if self.public and offset:
-            if _QUIT.fullmatch(body):
+            if _command_rules().ends_public_block(body):
                 self.public = False
             return apply(line, spans, self.marker)
         self.public = False  # an unindented line always ends a public block
         if not body or _FREE_TEXT.match(body):
             return apply(line, spans, self.marker)
-        if offset and self.dialect == 'ios' and _PUBLIC_BLOCK.fullmatch(body):
+        if offset and _command_rules().starts_public_block(self.dialect, body):
             self.public = True
             return apply(line, spans, self.marker)
         negation = _NO.match(body)

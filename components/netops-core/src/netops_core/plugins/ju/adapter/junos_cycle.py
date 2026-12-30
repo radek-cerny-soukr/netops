@@ -188,6 +188,18 @@ def _action_link(access, action, port, state):
     return endpoint_neighbors.link_flag(link, ("up",), ("down",))
 
 
+ACTION_PLATFORM = junos.PLATFORM
+
+
+def action_adapter(adapter, off_on, as_api):
+    """The factory is optional and its callbacks are bound only at execution time."""
+    return adapter if hasattr(adapter, "ONESHOT_DRIVER") else None
+
+
+def make_oneshot_driver(adapter, off_on, converting):
+    return adapter.ONESHOT_DRIVER(off_on, converting())
+
+
 def ONESHOT_DRIVER(off_on, bind):
     """The host binds callbacks to the operation and owns the journal driver."""
     from . import exec_junos

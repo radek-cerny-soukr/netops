@@ -57,7 +57,8 @@ PRIVATE_QUERIES = {}
 MANAGED_STEP_QUERIES = {'lag': (_link.TRUNK_STATUS,)}
 # Reads (rate-limit slots) of a multi-read FortiLink table: MANAGED_COSTS[table](read_inventory) -> int.
 MANAGED_COSTS = {}
-# Rules of the Extreme and Fortinet plugins; each function gets this module as its table services.
+# The role registers the family declarations in catalogue order.
+_exos_hooks = plugin_host.xt_layer('read.tables_hooks_extreme')
 _exos_tables = plugin_host.family_layer('exos', 'read.tables_exos')
 _fortinet_tables = plugin_host.family_layer('fortinet', 'read.tables_fortinet')
 _ar = registry.layer(Family.ARISTA, 'read.htab')
@@ -66,7 +67,7 @@ EXOS_ROUTING_QUERIES = _exos_tables.EXOS_ROUTING_QUERIES
 
 
 def exos_routing_query(table, address_family=None):
-    return _exos_tables.exos_routing_query(table, address_family, tables=sys.modules[__name__])
+    return _exos_tables.exos_routing_query(table, address_family, tables=SimpleNamespace(QUERY_PARSERS=QUERY_PARSERS))
 
 
 PARSERS = {}
@@ -272,14 +273,11 @@ EXOS_HEADINGS = _exos_tables.EXOS_HEADINGS
 
 
 def exos(table, text):
-    return _exos_tables.exos(table, text, tables=sys.modules[__name__])
+    return _exos_tables.exos(table, text, tables=SimpleNamespace(
+        record=record, port=port, scan=scan, lines=lines, normalize_mac=normalize_mac, capabilities=capabilities))
 
 
-BINDINGS['exos'] = {'interface': 'ports', 'vlan': 'vlan_summary', 'mac_entry': 'mac_table',
-                            'neighbor_l3': 'arp_table', 'neighbor_l3_v6': 'ipv6_neighbors',
-                            'lldp_neighbor': 'lldp_neighbors_detail', 'route': 'route_table', 'route_all': 'route_table', 'route_v6': 'ipv6_route_table',
-                            'aggregate': 'lacp', 'lag': 'lag_summary'}
-PARSERS['exos'] = exos
+_exos_hooks.register_tables(BINDINGS, PARSERS, exos)
 
 
 # --- shared scanning helpers for the table-shaped OS outputs ---------------------------------
@@ -295,13 +293,8 @@ OPTIONAL_FIELDS = {'mac_entry': {'vlan_name'}, 'neighbor_l3': {'vrf', 'type'}, '
 
 
 # Only catalogue fields unavailable on this profile; other platforms keep their coverage.
-PROFILE_OPTIONAL_FIELDS = {'fortinet': {'ip_interface_v6': {'admin_status', 'oper_status'}},
-                           'fortiadc': {'neighbor_l3': {'vlan_id'}},
-                           'linux': {'interface': {'vlan_id', 'trunk'},
-                                    'ip_interface': {'admin_status'},
-                                    'neighbor_l3': {'vlan_id'},
-                                    'system_support': {'system', 'version', 'major', 'base', 'build',
-                                                       'network_manager', 'problem'}}}
+PROFILE_OPTIONAL_FIELDS = _fortinet_tables.optional_fields()
+PROFILE_OPTIONAL_FIELDS.update(plugin_host.lx_layer('read.tables_hooks_linux').optional_fields())
 
 
 def optional_fields(profile, table):
@@ -414,12 +407,8 @@ def vlan_sections(text, style):
 
 # --- ARP -----------------------------------------------------------------------------------
 
-# Shared and NX-OS flag legend above ARP and ND.
-EOS_NEIGHBOR_LEGEND = (r'Flags: .*', r'(?:G|R|CP|PS|RO|CC|#) - .*')
-
-
 def ipv6_table(text):
-    legend = _ar.ipv6_table(EOS_NEIGHBOR_LEGEND) + (_cs().tables__IOS_ND_CACHE_TIMER,)
+    legend = _ar.ipv6_table() + (_cs().tables__IOS_ND_CACHE_TIMER,)
     first = next((line.strip() for line in text.splitlines() if line.strip() and not matches(line.strip(), legend)), '')
     if first.startswith('IPv6 '):
         return True
@@ -432,7 +421,7 @@ def ipv6_table(text):
 def neighbors(text, style):
     """ARP (IPv4) or ND (IPv6) cache: the two queries share the normalized table, the header tells them apart."""
     if ipv6_table(text):
-        legend = _ar.neighbors(EOS_NEIGHBOR_LEGEND)
+        legend = _ar.neighbors()
         return scan(text, lambda raw, value: [] if matches(value, (r'IPv6 Address.*', r'IPv6 Adjacency Table.*', _cs().tables__IOS_ND_CACHE_TIMER, r'Address\s+Age\s+MAC Address\s+Pref.*', r'Total number of entries:\s*\d+', r'Flags:.*', r'[*+#]\s*-\s.*') + legend)
                     else neighbor_line(value, style))
     return arp_rows(text, style)
@@ -443,7 +432,7 @@ def interface_cell(cell):
 
 
 def arp_rows(text, style, *, nxos_bare_header=False):
-    legend = _ar.neighbors(EOS_NEIGHBOR_LEGEND)
+    legend = _ar.neighbors()
     cs = _cs()
     vrf = [None]
     arp_fields = cs.tables__arp_rows__handle(style)
@@ -558,51 +547,31 @@ BGP_STATES = set(BGP_STATE_NAMES)
 def bgp_peers(text, style):
     """Parse IOS State/PfxRcd and EOS summaries with separate state and prefix counters."""
     cs = _cs()
-    vrf = ['default'] if style in (_ar.STYLE, *_fortinet_tables.BGP_STYLES) else [None]
-    eos_advertised_column = False
+    summary = SimpleNamespace(vrf=None, columns=None)
     text = cs.bgp_text(text, style)
-    bgp_peak = cs.tables__bgp_peers__handle(style)
+    header, peer = (_ar.bind_bgp(style, summary)
+                    or _fortinet_tables.bind_bgp(style, summary, cs.bgp_peer)
+                    or cs.bind_bgp(style))
 
     def handle(raw, value):
-        nonlocal eos_advertised_column
         m = re.fullmatch(r'BGP summary information for VRF (\S+?)(?:, address family .*)?', value)
         if m:
-            vrf[0] = m[1]
-            eos_advertised_column = False
+            summary.vrf, summary.columns = m[1], None
             return []
-        if style == _ar.STYLE and (advertised := _ar.bgp_header(value)) is not None:
-            eos_advertised_column = advertised
-            return []
-        # FortiOS (80F 8.0.2): `VRF default(0) BGP router identifier ..., local AS number ...`; VRF 0 is default.
-        m = re.fullmatch(r'VRF (\S+?)(?:\((\d+)\))? BGP router identifier .*', value) if style in _fortinet_tables.BGP_STYLES else None
-        if m:
-            vrf[0] = 'default' if m[1] in ('0', 'default') else m[1]
-            return []
-        if _fortinet_tables.bgp_neighbor_total(style, value):
-            return []
-        if bgp_peak(raw, value):
+        if header(raw, value):
             return []
         if matches(value, (r'BGP router identifier .*', r'BGP table version .*', r'BGP (?:attribute|community) entries .*', r'Router identifier .*', r'Neighbor\s+V\s+AS\s+.*',
                            r'\d+(?:/\d+)? .* (?:using|entries) .*', r'BGP using .*', r'BGP activity .*', r'Dampening .*', r'% BGP (?:not active|inactive)', r'(?:\d+ )?Neighbor.*')) or matches(value, (r'.*, local AS number \d+',)):
             return []
-        if style == _ar.STYLE:
-            fields = _ar.bgp_peers(value, eos_advertised_column)
-        else:
-            m = re.fullmatch(r'(\S+)\s+(\d)\s+(\d+(?:\.\d+)?)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\S+\s+(\S+(?:\s+\([^()\s]+\))?)', value)
-            fields = (m[1], m[3], m[4], None) if m else None
+        fields = peer(value)
         if not fields:
             return None
         address = str(ipaddress.ip_address(fields[0].split('%')[0]))
         state, prefixes = re.sub(r'\s+', ' ', fields[2]), fields[3]
-        if cs.bgp_count(style, _fortinet_tables.BGP_STYLES):
-            prefixes = state if state.isdigit() else None
-            state = 'Established' if state.isdigit() else state
-        elif state.lower() == 'estab':
-            state = 'Established'
         if state.lower() not in BGP_STATES:
             return None
         return record('bgp_peer', neighbor=address, remote_as=fields[1], state=BGP_STATE_NAMES[state.lower()],
-                      prefixes=int(prefixes) if prefixes else None, vrf=vrf[0])
+                      prefixes=int(prefixes) if prefixes else None, vrf=summary.vrf)
     return scan(text, handle)
 
 
@@ -718,29 +687,23 @@ _ju.register_tables(BINDINGS, PARSERS)
 
 
 def fortinet(table, text):
-    return _fortinet_tables.fortinet(table, text, tables=sys.modules[__name__])
+    return _fortinet_tables.fortinet(table, text, tables=plugin_host.table_parsers())
 
 
-BINDINGS['fortinet'] = {'neighbor_l3': 'arp_table', 'neighbor_l3_v6': 'ipv6_neighbors', 'route': 'route_lookup',
-                        'route_v6': 'ipv6_route_lookup', 'route_all': 'routing_table', **_catalogue.managed_tables}
+_fortinet_tables.register_bindings(BINDINGS, _catalogue.managed_tables)
 from . import port_errors as _port_errors  # noqa: E402
 with plugin_host.converting():
-    _catalogue.register(QUERY_PARSERS, tables=sys.modules[__name__], port_vlan=port_vlan, port_errors=_port_errors)
-QUERY_PARSERS[('fortinet', 'route', 'route_lookup')] = lambda table, text: plugin_host.plugin_call(
-    "switch_managed.routes", "fortinet", dict(table=table, text=text, lookup=True))
-QUERY_PARSERS[('fortinet', 'route', 'ipv6_route_lookup')] = _route_ipv6.routes
-QUERY_PARSERS[('fortinet', 'route', 'ipv6_routing_table')] = _route_ipv6.fortios_table
-# firewall routing: FortiGate-local routing and aggregate tables (requests are built by fortigate_tables.request).
-BINDINGS['fortinet'].update(ospf_neighbor='ospf_neighbors', bgp_peer='bgp_summary', lag='lacp_detail',
-                           stp_port='local_stp_ports', port_vlan='local_switch_vlans',
-                           ip_interface_v6='ipv6_interface_addresses')
-PARSERS['fortinet'] = lambda table, text: plugin_host.plugin_call(
-    "switch_managed.parse", "fortinet", dict(table=table, text=text))
-
-
-BINDINGS.setdefault('fortiadc', {}).update(neighbor_l3_v6='ipv6_neighbors')
-QUERY_PARSERS[('fortiadc', 'neighbor_l3', 'ipv6_neighbors')] = (
-    lambda table, text: _fortinet_tables._fortiadc_ipv6_neighbors(table, text, tables=sys.modules[__name__]))
+    _catalogue.register(
+        QUERY_PARSERS, tables=SimpleNamespace(record=record, lines=lines, scan=scan, MAC=MAC, bgp_peers=bgp_peers,
+                                              OSPF_STATE_CELL=OSPF_STATE_CELL, OSPF_ROLES=OSPF_ROLES),
+        port_vlan=SimpleNamespace(row=port_vlan.row), port_errors=SimpleNamespace(FIELDS=_port_errors.FIELDS))
+_fortinet_tables.register_parsers(
+    BINDINGS, PARSERS, QUERY_PARSERS, table_parsers=plugin_host.table_parsers,
+    lookup=lambda table, text: plugin_host.plugin_call(
+        "switch_managed.routes", "fortinet", dict(table=table, text=text, lookup=True)),
+    lookup_v6=_route_ipv6.routes, routes_v6=_route_ipv6.fortios_table,
+    parse=lambda table, text: plugin_host.plugin_call(
+        "switch_managed.parse", "fortinet", dict(table=table, text=text)))
 
 
 for _profile, _query in port_vlan.BINDINGS.items():
@@ -770,19 +733,12 @@ _linux_tables = plugin_host.lx_layer('read.linux_tables')
 _linux_tables.register(__import__(__name__, fromlist=['']), normalization=_normalization)
 
 
-for _query in ('ipv6_route_table', 'ipv6_route_table_vr'):
-    QUERY_PARSERS[('exos', 'route', _query)] = _route_ipv6.exos_routes
-
-# Switch Engine (EXOS) parsers of the Extreme plugin's read layer; this module passes itself as their table services.
-QUERY_PARSERS[('exos', 'ospf_neighbor', 'ospf_neighbors')] = (
-    lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').ospf_neighbors(
-        table, text, family='ipv4', tables=__import__(__name__, fromlist=[''])))
-QUERY_PARSERS[('exos', 'ospf_neighbor', 'ospfv3_neighbors')] = (
-    lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').ospf_neighbors(
-        table, text, family='ipv6', tables=__import__(__name__, fromlist=[''])))
-QUERY_PARSERS[('exos', 'bgp_peer', 'bgp_summary')] = (
-    lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').bgp_peers(
-        table, text, tables=__import__(__name__, fromlist=[''])))
+_exos_hooks.register_routing(
+    QUERY_PARSERS, routes=_route_ipv6.exos_routes,
+    ospf=lambda table, text, family: plugin_host.xt_layer('read.exos_routing_tables').ospf_neighbors(
+        table, text, family=family, tables=plugin_host.table_parsers()),
+    bgp=lambda table, text: plugin_host.xt_layer('read.exos_routing_tables').bgp_peers(
+        table, text, tables=SimpleNamespace(record=record, BGP_STATE_NAMES=BGP_STATE_NAMES)))
 
 from . import optics as _optics  # noqa: E402
 plugin_host.xt_layer('read.exos_ports').register(__import__(__name__, fromlist=['']), transceiver=_optics.transceiver)
@@ -804,18 +760,6 @@ _cs().register_operational(sys.modules[__name__])
 
 BINDINGS["fabric_engine"] = dict(plugin_host.xt_layer("read.fabric_engine_tables").BINDINGS)
 
-# Direct imports by the existing table consumers share the layer's objects.
+# Profile selection and the HelperTables protocol bind these two objects directly.
 IOS_FORWARDING_PROFILES = _cs().tables__IOS_FORWARDING_PROFILES
-IOS_FORWARDING_TABLES = _cs().tables__IOS_FORWARDING_TABLES
-NXOS_LOOKUPS = _cs().tables__NXOS_LOOKUPS
-NXOS_SCOPED_TABLES = _cs().tables__NXOS_SCOPED_TABLES
-cisco_lldp = _cs().tables__cisco_lldp
-route_ios = _cs().tables__route_ios
-route_nxos = _cs().tables__route_nxos
-_ios_acl_rows = _cs().tables___ios_acl_rows
-parse_nxos_forwarding = _cs().tables__parse_nxos_forwarding
-parse_nxos_qos_hardware = _cs().tables__parse_nxos_qos_hardware
-nxos_overlay_diagnostics = _cs().tables__nxos_overlay_diagnostics
-ios_security_diagnostic = _cs().tables__ios_security_diagnostic
-ios_qos_nat_vpn_diagnostics = _cs().tables__ios_qos_nat_vpn_diagnostics
-ios_xe_qfp_diagnostic = _cs().tables__ios_xe_qfp_diagnostic
+ios_acl_rows = _cs().tables___ios_acl_rows

@@ -15,12 +15,18 @@ from netops_core.domain import Role
 from netops_core.host import current_host
 
 from ..identity import ruckus_zoneflex_ssh
+from .dispatch_ruckus import PLATFORM
 
 SNAPSHOT_PLATFORMS = ("ruckus",)
 # The reads run in an interactive session, which an operation keeps for its next command (operation, _ruckus_query).
 INTERACTIVE_READ_PLATFORMS = ("ruckus",)
 # Unleashed has one administrator account in the lab: its check reads run in an independent session
 SHARED_ACCOUNT_PLATFORMS = ("ruckus", "ruckus_zoneflex")
+
+
+def secret_tag_key_applies(access, device) -> bool:
+    """Only Unleashed access types with a key slot receive the secret tag key."""
+    return getattr(device, "platform", None) == PLATFORM and hasattr(type(access), "secret_tag_key")
 
 
 def snapshot(access) -> str:

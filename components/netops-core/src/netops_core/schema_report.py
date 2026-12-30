@@ -12,6 +12,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
+from . import registry
+from .api import Family
 from .disclosure_channels import json_forms
 
 SCHEMA_REDACTION_UNVERIFIED = "schema redaction could not be verified; report withheld"
@@ -143,12 +145,13 @@ def redact_schema_report(report: Any, redaction_secrets: Any, rules: SchemaRules
         """
         if not isinstance(attributes, dict) or any(type(name) is not str for name in attributes):
             return marker
+        commands = registry.layer(Family.FORTINET, "read.schema_command")
         lines = []
         for name, values in sorted(attributes.items()):
             parts = values if isinstance(values, list) else [values]
             if not all(type(part) is str for part in parts):
                 return marker
-            line = "set " + name + " " + " ".join(json.dumps(part, ensure_ascii=False) for part in parts)
+            line = commands.attribute_line(name, parts)
             lines.append(clean(line) if hidden(line) else line)
         text = "\n".join(lines)
         if not hidden(text) and settled(text):

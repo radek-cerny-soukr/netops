@@ -516,6 +516,16 @@ def gate_core_stdlib(root: Path) -> list:
     core = root.parent / "netops-core"
     sources = list(CS_SOURCES.sources(root, modules, errors))
     sources.extend(CS_SOURCES.plugin_sources(core, ("audit",), errors))
+    # The catalogue and policy layers have the same standard-library boundary.
+    for family, modules in {
+        "ft": ("availability", "catalog_status", "policy_fields", "policy_values"),
+        "xt": ("policy_fields", "policy_values"),
+        "ru": ("policy_fields",),
+        "ar": ("uaudit",),
+        "ju": ("uaudit",),
+    }.items():
+        directory = core / "src/netops_core/plugins" / family / "audit"
+        sources.extend(CS_SOURCES.sources(core, (directory / (name + ".py") for name in modules), errors))
     for path in sources:
         plugin = path.is_relative_to(core)
         relative = _relative(root.parent if plugin else root, path)
@@ -525,7 +535,8 @@ def gate_core_stdlib(root: Path) -> list:
         except (OSError, UnicodeError, SyntaxError) as error:
             errors.append("%s is unreadable or not valid Python: %s" % (relative, error))
             continue
-        CS_SOURCES.check(tree, Path(relative), errors, plugin=plugin, role=not plugin)
+        CS_SOURCES.check(tree, Path(relative), errors,
+                         plugin=path.is_relative_to(core / CS_SOURCES.ROOT), role=not plugin)
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 names = [alias.name.split(".")[0] for alias in node.names]

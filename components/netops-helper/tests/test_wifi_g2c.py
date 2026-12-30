@@ -188,9 +188,13 @@ def test_documentation_states_the_failed_sample_and_rate_limit_behaviour():
     assert "last successful station observation" in row and "a later sample failed" in row
     for phrase in ("never erases the earlier ones", "`status: unavailable`", "`not_associated`", "`rssi_dbm.last`",
                    "`client_rssi` with `rest_unavailable`", "`chain.association.last_observed_status` stays `associated`",
-                   "`last snapshot unavailable or client absent`", "30 reads per 60 seconds", "reserves 15 reads",
+                   "`last snapshot unavailable or client absent`",
                    "`error_code: rate_limited`", "`retry_after_seconds`"):
         assert phrase in TOOLS, phrase
     # the Wi-Fi section itself, not only the generic rate-limit section, carries the budget
     section = TOOLS.split("`wifi_triage(target, mac)`", 1)[1].split("| Chain part | Query |", 1)[0]
-    assert "30 reads per 60 seconds" in section and "reserves 15 reads" in section
+    assert "30 reads per 60 seconds" in section
+    assert ("With REST enabled, the proxy reserves 15 reads per page without port checks "
+            "and 17 reads per page with port checks") in section
+    assert ("Two pages fit in an unused default window without port checks. "
+            "With port checks only one fits.") in section

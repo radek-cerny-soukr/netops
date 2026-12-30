@@ -111,9 +111,7 @@ def session_scope(item):
 
 def scope_for(auth):
     return overview.Scope(auth.ssh_platform, auth.enabled_queries, auth.read_inventory, auth.device_types,
-                          bool(auth.fortios_rest_token and
-                               (auth.fortios_rest_certificate_sha256 or auth.tls_ca_certificate)))
-
+                          layer(Family.FORTINET, "read.overview_rules").https_enrolled(auth))
 
 
 def identity_query(profile):

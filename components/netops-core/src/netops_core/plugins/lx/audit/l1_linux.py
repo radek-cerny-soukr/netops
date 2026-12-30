@@ -445,6 +445,16 @@ def compose(blocks):
     return MAGIC + "\n" + "".join(blocks)
 
 
+IMPORT_ERROR = "Invalid Linux audit snapshot"
+
+
+def accepts_snapshot(platform, text):
+    """Only the first line identifies a Linux snapshot when the platform was omitted."""
+    if platform is not None:
+        return platform == "linux"
+    return text.split("\n", 1)[0].rstrip("\r") == MAGIC
+
+
 def canonical(text):
     """A snapshot rewritten as the collector stores the same sources: redacted blocks in SOURCES order.
 

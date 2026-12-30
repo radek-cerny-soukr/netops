@@ -56,6 +56,41 @@ DIFF_PLATFORMS = {'fortios': 'fortios', 'fortinet': 'fortios', 'fortiadc': 'fort
 FORTIADC_VISIBILITY_MISMATCH = 'configuration snapshot account visibility mismatch'
 REDACTION_PROFILE_REMOVED = "redaction_profile_removed: redaction minimal was removed on FortiOS; use redaction='full'"
 
+SECTIONS = frozenset(('system interface', 'firewall policy', 'firewall address',
+                      'router static', 'vpn ipsec phase1-interface'))
+
+
+def read_command(section, include_all=False):
+    if type(include_all) is not bool or not isinstance(section, str):
+        raise ValueError('invalid configuration section')
+    if section == 'all' and include_all:
+        return 'show'
+    if section in SECTIONS and not include_all:
+        return 'show ' + section
+    raise ValueError('invalid configuration section')
+
+
+def read_variant(platform):
+    return 'fortiadc' if platform == 'fortiadc' else 'fortinet'
+
+
+def check_requested_profile(platform, redaction, dispatch):
+    if platform in DIFF_PLATFORMS:
+        dispatch('check_profile', platform=platform, redaction=redaction)
+
+
+def diff_platforms(systems, capability):
+    """Only advertise aliases if the host offers the plugin."""
+    if 'fortios' in systems:
+        return capability('config_read.DIFF_PLATFORMS', 'fortinet')
+    return {}
+
+
+def incomparable(stored, error, marked, mismatch, dispatch):
+    return ((stored == 'fortios' and str(error) == mismatch) or
+            (not marked and stored in ('fortios', 'fortiadc') and
+             dispatch('visibility_mismatch', stored=stored, error=error)))
+
 
 def baseline_platform(platform, *, fallback=None):
     return DIFF_PLATFORMS.get(platform, platform if fallback is None else fallback)
@@ -110,7 +145,7 @@ def _redaction_stream(configuration, forbidden, section, policy, limits):
 def _full_config_read(configuration: FortinetConfiguration, auth, platform, section, include_all, snapshot_id,
                       offset, limit, include_defaults, view, *, persist=False):
     platform = baseline_platform(platform, fallback='fortios')
-    wire_platform = 'fortiadc' if platform == 'fortiadc' else 'fortinet'
+    wire_platform = read_variant(platform)
     adapter = config_fortiadc if platform == 'fortiadc' else config_fortios
     forbidden = auth.redaction_secrets
     retain_adc = (platform == 'fortiadc' and section == 'all' and include_defaults and

@@ -4,11 +4,13 @@ import hashlib
 import json
 import re
 from ipaddress import ip_network
+from pathlib import Path
 
+from netops_core.api import ADMIN_CONFIGURATION_INVALID, OBJECT_PROTECTED, Rejected
 from netops_core.config.policy import SYSLOG_LEVELS, PolicyError
 from netops_core.domain_schema import UNPROVEN, VISIBLE
 from netops_core.port_protection import EXOS_PORT
-from netops_core.rules import EVALUATED, NOT_EVALUATED
+from netops_core.rules import EVALUATED, NOT_EVALUATED, Catalog
 
 from . import exos_readback, management_exos
 from .declarations import declarations
@@ -1115,3 +1117,66 @@ def exos_lag_membership(tree, context):
             members, item = groups[master]
             if members != set(expected):
                 yield master, item, "members-differ-from-intent"
+
+
+def catalog() -> Catalog:
+    """Switch Engine also accepts rule identifiers predating the shared taxonomy."""
+    return Catalog(Path(__file__).with_name("catalog") / "exos.json", legacy=True)
+
+
+def admin_catalogs():
+    """Admin uses the legacy Switch Engine catalogue with management checks first."""
+    from . import checks_fabric_engine
+
+    directory = Path(__file__).with_name("catalog")
+    standard = checks()
+    yield "exos", "exos", catalog(), (*management_exos.declarations(), *standard)
+    yield "fabric_engine", "fabric-engine", Catalog(directory / "fabric-engine.json"), checks_fabric_engine.checks()
+
+
+def admin_parsers(switch, fabric):
+    return (("exos", switch), ("fabric_engine", fabric))
+
+
+def _member_refusal(policy, port, after):
+    """Why the VLAN allowlist of a link aggregation member refuses the membership state of its master, or None."""
+    if port in policy.get("protected_ports", []):
+        return "the port is protected by the audit policy"
+    allowed = policy.get("port_vlans", {}).get(port)
+    if allowed is None:
+        return "the port has no explicit VLAN allowlist"
+    tagged, untagged = set(after.get("tagged", "").split()), after.get("untagged")
+    outside = sorted(tagged - set(allowed["tagged"]))
+    if outside:
+        return "tagged VLAN %s outside its allowlist" % ", ".join(outside)
+    if untagged and untagged not in allowed["untagged"]:
+        return "native VLAN %s outside its allowlist" % untagged
+    if not untagged and allowed["untagged"]:
+        return "the allowlist expects a native VLAN"
+    return None
+
+
+def check_membership_policy(plan, policy):
+    """A membership change on a link aggregation must be allowed on every member."""
+    if plan["table"] != "vlan-membership":
+        return
+    key = plan["key"]
+    if key not in policy.get("port_vlans", {}):
+        raise Rejected(["the selected port has no explicit VLAN allowlist"],
+                       reason_codes=[ADMIN_CONFIGURATION_INVALID])
+    before, after = plan["predicted"]["before"], plan["predicted"]["after"]
+    # the master of a link aggregation changes every port of its group: each member must allow the new state
+    for member in plan.get("lag_members", ()):
+        reason = _member_refusal(policy, member, after)
+        if reason:
+            raise Rejected(["the audit policy of link aggregation member port %s refuses the change: %s"
+                            % (member, reason)], reason_codes=[
+                                OBJECT_PROTECTED if member in policy.get("protected_ports", [])
+                                or policy.get("port_vlans", {}).get(member) is not None
+                                else ADMIN_CONFIGURATION_INVALID])
+    changed = set(before.get("tagged", "").split()) ^ set(after.get("tagged", "").split())
+    # a tagged-only trunk has no native VLAN (1.0.16)
+    if before.get("untagged") != after.get("untagged"):
+        changed |= {name for name in (before.get("untagged"), after.get("untagged")) if name}
+    if {v.casefold() for v in changed} & {v.casefold() for v in policy.get("management_vlans", [])}:
+        raise Rejected(["the change touches a management VLAN"], reason_codes=[OBJECT_PROTECTED])

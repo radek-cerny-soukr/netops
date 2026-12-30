@@ -16,7 +16,7 @@ from netops_admin import gate, port_guard, plugin_host
 from netops_admin.fortinet_execution import exec_fortios
 from netops_admin.errors import Rejected
 from netops_admin.port_guard import (CODES, ELSEWHERE, THIS_PORT, UNREADABLE, Facts, ManagementPath, Neighbor,
-                                     PortState, capabilities, cdp_capabilities, decide)
+                                     PortState, capabilities, decide)
 from netops_core import security_modes
 
 exos_poe = plugin_host.xt_layer("plan.exos_poe")
@@ -151,11 +151,12 @@ def test_junos_and_fabric_engine_switches_are_routers_by_their_enabled_capabilit
     assert "R= Repeater" in text and "r= Router" in text
     supported, enabled = re.search(r"SysCap\s+: (\S+) / (\S+)", text).groups()
     assert (supported, enabled) == ("Br", "Br")
-    assert capabilities(enabled, "fabric_engine") == {"bridge", "router"}
-    assert code(one(lldp(supported, enabled, "fabric_engine"))) == port_guard.NEIGHBOR_ROUTER
-    # the access point measured on Fabric Engine 9.3.3.0 (short BWr / BW, detail with the bit numbers)
-    assert capabilities("R", "fabric_engine") == {"repeater"}
-    assert one(lldp("BWr", "BW", "fabric_engine")).allowed
+    # Short SysCap uses a different alphabet. Admin reads the numbered LLDP detail.
+    assert capabilities(enabled, "codes") is None
+    assert capabilities("R", "codes") == {"router"}
+    assert capabilities("Repeater(2)") == {"repeater"}
+    assert code(one(lldp("Repeater(2)", "Repeater(2)"))) == port_guard.NEIGHBOR_SWITCH
+    assert capabilities("Bridge(4), Router(16)") == {"bridge", "router"}
     assert capabilities("Bridge(4), WLAN Access Point(8), Router(16)") == {"bridge", "wlan ap", "router"}
     assert one(lldp("Bridge(4), WLAN Access Point(8), Router(16)", "Bridge(4), WLAN Access Point(8)")).allowed
     assert code(one(lldp("Bridge(4), Router(16)", "Bridge(4), Router(16)"))) == port_guard.NEIGHBOR_ROUTER
@@ -224,12 +225,13 @@ def test_several_neighbors_or_disagreeing_cdp_are_refused():
     ap, phone = lldp(*rows["3"][:2]), lldp(*rows["11"][:2])
     assert code(decide(Facts((ap, phone), 2, FULL_ACCESS))) == port_guard.NEIGHBOR_AMBIGUOUS
     # a CDP host that does not pair with the LLDP phone (the platform counts two physical neighbors)
-    host = Neighbor(port_guard.CDP, "esxi", "esxi", enabled=cdp_capabilities("Host"))
+    host = port_guard.from_identity({"protocol": "cdp", "chassis_id": "esxi", "capabilities": ["host"]})
+    assert host.enabled == {"station"}
     assert code(decide(Facts((phone, host), 2))) == port_guard.NEIGHBOR_AMBIGUOUS
     # paired (one physical neighbor) but disagreeing
     assert code(decide(Facts((phone, host), 1))) == port_guard.NEIGHBOR_AMBIGUOUS
     # a CDP switch is refused as a switch first
-    switch = Neighbor(port_guard.CDP, "sw", "sw", enabled=cdp_capabilities("Switch IGMP"))
+    switch = port_guard.from_identity({"protocol": "cdp", "chassis_id": "sw", "capabilities": ["switch", "igmp"]})
     assert code(decide(Facts((phone, switch), 1))) == port_guard.NEIGHBOR_SWITCH
 
 
@@ -239,13 +241,17 @@ def test_cdp_phone_is_a_word_of_its_own_and_cvta_phone_port_is_a_switch():
     text = capture("iosv__cdp-detail.txt")
     platform, value = re.search(r"Platform: ([^,]+),\s+Capabilities: (.*?)\s*$", text, re.M).groups()
     assert value == "Router Switch CVTA phone port"
-    found = cdp_capabilities(value, platform)
-    assert "telephone" not in found and {"router", "bridge"} <= found
-    assert code(one(Neighbor(port_guard.CDP, "n9k", "n9k", enabled=found))) == port_guard.NEIGHBOR_ROUTER
-    assert cdp_capabilities("Host Phone Two-port Mac Relay") >= {"telephone"}
-    assert cdp_capabilities("Switch Phone") == {"bridge"}
-    assert cdp_capabilities("Trans-Bridge", "AIR-AP2802I-E-K9") == {"wlan ap"}
-    assert cdp_capabilities("Trans-Bridge", "Linux") == {"bridge"}
+    parse = plugin_host.cisco_layer("adapter.cisco_endpoint_neighbors")._cdp_capabilities
+    assert parse(f"Platform: {platform}, Capabilities: {value}") is None
+    neighbor = port_guard.from_identity({"protocol": "cdp", "chassis_id": "n9k",
+                                         "capabilities": ["router", "switch", "cvta phone port"]})
+    assert neighbor.enabled == {"router", "bridge"}
+    assert code(one(neighbor)) == port_guard.NEIGHBOR_ROUTER
+    for value, expected in (("Host Phone Two-port Mac Relay", "telephone"), ("Switch Phone", "bridge"),
+                            ("Trans-Bridge", "wlan ap")):
+        roles = parse(f"Platform: AIR-AP2802I-E-K9, Capabilities: {value}")
+        assert port_guard.from_identity({"protocol": "cdp", "capabilities": roles}).enabled == {expected}
+    assert parse("Platform: Linux, Capabilities: Trans-Bridge") is None
 
 
 # --- the endpoint and the port facts ---------------------------------------------------------------------------

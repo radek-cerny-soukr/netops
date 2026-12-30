@@ -13,14 +13,12 @@ profile-specific checks on the dispatcher result. Only the
 default VRF/VR (FortiOS: the VDOM of the session) is read; other VRFs are outside the coverage.
 
 The table of kinds, the validation of the arguments, the step identifiers and the row helpers are the Core's
-(``netops_core.history_kinds``). What belongs to a FortiGate (availability of a kind, its units and planned steps) is
-the Fortinet plugin's, reached through ``plugin_host``; this module dispatches by the profile of the target and keeps
-the rules of the other families.
+(``netops_core.history_kinds``). The plugins supply profile-specific route kinds and source coverage through the
+registry. This module keeps the common order and dispatches the planned reads through ``plugin_host``.
 """
 
 from __future__ import annotations
 
-from dataclasses import replace
 from functools import cache
 import time
 from typing import Any, Callable
@@ -31,7 +29,6 @@ from netops_core.history_kinds import (  # noqa: F401  (the public names of this
     OVERVIEW_FACTS, SPEED_FIELD, UNITS, Kind, comparable, compared, explicit, keyed, parse_step_id, public_key,
     redacted_keys, requested, required, sort_key as _sort_key, step_id,
 )
-from netops_core.platforms import MANIFEST
 from netops_core.tools import PlanArgumentError
 
 # registry, tables and plugin_host are imported when a call runs: the registry imports this package.
@@ -41,20 +38,32 @@ FORTINET = "fortinet"
 # The scope of a neighbor or route row is its VRF or VDOM label, otherwise ``default``.
 _SCOPE_FIELDS = ("vrf", "vdom")
 
-# Only the Linux IPv4 table reports these attributes for every path.
-ROUTE_FIELDS = ("metric", "linkdown", "dead")
-LINUX_ROUTE4 = replace(KINDS["route4"], multi=(*KINDS["route4"].multi, *ROUTE_FIELDS))
-# FortiOS alone among the Fortinet profiles uses the extended paths.
-ROUTE_PATH_PLATFORMS = frozenset(
-    spec.helper for spec in MANIFEST.values()
-    if spec.helper and (spec.vendor in {"cisco", "extreme", "arista", "juniper"} or spec.helper == FORTINET)
-)
+
+def _extreme_history() -> Any:
+    from .. import plugin_host
+    return plugin_host.family_layer("exos", "read.history_rules")
+
+
+@cache
+def _route_kinds() -> dict[str, dict[str, Kind]]:
+    """Profile overrides, loaded only when a route snapshot is requested."""
+    from netops_core.api import Family
+    from netops_core.registry import layer
+    return {
+        **layer(Family.FORTINET, "read.history").ROUTE_KINDS,
+        **_extreme_history().ROUTE_KINDS,
+        **layer(Family.LINUX, "read.history_rules").ROUTE_KINDS,
+        **layer(Family.ARISTA, "read.history_rules").ROUTE_KINDS,
+        **layer(Family.JUNIPER, "read.history_rules").ROUTE_KINDS,
+        **layer(Family.CISCO, "read.history_rules").ROUTE_KINDS,
+    }
 
 
 def for_platform(name: str, platform: str) -> Kind:
-    if name in core.ROUTE_PATH_KINDS and platform in ROUTE_PATH_PLATFORMS:
-        return core.ROUTE_PATH_KINDS[name]
-    return LINUX_ROUTE4 if platform == "linux" and name == "route4" else KINDS[name]
+    kind = KINDS[name]
+    if kind.table == "route":
+        return _route_kinds().get(platform, {}).get(name, kind)
+    return kind
 
 
 def _plugin(name: str, platform: str, request: dict[str, Any]) -> Any:
@@ -85,7 +94,8 @@ def availability(kind: Kind, scope: Any, managed_switch: str | None = None) -> s
         return "unsupported_platform"
     profile = scope.platform
     if kind.name == "wifi_clients":
-        return None if profile == "ruckus_unleashed" else "unsupported_platform"
+        from .. import plugin_host
+        return plugin_host.ru_layer("read.history_ruckus").wifi_clients_availability(profile)
     if kind.name == "user_devices":
         return "unsupported_platform"
     if (reason := extreme().kind_unavailable(kind, profile)) is not None:
@@ -205,23 +215,14 @@ def project(kind: Kind, records: Any) -> list[dict[str, Any]]:
     return sorted(rows, key=lambda row: _sort_key(tuple(row.get(name) for name in (*kind.key, *kind.multi))))
 
 
-# Compared values that a catalogue source never prints, verified on its real output format. They stay None in every
-# snapshot of that source, and snapshots read through different sources are never compared (changes.comparable),
-# so such a value can neither appear nor disappear as a change. Any other compared field that a read lacks
-# (coverage.missing_fields) makes the snapshot incomplete. The sources of a FortiGate are the plugin's; these are the
-# sources of the other families.
-OTHER_SOURCE_UNMEASURED: dict[tuple[str, str], frozenset[str]] = {
-    ("exos", "dhcp_server"): frozenset({"vlan_id", "hostname", "expiry"}),
-}
-
-
 @cache
 def source_unmeasured() -> dict[tuple[str, str], frozenset[str]]:
-    """The unmeasured values of every source: the plugin's table and the other families'."""
+    """Fields that each catalogue source never prints, in the original source order."""
     from .. import plugin_host
     from netops_core.api import Family
     from netops_core.registry import layer
-    return {**plugin_host.capability("history.SOURCE_UNMEASURED", FORTINET), **OTHER_SOURCE_UNMEASURED,
+    return {**plugin_host.capability("history.SOURCE_UNMEASURED", FORTINET),
+            **_extreme_history().SOURCE_UNMEASURED,
             **layer(Family.CISCO, "read.hcfg").history_kinds__source_unmeasured()}
 
 

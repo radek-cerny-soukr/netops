@@ -1,13 +1,18 @@
 """The Extreme decisions and steps of the Admin return; the role keeps the locks, the journal and their order."""
 
+from ..plan.state_extreme import EXOS_SAVE_MODES
 from .dispatch_extreme import adapter_key, is_file_access
 
-__all__ = ["configures", "same_dump_end", "is_file_access", "record_save", "recover_stage", "writes_file"]
+__all__ = ["configures", "same_dump_end", "is_file_access", "record_save", "recover_stage", "running_only", "writes_file"]
 
 
 def configures(plan):
     """The plan writes the Switch Engine configuration, not a policy file."""
     return adapter_key(plan["platform"], plan["table"]) == "exec_exos"
+
+
+def running_only(mode):
+    return mode == EXOS_SAVE_MODES[1]
 
 
 def record_save(runtime, access, record, plan):

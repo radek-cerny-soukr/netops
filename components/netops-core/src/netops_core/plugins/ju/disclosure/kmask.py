@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import re
 
-from netops_core.credential_attributes import _plain, attribute_masked
+from netops_core.credential_attributes import _plain, credential_values_masked
 from netops_core.disclosure.classes import Verdict, _QUOTED_SNMP_WORD
 
 _JUNOS_LEAF = re.compile(r'(?P<head>[ \t]*(?:[-+][ \t]+)?(?:inactive: |protect: )?)(?P<name>[A-Za-z][A-Za-z0-9_.-]*)'
@@ -23,6 +23,10 @@ def display_set(platform, indent):
     return platform == "junos" or (platform is None and not indent)
 
 
+def display_attribute(words, platform, indent):
+    return set_attribute(words) if display_set(platform, indent) else None
+
+
 def set_attribute(words: list[tuple[int, int, str]]) -> tuple[list[tuple[int, int, str]], str, int] | None:
     words = _junos_words(words)
     if len(words) < 2 or any(word in ("[", "]", "{", "}", ";") for _, _, word in words):
@@ -37,7 +41,7 @@ def mask_junos_leaf(line: str, mask):
     if found is None:
         return line, 0
     value = found.group("value")
-    if not attribute_masked(found.group("name"), [_plain(value)]):
+    if not credential_values_masked(found.group("name"), [_plain(value)]):
         return line, 0
     quote = value[0] if value[0] == '"' and len(value) >= 2 else ""
     return (line[:found.start("value")] + quote + mask() + quote + line[found.end("value"):]), 1

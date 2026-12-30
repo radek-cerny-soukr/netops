@@ -17,7 +17,8 @@ from netops_core.read import proxy_contract
 from netops_core.read.authorize import port_allowed, refuse, require
 from netops_core.read.proxy_contract import lookup_enrolled
 
-from . import adc_monitoring, fortiadc_diagnostics, fortilink_tables
+from . import adc_monitoring, fortiadc_diagnostics, fortilink_tables, fortiswitch_ports
+from .commands import _DHCP_SOURCES, _DHCP_USAGE
 from .fortios_diagnostics import ADC_RECIPES, PROBE_RECIPES
 from .proxy_tools import TRIAGE_FLOW_READS, TRIAGE_SLB_REQUIRED_QUERIES, WIFI_REST_TOOLS
 from .triage_vpn import DETAIL_STEPS, STEPS
@@ -100,6 +101,8 @@ def authorize_fortios_diagnostics(args: dict[str, Any], section: Any, *,
     def listed(category: str) -> Any:
         return inventory.get(category, ())
 
+    if args.get("real_server") is not None:
+        require(fortiadc_diagnostics.valid_real_server(args["recipe"], args["real_server"]), "real_server")
     if (args["recipe"] in fortiadc_diagnostics.RECIPES or args["recipe"] in fortiadc_diagnostics.STATE_RECIPES
             or args["recipe"] in adc_monitoring.RECIPES):
         require(section.catalog_platform() == "fortiadc", "platform")
@@ -240,7 +243,9 @@ def authorize_managed_switch(profile: str, table: object, args: dict[str, Any], 
 
 
 def authorize_query(platform: str, query: str, section: Any) -> None:
-    """What the FortiADC certificate inventory needs besides its enabled query."""
+    """Additional permissions required by composed reads."""
+    if platform in ("fortinet", "fortios") and query == _DHCP_USAGE:
+        require(all(name in section.enabled_queries for name in (query, *_DHCP_SOURCES)), "enabled_queries")
     if platform == "fortiadc" and query == "certificate_inventory":
         require(section.fortios_rest_certificate_sha256 is not None, "fortios_rest_certificate_sha256")
         require(port_allowed(section.fortios_rest_port, section.egress, "tcp"), "egress")
@@ -251,13 +256,27 @@ def authorize_query(platform: str, query: str, section: Any) -> None:
 WIFI_TRIAGE_REST_READS = 8
 
 
-def rest_surcharge(tool: str, rest_token: str | None) -> int:
-    """The Wi-Fi REST reads that a `wifi_triage` of a FortiOS target with a REST token adds to its default cost."""
-    return WIFI_TRIAGE_REST_READS if tool == "wifi_triage" and rest_token else 0
+def _wifi_port_enabled(queries, inventory):
+    return (fortilink_tables.LLDP_DETAIL in queries and fortiswitch_ports.STATS in queries
+            and bool(inventory.get("managed_switches") and inventory.get("managed_switch_ports")))
+
+
+def rest_surcharge(tool: str, rest_token: str | None, section: Any = None) -> int:
+    """Reserve the REST and optional SSH reads independently before dispatch."""
+    if tool != "wifi_triage":
+        return 0
+    extra = WIFI_TRIAGE_REST_READS if rest_token else 0
+    if (section is not None and section.catalog_platform() == "fortinet"
+            and _wifi_port_enabled(section.enabled_queries, section.read_inventory)):
+        extra += 2
+    return extra
 
 
 def rate_cost(tool: str, rest_token: str | None, section: Any = None, args: dict[str, Any] | None = None) -> int | None:
     """The cost of a read that a Fortinet rule prices, or None when none does (the role asks its other families)."""
+    if (tool == "ssh_read" and args and args.get("platform") in ("fortinet", "fortios")
+            and args.get("query") == _DHCP_USAGE):
+        return len(_DHCP_SOURCES)
     if tool == "firewall_policy_hits":
         return 1
     if tool == "triage_vpn" and section is not None:

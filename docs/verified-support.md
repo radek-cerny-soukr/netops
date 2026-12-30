@@ -10,6 +10,54 @@ On Ruckus ZoneFlex 7055 Solo 104.0.0.0.1347, [live checks](#role-evidence-by-bui
 
 NetOps 1.0.29 was verified live only on three virtual platforms and only in the scope of its [dated entry](#helper-coverage-by-os-normalized-tables-and-endpoint-location): Debian 12.15, cEOSLab 4.36.1F and vJunos-switch 26.2R1.7. Results of earlier releases apply to those releases and to the documented firmware builds and operations.
 
+## Device checks in NetOps 1.0.31
+
+Live verification of NetOps 1.0.31 on 2026-12-29: a development build ran the following Helper reads. The checks covered no Auditor collection or Admin writes.
+
+### FortiGate DHCP capacity
+
+On FortiGate 60F 7.6.9 build3752, [all eight ranges](../release/evidence/1.0.31/helper-report-dhcp-769.json)
+agreed with an independent calculation from the SSH replies (2.828 s).
+One range had no free addresses. Another had 248 free out of 252 after
+one lease, two exclusions and one reservation. Duplicate and overlapping
+claims were checked separately with saved data.
+
+On FortiOS 8.0.3 build0253 the [read login](../release/evidence/1.0.31/helper-report-dhcp-803-denial.json)
+could read the configuration but could not list leases. Helper returned
+`complete=false` without an estimate. With an [admin-bounded login](../release/evidence/1.0.31/helper-report-dhcp-803.json)
+restricted to the catalogue, both ranges matched in 1.566 s. The report
+does not identify the model. A separate [reservation read](../release/evidence/1.0.31/helper-report-reservations-803.json)
+matched the command order and content hash of 1.0.30. Both versions closed
+one SSH session.
+
+### FortiAP uplink through FortiLink
+
+On the same 60F, a MAC lookup with REST [confirmed the uplink](../release/evidence/1.0.31/helper-report-ap-uplink.json)
+of a FortiAP-23JK 7.6.5 build1105 on a managed FortiSwitch 224E-POE
+8.0.2 build0107 in 11.017 s. LLDP agreed in both directions. Link speed
+was 1 Gbit/s full duplex and the byte, error and drop counters matched SSH.
+The RF finding and the missing client path remained separate. In two
+[SSH-only calls](../release/evidence/1.0.31/helper-report-ap-ssh-only.json)
+by MAC and IPv4 the client was absent from the event window. Both returned
+an unknown port and `complete=false`. The plugin's Wi-Fi firmware warning
+still uses the previously qualified 80F identities.
+
+### FortiADC real-server selection
+
+On FortiADC-KVM 7.6.8 build0711 the [session](../release/evidence/1.0.31/helper-report-adc-session_list.json)
+and [persistence](../release/evidence/1.0.31/helper-report-adc-persistence_list.json)
+lists each passed five calls. Each table started empty, then showed two rows.
+With `count=1`, each exact name selected its own row, including the second.
+An absent name matched zero. All ten calls verified filter cleanup. The
+longest took 4.6372 s. Helper used an existing SSH connection under an
+admin-bounded catalogue policy. The check excluded Helper's SSH login.
+
+These eight [archived observations](../release/support-details.md#measurements-by-exact-scope)
+summarize the development reports. The reports lack the measured image
+digest, so the exact-scope table marks them *Not yet verified*. They do
+not extend historical role coverage or qualify the release image. See
+[release verification and acceptance](testing-1.0.md#release-verification-and-acceptance).
+
 ## Device checks in NetOps 1.0.30
 
 Live verification of NetOps 1.0.30 on 2026-12-29: the checks on December 28–29 used a development build on ten virtual platforms. They covered only the operations below. The historical role tables and host qualification have their own dates.

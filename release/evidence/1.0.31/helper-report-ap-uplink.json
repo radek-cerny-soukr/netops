@@ -1,0 +1,34 @@
+{
+  "cause": null,
+  "commit": "8c3bd3b660e825d29f992ac3512c308f7318719c",
+  "controller": {
+    "build": "3752",
+    "model": "FortiGate-60F",
+    "os": "fortios",
+    "version": "7.6.9"
+  },
+  "date": "2026-12-29",
+  "device": {
+    "build": "0107",
+    "model": "FortiSwitch-224E-POE",
+    "os": "fortiswitch",
+    "version": "8.0.2"
+  },
+  "digest": null,
+  "function": "wifi_triage",
+  "id": "helper-report-ap-uplink",
+  "kind": "archive",
+  "limits": "FortiAP-23JK 7.6.5 build1105. Reciprocal LLDP and link at 1000 Mbps full duplex. Counters matched SSH. MAC with REST in 11.017 s. Archived report without image digest.",
+  "operation": "switch_port",
+  "origin": "archive",
+  "release": "1.0.31",
+  "result": "limited",
+  "role": "Helper",
+  "run": "fortinet-ap-uplink-20261229",
+  "scope": {
+    "access": "managed",
+    "ha": null,
+    "permissions": "read-only",
+    "vdom": "root"
+  }
+}

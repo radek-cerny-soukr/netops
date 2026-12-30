@@ -463,6 +463,41 @@ def _phase1_surface_errors(root: Path) -> list[str]:
         "read/query_catalog/catalog_ruckus_zoneflex.py", "read/read_policy_ruckus.py", "read/ruckus_profile.py",
         "read/ssh_ruckus.py", "read/triage_health_ruckus.py", "read/triage_wifi_ruckus.py",
         "read/wifi_parse_ruckus.py", "read/zoneflex_reads.py")}
+    # All other Helper destinations, including reservations. The only configuration
+    # display in proxy_extreme is a comment, masked by _catalog_code_text.
+    for family, files in {
+        "ft": (
+            "disclosure/sanitize_forti", "read/catalog_rules", "read/clients", "read/commands",
+            "read/config_compare", "read/config_history", "read/config_read", "read/costs",
+            "read/dhcp_capacity", "read/dhcp_fortinet", "read/diagnostic_reads", "read/diagnostic_recipes",
+            "read/engine_steps", "read/enrolment_fortinet", "read/exec", "read/fortiadc_catalogue",
+            "read/fortiadc_diagnostics", "read/fortios_monitoring", "read/fortios_vdom",
+            "read/fortiswitch_ports", "read/health_parsers", "read/history", "read/ip_interfaces_fortinet",
+            "read/locate", "read/overview_rules", "read/page_fortinet", "read/planned", "read/policy",
+            "read/proxy_plan", "read/proxy_tools", "read/query_catalog/fortinet", "read/session_steps",
+            "read/slots", "read/tables_fortinet", "read/tool_options", "read/tool_rules",
+            "read/topology_fortinet", "read/transport_probe", "read/triage_plan", "read/triage_slb_run",
+            "read/triage_steps", "read/triage_wifi", "read/vdom_tables", "read/wifi_events", "read/wifi_live",
+            "read/wifi_parsers", "read/wifi_reads", "read/wifi_rest",
+        ),
+        "xt": (
+            "read/backup_events", "read/config_rules_exos", "read/history_rules", "read/ip_interfaces_exos",
+            "read/overview_rules", "read/port_errors_exos", "read/port_vlan_exos", "read/proxy_extreme",
+            "read/read_policy_extreme", "read/session_steps", "read/tables_hooks_extreme", "read/topology_exos",
+            "read/transport_exos",
+        ),
+        "lx": (
+            "read/history_rules", "read/ip_interfaces_linux", "read/log_rules", "read/overview_rules",
+            "read/page_linux", "read/query_catalog/catalog_linux", "read/tables_hooks_linux",
+            "read/transport_linux",
+        ),
+        "ru": (
+            "disclosure/ruckus_redaction", "read/config_rules_ruckus", "read/history_ruckus",
+            "read/locate_ruckus", "read/logs_ruckus", "read/overview_rules", "read/page_ruckus",
+            "read/proxy_ruckus", "read/transport_ruckus", "read/visibility_rules",
+        ),
+    }.items():
+        plugins.update(ruckus.parent / family / (file + ".py") for file in files)
     # The Helper read modules of Arista EOS and Junos now live in their respective plugins.
     for family in ("ar", "ju"):
         plugins.update((ruckus.parent / family / "read").rglob("*.py"))

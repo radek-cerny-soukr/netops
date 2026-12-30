@@ -242,6 +242,15 @@ def parse_ruckus_clients(text: str) -> dict[str, Any]:
                    incomplete=headings != 1 or any(not row["mac"] for row in records))
 
 
+def client_snapshot(text: str) -> dict[str, Any]:
+    """Keep the original fields and expose the snapshot aliases for the AP and SSID."""
+    parsed = parse_ruckus_clients(text)
+    rows = [{**row, "ap": row["ap_mac"], "ssid": row["wlan"]} for row in parsed["records"]]
+    complete = not parsed["incomplete"] and not parsed["unparsed_count"]
+    status = ("ok" if rows else "empty") if complete else "incomplete"
+    return {"ok": complete, "status": status, "records": rows}
+
+
 def parse_ruckus_access_points(text: str, *, allow_empty: bool = False, keep_unparsed: bool = False) -> dict[str, Any]:
     """`show ap all|mac <mac>|devname <name>`: identity, radios (channel, width, power) and LAN ports per AP."""
     records: list[dict[str, Any]] = []

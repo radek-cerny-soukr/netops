@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 
-from netops_admin import config, execute, family_ruckus, gate, plugin_host, readiness
+from netops_admin import config, execute, gate, plugin_host, readiness
 from netops_admin.access import DeviceAccess
 from netops_admin.errors import DeviceBusy, Rejected
 from netops_admin.profiles import load_profiles
@@ -867,8 +867,11 @@ def test_stored_plan_with_a_missing_step_field_is_refused(zoneflex):
 
 
 def test_execute_and_profile_share_the_operation_kind():
-    assert family_ruckus.ZONEFLEX_KIND == zoneflex_admin.KIND == zoneflex_execution.KIND
-    assert family_ruckus.ZONEFLEX == zoneflex_admin.PLATFORM
+    recovery = plugin_host.ru_layer("adapter.recover_ruckus")
+    checks = plugin_host.ru_layer("adapter.readiness_ruckus")
+    assert recovery.owns({"kind": zoneflex_admin.KIND}) and zoneflex_admin.KIND == zoneflex_execution.KIND
+    assert checks.ZONEFLEX == zoneflex_admin.PLATFORM
+    assert checks.own_doctor == checks.own_enrollment == {zoneflex_admin.PLATFORM}
 
 
 def test_device_name_parser_reads_only_the_captured_line_shape():

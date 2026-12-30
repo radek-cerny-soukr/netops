@@ -21,7 +21,6 @@ from netops_core.read.config_read import (
 
 from . import engine as _engine
 from . import configuration, deferred, plugin_host
-from . import family_fortinet_config as _fortinet
 from .auth import TargetAuth
 
 _audit_device_call = _engine._audit_device_call
@@ -79,7 +78,9 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
                 except configuration.ConfigurationBaselineError as exc:
                     raise _engine.ConfigurationRefusal('config_baseline_unavailable', str(exc)) from None
         return response
-    _fortinet.check_profile(platform, redaction)
+    rules = configuration._read_rules()
+    if rules is not None:
+        rules.check_requested_profile(platform, redaction, _engine._fortinet_configuration)
     if redaction not in ('minimal', 'full') or type(include_defaults) is not bool:
         raise ValueError('invalid configuration capture options')
     configuration.filter_arguments(contains, context, content_sha256, filter_sha256)
@@ -98,7 +99,9 @@ def _config_read(auth, platform, section, include_all=False, snapshot_id='', off
         return _rules().engine_config___config_read(
             auth, section, include_all, snapshot_id, offset, limit, redaction, include_defaults, view,
             platform, persist=persist, _engine=_services.capture(platform), host=plugin_host.host())
-    return plugin_host.plugin_call("config_read", "fortiadc" if platform == "fortiadc" else "fortinet", dict(
+    if rules is None:
+        raise plugin_host._refused(platform)
+    return plugin_host.plugin_call("config_read", rules.read_variant(platform), dict(
         auth=auth, platform=platform, section=section, include_all=include_all, snapshot_id=snapshot_id,
         offset=offset, limit=limit, redaction=redaction, include_defaults=include_defaults, view=view,
         persist=persist), services=SimpleNamespace(host=SimpleNamespace(configuration=_ConfigurationBindings())))
@@ -170,18 +173,21 @@ def _identity_refused():
 __getattr__ = deferred.attributes(
     __name__,
     _OTHER_DIFF_PLATFORMS=deferred.once(lambda: (
-        'exos', *_rules().engine_config____getattr__, *plugin_host.ar_page()._OTHER_DIFF_PLATFORMS,
-        'ruckus_unleashed', *plugin_host.ju_page()._OTHER_DIFF_PLATFORMS)),
+        *configuration._xt().DIFF_PLATFORMS, *_rules().engine_config____getattr__,
+        *plugin_host.ar_page()._OTHER_DIFF_PLATFORMS, *configuration._ru().DIFF_PLATFORMS,
+        *plugin_host.ju_page()._OTHER_DIFF_PLATFORMS)),
     _MARKER_DIFF_PLATFORMS=deferred.once(lambda: frozenset((
-        'exos', *_rules().engine_config____getattr__, *plugin_host.ar_page()._MARKER_DIFF_PLATFORMS,
-        'ruckus_unleashed', *plugin_host.ju_page()._MARKER_DIFF_PLATFORMS))),
+        *configuration._xt().MARKER_DIFF_PLATFORMS, *_rules().engine_config____getattr__,
+        *plugin_host.ar_page()._MARKER_DIFF_PLATFORMS, *configuration._ru().MARKER_DIFF_PLATFORMS,
+        *plugin_host.ju_page()._MARKER_DIFF_PLATFORMS))),
 )
 
 
 @cache
 def _diff_platforms():
     platforms = {name: name for name in _engine._OTHER_DIFF_PLATFORMS}
-    platforms.update(_fortinet.diff_platforms())
+    if rules := configuration._read_rules():
+        platforms.update(rules.diff_platforms(plugin_host.registry().systems, plugin_host.capability))
     return platforms
 
 
@@ -281,8 +287,10 @@ def config_diff(auth: TargetAuth, platform: str, base_snapshot: str,
                 message = configuration.DIFF_LIMIT_EXCEEDED
             raise _engine.ConfigurationRefusal('config_diff_limit_exceeded', message) from None
         except ValueError as exc:
+            rules = configuration._read_rules()
             if (marked and str(exc) in (configuration.INCOMPARABLE, _CONFIG_SCOPE_MISMATCH) or
-                    _fortinet.incomparable(configuration, stored, exc, marked)):
+                    rules is not None and rules.incomparable(
+                        stored, exc, marked, configuration.INCOMPARABLE, _engine._fortinet_configuration)):
                 raise _engine.SnapshotIncomparable('config_snapshot_incomparable', str(exc)) from None
             raise
         if guarded:

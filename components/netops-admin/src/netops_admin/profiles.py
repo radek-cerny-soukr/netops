@@ -68,17 +68,6 @@ LIST_TYPES = ("name-list", "mac-address-list")
 SECRET_REF = "secret-ref"
 ATTRIBUTE_TYPES = ("ipv4-network", "ipv4-address", "ipv4-interface", "mac-address", *LIST_TYPES, "text", "integer",
                    "ipv6-network", "ipv6-address", SECRET_REF)
-# the values a secret may take: printable ASCII 0x21-0x7E without the characters FortiOS CLI quoting would escape
-# (", \, ?); wpa-passphrase also takes exactly 64 hexadecimal digits (a WPA2 PSK); otherwise secret_value_unsupported
-SECRET_ALPHABETS = {
-    **_junos.profiles__SECRET_ALPHABETS,
-    **_cs.profiles__SECRET_ALPHABETS,
-    **_eos.profiles__SECRET_ALPHABETS(),
-    "fortios-printable": re.compile(r'[!#-/0-9:->@-\[\]-~]+'),
-    "wpa-passphrase": re.compile(r'[!#-/0-9:->@-\[\]-~]{8,63}|[0-9A-Fa-f]{64}'),
-    # ExtremeXOS CLI word: no space, quote, backslash, ? (help), # or $ (comment and script expansion forms)
-    "exos-word": re.compile(r'[A-Za-z0-9_.,:;@%+=~^*!-]+'),
-}
 PROFILE_FIELDS = frozenset((
     "platform", "table", "versions", "ops", "key_pattern", "protected_keys", "attributes",
     "fixed", "volatile", "reserved_values", "inverse_identity_changes", "rollback_evidence", "measured",
@@ -100,22 +89,6 @@ EVIDENCE_FIELDS = frozenset(("platform", "version", "date", "operations"))
 LAB_EVIDENCE_FIELDS = frozenset(("change_id", "device", "plan_sha256", "lab"))
 EVIDENCE_OPERATIONS = ("apply", "undo", "rollback")
 EVIDENCE_DATE = re.compile(r"20[0-9]{2}-[0-9]{2}(-[0-9]{2})?")
-# Tables whose object is its key alone and have empty attributes: an ExtremeXOS NTP server, DNS server or DNS suffix,
-# local-only virtual router or trusted DHCP server port and
-# an IOS/IOS XE DHCP exclusion range or DHCP relay address. Their state is the presence of the key, so the check account
-# proves only that the key exists after a create and is gone after a delete (for example EXOS show dns-client lists
-# the suffix); there is no attribute value to compare.
-KEY_ONLY_TABLES = {"exos": ("ntp-server", "dns-server", "dns-suffix", "virtual-router", "dhcp-trusted-port",
-                            "netlogin-port"),
-                   **_cs.profiles__KEY_ONLY_TABLES,
-                   "linux": ("ip-address", "vlan", "ntp-server")}
-KEY_ONLY_TABLES["linux"] += ("ssh-key",)
-# a table changed only by its own operation (never by admin_apply or admin_preview)
-# EOS has the PoE cycle and the port bounce
-# Maintenance outside the profile tables, each with its own command and plan_sha256 approval and without an Admin undo
-# (the return is the same command with the earlier value, shown by the preview); a restart and a change of the boot
-# image need the operator proof of a separate console (exos_maintenance.console_checked).
-MAINTENANCE = {"exos": {"exos-restore": ("restore",), "exos-maintenance": ("status", "download", "select-image", "restart")}}
 MAINTENANCE_EVIDENCE = {
     "exos-restore": "use configuration NAME selects the verified saved file as the boot configuration; the write and "
                     "the check account read Config Selected back; return: use configuration with the file selected "
@@ -124,9 +97,54 @@ MAINTENANCE_EVIDENCE = {
                         "write and the check account read show switch back; a restart is verified only by a later "
                         "status (Image and Config Booted equal the selected ones).",
 }
-ACTIONS = {"poe-cycle": ("exos", "eos", "fortios", "junos", *_cs.profiles__ACTIONS["poe-cycle"]),
-           "port-bounce": ("exos", "eos", "fortios", "junos", *_cs.profiles__ACTIONS["port-bounce"])}
 CISCO_EXEC_ACTIONS = _cs.profiles__CISCO_EXEC_ACTIONS
+ACTION_KINDS = tuple(_cs.profiles__ACTIONS)
+
+
+@cache
+def _secret_alphabets():
+    fortinet = plugin_host.family_layer("fortios", "plan.profile_rules_fortinet")
+    extreme = _extreme_layer("adapter.readiness_extreme")
+    return {**_junos.profiles__SECRET_ALPHABETS, **_cs.profiles__SECRET_ALPHABETS,
+            **_eos.profiles__SECRET_ALPHABETS(), **fortinet.profiles__SECRET_ALPHABETS,
+            **extreme.profiles__SECRET_ALPHABETS}
+
+
+@cache
+def _key_only_tables():
+    """The presence of the key is the entire state of an object in these tables."""
+    extreme = _extreme_layer("adapter.readiness_extreme")
+    linux = plugin_host.family_layer("linux", "adapter.readiness_linux")
+    return {**extreme.profiles__KEY_ONLY_TABLES, **_cs.profiles__KEY_ONLY_TABLES, **linux.profiles__KEY_ONLY_TABLES}
+
+
+@cache
+def _actions():
+    """Use the adapters' action tables in the published platform order."""
+    actions = {action: [] for action in _cs.profiles__ACTIONS}
+
+    def include(platform, tables):
+        for action in tables:
+            actions[action].append(platform)
+
+    include("exos", _extreme_layer("plan.exos_poe").TABLES)
+    include("eos", plugin_host.family_layer("eos", "adapter.eos_cycle").TABLES)
+    include("fortios", plugin_host.exports("exec_fortios").TABLES)
+    include("junos", plugin_host.family_layer("junos", "adapter.junos_cycle").TABLES)
+    return {action: (*members, *_cs.profiles__ACTIONS[action]) for action, members in actions.items()}
+
+
+def __getattr__(name):
+    """Keep the public dictionaries without loading write layers at startup."""
+    if name == "SECRET_ALPHABETS":
+        return _secret_alphabets()
+    if name == "KEY_ONLY_TABLES":
+        return _key_only_tables()
+    if name == "MAINTENANCE":
+        return _extreme_layer("adapter.readiness_extreme").profiles__MAINTENANCE
+    if name == "ACTIONS":
+        return _actions()
+    raise AttributeError(name)
 
 
 class ProfileError(Exception):
@@ -269,8 +287,9 @@ def _secret_ref(name, kind, data, *, secret_update=False):
     _require(isinstance(length, list) and len(length) == 2
              and all(isinstance(item, int) and not isinstance(item, bool) for item in length)
              and 1 <= length[0] <= length[1] <= 128, "secret-ref attribute %s needs length [minimum, maximum]" % name)
-    _require(data.get("alphabet") in SECRET_ALPHABETS, "secret-ref attribute %s needs an alphabet of %s"
-             % (name, sorted(SECRET_ALPHABETS)))
+    alphabets = _secret_alphabets()
+    _require(data.get("alphabet") in alphabets, "secret-ref attribute %s needs an alphabet of %s"
+             % (name, sorted(alphabets)))
     _require((secret_update or not data["update"]) and not data["unset"] and not data["referenced_update"]
              and data.get("default") is None and not data.get("undo_to_default", False)
              and not data.get("forbidden_values") and data.get("pattern") is None,
@@ -284,7 +303,7 @@ def secret_value_valid(attribute: Attribute, value) -> bool:
     if attribute.type != SECRET_REF or not isinstance(value, str):
         return False
     minimum, maximum = attribute.length
-    return (minimum <= len(value) <= maximum and SECRET_ALPHABETS[attribute.alphabet].fullmatch(value) is not None
+    return (minimum <= len(value) <= maximum and _secret_alphabets()[attribute.alphabet].fullmatch(value) is not None
             and _eos.profiles__secret_value_valid(attribute, value))
 
 
@@ -349,7 +368,8 @@ def _evidence(data, measured, versions) -> tuple:
                 _require(isinstance(item[field], str) and re.fullmatch(pattern, item[field]) is not None,
                          "measured_evidence has invalid lab %s" % field)
         if "neighbor_class" in item:
-            _require(action in ACTIONS and platform in ACTIONS[action] and not family_has(platform, "NO_NEIGHBOR_CLASS")
+            actions = _actions()
+            _require(action in actions and platform in actions[action] and not family_has(platform, "NO_NEIGHBOR_CLASS")
                      and item["neighbor_class"] == SWITCH_CLASS,
                      "measured_evidence neighbor_class must be downstream_switch on a supported port action")
         records.append(Evidence(item["platform"], item["version"], date, operations, profile_version,
@@ -387,7 +407,7 @@ def parse_profile(data) -> Profile:
              "key_pattern must be anchored")
     attributes_data = data["attributes"]
     attribute_free = save_profile or _eos.profiles__parse_profile(data) or _cs.profiles__parse_profile(data)
-    key_only = data["table"] in KEY_ONLY_TABLES.get(data["platform"], ())
+    key_only = data["table"] in _key_only_tables().get(data["platform"], ())
     _require(isinstance(attributes_data, dict) and (not attributes_data if attribute_free else
              attributes_data or key_only or family_has(data["platform"], "EMPTY_ATTRIBUTES")),
              "attribute-free operations need empty attributes" if attribute_free else
@@ -442,8 +462,9 @@ def parse_profile(data) -> Profile:
     _require(isinstance(measured, bool), "measured must be true or false")
     evidence = _evidence(data, measured, versions)
     action = data.get("action")
-    _require(action is None or (action in ACTIONS and data["platform"] in ACTIONS[action]),
-             "action must name an operation of the platform: %s" % sorted(ACTIONS))
+    actions = _actions()
+    _require(action is None or (action in actions and data["platform"] in actions[action]),
+             "action must name an operation of the platform: %s" % sorted(actions))
     create_values = data.get("create_values")
     if create_values is not None:
         _require("create" in ops and isinstance(create_values, dict) and create_values

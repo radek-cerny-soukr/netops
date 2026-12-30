@@ -11,10 +11,15 @@ from netops_core.api import Unparsed
 from netops_core.read.triage_health import _key, _lines, _once
 
 # The rest of the health rules, so that the role finds all of them in one module.
+from .fortios_vdom import VDOM_ADMIN_GLOBAL
 from ._vpn_health import firmware_support, identity, in_vdom, vdom_fields, vdom_scope  # noqa: F401
 from .triage_health import (  # noqa: F401
     _expiry, _metric, crash_log, ha_checksum, multi_vdom, ntp_status, ports_of_vdom, sdwan_health,
 )
+
+# Only the per-VDOM refusal carries fixed advice alongside its error code.
+EXTRA_REASONS = frozenset({"vdom_unverified", "vdom_membership_unverified", VDOM_ADMIN_GLOBAL})
+DETAIL_REASONS = frozenset({VDOM_ADMIN_GLOBAL})
 
 _CONSERVE = {
     "mode": r"^memory conserve mode:\s+(on|off)\s*$",

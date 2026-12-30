@@ -31,6 +31,13 @@ def cli__operate(platform):
         return cycle_adapter
 
 
+def exit_code(command, result, *, rejected, unknown, not_confirmed):
+    if command != RESTORE_COMMAND:
+        return 0
+    return {"ready": 0, "confirmed": 0, "rejected": rejected, "refused": rejected,
+            "unknown": unknown, "revert-failed": unknown}.get(result["result"], not_confirmed)
+
+
 def cli__main(args, *, scan, run_command, open_session, monotonic):
     if args.command == "backup-junos":
         from . import backup_junos

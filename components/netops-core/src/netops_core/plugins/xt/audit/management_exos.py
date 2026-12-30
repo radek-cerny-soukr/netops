@@ -5,17 +5,20 @@ checks of this module through the registry (registry.layer "audit.management_exo
 from __future__ import annotations
 
 from bisect import bisect_left, bisect_right
-from functools import cache
+from functools import cache, partial
+from types import MappingProxyType
 
 import fnmatch
 import re
 
 from netops_core import audit_shared
-from netops_core.config.audit_policy import EXOS_RULES
 from netops_core.config.policy import PolicyError
 from netops_core.port_protection import EXOS_PORT as PORT
 from netops_core.rules import EVALUATED, NOT_EVALUATED, POLICY_NOT_CONFIGURED, Check
 
+from .policy_fields import EXOS_RULES
+
+PLATFORM = "exos"
 POLICY_FIELD = {"address-policy": "address_networks", "vlan-policy": "vlan_tags",
                 "port-policy": "port_vlans", "port-description": "description_glob"}
 RESERVED_VLANS = {"default": "1", "mgmt": None}
@@ -250,3 +253,20 @@ def _declared(name):
 def declarations() -> tuple:
     """The checks of the exos management rules, in the order of EXOS_RULES, for the Auditor's rule engine."""
     return tuple(_declared(name) for name in EXOS_RULES)
+
+
+def rule_names() -> dict:
+    return {PLATFORM: EXOS_RULES}
+
+
+@cache
+def named_checks():
+    return MappingProxyType(dict(zip(EXOS_RULES, declarations(), strict=True)))
+
+
+def management_check(name) -> Check:
+    # Direct calls historically accept names outside the policy catalogue.
+    check = named_checks().get(name)
+    if check is not None:
+        return check
+    return Check("management_exos", partial(_exos, name), True, partial(_exos_status, name))

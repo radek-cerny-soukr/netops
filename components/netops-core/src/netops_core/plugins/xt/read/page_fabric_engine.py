@@ -15,6 +15,14 @@ from .query_catalog import catalog_fabric_engine as catalog
 from ..identity import fabric_engine, fabric_engine_ssh, firmware_extreme
 
 
+STANDALONE_PLATFORMS = frozenset({fabric_engine.PLATFORM})
+
+
+def standalone_read(read):
+    """Run the bound ACLI request outside the common page flow."""
+    return read()
+
+
 class _Capture:
     """The steps of one pinned ACLI session; every reply is classified, projected and kept as evidence in `envelope`."""
 

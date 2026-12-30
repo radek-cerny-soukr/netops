@@ -37,13 +37,12 @@ HOOKS = {
     ("ruckus", "history_ruckus"): ("wifi_clients_step",),
 }
 MOVED = {"backup/ledger.py": "_EXOS_OPERATIONS", "clients/capture.py": "_EXOS_SCOPE", "topology/graph.py": "_EXOS_PORT"}
-# The platforms that a shared step still names: rules of Cisco, EOS and Junos (1.0.29 and 1.0.30), the adapter of the
-# FortiADC archive key and the profile check of the Ruckus client kind.
+
 PLATFORMS = {"fortinet", "fortiadc", "exos", "fabric_engine", "ruckus_unleashed"}
 LEFT = {
-    ("backup/backup.py", "capture"): {"fortiadc"}, ("backup/ledger.py", "_intervals"): set(),
+    ("backup/backup.py", "capture"): set(), ("backup/ledger.py", "_intervals"): set(),
     ("clients/capture.py", "lease_selectors"): set(), ("clients/report.py", "_collect"): set(),
-    ("clients/report.py", "_units"): set(), ("history/kinds.py", "availability"): {"ruckus_unleashed"},
+    ("clients/report.py", "_units"): set(), ("history/kinds.py", "availability"): set(),
     ("history/kinds.py", "step"): set(), ("history/kinds.py", "units"): set(), ("history/kinds.py", "plan"): set(),
     ("overview/runner.py", "_run_reads"): set(), ("overview/runner.py", "_target"): set(),
     ("registry.py", "multi_target_command_cap"): set(), ("sources.py", "switch_sources"): set(),

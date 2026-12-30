@@ -45,7 +45,7 @@ FACTS = {
         performance ha_status session_stats cpu_cores physical_interfaces system_interfaces interface_details
         routing_table ipv6_routing_table routing_table_database ipv6_routing_table_database bgp_neighbor_detail
         interface_list local_stp_ports route_lookup ipv6_route_lookup policy_routes_ipv4 arp_table lldp_summary
-        bridge_mac_table sdwan_health ipsec_summary dhcp_leases dhcp_leases_all dhcp_reservations bgp_received_ipv4 bgp_received_ipv6
+        bridge_mac_table sdwan_health ipsec_summary dhcp_leases dhcp_leases_all dhcp_reservations dhcp_range_usage bgp_received_ipv4 bgp_received_ipv6
         bgp_summary ipv6_bgp_summary ospf_neighbors ntp_status wifi_vap_status wifi_neighbors
         wifi_rf_analysis wifi_client_signal extender_firmware extender_list""",
     "fortiadc": """system_status system_performance interface_list interface_state_all nic_detail_all
@@ -101,6 +101,7 @@ UNLEASHED = (
 FILE_SAMPLES = (
     ("fortinet", "extender_list", "real/fortios/fortiextender_101f_8.0.1_fortios_8.0.3/extender-list.out"),
     ("fortinet", "lldp_details", "real/fortinet/fortios_7.6.8_operational/lldp.txt"),
+    ("fortinet", "dhcp_range_usage", "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/show_reserved.txt"),
     ("fortinet", "dhcp_reservations", "real/fortinet/fortigate60f_7.6.9_dhcp_reservations/show_reserved.txt"),
 )
 IDENTITY = {
@@ -138,6 +139,17 @@ def _sample_case(sample):
 def _file_case(profile, query, name):
     command = READ_QUERIES[profile][query].command
     text = (FIXTURES / name).read_text(encoding="utf-8")
+    if query == "dhcp_range_usage":
+        leases = (FIXTURES / name).with_name("lease_list_reserved.txt").read_text(encoding="utf-8")
+        status = FORTIOS_STATUS + "System time: Tue Dec 15 12:00:00 2026\n"
+        sources = {command: text, "execute dhcp lease-list": leases, engine._IDENTITY_COMMAND: status}
+
+        def arm(monkeypatch):
+            monkeypatch.setattr(engine, "read_from_device", lambda auth, platform, cmd: (0, sources[cmd]))
+            monkeypatch.setattr(engine, "record", lambda *args, **fields: None)
+            return replace(_target(profile, query), enabled_queries=(query, "dhcp_reservations", "dhcp_leases_all"))
+
+        return Case(profile, query, None, text + leases, arm, name)
     return _sample_case({"profile": profile, "query": query, "command": command, "parameters": None, "output": text,
                          "source": name})
 

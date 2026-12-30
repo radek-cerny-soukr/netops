@@ -87,6 +87,7 @@ ORIGINS = {part: originals for originals, files in PARTS for part in files}
 # The family modules of the plugins with an accessor and exactly the Admin files that take them: (callers, plugin, layer,
 # modules).
 RESERVED_LAYERS = (
+    (("export_state.py",), LX, "adapter.transaction", ("export_armed",)),
     (("cli.py",), LX, "adapter", ("cli_linux",)),
     (("execute_apply.py", "execute_preview.py"), LX, "adapter", ("apply_linux",)),
     (("execute_journal.py",), LX, "adapter", ("dispatch_linux",)),
@@ -308,6 +309,7 @@ PATH_RULES = {
         )),
     }),
     "src/netops_admin/request.py": (PLANNING_MODULES, {
+        "functools": frozenset(("cache",)),
         "netops_core.profile_request": frozenset(("Request", "ProfileBatch")),
     }),
     "src/netops_admin/plugin_host.py": (PLANNING_MODULES | {"functools"}, {
@@ -325,7 +327,7 @@ PATH_RULES = {
                                       "CiscoSave", "CiscoSecrets", "CiscoSlots",
                                       "bind_group", "converting_errors",
                                       "operation_context", "role_service")),
-        "netops_core.registry": frozenset(("Registry", "layer", "role_family")),
+        "netops_core.registry": frozenset(("Registry", "layer", "profile_systems", "role_family")),
         "cryptography.exceptions": frozenset(("InvalidTag",)),
         "cryptography.hazmat.primitives.ciphers.aead": frozenset(("AESGCM",)),
     }),
@@ -409,7 +411,7 @@ def _cs_rule(plain, members):
 
 
 CS_IMPORTS = {
-    "adapter/aacct.py": _cs_rule("re", {
+    "adapter/aacct.py": _cs_rule("", {
         ".": "family_cisco_device_access",
         "..plan": "cisco_accounts",
         "__future__": "annotations",
@@ -966,6 +968,7 @@ CS_LAYERS = {
     "src/netops_admin/access.py": ("adapter.aacct",),
     "src/netops_admin/admin_accounts.py": ("adapter.aacct",),
     "src/netops_admin/cli.py": ("adapter.acli",),
+    "src/netops_admin/endpoint_neighbors.py": ("adapter.cisco_endpoint_neighbors",),
     "src/netops_admin/engine.py": (
         "plan.aread", "plan.cisco_management_auth", "plan.cisco_port_auth", "plan.cisco_port_settings",
         "plan.cisco_snmp_profile", "plan.cisco_snmp_vacm",
@@ -998,7 +1001,7 @@ CS_LAYERS = {
     "src/netops_admin/mcp_server.py": ("adapter.acli",),
     "src/netops_admin/oneshot.py": ("adapter.aback",),
     "src/netops_admin/plugin_host.py": ("adapter.family_cisco_return", "plan.ios"),
-    "src/netops_admin/port_guard.py": ("adapter.aacct",),
+    "src/netops_admin/port_guard.py": ("adapter.aacct", "adapter.ios_port_guard"),
     "src/netops_admin/prediction.py": ("adapter.aprep",),
     "src/netops_admin/profiles.py": ("plan.areq",),
     "src/netops_admin/state.py": ("plan.aread",),
@@ -1383,7 +1386,10 @@ def _registry_layer_errors(relative: str, tree: ast.Module) -> list:
     calls = {}
     if relative == "src/netops_admin/plugin_host.py":
         calls = {name: f"layer(api.Family.{family}, name)" for name, (_, family) in ACCESSORS.items()}
-        calls.update(_error_class="layer(api.Family.EXTREME, layer_name)", family_layer="layer(family, name)")
+        calls["_xt_module"] = calls.pop("xt_layer")
+        calls["family_layer"] = "layer(family, name)"
+        calls.update(_xt_bindings="layer(api.Family.EXTREME, 'adapter.bindings')",
+                     _ft_actions="layer(api.Family.FORTINET, 'adapter.actions')")
     elif relative == "src/netops_admin/changeset/model.py":
         calls = dict.fromkeys(("eligibility", "check_trunk_addition"), "registry.layer(Family.CISCO, 'adapter.acli')")
 

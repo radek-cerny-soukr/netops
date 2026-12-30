@@ -100,7 +100,7 @@ def test_parameters_and_declarations(cs):
             assert parameters(part) == parameters(original)
     assert profiles.CISCO_EXEC_ACTIONS is cs.layer.profiles__CISCO_EXEC_ACTIONS
     assert request.REQUEST_OPS[-2:] == ("checkpoint", "upgrade")
-    assert config.CISCO_OPT_IN == ("cisco-boot", "cisco-checkpoint", "cisco-upgrade")
+    assert cs.layer.config__OPT_IN_TABLES == ("cisco-boot", "cisco-checkpoint", "cisco-upgrade")
     assert config.ACCOUNT_LIST_PLATFORMS[2:5] == cs.platforms
     assert profiles.PLATFORM_NAMES["nxos"] == "Cisco NX-OS"
     assert (slots.SECRET_CREATE, slots.SECRET_REMOVE) == ("secret-create", "secret-remove")
@@ -147,6 +147,7 @@ def test_profile_rules_and_host(cs, monkeypatch):
     events = []
     account = Mock(side_effect=lambda: events.append("key") or "key")
     monkeypatch.setattr(profiles, "_eos", SimpleNamespace(
+        profiles__SECRET_ALPHABETS=profiles._eos.profiles__SECRET_ALPHABETS,
         profiles__parse_profile=lambda data: events.append("eos"),
         profiles__account_key=account, profiles__secret_update=lambda data: events.append("update")))
     profile = profiles.parse_profile(document)

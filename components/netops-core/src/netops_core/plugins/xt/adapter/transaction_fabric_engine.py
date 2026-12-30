@@ -18,12 +18,12 @@ from netops_core.profile_request import ProfileBatch, Request
 from netops_core.session import SessionError
 
 from ..identity import fabric_engine
+from ..identity.fabric_engine_config import JOURNAL_KINDS
 from ..plan import fabric_engine_accounts, fabric_engine_admin
 from . import exec_fabric_engine, fabric_engine_execution, fabric_engine_save, readiness_extreme
 from . import transaction_ops_fabric_engine as operations
-from .undo_extreme import (
-    KIND as FABRIC_ENGINE_KIND, PAIR_KIND as FABRIC_ENGINE_PAIR_KIND, RESTART_KIND as FABRIC_ENGINE_RESTART_KIND,
-)
+
+FABRIC_ENGINE_KIND, FABRIC_ENGINE_RESTART_KIND, FABRIC_ENGINE_PAIR_KIND = JOURNAL_KINDS
 
 
 @contextmanager

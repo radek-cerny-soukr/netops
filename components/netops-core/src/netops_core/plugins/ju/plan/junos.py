@@ -1329,6 +1329,10 @@ def _vlan_prechecks(snapshot, op, key, after) -> list:
     return texts
 
 
+# Admin asks each planner at its position among the shared table and platform fallbacks.
+PREDICTION_PLATFORMS = (PLATFORM,)
+
+
 def snapshot_after(text: str, plan) -> str:
     """The set-format configuration with the planned lines applied (for the audit prediction): set adds a statement
     (a single value replaces the old one), delete removes a statement and everything below it, rename moves a

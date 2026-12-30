@@ -22,8 +22,8 @@ import json
 import re
 
 from netops_core.api import (
-    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, Rejected, SNAPSHOT_INCOMPLETE,
-    SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
+    ADMIN_CONFIGURATION_INVALID, ANSWER_UNREADABLE, ATTRIBUTE_UNSUPPORTED, OUTSIDE_PROFILE, Rejected,
+    SNAPSHOT_INCOMPLETE, SNAPSHOT_UNREADABLE, SnapshotRejected, VALUE_INVALID,
 )
 from netops_core.domain import Role
 from netops_core.host import current_host
@@ -825,6 +825,11 @@ def writes_passphrase(plan: dict) -> bool:
     return plan["table"] == TABLE and any(
         PASSPHRASE_REF_PREFIX in command or PASSPHRASE_TOKEN in command
         for command in [*plan["commands"], *plan["inverse"]])
+
+
+def check_changeset_inverse(platform, plan):
+    if platform == "ruckus" and writes_passphrase(plan):
+        raise Rejected(["a WLAN passphrase cannot be returned"], reason_codes=[OUTSIDE_PROFILE])
 
 
 def passphrase_only(plan: dict) -> bool:

@@ -203,3 +203,59 @@ def test_rest_records_never_carry_the_token_or_the_password(monkeypatch):
     assert record["note"] == "<REDACTED>" and record["hostname"] == "host-<REDACTED>-x"
     assert record["nested"] == {"list": ["<REDACTED>", "keep-me", {"deep": "<REDACTED>"}]}
     assert result["result"]["access_points"][0]["radio"][0]["label"] == "r-<REDACTED>"
+
+
+@pytest.mark.parametrize("stages,refunds", [
+    ((), ["unsent", "unopened"]), (("open",), ["unsent"]), (("open", "sent"), []),
+])
+def test_interrupted_monitor_returns_only_unused_reservations(stages, refunds):
+    from netops_core.plugins.ft.read import engine_steps
+
+    class Cancelled(BaseException):
+        pass
+
+    returned = []
+    transport = object()
+    stop = object()
+
+    def get(request, *, services):
+        assert services is transport and request["cancelled"] is stop
+        assert request["budget_seconds"] == 2.5 and request["planned"]
+        for stage in stages:
+            request["reached"](stage)
+        raise Cancelled
+
+    with pytest.raises(Cancelled):
+        engine_steps.monitor_get(wifi_rest.DEVICES, 2.5, planned=True, cancellation=lambda: stop,
+                                 reservation=(lambda: returned.append("unsent"), lambda: returned.append("unopened")),
+                                 transport=lambda: transport, digest=_digest, get=get)
+    assert returned == refunds
+
+
+def test_preflight_returns_the_charge_without_starting_the_transport():
+    from netops_core.plugins.ft.read import engine_steps
+
+    class PreflightError(RuntimeError):
+        pass
+
+    log = []
+    target = C.auth()
+
+    def refused(endpoint, **options):
+        log.append(("audit", endpoint, options))
+        raise PreflightError
+
+    def before(auth, endpoint):
+        assert auth is target
+        log.append(("charge", endpoint))
+        return 0.5
+
+    with pytest.raises(PreflightError):
+        engine_steps.rest_result(
+            SimpleNamespace(now=lambda: "unused", sanitize_object=C.fake_sanitize),
+            target, (("devices", wifi_rest.DEVICES), ("second", wifi_rest.SWITCH_STATUS)), before,
+            assemble=lambda request: wifi_reads.rest_result(**request), audited_get=refused,
+            preflight_error=PreflightError, egress_denied=EgressDenied,
+            reservation=lambda: (lambda: log.append("unsent"), lambda: log.append("unopened")))
+    assert log == [("charge", wifi_rest.DEVICES), ("audit", wifi_rest.DEVICES, {"budget_seconds": 0.5}),
+                   "unsent", "unopened"]

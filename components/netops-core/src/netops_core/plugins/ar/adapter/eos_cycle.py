@@ -212,7 +212,15 @@ def _neighbor_ages(answers, port):
     return exec_eos.port_neighbor_ages(answers, port)
 
 
+ACTION_PLATFORM = eos.PLATFORM
 ONESHOT_DRIVER: object
+
+
+def action_adapter(adapter, off_on, as_api):
+    """Reuse the journal driver bound to the Admin view, including its access conversion."""
+    if not hasattr(adapter, "ONESHOT_DRIVER") and hasattr(adapter, "bind_oneshot"):
+        adapter.bind_oneshot(adapter, off_on, as_api)
+    return adapter if hasattr(adapter, "ONESHOT_DRIVER") else None
 
 
 def bind_oneshot(adapter, off_on, as_api):

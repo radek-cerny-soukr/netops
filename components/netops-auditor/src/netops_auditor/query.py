@@ -5,9 +5,10 @@ from datetime import datetime, timezone
 
 from netops_core.utc import valid_seconds
 
-from .engine import EVALUATED, NOT_EVALUATED, UNSUPPORTED, run_platform
+from .engine import EVALUATED, NOT_EVALUATED, run_platform
 from .platforms import PLATFORMS, is_snapshot_marker
 from .findings import SEVERITIES
+from .plugin_host import family_layer
 from .state import STATE_GONE, STATES, UNEVALUATED_RULES, classify, suppressions_for_device
 from .state import STATE_NOT_EVALUATED, coverage, evaluation_complete, last_evaluated, stored_statuses, unevaluated_rules
 from .state import AGE_FRESH, AGE_STALE, age_state
@@ -64,9 +65,7 @@ FINDING_KEYS = (
     "rule_status",
 )
 
-MARKER_STATES = {
-    "fortios.scope.vdom-unsupported": (UNSUPPORTED, "fortios.scope.vdom-unsupported"),
-}
+MARKER_STATES = family_layer("fortios", "audit.checks_fortios").MARKER_STATES
 
 GONE_KEYS = ("rule_id", "severity", "object_key", "fingerprint", "state")
 

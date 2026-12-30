@@ -21,7 +21,7 @@ MOVED = ("_public_fortios", "_is_fortinet", "_fortios_path", "_fortios_snapshot"
 CALLED = ("_fortinet", "fortios_login_times", "fortios_rescue", "fortios_managed_path", "space_fortios_login",
           "fresh_fortios_query", "renew_lost_session", "write_session_lost", "fortiadc_session_logins",
           "fortiadc_audit_read", "snapshot_for_audit", "_require_vdom", "_profile_read", "_fortinet_read",
-          "_verify_fortinet_hostname", "fortios_maintenance_command", "_fortinet_password", "fortiadc_confirm_action",
+          "_verify_fortinet_hostname", "fortios_maintenance_command", "fortiadc_confirm_action",
           "fortiadc_ha_query", "fortiadc_reboot_return", "generate_api_key")
 
 
@@ -30,6 +30,12 @@ def _functions(path, owner=None):
     if owner is not None:
         body = next(node.body for node in body if isinstance(node, ast.ClassDef) and node.name == owner)
     return {node.name: node for node in body if isinstance(node, (ast.FunctionDef, ast.ClassDef))}
+
+
+def test_password_step_is_owned_by_apply():
+    assert "fortinet_password" in _functions(FORTINET.with_name("apply.py"))
+    assert "_fortinet_password" not in _functions(FORTINET)
+    assert "_fortinet_password" not in _functions(SOURCE / "access.py", "DeviceAccess")
 
 
 @pytest.mark.parametrize("name", MOVED)
@@ -42,7 +48,11 @@ def test_a_step_without_a_caller_outside_left_the_role(name):
 def test_a_step_with_a_caller_outside_is_one_call_of_the_plugin(name):
     assert name in _functions(FORTINET)
     kept = _functions(SOURCE / "access.py", "DeviceAccess")[name].body
-    assert len(kept) == 1 and "_fortinet_access." + name + "(self" in ast.unparse(kept[0])
+    if name == "_require_vdom":
+        assert len(kept) == 1 and ast.unparse(kept[0]) == (
+            "return plugin_host.family_layer('fortios', 'adapter.device_access_fortinet')._require_vdom(self, shell, domain)")
+    else:
+        assert len(kept) == 1 and "_fortinet_access." + name + "(self" in ast.unparse(kept[0])
 
 
 def test_the_schema_access_is_the_class_of_the_plugin():

@@ -35,7 +35,7 @@ assert layer.access__SHARED_SSH_PLATFORMS is family.SHARED_SSH_PLATFORMS
 assert layer.access__MULTIPLEXED_SSH_PLATFORMS is family.MULTIPLEXED_SSH_PLATFORMS
 assert layer.access__SESSION_LISTINGS is family.SESSION_LISTINGS
 assert tuple(layer.enrollment__PROBES) == layer.enrollment__INTERFACE_PROBES == ("ios", "iosxe", "nxos")
-assert layer.port_guard__CDP_AP_PLATFORM.fullmatch("Cisco CW9166I")
+assert registry.layer(Family.CISCO, "adapter.cisco_endpoint_neighbors").CDP_AP.fullmatch("Cisco CW9166I")
 assert layer.port_guard__NEIGHBOR_PLATFORMS == ("ios", "iosxe", "nxos")
 for hook in (
     "access__DeviceAccess__host_key", "access__DeviceAccess__lends_held", "access__DeviceAccess__query",
@@ -317,11 +317,14 @@ def test_enrollment_probe(platform, monkeypatch):
 
 
 def test_port_decision_before_consent(layer, monkeypatch):
-    from netops_admin import port_guard as guard
+    from netops_admin import plugin_host, port_guard as guard
 
-    assert guard.CDP_AP_PLATFORM is layer.port_guard__CDP_AP_PLATFORM
+    discovery = plugin_host.cisco_layer("adapter.cisco_endpoint_neighbors")
+    assert discovery.CDP_AP.fullmatch("cisco air-cap1234-A")
+    assert not discovery.CDP_AP.fullmatch("Cisco CW916")
     assert guard.NEIGHBOR_PLATFORMS == {"eos", "exos", "ios", "iosxe", "junos", "nxos"}
-    assert guard.cdp_capabilities("Trans-Bridge", "Cisco AIR-AP123") == {guard.WLAN_AP}
+    roles = discovery._cdp_capabilities("Platform: Cisco AIR-AP123, Capabilities: Trans-Bridge")
+    assert guard.from_identity({"protocol": guard.CDP, "capabilities": roles}).enabled == {guard.WLAN_AP}
     events = Mock()
     for module, name in ((layer, "port_guard__applies"), (guard, "decide"), (layer, "port_guard__before_consent"),
                          (guard, "read_failed")):

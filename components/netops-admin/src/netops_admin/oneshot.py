@@ -14,7 +14,7 @@ _extreme = plugin_host.xt_layer("adapter.readiness_extreme")
 
 
 ONESHOT = slots.ONESHOT_ACTIONS
-if set(profiles.ACTIONS) != set(ONESHOT):
+if set(profiles.ACTION_KINDS) != set(ONESHOT):
     raise RuntimeError("Admin action registry disagrees with the one-shot action kinds")
 
 
@@ -35,18 +35,16 @@ def action_adapter(platform):
     if execution is not None:
         from netops_admin import fortinet_execution
         return getattr(fortinet_execution, execution)
-    if platform == "eos":
-        eos_cycle = plugin_host.family_layer(platform, "adapter.eos_cycle")
-        if not hasattr(eos_cycle, "ONESHOT_DRIVER") and hasattr(eos_cycle, "bind_oneshot"):
-            eos_cycle.bind_oneshot(eos_cycle, OffOn, plugin_host.as_api)
-        return eos_cycle if hasattr(eos_cycle, "ONESHOT_DRIVER") else None
+    cycle = plugin_host.family_layer("eos", "adapter.eos_cycle")
+    if platform == cycle.ACTION_PLATFORM:
+        return cycle.action_adapter(cycle, OffOn, plugin_host.as_api)
     with plugin_host.converting():
         adapter = plugin_host.cisco_layer("adapter.aback").oneshot__action_adapter(platform)
     if adapter is not NotImplemented:
         return None if adapter is None else plugin_host.cisco_steps(adapter, _ActionAdapter)
-    if platform == "junos":
-        junos_cycle = plugin_host.family_layer(platform, "adapter.junos_cycle")
-        return junos_cycle if hasattr(junos_cycle, "ONESHOT_DRIVER") else None
+    cycle = plugin_host.family_layer("junos", "adapter.junos_cycle")
+    if platform == cycle.ACTION_PLATFORM:
+        return cycle.action_adapter(cycle, OffOn, plugin_host.as_api)
     layer = _extreme.action_layers.get(platform)
     return None if layer is None else plugin_host.family_layer(platform, layer)
 
@@ -253,8 +251,9 @@ def driver_for(plan):
     if plan["platform"] in _extreme.action_layers and adapter is not None:
         # Keep the journal driver in Admin. Resolve its plugin callbacks only for this operation.
         return _extreme.oneshot_driver(plan, adapter, OffOn, plugin_host.as_api)
-    if plan["platform"] == "junos" and adapter is not None:
-        return adapter.ONESHOT_DRIVER(OffOn, plugin_host.converting())
+    factory = getattr(adapter, "make_oneshot_driver", None)
+    if factory is not None:
+        return factory(adapter, OffOn, plugin_host.converting)
     return getattr(adapter, "ONESHOT_DRIVER", adapter)
 
 

@@ -6,21 +6,21 @@ and the Switch Engine module of the Extreme audit layer (`management_exos`). Thi
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextlib import nullcontext
 from dataclasses import dataclass
 from types import ModuleType
 
-from . import api
-from .config.audit_policy import EXOS_RULES
+from . import api, registry
 from .host import converting_errors
 from .rules import EVALUATED, POLICY_NOT_CONFIGURED, CheckError
 
-FORTIOS_PREFIX = "fortios.management."
+_ft = registry.layer(api.Family.FORTINET, "audit.management")
+FORTIOS_PREFIX = _ft.FORTIOS_PREFIX
 
 
 def fortios_checks(engine) -> dict:
-    """The management rule names of a FortiOS rule engine and their checks, in catalogue order."""
-    return {rule.id.removeprefix(FORTIOS_PREFIX): engine.checks[rule.check] for rule in engine.load_catalog("fortios")
-            if rule.id.startswith(FORTIOS_PREFIX)}
+    """The Admin gate and configuration validator use the same catalogue view."""
+    return _ft.catalog_checks(engine)
 
 
 def _check_error(error):
@@ -37,21 +37,24 @@ class ManagementRules:
     @property
     def names(self) -> dict:
         """Platform -> the management rules a policy may require."""
-        return {"fortios": tuple(self.fortios), "exos": EXOS_RULES}
+        return _ft.rule_names(self.fortios) | self.exos.rule_names()
+
+    def _binding(self, platform):
+        # Only the native checks need error conversion. Keep it active while iterating hits.
+        if _ft.handles(platform):
+            return converting_errors(_check_error), self.fortios.__getitem__
+        return nullcontext(), self.exos.management_check
 
     def hits(self, platform, name, tree, policy=None):
         policy = policy or {}
-        if platform == "fortios":
-            with converting_errors(_check_error):
-                yield from self.fortios[name].function(tree, policy)
-        else:
-            yield from self.exos._exos(name, tree, policy)
+        context, check = self._binding(platform)
+        with context:
+            yield from check(name).function(tree, policy)
 
     def rule_status(self, platform, name, tree, policy=None) -> tuple:
-        if platform == "fortios":
-            with converting_errors(_check_error):
-                return self.fortios[name].status(tree, policy or {})
-        return self.exos._exos_status(name, tree, policy or {})
+        context, check = self._binding(platform)
+        with context:
+            return check(name).status(tree, policy or {})
 
     def coverage(self, platform, tree, policy=None) -> dict:
         result = {}

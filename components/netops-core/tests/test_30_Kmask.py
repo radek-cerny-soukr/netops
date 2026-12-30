@@ -4,7 +4,7 @@ from pathlib import Path
 import subprocess
 import sys
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 
 def _probe():
@@ -14,9 +14,12 @@ def _probe():
     from netops_core.disclosure_strict import markers, projection
 
     assert markers.marker_line("arista_eos", " example") == " " + markers.EOS_MARKER
-    assert markers.REGISTRY.family_markers["forti"][0] == markers.FORTI_UNCLASSIFIED
-    assert markers.REGISTRY.families["fortios"] == "forti"
-    assert markers.REGISTRY.v1_lines["forti"]
+    with patch.object(registry, "layer", wraps=registry.layer) as lookup:
+        assert markers.REGISTRY.family_markers["forti"][0] == markers.FORTI_UNCLASSIFIED
+        assert markers.REGISTRY.families["fortios"] == "forti"
+        assert markers.REGISTRY.v1_lines["forti"]
+        assert markers.FORTI_EDIT == markers.REGISTRY.family_markers["forti"][-1]
+        lookup.assert_called_once_with(Family.FORTINET, "disclosure.marker_rules")
     assert "netops_core.plugins.cs" not in sys.modules
     layer = registry.layer
     name = "disclosure.kmask"
@@ -39,7 +42,12 @@ def _probe():
         assert markers.marker_line("cisco_xe", "\tline") == " " + cs.IOS_MARKER
         assert markers.marker_line("cisco_nxos", "\tline") == cs.NXOS_MARKER
         assert markers.is_v1_marker_line("cisco_nxos", " " + cs.NXOS_MARKER)
-        lookup.assert_called_once_with(Family.CISCO, name)
+        # EOS and Fortinet were read above. Only the remaining declarations are missing.
+        assert lookup.call_args_list == [
+            call(Family.CISCO, name),
+            call(Family.JUNIPER, "disclosure.marker_rules"),
+            call(Family.RUCKUS, "disclosure.marker_rules"),
+        ]
 
     grammars = cs.grammars()
     paths = ("cisco_ios", "cisco_nxos", "log_cisco_ios", "log_cisco_nxos")
@@ -59,11 +67,21 @@ def _probe():
             return layer(family, key)
         if key == name:
             return SimpleNamespace(snmp_rules=pair, protocol_rules=pair)
+        if key == "disclosure.class_rules":
+            return SimpleNamespace(ipsec_rules=pair, enc_rule=lambda compile_rule: ("sample", "enc", compile_rule("enc")),
+                                   xfrm_rule=lambda compile_rule: pair(compile_rule)[0],
+                                   snmp_rules=pair, radius_rules=pair, wifi_rules=pair)
+        if key == "disclosure.secret_syntax_exos":
+            return SimpleNamespace(community_rules=pair, account_rules=pair)
         return SimpleNamespace(GRAMMAR=key, JUNOS=key)
 
     with patch.object(registry, "layer", lookup), patch.object(cs, "class_rules", wraps=cs.class_rules) as rules:
         ordered, positional = classes._rules()
-        assert calls == [(family, name) for family in (Family.JUNIPER, Family.ARISTA, Family.CISCO)]
+        assert calls == [
+            (Family.JUNIPER, name), (Family.ARISTA, name), (Family.CISCO, name),
+            (Family.FORTINET, "disclosure.class_rules"), (Family.EXTREME, "disclosure.secret_syntax_exos"),
+            (Family.LINUX, "disclosure.class_rules"), (Family.RUCKUS, "disclosure.class_rules"),
+        ]
         rules.assert_called_once_with(classes._rule)
         labels = [row[1] for row in ordered]
         i = labels.index("cisco-typed")
@@ -89,7 +107,9 @@ def _probe():
     assert "cs" in plugins.PACKAGE_NAMES
     assert not {"PACKAGES", "PLUGINS"}.intersection(vars(plugins)) and not plugins._ROLES
     assert not {"netops_helper", "netops_auditor", "netops_admin"}.intersection(sys.modules)
-    assert {m.split(".")[2] for m in sys.modules if m.startswith("netops_core.plugins.")} == {"cs"}
+    other = {m for m in sys.modules if m.startswith("netops_core.plugins.") and m.split(".")[2] != "cs"}
+    assert other == {f"netops_core.plugins.{family}{suffix}" for family in ("ar", "ft", "ju", "ru")
+                     for suffix in ("", ".disclosure", ".disclosure.marker_rules")}
 
 
 def test_inactive_masking_layer():

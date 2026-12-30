@@ -633,8 +633,7 @@ def test_the_password_answer_ends_at_the_prompt_of_the_line_that_asked(command, 
     awaited the prompt of the object it left and timed out, so every webhook safeguard installation ended unknown with
     the API user and its access profile left on the device."""
     pty = _ScriptedFortinetPty(b"fw-ha-a(Primary) (%s) # " % context.encode(), answers)
-    handle = SimpleNamespace(credential=SimpleNamespace(use=lambda: "pw-value"))
-    reply = access.DeviceAccess._fortinet_password(handle, pty.shell, command, 3.0)
+    reply = plugin_host.exports("apply").fortinet_password(pty.shell, lambda: "pw-value", command, 3.0)
     assert (reply.rc, reply.password, pty.shell.context) == (0, False, after)
     assert pty.sent[:2] == [command.encode() + b"\n", b"pw-value\n"]
 

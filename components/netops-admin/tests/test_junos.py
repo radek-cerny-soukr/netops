@@ -957,8 +957,9 @@ def test_budgets_cover_the_measured_session_and_leave_the_margin(tmp_path):
     # change session, more with the restart offset of the two commit rows
     device = FakeJunos()
     target = make_runtime(tmp_path, device).config.devices[NAME]
+    rules = plugin_host.family_layer("junos", "plan.areq")
     needed = max(exec_junos.SESSION_BUDGET_SECONDS, exec_junos.READBACK_BUDGET_SECONDS
-                 + config_module.JUNOS_MIN_CONFIRM_MARGIN_SECONDS + exec_junos.RESTART_SLACK_SECONDS)
+                 + rules.config__JUNOS_MIN_CONFIRM_MARGIN_SECONDS + exec_junos.RESTART_SLACK_SECONDS)
     assert needed < exec_junos.timer_seconds(target) - 120 and exec_junos.REVERT_NOW_SECONDS >= 235
     assert exec_junos.COMMIT_BUDGET_SECONDS >= 150 and exec_junos.TIMER_WATCH is True
     assert exec_junos.MIN_CONFIRM_MARGIN_SECONDS >= exec_junos.REVERT_NOW_SECONDS

@@ -498,9 +498,13 @@ class ProfileImpact(unittest.TestCase):
     GROUPS = ("common", "fabric_engine", "ruckus_zoneflex", "linux")
     XT = enrollment_diff.PLUGINS + "/xt/adapter/readiness_extreme.py"
     RU = enrollment_diff.PLUGINS + "/ru/adapter/zoneflex_execution.py"
+    RU_PREPARE = enrollment_diff.PLUGINS + "/ru/adapter/prepare_ruckus.py"
     PREFIX = enrollment_diff.PLUGINS + "/ru/plan/zoneflex_admin.py"
     FT = enrollment_diff.PLUGINS + "/ft/plan/readiness.py"
+    FT_RULES = enrollment_diff.PLUGINS + "/ft/plan/profile_rules_fortinet.py"
     LX = enrollment_diff.PLUGINS + "/lx/adapter/linux_admin.py"
+    LX_IMPORT = enrollment_diff.PLUGINS + "/lx/adapter/readiness_linux.py"
+    RU_IMPORT = enrollment_diff.PLUGINS + "/ru/adapter/dispatch_ruckus.py"
     XT_ENROLL = enrollment_diff.PLUGINS + "/xt/plan/fabric_engine_enrollment.py"
     XT_SAVE = enrollment_diff.PLUGINS + "/xt/adapter/fabric_engine_save.py"
     XT_IDENTITY = enrollment_diff.PLUGINS + "/xt/identity/fabric_engine.py"
@@ -511,7 +515,8 @@ class ProfileImpact(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.repo = Path(temporary.name)
         for path in (enrollment_diff.ENROLLMENT, enrollment_diff.CONFIG, self.IMPORT,
-                     self.XT, self.RU, self.PREFIX, self.FT, self.LX, self.XT_ENROLL, self.XT_SAVE, self.XT_IDENTITY):
+                     self.XT, self.RU, self.RU_PREPARE, self.PREFIX, self.FT, self.FT_RULES, self.LX,
+                     self.XT_ENROLL, self.XT_SAVE, self.XT_IDENTITY, self.LX_IMPORT, self.RU_IMPORT):
             (self.repo / path).parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(ROOT / path, self.repo / path)
         self.admin = self.repo / enrollment_diff.PROFILES
@@ -615,13 +620,89 @@ class ProfileImpact(unittest.TestCase):
 
     def test_selection_changes_without_any_profile_edits(self):
         self.assert_source_edits((
-            (enrollment_diff.ENROLLMENT, "ruckus-zoneflex-", "other-", "common"),
+            (enrollment_diff.ENROLLMENT, "(_extreme, _wireless)", "(_extreme,)", "common"),
             (self.FT, "fortios-admin-trusthost.json", "other.json", "common"),
+            (self.FT_RULES, 'return legacy_fortios or platform != "fortios"', "return legacy_fortios", "common"),
+            (self.XT, 'OWN_PROFILE_PREFIX = "fabric-engine-"', 'OWN_PROFILE_PREFIX = "other-"', "common"),
             (self.XT, 'startswith("fabric-engine-")', 'startswith("other-")', "fabric_engine"),
             (self.RU, "startswith(profile.PROFILE_PREFIX)", 'startswith("other-")', "ruckus_zoneflex"),
-            (self.PREFIX, 'PROFILE_PREFIX = "ruckus-zoneflex-"', 'PROFILE_PREFIX = "other-"', "ruckus_zoneflex"),
-            (self.IMPORT, '("--linux", ())', '("--linux", ("linux-",))', "linux"),
+            (self.RU_PREPARE, "OWN_PROFILE_PREFIX = zoneflex_admin.PROFILE_PREFIX",
+             "OWN_PROFILE_PREFIX = zoneflex_admin.WRITE_ACCOUNT", "common"),
+            (self.PREFIX, 'PROFILE_PREFIX = "ruckus-zoneflex-"', 'PROFILE_PREFIX = "other-"',
+             "common", "ruckus_zoneflex"),
+            (self.LX_IMPORT, '("--linux", ())', '("--linux", ("linux-",))', "linux"),
+            (self.RU_IMPORT, '("--zoneflex", ("ruckus-zoneflex-",))', '("--zoneflex", ("other-",))',
+             "ruckus_zoneflex"),
+            (self.XT, '("--fabric-engine", ("fabric-engine-",))', '("--fabric-engine", ("other-",))',
+             "fabric_engine"),
+            (self.LX_IMPORT, '"--linux"', '"--other"', "linux"),
+            (self.RU_IMPORT, '"--zoneflex"', '"--other"', "ruckus_zoneflex"),
+            (self.XT, '"--fabric-engine"', '"--other"', "fabric_engine"),
         ))
+
+    def test_move_from_admin_to_plugins_preserves_selection(self):
+        legacy = {"linux": ("--linux", ()), "ruckus_zoneflex": ("--zoneflex", ("ruckus-zoneflex-",)),
+                  "fabric_engine": ("--fabric-engine", ("fabric-engine-",))}
+        (self.repo / self.IMPORT).write_text(f"_OWN_ENROLLMENT = {legacy!r}\n", encoding="utf-8")
+        for path in (self.LX_IMPORT, self.RU_IMPORT, self.XT):
+            module = self.repo / path
+            lines = module.read_text(encoding="utf-8").splitlines(keepends=True)
+            module.write_text("".join(line for line in lines if not line.startswith("import_state__OWN_ENROLLMENT")),
+                              encoding="utf-8")
+        old = enrollment_diff.snapshot(Tree(self.repo))
+        result = enrollment_diff.compare(old, self.before)
+        self.assertEqual(result["re_enroll_state"], "no")
+        self.assertEqual(result["from"]["binding"], result["to"]["binding"])
+        self.assert_impact(result)
+
+    def test_omitted_family_in_import_summary_is_unknown(self):
+        path = self.repo / self.IMPORT
+        source = path.read_text(encoding="utf-8")
+        for alias, group in (("linux", "linux"), ("wireless", "ruckus_zoneflex"), ("extreme", "fabric_engine")):
+            with self.subTest(group=group):
+                unpack = f"**{alias}.import_state__OWN_ENROLLMENT"
+                self.assertEqual(source.count(unpack), 1)
+                path.write_text(source.replace(unpack, "**{}"), encoding="utf-8")
+                missing = enrollment_diff.snapshot(Tree(self.repo))
+                for old, new in ((missing, missing), (missing, self.before), (self.before, missing)):
+                    result = enrollment_diff.compare(old, new)
+                    self.assertEqual(result["re_enroll_state"], "unknown")
+                    self.assertIsNone(result["profile_impact"][group])
+
+    def test_missing_import_rules_cannot_prove_no_change(self):
+        for path, group in ((self.LX_IMPORT, "linux"), (self.RU_IMPORT, "ruckus_zoneflex"),
+                            (self.XT, "fabric_engine"), (self.IMPORT, "linux")):
+            with self.subTest(path=path):
+                (self.repo / path).unlink()
+                missing = enrollment_diff.snapshot(Tree(self.repo))
+                shutil.copyfile(ROOT / path, self.repo / path)
+                for old, new in ((missing, missing), (missing, self.before), (self.before, missing)):
+                    result = enrollment_diff.compare(old, new)
+                    self.assertEqual(result["re_enroll_state"], "unknown")
+                    self.assertIsNone(result["profile_impact"][group])
+                    if path != self.IMPORT:
+                        other = "linux" if group != "linux" else "ruckus_zoneflex"
+                        self.assertIs(result["profile_impact"][other], False)
+
+    def test_unreadable_plugin_rules_are_rejected(self):
+        for value in ("make_rules()", "[]", '{"linux": (42, ())}', '{"linux": ("--linux", (42,))}'):
+            with self.subTest(value=value):
+                (self.repo / self.LX_IMPORT).write_text(f"import_state__OWN_ENROLLMENT = {value}\n", encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    enrollment_diff.snapshot(Tree(self.repo))
+
+    def test_tree_without_common_plugin_inputs_has_unknown_impact(self):
+        # Isolate missing selectors from changes to binding() itself.
+        for path in (self.FT_RULES, self.RU_PREPARE):
+            (self.repo / path).unlink()
+        xt = self.repo / self.XT
+        xt.write_text(xt.read_text(encoding="utf-8").replace('OWN_PROFILE_PREFIX = "fabric-engine-"', ""),
+                      encoding="utf-8")
+        older = enrollment_diff.snapshot(Tree(self.repo))
+        for old, new in ((older, older), (older, self.before), (self.before, older)):
+            result = enrollment_diff.compare(old, new)
+            self.assertEqual(result["re_enroll_state"], "unknown")
+            self.assertIsNone(result["profile_impact"]["common"])
 
     def test_protocol_changes_affect_only_their_enrollment(self):
         self.assert_source_edits((
@@ -747,8 +828,8 @@ class ProfileImpact(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text())["re_enroll_state"], "unknown")
 
     def assert_source_edits(self, edits):
-        """Each edit (path, old text, new text, group) alone changes the binding of its group and of no other."""
-        for path, old, new, group in edits:
+        """Each edit alone changes the binding of exactly the listed groups."""
+        for path, old, new, *groups in edits:
             with self.subTest(path=path, new=new):
                 source = (ROOT / path).read_text(encoding="utf-8")
                 self.assertIn(old, source)
@@ -758,7 +839,7 @@ class ProfileImpact(unittest.TestCase):
                 self.assertEqual(result["profiles"], {"from": 461, "to": 461, "added": [], "removed": [], "changed": []})
                 self.assertTrue(result["re_enroll"], result["reasons"])
                 self.assertNotEqual(result["from"]["binding"], result["to"]["binding"])
-                self.assert_impact(result, group)
+                self.assert_impact(result, *groups)
 
     def test_snapshot_without_selection_has_unknown_impact_in_either_direction(self):
         legacy = snapshot("1.0.13")

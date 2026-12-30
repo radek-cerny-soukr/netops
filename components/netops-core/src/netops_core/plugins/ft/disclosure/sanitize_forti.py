@@ -8,6 +8,15 @@ import re
 from netops_core.host import HelperSanitize
 
 
+# A proxy value ends at a backslash, including the start of an escaped JSON newline.
+PROXY_ENC = re.compile(r"\bENC\s+[^\s\\]+")
+SNMP_CANDIDATE = (
+    r"config[ \t]+(?:system[ \t]+snmp[ \t]+(?:community|user)"
+    r"|switch-controller[ \t]+snmp-community|wireless-controller[ \t]+snmp|snmp-community)\b"
+    r"|set[ \t]+community[ \t]+"
+)
+
+
 class LogPatterns:
     """Fortinet patterns using the log syntax supplied by the operation host."""
 

@@ -78,3 +78,32 @@ def table_support(host, table, profile, variant) -> dict:
                 "model": host.manager, "tested_versions": [], "message": None}
     rows = [firmware_support(host.system, host.manager, table, op, service) for op in available]
     return next((row for row in rows if not tested.is_tested(row)), rows[0])
+
+
+def measured_operations(platform, firmware, supports, listed, tested_identities) -> dict:
+    """The Linux operations with live evidence on this host, named as in the operations of the doctor. The support of
+    a table is tested only when all its operations are, but a preview decides by the evidence of its own operation.
+    An operation of a service (create@timesyncd) is named only when listed, the operations of the doctor, has it: that
+    service runs on the host."""
+    if platform != "linux":
+        return {}
+
+    present = {name for names in (listed or {}).values() for name in names}
+    found = {}
+    for row in tested_identities():
+        table, _, operation = (row.function or "").removeprefix("admin_profile:").partition(":")
+        support = supports.get(table)
+        if (row.os, row.build) == (platform, firmware) and support and support["status"] != tested.UNKNOWN \
+                and row.model == support["model"]:
+            name = "%s:%s" % (table, operation)
+            if "@" in operation and name not in present:
+                continue
+            found[name] = tested.identity_support(platform, firmware, row.model, row.function)
+    return found
+
+
+def table_unavailable(platform, support) -> bool:
+    """With a known build, unknown support means no operation or no identifiable time service.
+    An accepted build cannot make that table available to preview.
+    """
+    return platform == "linux" and support["status"] == tested.UNKNOWN

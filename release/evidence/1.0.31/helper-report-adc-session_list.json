@@ -1,0 +1,29 @@
+{
+  "cause": null,
+  "commit": "8c3bd3b660e825d29f992ac3512c308f7318719c",
+  "controller": null,
+  "date": "2026-12-29",
+  "device": {
+    "build": "0711",
+    "model": "FortiADC-KVM",
+    "os": "fortiadc",
+    "version": "7.6.8"
+  },
+  "digest": null,
+  "function": "fortios_diagnostics",
+  "id": "helper-report-adc-session_list",
+  "kind": "archive",
+  "limits": "Five calls on an existing SSH connection with catalogue restrictions. Empty and two row tables. Both names and zero matches checked before count 1. Cleanup verified. Archived report without image digest.",
+  "operation": "session_list",
+  "origin": "archive",
+  "release": "1.0.31",
+  "result": "limited",
+  "role": "Helper",
+  "run": "fortinet-adc-session_list-20261229",
+  "scope": {
+    "access": "direct",
+    "ha": null,
+    "permissions": "admin",
+    "vdom": "root"
+  }
+}

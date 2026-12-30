@@ -21,11 +21,12 @@ XT_CATALOGS = {"exos": "audit.checks_exos", "fabric-engine": "audit.checks_fabri
 LX_CATALOGS = {"linux": "audit.checks_linux"}
 # The catalogue in the audit layer of the Ruckus plugin (Unleashed and ZoneFlex share it).
 RU_CATALOGS = {"ruckus": "audit.checks_ruckus"}
-LEGACY_CATALOGS = frozenset({"exos", "fortiadc", "fortios"})
 UNTERMINATED_UPM = "unterminated-upm-profile"
 
 
 def __getattr__(name):
+    if name == "LEGACY_CATALOGS":
+        return frozenset(key for key, catalog in rule_engine().catalogs.items() if catalog.legacy)
     # Existing callers use the names of the Cisco declarations through the role.
     if name in ("check", "_ADAPTED", "CATALOG_DIR"):
         return getattr(cisco_audit(), name)
@@ -60,8 +61,11 @@ def rule_engine():
             layer = (xt_layer(XT_CATALOGS[name]) if name in XT_CATALOGS
                      else lx_layer(LX_CATALOGS[name]) if name in LX_CATALOGS
                      else ru_layer(RU_CATALOGS[name]))
-            directory = Path(layer.__file__).parent / "catalog"
-            catalogs[name] = rules.Catalog(directory / f"{name}.json", legacy=name in LEGACY_CATALOGS)
+            catalog = getattr(layer, "catalog", None)
+            if catalog is None:
+                catalogs[name] = rules.Catalog(Path(layer.__file__).parent / "catalog" / f"{name}.json")
+            else:
+                catalogs[name] = catalog()
     return rules.RuleEngine(catalogs, checks, domain_schema)
 
 

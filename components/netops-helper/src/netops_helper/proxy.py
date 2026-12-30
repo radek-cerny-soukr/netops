@@ -176,19 +176,15 @@ _ROLE_PATTERNS = {
     "vlan_name": re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,31}"),
     **_ju._VLAN_PATTERNS,
     **_cs().proxy___ROLE_PATTERNS,
-    "ruckus_wlan_name": re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
-    "extreme_physical_port": re.compile(
-        r"(?:[1-9][0-9]{0,2}(?::[1-9][0-9]{0,2}){0,2}|"
-        r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2})"
-    ),
+    **_ruckus.ROLE_PATTERNS,
+    **_extreme.ROLE_PATTERNS,
     **_ar._ROLE_PATTERNS,
     **_ju._ROLE_PATTERNS,
 }
 
 _ROLE_TEMPLATE_KINDS = frozenset({
-    *_cs().proxy___ROLE_TEMPLATE_KINDS, "vrf", "vr", "routing_instance", "route_map", _cs()._NXOS_ACL,
-    "ipv4_neighbor", "ipv6_neighbor", _cs()._NXOS_IMAGE, "fabric_engine_port", "fabric_engine_vrf",
-    "fabric_engine_vlan", "fabric_engine_mlt", "fabric_engine_account", "fabric_engine_syslog_host"})
+    "vrf", "vr", "routing_instance", "route_map", "ipv4_neighbor", "ipv6_neighbor",
+}).union(_cs().TEMPLATE_KINDS, _extreme.TEMPLATE_KINDS)
 
 _OTHER_TOOLS = frozenset({"triage_port", *_cs().proxy___OTHER_TOOLS})
 
@@ -247,7 +243,6 @@ _TRIAGE_PORT = {**_extreme.TRIAGE_PORT, **_ar._TRIAGE_PORT}
 _WIFI_TRIAGE_PROFILES = (*_costs.WIFI_TRIAGE_PROFILES, *_ruckus.WIFI_TRIAGE_PROFILES,
                          *_cs().proxy___WIFI_TRIAGE_PROFILES(_declarations))
 _LEASE_PROFILES = (*_costs.LEASE_PROFILES, *_extreme.LEASE_PROFILES)
-_LISTED_SLOT_KINDS = (*_costs.LISTED_SLOT_KINDS, *_ruckus.LISTED_SLOT_KINDS)
 _proxy_tools = _family.proxy_tools
 _tables = contract.compose_tools(overview.ARGUMENTS, _proxy_tools.FAMILY, _ROLE_TOOLS)
 SSH_TOOLS = _tables.SSH_TOOLS
@@ -262,8 +257,6 @@ TRIAGE_FLOW_READS = _proxy_tools.TRIAGE_FLOW_READS
 TRIAGE_VPN_READS = _proxy_tools.TRIAGE_VPN_READS
 TRIAGE_SLB_RATE_COST = _proxy_tools.TRIAGE_SLB_RATE_COST
 TRIAGE_SLB_REQUIRED_QUERIES = _proxy_tools.TRIAGE_SLB_REQUIRED_QUERIES
-SAFE_FORTIADC_OBJECT_VALUE = _slots.SAFE_FORTIADC_OBJECT_VALUE
-_canonical_fortios_interface = _slots.canonical_fortios_interface
 
 
 def __getattr__(name):
@@ -461,6 +454,11 @@ def _read_command(platform, section, include_all, defaults):
     if command is not None:
         return command
     return _family.os_read_command(section, include_all, defaults, configuration=configuration)
+
+
+def _secondary_vlan_query(profile):
+    return (_cs().secondary_vlan_query(profile) or _ar.secondary_vlan_query(profile)
+            or _extreme.secondary_vlan_query(profile))
 
 
 def _config_diff_mode(args):
@@ -723,8 +721,7 @@ class Proxy:
         entry = self._device(entries, alias)
         section = self._section(entry, None)
         names = (entry.credential,) + ((section.snmp_credential,) if section.snmp_credential else ())
-        if section.fortios_rest_credential:
-            names += (section.fortios_rest_credential,)
+        names += _plan.credential_names(section)
         vault = self._vault(names)
         section = self._section(entry, self._credential_kinds(vault))
         self._check_resolvers(section, policy)
@@ -816,16 +813,7 @@ class Proxy:
             envelope["snmp_usm"] = dict(usm)
         if getattr(section, "tls_ca_certificate", None) is not None:
             envelope["tls_ca_certificate"] = section.tls_ca_certificate
-        if (tool == "tls_probe" or (tool == "ssh_read" and section.catalog_platform() in _costs.CERTIFICATE_PLATFORMS
-                                   and "certificate_inventory" in section.enabled_queries)
-                ) and getattr(section, "fortios_rest_certificate_sha256", None):
-            envelope["fortios_rest_certificate_sha256"] = section.fortios_rest_certificate_sha256
-            envelope["fortios_rest_port"] = section.fortios_rest_port
-        if rest_token is not None:
-            envelope.update(fortios_rest_token=rest_token,
-                            fortios_rest_port=section.fortios_rest_port,
-                            fortios_rest_certificate_sha256=section.fortios_rest_certificate_sha256,
-                            fortios_rest_rate_limit=section.rate_limit)
+        envelope.update(_plan.rest_context(tool, section, rest_token))
         raw = json.dumps(envelope, separators=(",", ":")).encode()
         return urlsafe_b64encode(raw).decode().rstrip("=")
 
@@ -857,8 +845,7 @@ class Proxy:
                 catalog_platform=CATALOG_PLATFORM_FILTER, platform_map=PLATFORM_MAP,
                 config_branch=lambda name, args: _config_branch(name, args, options),
                 config_diff_mode=_config_diff_mode,
-                snapshot_aliases=lambda name, args: (name == "base_snapshot" and args.get(name) == "baseline"
-                                                     and args.get("platform") not in _ruckus.CONFIG_PLATFORMS),
+                snapshot_aliases=_ruckus.snapshot_aliases,
                 family_checks=(lambda name, args: _options.validate(name, args, options),
                                lambda name, args: cls._validate_role_arguments(name, args, switch_profile)),
                 custom_limit_tools=_options.CUSTOM_LIMIT_TOOLS)
@@ -931,10 +918,8 @@ class Proxy:
                 # FortiGate lag takes the enrolled aggregate as interface; the target-level check below decides.
                 interface = normalized.get('interface') if table not in ('interface_errors', 'lag', 'stp_port') and not (
                     table in ('interface', 'port_vlan') and normalized.get('managed_switch') is not None) else None
-                candidate_matches = _ar._validate_role_arguments(table, interface, normalized)
-                guessed = ('exos' if table in ('poe_budget', 'poe_port', 'optics_port', 'port_utilization', 'port_packets', 'lacp_member')
-                           else 'arista_eos' if candidate_matches
-                           else _cs().guess_platform(table, normalized))
+                table_profile = _ar.guess_platform(table, interface, normalized)
+                guessed = _extreme.guess_platform(table) or table_profile or _cs().guess_platform(table, normalized)
                 candidates = [guessed, *_cs().table_candidates(table, guessed)]
                 if table == 'dhcp_binding':
                     candidates.extend(_costs.LEASE_PROFILES)
@@ -1106,7 +1091,7 @@ class Proxy:
             except ValueError as exc:
                 if field := _SWITCH_ROUTING_SELECTOR_ERRORS.get(str(exc)):
                     raise argument_error(field, str(exc)) from None
-                if re.search(r'\bvr\b', str(exc)):  # EXOS vr; NX-OS vrf errors keep their own handling
+                if _extreme.vr_error(str(exc)):
                     raise argument_error('vr', str(exc)) from None
                 if 'managed_switch' in str(exc):
                     raise argument_error('managed_switch', str(exc)) from None
@@ -1180,7 +1165,8 @@ class Proxy:
                     parameters[name], slot["kind"], lookup_only=slot.get("lookup_only", False))
                 or not (_lookup_enrolled(parameters[name], LOOKUP_SLOT_KINDS[slot["kind"]], section.read_inventory)
                         if slot["kind"] in LOOKUP_SLOT_KINDS else
-                        slot["inventory"] in (None, "literal") or slot["kind"] in _LISTED_SLOT_KINDS
+                        slot["inventory"] in (None, "literal") or _slots.verified_by_listing(slot["kind"])
+                        or _ruckus.verified_by_listing(slot["kind"])
                         or enrolled_interface(parameters[name], slot["kind"], listed(slot["inventory"])))
             ]
             if refused:
@@ -1289,7 +1275,7 @@ class Proxy:
             # reserves MAC/LLDP, optional port stats and two VLAN reads; only
             # edge candidates consume auxiliary reads, after all MAC tables.
             from netops_helper.locate import name_reads, selector
-            from netops_helper.port_vlan import BINDINGS, CAMPUS
+            from netops_helper.port_vlan import BINDINGS
             profile = section.catalog_platform()
             trunk_reads = _costs.locate_trunk_reads(profile, section)
             name_reads_cost = 0
@@ -1298,14 +1284,12 @@ class Proxy:
                 if kind == 'hostname':
                     name_reads_cost = sum(1 for _ in name_reads(section, value))
             ap_reads = _cs().ap_read_cost(profile, section, c9800_location)
-            vlan_reads = (1 + (profile in CAMPUS or profile in _extreme.SWITCH_ENGINE_PROFILES)) if BINDINGS.get(profile) in section.enabled_queries else 0
-            # A usable REST token adds the Wi-Fi step's three possible GETs (client,
-            # managed_ap, device query) under the same caps.
-            return min(LOCATE_MAX_READS, section.rate_limit["requests"], 7 + (profile in _extreme.SWITCH_ENGINE_PROFILES) + vlan_reads + ap_reads
-                       + _costs.locate_switch_reads(profile, section)
-                       + trunk_reads + name_reads_cost + (3 if rest_token else 0))
+            vlan_reads = (1 + (_secondary_vlan_query(profile) is not None)
+                          if BINDINGS.get(profile) in section.enabled_queries else 0)
+            return min(LOCATE_MAX_READS, section.rate_limit["requests"],
+                       7 + _extreme.locate_extra_reads(profile) + vlan_reads + ap_reads
+                       + _plan.locate_extra_reads(profile, section, rest_token) + trunk_reads + name_reads_cost)
         if tool == "switch_read" and section is not None and args is not None:
-            from netops_helper.port_vlan import CAMPUS
             profile, table = section.catalog_platform(), args.get('table')
             from netops_helper.tables import MANAGED_COSTS, MANAGED_READERS, managed_sources
             from netops_helper.clients.capture import lease_selectors
@@ -1321,7 +1305,7 @@ class Proxy:
             if cost is not None:
                 return cost
             if table == 'port_vlan':
-                secondary = 'interfaces' if profile in CAMPUS else 'ports' if profile in _extreme.SWITCH_ENGINE_PROFILES else None
+                secondary = _secondary_vlan_query(profile)
                 voice = _cs().voice_read(profile, args, section)
                 return 1 + (secondary is not None and secondary in section.enabled_queries) + voice
             if table == "interface_errors":
@@ -1340,7 +1324,7 @@ class Proxy:
                 args.get("base_snapshot"), args.get("other_snapshot")) == ("startup", "running"):
             if (cost := _STARTUP_DIFF_READS.get(args.get("platform"))) is not None:
                 return cost
-        return authorize.default_cost(tool, TRIAGE_READS, _costs.rest_surcharge(tool, rest_token))
+        return authorize.default_cost(tool, TRIAGE_READS, _costs.rest_surcharge(tool, rest_token, section))
 
     def _overview_cost(self, spec, entry, section, token):
         with _proxy_errors():

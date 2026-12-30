@@ -72,9 +72,9 @@ def eligibility(runtime, device, request, index):
     # Use the cycle dispatch of Admin MCP to find the one-shot actions that a changeset excludes.
     from netops_admin.mcp_server import _cycle
 
-    if device.platform == "fabric_engine":
-        raise refuse("changeset_step_not_returnable",
-                     "Fabric Engine requires standalone safeguard and persistence approvals", index=index)
+    extreme = plugin_host.family_layer("exos", "plan.profile_rules_extreme")
+    extreme.check_changeset(device.platform, index)
+    fortinet = plugin_host.family_layer("fortios", "plan.changeset")
 
     batch = isinstance(request, ProfileBatch)
     for i, item in enumerate(request.changes if batch else (request,), 1):
@@ -86,22 +86,21 @@ def eligibility(runtime, device, request, index):
         if (item.op in STEP_UNSUPPORTED_OPS or item.table in STEP_UNSUPPORTED_KINDS or action is not None
                 or (profile and profile.action is not None) or writes_secret):
             raise refuse("changeset_step_unsupported", "This operation cannot be a changeset step", index=at)
-        if device.platform in ("fortios", "fortiadc"):
+        if fortinet.checks_step(device.platform):
             plugin_host.exports("changeset", device.platform).eligibility(device.platform, item.table, item.op, at)
-        running_only = ((device.platform == "exos" and item.table in execute._adapters()[device.platform].RUNNING_ONLY)
-                        or registry.layer(Family.CISCO, "adapter.acli").changeset_model__eligibility(device, item))
-        if running_only:
+        if (extreme.running_only(device.platform, item.table,
+                                 running_tables=lambda: execute._adapters()[device.platform].RUNNING_ONLY)
+                or registry.layer(Family.CISCO, "adapter.acli").changeset_model__eligibility(device, item)):
             raise refuse("changeset_step_not_returnable", "This table has no supported persistent return", index=at)
 
 
 def inverse(device, request, plan, before_text):
     original = {"change_id": "0" * 32, "device": device.name, "kind": "change", "status": "finished",
                 "result": "confirmed", "plan": plan}
-    if device.platform == "ruckus" and family_ruckus.planning().writes_passphrase(plan):
-        raise Rejected(["a WLAN passphrase cannot be returned"], reason_codes=[OUTSIDE_PROFILE])
+    family_ruckus.planning().check_changeset_inverse(device.platform, plan)
     opposite, _ = execute.undo_request(original, "Validate changeset inverse")
-    manual_policy_uuid = (device.platform != "fortios"
-                          or plugin_host.exports("changeset").inverse_manual_policy_uuid(plan))
+    fortinet = plugin_host.family_layer("fortios", "plan.changeset")
+    manual_policy_uuid = fortinet.inverse_manual_policy_uuid(plan, platform=device.platform)
     if isinstance(request, ProfileBatch):
         batch, predicted = engine.build_batch(
             device.platform, before_text.encode("utf-8"), request, plan["firmware"], device.protected,
@@ -115,7 +114,7 @@ def inverse(device, request, plan, before_text):
         returned, _ = engine.build_batch(
             device.platform, predicted.encode("utf-8"), opposite, plan["firmware"], device.protected,
             device=device.name, undo_plan=plan, manual_policy_uuid=manual_policy_uuid)
-        commands_fit = returned["batch_steps"] if device.platform == "fortios" else [returned]
+        commands_fit = fortinet.inverse_commands(device.platform, returned)
     else:
         predicted = prediction.snapshot_after(before_text, plan)
         returned = engine.build_plan(

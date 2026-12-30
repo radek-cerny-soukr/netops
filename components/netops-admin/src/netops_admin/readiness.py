@@ -27,14 +27,18 @@ WARNING = privileges.WARNING
 UNVERIFIED = privileges.UNVERIFIED
 ADVISORY = (OK, WARNING, UNVERIFIED)
 RIGHTS = ("write account rights", "check account rights")
-IDENTITY_PROBES = {"fortios": ("firewall address", "all"), "exos": ("vlan", "Default"), **_eos.readiness__IDENTITY_PROBES,
-                   **_cs.readiness__IDENTITY_PROBES,
-                   **_junos.readiness__IDENTITY_PROBES,
-                   "fortiadc": ("system status", "hostname"),
-                   # Unleashed has no built-in WLAN: "*" asks only that the check account reads the WLAN listing
-                   "ruckus": ("wlan", "*")}
-RIGHTS_CHECKS = {"fortios": (lambda access, firmware: privileges.fortios_write(access, firmware), privileges.fortios_check),
-                 "fortiadc": (lambda access, firmware: privileges.fortiadc_write(access), privileges.fortiadc_check)}
+_profile_rules = plugin_host.family_layer("fortios", "plan.profile_rules_fortinet")
+_wireless = plugin_host.family_layer("ruckus", "adapter.dispatch_ruckus")
+_first, _last = _profile_rules.readiness__identity_probes()
+IDENTITY_PROBES = {**_first, **_extreme.readiness__IDENTITY_PROBES, **_eos.readiness__IDENTITY_PROBES,
+                   **_cs.readiness__IDENTITY_PROBES, **_junos.readiness__IDENTITY_PROBES,
+                   **_last, **_wireless.readiness__IDENTITY_PROBES}
+RIGHTS_CHECKS = _profile_rules.readiness__rights_checks(
+    fortios_write=lambda access, firmware: privileges.fortios_write(access, firmware),
+    fortios_check=privileges.fortios_check,
+    fortiadc_write=lambda access: privileges.fortiadc_write(access),
+    fortiadc_check=privileges.fortiadc_check,
+)
 
 
 def _report_action(action):
@@ -206,7 +210,7 @@ def oneshot_report(runtime, device, *, enrolling=False):
                 def verified():
                     accounts = admin_accounts.observe(runtime, adapter, access, device, text)
                     admin_accounts.check_baseline(runtime, device, accounts, preview=True)
-                    _identity(adapter, access, *IDENTITY_PROBES["fortios"])
+                    _identity(adapter, access, *_profile_rules.readiness__oneshot_probe(IDENTITY_PROBES))
                     fingerprint, paths = enrollment.verify_oneshot(runtime, device, access, text, accounts, firmware)
                     return accounts, fingerprint, paths
 

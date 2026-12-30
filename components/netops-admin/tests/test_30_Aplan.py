@@ -116,13 +116,16 @@ def test_input(steps, monkeypatch):
     selected.profile = Mock(table="table", ops=("update",), protected_keys=())
     monkeypatch.setattr(profiles, "profile_operation", lambda *args, **kwargs: selected)
     monkeypatch.setattr(oneshot, "kind", lambda *args: None)
-    steps.xt.PLATFORMS = ()
+    steps.xt.mark_snapshot.return_value = None
     steps.cs.EXEC_ACTIONS = ("special",)
     for vendor in (steps.ar, steps.ju, steps.xt, steps.cs):
         vendor.scoped.return_value = vendor.port_action.return_value = False
     steps.ft.guarded.return_value = steps.xt.guarded.return_value = set()
     steps.cs.own_entries.return_value = True
     engine_build_input.read_input(p)
+    assert p.snapshot is steps.ft.check_vdom.return_value
+    steps.ft.check_vdom.assert_called_once_with(p, engine.decode_snapshot.return_value, fortios=engine.fortios)
+    steps.xt.mark_snapshot.assert_called_once_with(p, observed_model=engine_build_input.firmware_warnings.observed_model)
     assert p.entries is steps.cs.entries.return_value
     assert order(steps) == [
         "ru.bind_modules", "xt.bind_modules", "ft.bind_modules", "ft.check_request", "ft.public_snapshot",

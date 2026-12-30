@@ -46,7 +46,6 @@ from netops_core.host import (
 
 from . import errors
 from .errors import SnapshotRejected
-from .slots import ONESHOT_ACTIONS
 
 if TYPE_CHECKING:
     from netops_core.registry import Registry
@@ -67,9 +66,7 @@ ERROR_PAIRS = (("plan.exos", "NotInlinePower", errors.NotInlinePower),)
 
 def _error_class(layer_name: str, member: str) -> type[BaseException]:
     """Resolve a plugin exception lazily when converting an ERROR_PAIRS entry."""
-    from netops_core.registry import layer
-
-    return getattr(layer(api.Family.EXTREME, layer_name), member)
+    return getattr(_xt_module(layer_name), member)
 
 
 def _copy_codes(converted, error):
@@ -388,10 +385,28 @@ def registry() -> Registry:
 
 # The Admin sees each Extreme write module and secret grammar as one ConvertingObject.
 XT_WRITE_LAYERS = ("adapter", "plan")
-XT_SECRET_SYNTAX = {"exos": "disclosure.secret_syntax_exos", "fabric_engine": "disclosure.voss"}
 _XT_OBJECTS: dict[str, ConvertingObject] = {}
 # The write modules of the other plugins, one ConvertingObject per family and module name.
 _FAMILY_OBJECTS: dict[tuple[api.Family, str], ConvertingObject] = {}
+
+
+def _xt_bindings():
+    from netops_core.registry import layer
+
+    return layer(api.Family.EXTREME, "adapter.bindings")
+
+
+def __getattr__(name: str):
+    """Keep the former grammar lookup available without loading Extreme at startup."""
+    if name == "XT_SECRET_SYNTAX":
+        return _xt_bindings().GRAMMAR_LAYERS
+    raise AttributeError(name)
+
+
+def _ft_actions():
+    from netops_core.registry import layer
+
+    return layer(api.Family.FORTINET, "adapter.actions")
 
 
 def xt_layer(name: str) -> ModuleType | ConvertingObject:
@@ -400,13 +415,17 @@ def xt_layer(name: str) -> ModuleType | ConvertingObject:
 
     Adapter and plan modules and the secret grammars come as stable objects (`xt_write_object`): plugin errors
     of their functions leave as Admin errors. Other modules come unchanged."""
+    return _xt_object(name, _xt_module(name))
+
+
+def _xt_module(name: str) -> ModuleType:
     from netops_core.registry import layer
 
-    return _xt_object(name, layer(api.Family.EXTREME, name))
+    return layer(api.Family.EXTREME, name)
 
 
 def _xt_object(name: str, module: ModuleType) -> ModuleType | ConvertingObject:
-    if name.partition(".")[0] in XT_WRITE_LAYERS or name in XT_SECRET_SYNTAX.values():
+    if name.partition(".")[0] in XT_WRITE_LAYERS or name in _xt_bindings().GRAMMAR_LAYERS.values():
         return xt_write_object(name, module)
     return module
 
@@ -417,10 +436,10 @@ def xt_write_object(name: str, module: ModuleType) -> ConvertingObject:
     if found is None:
         view = ConvertingObject(module, to_role, to_api=to_api, host=host, role=Role.ADMIN)
         # Expose the same grammar through the save adapter and secret_syntax without changing the plugin module.
-        if name == "adapter.exos_save":
-            view.exos_syntax = xt_write_object(XT_SECRET_SYNTAX["exos"], module.exos_syntax)
-        elif name == "adapter.fabric_engine_save":
-            view.voss = xt_write_object(XT_SECRET_SYNTAX["fabric_engine"], module.voss)
+        binding = _xt_bindings().SAVE_GRAMMARS.get(name)
+        if binding is not None:
+            attribute, grammar = binding
+            setattr(view, attribute, xt_write_object(grammar, getattr(module, attribute)))
         found = _XT_OBJECTS.setdefault(name, view)
     return found
 
@@ -541,8 +560,7 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
         raise _refused(platform) from None
     # Bind an explicit runtime before opening the host. Ownership is checked once in pin.
     if (isinstance(request, (api.Preview, api.Apply, api.Undo, Pair))
-            or os == "fortios" and name in ONESHOT_ACTIONS
-            and isinstance(request, exports("exec_fortios").CycleCall)):
+            or isinstance(request, _ft_actions().cycle_request_types(os, name))):
         if runtime is None and request.runtime is None:
             raise api.MissingOperation(operation)
         if runtime is not None:
@@ -554,8 +572,8 @@ def plugin_call(name: str, platform: str, request: object = None, *, target: str
     with converting(host_supplier=lambda: current):
         with view.pin(operation, nullcontext(resources), model=model, version=version, build=build) as invoke:
             result = invoke(request)
-    if name == "secret_syntax" and os in XT_SECRET_SYNTAX:
-        return xt_write_object(XT_SECRET_SYNTAX[os], result)
+    if name == "secret_syntax" and (grammar := _xt_bindings().GRAMMAR_LAYERS.get(os)):
+        return xt_write_object(grammar, result)
     return ConvertingObject(result, to_role) if isinstance(result, (ModuleType, SimpleNamespace)) else result
 
 
@@ -585,10 +603,13 @@ def exports(name, platform="fortios"):
 
 
 def profile_files():
-    for platform in ("fortios", "fortiadc"):
+    from netops_core.registry import profile_systems
+
+    operations, plans = profile_systems()
+    for platform in operations:
         for filename, table, path in native("profile_files", platform):
             yield filename, platform, table, path
-    for os in ("arista_eos", "juniper_junos", *CISCO_SYSTEMS):
+    for os in plans:
         bindings = family_layer(os, "plan.bindings")
         if bindings is not None:
             for filename, path in bindings.profile_files(os):
@@ -604,22 +625,19 @@ def _operation(access):
 
 
 def operation_host(name, platform):
-    if name == "actions.read_fortios_poe":
+    service = _ft_actions().operation_service(name, platform)
+    if service == "access":
         current = host()
         access = SimpleNamespace(**vars(current.access))
         access.operation = _operation
         return SimpleNamespace(**{**vars(current), "access": access})
-    if platform == "fortiadc" and name in (
-            "execution", "exec_fortiadc.plan_prechecks", "fortiadc_snmp.require_discovery",
-            "fortiadc_snmp.prove_credentials", "compensation.adc_inverse_check",
-            "compensation.adc_snmp_inverse_check", "compensation.adc_snmp_restored_check",
-            "undo.compensating_snmp_delete_refusal", "undo.compensating_snmp_create_refusal"):
+    if service == "snmp":
         from .fortinet_execution import snmp_library
         return SimpleNamespace(**vars(host()), snmp=snmp_library())
-    if name == "certificate-import":
+    if service == "crypto":
         from .fortinet_execution import crypto
         return SimpleNamespace(**vars(host()), crypto=crypto())
-    if name in ("backup", "backup-unseal", "fortios-restore"):
+    if service == "backup":
         current = host()
         return SimpleNamespace(**vars(current), aesgcm=current.aesgcm, invalid_tag=current.invalid_tag, ssh_identity=None)
     return host()

@@ -13,14 +13,17 @@ hidden whole by the projection (a 1.0.17 allowlist hid a line with a secret whol
 
 from __future__ import annotations
 
-import re
+from functools import cached_property
+from threading import Lock
 from types import SimpleNamespace
 
+from netops_core import registry
+from netops_core.api import Family
 from netops_core.disclosure.strict_markers import (  # noqa: F401  (re-exported)
     CLASS_MARKERS, EXTRA_PLACEHOLDERS, LOG_BODY, OPAQUE_LINE, PLACEHOLDERS, REDACTED_FIELD, UNNAMED_SECTION, WITHHELD,
     MarkerRegistry, contains_placeholder, is_placeholder_line, withheld_line,
 )
-from netops_core.platforms import PLATFORMS
+from netops_core.platforms import MANIFEST, PLATFORMS
 
 # Exact marker strings of the 1.0.17 allowlist redactors, per marker family.  The values must stay byte-equal
 # to the released strings: stored version 1 records carry them.
@@ -29,14 +32,39 @@ EXOS_MARKER = "<UNVERIFIED:exos-opaque-line>"
 JUNOS_MARKER = "<UNVERIFIED:juniper-junos-opaque-line>"
 FORTI_UNCLASSIFIED = "<UNVERIFIED:unclassified-field>"
 FORTI_UNSUPPORTED = "<UNVERIFIED:unsupported-format>"
-# An edit name outside the public edit sections: 1.0.17 wrote "edit " and the unclassified field marker.
-FORTI_EDIT = "edit " + FORTI_UNCLASSIFIED
 RUCKUS_WITHHELD = WITHHELD
 RUCKUS_UNNAMED_SECTION = UNNAMED_SECTION
 FABRIC_REDACTED = REDACTED_FIELD
 
 
-def _tables(cs):
+class _Layers:
+    """Resolve declarations individually, including before a role has started."""
+
+    @cached_property
+    def arista(self):
+        return registry.layer(Family.ARISTA, "disclosure.marker_rules")
+
+    @cached_property
+    def juniper(self):
+        return registry.layer(Family.JUNIPER, "disclosure.marker_rules")
+
+    @cached_property
+    def fortinet(self):
+        return registry.layer(Family.FORTINET, "disclosure.marker_rules")
+
+    @cached_property
+    def ruckus(self):
+        return registry.layer(Family.RUCKUS, "disclosure.marker_rules")
+
+    @cached_property
+    def cisco(self):
+        return registry.layer(Family.CISCO, "disclosure.kmask")
+
+
+_layers = _Layers()
+
+
+def _tables(cs, FORTI_EDIT=None):
     MARKERS_1_0_17 = {
         **(cs.MARKERS_1_0_17 if cs else {}),
         "arista-eos": (EOS_MARKER,),
@@ -73,35 +101,21 @@ def _tables(cs):
         "juniper-junos": JUNOS_MARKER,
     }
 
-    # Families whose 1.0.17 projection kept one leading space before the marker of an indented line (the IOS
-    # redactor also took a tab for indentation).
-    _INDENTED = {**(cs._INDENTED if cs else {}), "arista-eos": (" ",)}
+    if cs is None:
+        # The isolated registry gets this entry from the same layer as the edit marker.
+        MARKERS_1_0_17.pop("forti")
+    return SimpleNamespace(MARKERS_1_0_17=MARKERS_1_0_17, FAMILIES=FAMILIES, _LINE_MARKERS=_LINE_MARKERS,
+                           _INDENTED={}, _V1_LINES={})
 
-    # Whole lines of a stored version 1 record that a 1.0.17 allowlist emitted in place of hidden content.
-    _V1_LINES = {
-        **(cs._V1_LINES if cs else {}),
-        "arista-eos": (" " + re.escape(EOS_MARKER),),
-        "juniper-junos": (r"[+-] " + re.escape(JUNOS_MARKER),),
-        "forti": (r"[ \t]*" + re.escape(FORTI_EDIT),
-                  r"[ \t]*set [^ \t]+ (?:" + re.escape(FORTI_UNCLASSIFIED) + "|" + re.escape(FORTI_UNSUPPORTED) + ")"),
-        "ruckus-unleashed": (re.escape(RUCKUS_WITHHELD) + r" [^\r\n]+",),
-    }
 
-    # The 1.0.17 marker families as a Core marker registry (the tables are kept by reference).
-    REGISTRY = MarkerRegistry(
-        MARKERS_1_0_17, FAMILIES, line_markers=_LINE_MARKERS, indented=_INDENTED, v1_lines=_V1_LINES,
-        diff_prefixes={"juniper-junos": ("+ ", "- ")}, value_prefixes=("edit ",),
-    )
-    return SimpleNamespace(
-        MARKERS_1_0_17=MARKERS_1_0_17, FAMILIES=FAMILIES, _LINE_MARKERS=_LINE_MARKERS,
-        _INDENTED=_INDENTED, _V1_LINES=_V1_LINES, REGISTRY=REGISTRY,
-    )
+_local = _current = _tables(None)
+_owners = {key: MANIFEST[platform].vendor for platform, key in _local.FAMILIES.items()}
 
 
 class _LocalTable(dict):
     """Serve individual local entries during isolated imports, e.g. Forti's own registry.
 
-    A missing key or enumeration (including JSON for the layer id) needs all families.
+    Enumeration (including JSON for the layer id) needs all families.
     The complete registry then uses ordinary dictionaries for all subsequent reads.
     """
 
@@ -112,16 +126,23 @@ class _LocalTable(dict):
     def _all(self):
         return getattr(_complete().REGISTRY, self.field)
 
+    def _lookup(self, key):
+        # Only Cisco supplies platform and marker names outside the static schema.
+        owner = _owners.get(key)
+        if owner is None:
+            return getattr(_layers.cisco, self.field, {})
+        return getattr(getattr(_layers, owner, None), self.field, {})
+
     def __missing__(self, key):
-        return self._all()[key]
+        return self._lookup(key)[key]
 
     def get(self, key, default=None):
         if super().__contains__(key):
             return self[key]
-        return self._all().get(key, default)
+        return self._lookup(key).get(key, default)
 
     def __contains__(self, key):
-        return super().__contains__(key) or key in self._all()
+        return super().__contains__(key) or key in self._lookup(key)
 
     def __iter__(self):
         return iter(self._all())
@@ -139,10 +160,24 @@ class _LocalTable(dict):
         return self._all().values()
 
 
-_local = _current = _tables(None)
-REGISTRY = _local.REGISTRY
-for _field in ("family_markers", "families", "line_markers", "indented", "v1_lines"):
-    setattr(REGISTRY, _field, _LocalTable(_field, getattr(REGISTRY, _field)))
+class _Registry(MarkerRegistry):
+    """Keep global statement prefixes lazy until a value is actually projected."""
+
+    def __init__(self):
+        self.families = _LocalTable("families", _local.FAMILIES)
+        self.line_markers = _LocalTable("line_markers", _local._LINE_MARKERS)
+        self.family_markers = _LocalTable("family_markers", _local.MARKERS_1_0_17)
+        self.indented = _LocalTable("indented", {})
+        self.v1_lines = _LocalTable("v1_lines", {})
+        self.diff_prefixes = _LocalTable("diff_prefixes", {})
+
+    @cached_property
+    def value_prefixes(self):
+        return _layers.fortinet.VALUE_PREFIXES
+
+
+REGISTRY = _Registry()
+_publish = Lock()
 
 
 def _complete():
@@ -150,22 +185,40 @@ def _complete():
     if _current is not _local:
         return _current
 
-    from netops_core import registry
-    from netops_core.api import Family
-
-    cs = registry.layer(Family.CISCO, "disclosure.kmask")
-    tables = _tables(cs)
+    cs = _layers.cisco
+    tables = _tables(cs, _layers.fortinet.EDIT)
     tables.IOS_MARKER = cs.IOS_MARKER
     tables.NXOS_MARKER = cs.NXOS_MARKER
-    # Keep the registry object held by the callers that imported it before first use.
-    vars(REGISTRY).update(vars(tables.REGISTRY))
-    _current = tables
-    return tables
+    tables._INDENTED = {**cs._INDENTED, **_layers.arista.indented}
+    tables._V1_LINES = {
+        **cs._V1_LINES,
+        **_layers.arista.v1_lines,
+        **_layers.juniper.v1_lines,
+        **_layers.fortinet.v1_lines,
+        **_layers.ruckus.v1_lines,
+    }
+    tables.REGISTRY = MarkerRegistry(
+        tables.MARKERS_1_0_17, tables.FAMILIES, line_markers=tables._LINE_MARKERS, indented=tables._INDENTED,
+        v1_lines=tables._V1_LINES, diff_prefixes=_layers.juniper.diff_prefixes,
+        value_prefixes=_layers.fortinet.VALUE_PREFIXES,
+    )
+    # Never hold the lock across plugin imports. Concurrent first readers must
+    # all see the same tables, including callers already holding REGISTRY.
+    with _publish:
+        if _current is _local:
+            vars(REGISTRY).update(vars(tables.REGISTRY))
+            _current = tables
+        return _current
+
+
+_legacy = SimpleNamespace(FORTI_EDIT=lambda: _layers.fortinet.EDIT)
 
 
 def __getattr__(name):
     if name in vars(_current) or name in ("IOS_MARKER", "NXOS_MARKER"):
         return getattr(_complete(), name)
+    if name in vars(_legacy):
+        return getattr(_legacy, name)()
     raise AttributeError(name)
 
 

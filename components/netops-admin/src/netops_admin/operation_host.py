@@ -140,10 +140,14 @@ def checked_request(operation, kind, target, runtime, call):
     if spec is None or spec.admin is None:
         raise MissingOperation(operation)
     if operation.name in ONESHOT_ACTIONS:
-        adapter = plugin_host.exports("exec_fortios")
-        if operation.os != "fortios" or type(call) is not adapter.CycleCall:
+        bindings = plugin_host.family_layer("fortios", "adapter.bindings")
+        cycle = bindings.cycle_binding(operation.os, operation.name)
+        if cycle is None:
             raise MissingOperation(operation)
-        binding = _Target(operation, spec.admin, kind, adapter.TABLES[operation.name], "update")
+        types, table, op = cycle
+        if not any(type(call) is accepted for accepted in types):
+            raise MissingOperation(operation)
+        binding = _Target(operation, spec.admin, kind, table, op)
         if runtime is not None:
             call = replace(call, runtime=runtime)
         binding.check_device(call.runtime, target, call.request)
@@ -184,65 +188,51 @@ def _target(os: str, key: str, kind: CapabilityKind, name: str, factory=_Target)
         raise ValueError(f"malformed Admin operation: {name}")
     if pair:
         fabric_engine_fabric = plugin_host.xt_layer("plan.fabric_engine_fabric")
-        if os != "fabric_engine" or table not in fabric_engine_fabric.PAIR_PROFILES:
+        if not fabric_engine_fabric.supports_pair(os, table):
             raise ValueError(f"pair binding outside the Fabric Engine pair profiles: {name}")
     return factory(operation, key, kind, table, op, undo, pair)
 
 
-def _check_step(operation, target, arguments):
-    """Check explicit targets of steps that receive a device or journal record as keyword arguments."""
-    name = operation.name
-    if name == "actions.read_fortios_poe":
-        if arguments.get("device_name") != target:
-            raise MissingOperation(operation)
-        return
+def _check_step(operation, target, arguments, step):
+    """Validate a declared target without passing unchecked arguments to the adapter."""
     binding = _Target(operation, MANIFEST[operation.os].admin, CapabilityKind.STEP_ADAPTER)
+    if operation.os != step.os:
+        binding.refuse()
+    if step.named_target is not None:
+        if arguments.get(step.named_target) != target:
+            binding.refuse()
+        return
     runtime = arguments.get("runtime")
-    certificate = name in ("certificate-import", "certificate-import.recover")
-    if certificate:
-        # The certificate handler owns platform rejection and interrupted imports after device replacement.
+    if step.inventory_object:
+        # The handler owns platform rejection and interrupted imports after device replacement.
         if arguments.get("device") is not binding.inventory_device(runtime, target):
             binding.refuse()
-        if name == "certificate-import":
+        if step.op is None:
             return
     else:
         binding.device(runtime, target)
     record = arguments.get("record")
     plan = record.get("plan") if isinstance(record, dict) else None
     if (not isinstance(plan, dict) or record.get("device") != target or plan.get("device", target) != target
-            or (not certificate and plan.get("platform") != binding.key)):
+            or (not step.inventory_object and plan.get("platform") != binding.key)):
         binding.refuse()
-    if name == "certificate-import.recover":
-        certificates = plugin_host.exports("fortiadc_certificate_import", "fortiadc")
-        if (record.get("kind") != certificates.KIND or plan.get("table") != certificates.CERT_TABLE
-                or plan.get("op") != "create"):
-            binding.refuse()
-        return
-    if name == "clear.execute_fortios_clear":
-        fortios = plugin_host.exports("fortios")
-        if (plan.get("table"), plan.get("op")) != (fortios.SESSION_TABLE, "clear"):
-            binding.refuse()
-        clear_target = arguments.get("target")
-        if (not isinstance(clear_target, fortios.SessionTarget)
-                and getattr(clear_target, "table", None) != fortios.SESSION_TABLE):
-            binding.refuse()
-        return
-    table = getattr(arguments.get("target"), "table", None)
-    if name == "exec_fortiadc.run_device_action":
-        tables = (plugin_host.exports("fortiadc_maintenance", "fortiadc").TABLES
-                  | plugin_host.exports("fortiadc_ha_action", "fortiadc").TABLES)
-        op = "execute"
-    else:
-        tables = plugin_host.exports("fortiadc_counter_actions", "fortiadc").TABLES
-        op = "clear"
-    if table not in tables or (plan.get("table"), plan.get("op")) != (table, op):
+    if step.record_kind is not None and record.get("kind") != step.record_kind:
         binding.refuse()
+    table = plan.get("table")
+    if not isinstance(table, str) or table not in step.tables or plan.get("op") != step.op:
+        binding.refuse()
+    if not step.inventory_object:
+        actual = arguments.get("target")
+        if step.native_target is not None and isinstance(actual, step.native_target):
+            return
+        if getattr(actual, "table", None) != table:
+            binding.refuse()
 
 
-_TARGETED_STEPS = frozenset((
-    "certificate-import", "certificate-import.recover", "actions.read_fortios_poe",
-    "clear.execute_fortios_clear", "exec_fortiadc.run_counter_action", "exec_fortiadc.run_device_action",
-))
+def _direct_undo(os):
+    """These handlers would otherwise look up the checked journal entry again."""
+    return (plugin_host.family_layer("linux", "adapter.undo_linux").direct_undo(os)
+            or plugin_host.family_layer("ruckus", "adapter.undo_ruckus").direct_undo(os))
 
 
 class AdminRegistry(Registry):
@@ -257,9 +247,11 @@ class AdminRegistry(Registry):
             # A profile document is data. Changes are table:op bindings (including
             # pair and inverse operations) or standalone port actions.
             name = operation.name
-            document = operation.os in ("fortios", "fortiadc") and name.startswith("profile:")
+            bindings = plugin_host.family_layer("fortios", "adapter.bindings")
+            document = bindings.profile_document(operation.os, name)
+            step_target = bindings.TARGETED_STEPS.get(name)
             change = not document and (selected.kind is CapabilityKind.PROFILE or ":" in name or name in ONESHOT_ACTIONS)
-            if change or name in _TARGETED_STEPS or selected.requires_host:
+            if change or step_target is not None or selected.requires_host:
                 # A direct caller can construct OperationContext without operation_context().
                 if not isinstance(bound.services, plugin_host.api.OperationContext):
                     raise MissingOperation(operation)
@@ -279,14 +271,12 @@ class AdminRegistry(Registry):
                             child = Operation(Role.ADMIN, operation.os, f"{step.table}:{step.op}")
                             if step.table == BATCH or child not in self.operations:
                                 raise MissingOperation(operation)
-                    # These older handlers would look up the same record a second time.
-                    # Use the same host service with the already validated request.
-                    if isinstance(call, Undo) and operation.os in ("linux", "ruckus_unleashed", "ruckus_zoneflex"):
+                    if isinstance(call, Undo) and _direct_undo(operation.os):
                         return _restore(bound.services.host.execute, call.runtime, call)
-                elif name in _TARGETED_STEPS:
+                elif step_target is not None:
                     if not isinstance(call, Mapping):
                         raise MissingOperation(operation)
-                    _check_step(operation, target, call)
+                    _check_step(operation, target, call, step_target)
                 elif (isinstance(call, (Preview, Apply, Pair, Undo, Plan, Request))
                       or isinstance(getattr(call, "request", None), Request)
                       or (document and call is not None)):

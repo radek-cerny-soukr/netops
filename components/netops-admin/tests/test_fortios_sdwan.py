@@ -21,7 +21,6 @@ from netops_admin import plugin_host
 from netops_admin import execute, profiles
 from netops_core.plugins.ft.plan import fortios, fortios_path_profiles as sdwan, fortios_tables
 from netops_admin.errors import Rejected
-from netops_admin.prediction import fortios_text
 from netops_core.plugins.ft.identity import fortios as l1_fortios
 
 FIXTURES = Path(__file__).parent / "fixtures" / "fortios_7_6_8_sdwan"
@@ -51,7 +50,7 @@ class LabSdwan(FakeFortiOS):
         self.extra_static = ['config router static', '    edit 1', '        set device "used-vlan"', "    next", "end"]
 
     def sdwan_text(self):
-        return "\n".join(["config " + sdwan.TABLE, *fortios_text(self.sdwan, "    "), "end", ""])
+        return "\n".join(["config " + sdwan.TABLE, *plugin_host.exports("prediction").fortios_text(self.sdwan, "    "), "end", ""])
 
     def snapshot(self):
         text = super().snapshot()

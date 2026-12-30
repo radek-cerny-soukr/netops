@@ -803,13 +803,12 @@ def test_only_a_layer_request_registers_a_module():
     assert requested_layers(ast.parse(source)) == {"read.a", "read.c"}
 
 
-def test_all_public_handler_modules_contribute_to_the_registry():
+def _unregistered_handlers(root):
     """An additional module needs an operation, a table, a rule, a layer request or an explicit composite binding."""
     import ast
     from netops_core.plugins import ft
     from netops_core.plugins.ft.plan import fortios_tables
 
-    root = Path(ft.__file__).parent
     public = set()
     for path in root.rglob("*.py"):
         if path.name.startswith("_"):
@@ -853,15 +852,37 @@ def test_all_public_handler_modules_contribute_to_the_registry():
     # Layer modules that Core or a role requests from the registry by name (registry.layer, family_layer).
     components = Path(__file__).resolve().parents[2]
     requested = set()
-    for package in ("core", "helper", "auditor", "admin"):
-        source = components / f"netops-{package}" / "src" / f"netops_{package}"
+    sources = [components / f"netops-{package}" / "src" / f"netops_{package}"
+               for package in ("core", "helper", "auditor", "admin")]
+    sources.append(components.parent / "src" / "netops")
+    for source in sources:
         for path in source.rglob("*.py"):
             if "plugins" not in path.relative_to(source).parts:
                 requested |= requested_layers(ast.parse(path.read_text(encoding="utf-8")))
     for module in (public - registered) & requested:
         assert registry.layer(Family.FORTINET, module).__name__ == f"{ft.__name__}.{module}"
         registered.add(module)
-    assert public - registered == set(), sorted(public - registered)
+    # The page reader calls the capacity projection inside the pinned DHCP read.
+    assert "read.page_fortinet" in requested
+    page = registry.layer(Family.FORTINET, "read.page_fortinet")
+    capacity = registry.layer(Family.FORTINET, "read.dhcp_capacity")
+    assert page.dhcp_capacity is capacity
+    assert capacity.__name__ == f"{ft.__name__}.read.dhcp_capacity"
+    registered.add("read.dhcp_capacity")
+    return public - registered
+
+
+def test_all_public_handler_modules_contribute_to_the_registry():
+    from netops_core.plugins import ft
+
+    missing = _unregistered_handlers(Path(ft.__file__).parent)
+    assert not missing, sorted(missing)
+
+
+def test_unused_public_handler_is_detected(tmp_path):
+    (tmp_path / "read").mkdir()
+    (tmp_path / "read" / "unused.py").write_text("def project(): pass\n", encoding="utf-8")
+    assert _unregistered_handlers(tmp_path) == {"read.unused"}
 
 
 def test_native_extender_firmware_and_requested_modem():

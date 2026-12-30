@@ -17,3 +17,9 @@ def bind_digest(plan, bound):
     if "ruckus_community_tag" in plan:
         # the HMAC tag of the SNMPv2 communities (redacted in the snapshot) binds them to the approved preview
         bound["ruckus_community_tag"] = plan["ruckus_community_tag"]
+
+
+def bind_snapshot_digest(plan, bound):
+    """Other marked plans bind even a missing digest as None."""
+    if plan["platform"] not in PLATFORMS:
+        bound["secret_digest"] = plan.get("secret_digest")

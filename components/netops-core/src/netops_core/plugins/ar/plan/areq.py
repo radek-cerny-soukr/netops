@@ -1,6 +1,7 @@
 """EOS inventory, profile, readiness and request rules."""
 
 config__EOS_BOOT_WAIT_SECONDS = 900
+config__ACCOUNT_LIST_PLATFORMS = ("eos",)
 
 
 def config__device(data, _require):

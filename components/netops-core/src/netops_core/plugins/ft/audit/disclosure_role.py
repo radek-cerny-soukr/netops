@@ -180,3 +180,25 @@ def _reference_key(finding, value):
             shown = prefix + value
             return shown if parts is None else json.dumps([parts[0], shown], separators=(",", ":"))
     return _opaque(finding["object_key"], UNCLASSIFIED).text
+
+
+def compare_entry(finding, entry, project_value, record_coverage) -> dict:
+    """Rebuild the comparison key without returning the underlying evidence."""
+    if finding["rule_id"] != DANGLING_REFERENCE:
+        return entry
+    value = finding["evidence"].get("value")
+    if not isinstance(value, str):
+        record_coverage(UNCLASSIFIED)
+        return {**entry, "object_key": _opaque(entry["object_key"], UNCLASSIFIED).text}
+    projected = project_value("fortios", finding, "value", value)
+    record_coverage(projected.coverage)
+    return {**entry, "object_key": _reference_key(finding, projected.text)}
+
+
+def schema_entry(item, entry) -> dict:
+    """Use only the projected evidence for the value embedded in a report key."""
+    if item.get("rule_id") not in (SCHEMA_REFERENCE, DANGLING_REFERENCE) or "object_key" not in item:
+        return entry
+    shown = (entry.get("evidence") or {}).get("value")
+    value = shown if isinstance(shown, str) else markers.OPAQUE_LINE
+    return {**entry, "object_key": _reference_key(item, value)}

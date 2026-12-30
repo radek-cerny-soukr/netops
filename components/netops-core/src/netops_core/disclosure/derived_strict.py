@@ -526,24 +526,19 @@ def wifi_triage(result: dict[str, Any]) -> dict[str, Any]:
 
 def vpc_compare(result: dict[str, Any]) -> dict[str, Any]:
     """``vpc_compare``: the values of the opaque consistency parameters are replaced, the comparison stays."""
+    from .. import registry
+    from ..api import Family
+
+    return registry.layer(Family.CISCO, "disclosure.vpc_fields").vpc_compare(result, project=_project_fields)
+
+
+def _project_fields(result, mask_fields):
     if not isinstance(result, dict):
         return result
     masker = Masker()
     projected = masker.keys(result, FREE_TEXT)
-    peers = projected.get("peers")
-    if isinstance(peers, list):
-        projected["peers"] = [consistency(peer, masker) for peer in peers]
+    mask_fields(projected, masker.value)
     return {**masker.quotes(projected), **coverage_fields(masker.coverage())}
-
-
-def consistency(peer: Any, masker: Masker) -> Any:
-    consistency = peer.get("consistency") if isinstance(peer, dict) else None
-    parameters = consistency.get("parameters") if isinstance(consistency, dict) else None
-    if not isinstance(parameters, dict):
-        return peer
-    rows = {name: {key: masker.value(value) if key in ("local", "peer") else value for key, value in row.items()}
-            if isinstance(row, dict) else masker.value(row) for name, row in parameters.items()}
-    return {**peer, "consistency": {**consistency, "parameters": rows}}
 
 
 def profile_of(value: Any, normalize: Callable[[str], str]) -> str | None:

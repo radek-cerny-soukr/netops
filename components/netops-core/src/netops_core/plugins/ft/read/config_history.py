@@ -66,6 +66,13 @@ def read_projection(svc, platform, redaction_version):
     return None
 
 
+def backup_refusal(platform, auth, history_enabled):
+    """Check archive availability before the role enters the capture slot."""
+    if platform == 'fortiadc' and not history_enabled(auth):
+        return Services.missing_key
+    return None
+
+
 def fortiadc_history_enabled(auth):
     rights = auth.read_inventory.get('config_access', ())
     return bool(os.environ.get(ADC_KEY_FILE)) and 'read' in rights and 'compare' in rights

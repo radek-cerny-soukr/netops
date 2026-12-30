@@ -141,6 +141,8 @@ def comparable(one: dict[str, Any], two: dict[str, Any]) -> bool:
 
 def _route_format(kind: kinds.Kind, rows: list[dict[str, Any]]) -> str:
     """Only uniformly absent fields identify old rows. An empty table loses no path information."""
+    from .. import plugin_host
+    validate = plugin_host.lx_layer("read.history_rules").route_validator(kind)
     pair = kinds.KINDS[kind.name].multi
     current = set(kind.key + kind.multi)
     shape = rows[0].keys() if rows else current
@@ -157,8 +159,8 @@ def _route_format(kind: kinds.Kind, rows: list[dict[str, Any]]) -> str:
             value = row.get(field)
             if value is not None and (type(value) is not int or value < 0):
                 return "invalid"
-        if kind is kinds.LINUX_ROUTE4:
-            if not isinstance(row["linkdown"], bool) or not isinstance(row["dead"], bool):
+        if validate is not None:
+            if not validate(row):
                 return "invalid"
         elif any(row[name] is not None and not isinstance(row[name], bool) for name in ("best", "selected")):
             return "invalid"
@@ -544,9 +546,11 @@ def _units(auth: TargetAuth, platform: str, wanted: list[str], steps: dict[str, 
 
     The decision is `history.window_units` of the plugin; the role supplies what it holds: the units of the
     authorized steps, the capture plan of the explicitly named kinds, the stored units and the enrolled switches."""
+    from .. import plugin_host
     from .capture import _scope
     scope = _scope(auth, platform)
-    enrolled = set(scope.read_inventory.get("managed_switches", ())) if platform == "fortinet" else set()
+    history = plugin_host.family_layer(kinds.FORTINET, "read.history")
+    enrolled = history.enrolled_switches(platform, scope.read_inventory)
     requested = kinds.units(scope, {"kinds": sorted(explicit)}) if explicit else []
     stored = [(unit.kind, unit.managed_switch) for unit in store.units(auth, platform)]
     return _plugin("window_units", dict(

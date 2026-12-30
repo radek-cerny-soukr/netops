@@ -21,6 +21,7 @@ from netops_admin import backup
 from netops_admin.config import load_config
 from netops_admin.state import Store as Journal
 from netops_auditor.findings import Finding
+from netops_auditor.platforms import catalog_key
 from netops_auditor.store import Store
 
 WORK = Path("/scratch")
@@ -267,7 +268,7 @@ def xt_documents():
     documents = copy.deepcopy(harness.CONFIGURE)
     documents["helper"]["inventory"]["devices"] += [
         helper_target("fortigate-fex", "fortios", "192.0.2.11"), helper_target("fortiadc", "fortiadc", "192.0.2.12"),
-        helper_target("switch-engine", "extreme_exos", "192.0.2.13"), helper_target("cisco", "cisco_ios", "192.0.2.14")]
+        helper_target("switch-engine", "extreme_exos", "192.0.2.13")]
     auditor = documents["auditor"]
     auditor["catalog"] = "fabric-engine"
     edge = auditor["inventory"]["devices"][0]
@@ -289,6 +290,20 @@ def xt_documents():
     admin["exos-pending"] = {"platform": "fabric_engine", "address": "192.0.2.21", "credential": "rw",
                               "check_credential": "ro", "host_key_fingerprint": fabric_pin, "host_key": fabric,
                               "firmware": "9.3.3.0"}
+    for name, address, helper_id, auditor_id, admin_id, firmware in (
+            ("cisco", "192.0.2.14", "cisco_ios", "cisco-ios", "ios", "15.9(3)M12"),
+            ("cisco-xe", "192.0.2.15", "cisco_xe", "cisco-ios", "iosxe", "17.18.2"),
+            ("cisco-nxos", "192.0.2.16", "cisco_nxos", "cisco-nxos", "nxos", "9.3(12)")):
+        # Inventory uses OS IDs. IOS and IOS XE share one Auditor catalogue.
+        assert catalog_key(helper_id) == auditor_id
+        documents["helper"]["inventory"]["devices"].append(helper_target(name, helper_id, address))
+        key, pin = public_key()
+        auditor["inventory"]["devices"].append(
+            dict(copy.deepcopy(edge), name=name, platform=helper_id, address=address, host_key=key,
+                 host_key_fingerprint=pin, auditor=dict(edge["auditor"], required_sections=["hostname"])))
+        admin[name] = {"platform": admin_id, "address": address, "credential": "rw", "check_credential": "ro",
+                       "host_key_fingerprint": pin, "host_key": key, "accounts": ["netops-rw", "netops-check"],
+                       "firmware": firmware}
     return documents
 
 

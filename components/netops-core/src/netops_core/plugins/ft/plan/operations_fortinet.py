@@ -6,6 +6,9 @@ call. `fortios` of check_batch is the FortiOS planning adapter of the role."""
 
 from __future__ import annotations
 
+import re
+
+from netops_core.api import Rejected, VALUE_INVALID
 from netops_core.domain import Role
 from netops_core.host import current_host, role_callback
 from netops_core.plan_state import PLAN_FORMAT
@@ -19,6 +22,29 @@ BATCH_PLATFORMS = ("fortios",)
 BATCH_ROLLBACK = {"fortios": batch.BATCH_ROLLBACK}
 # The fields of one step that the plan of the batch does not keep.
 STEP_FIELDS = ("policy_order", "policy_move_sha256", "policy_uuid_generated")
+
+FORTIOS_POLICY_MAX_CHANGES = 32
+QUOTED_TEXT_VALUE = re.compile(r'^[\x20-\x7e]*$')
+
+
+def request_limit(table, default, *, trusthost_undo):
+    if table == "firewall policy":
+        return FORTIOS_POLICY_MAX_CHANGES
+    if trusthost_undo and table == "system admin":
+        return 20
+    return default
+
+
+def allows_execute(table):
+    return table in fortiadc_ha_action.TABLES | fortiadc_maintenance.TABLES
+
+
+def quoted_text(attribute, platform, value):
+    if attribute.type != "text" or platform != "fortios":
+        return False
+    if not QUOTED_TEXT_VALUE.fullmatch(value):
+        raise Rejected(["attribute %s may hold printable ASCII only" % attribute.name], reason_codes=[VALUE_INVALID])
+    return True
 
 
 def batch_input(platform, snapshot_raw, *, plan_input):
@@ -91,3 +117,9 @@ def clear(device, snapshot_text, request, target, before, *, firmware, model, ch
 def clear_tables(platform):
     """The clear tables by platform; a reader of another family needs none."""
     return batch.CLEAR_TABLES if platform is None or platform in PLATFORMS else {}
+
+
+def verification_snapshot(plan, *, load, load_scoped):
+    if "vdom" in plan:
+        return load_scoped(plan["vdom"])
+    return load()

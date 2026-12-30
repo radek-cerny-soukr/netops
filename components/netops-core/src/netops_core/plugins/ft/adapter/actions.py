@@ -21,6 +21,28 @@ FORTIOS = "fortios"
 FORTIADC = "fortiadc"
 
 
+def cycle_request_types(os: str, name: str) -> tuple[type, ...]:
+    """Declare the runtime-bearing type without receiving an unchecked request."""
+    return (exec_fortios.CycleCall,) if os == FORTIOS and name in exec_fortios.TABLES else ()
+
+
+def operation_service(name: str, platform: str) -> str | None:
+    """Select a service group without opening a host or loading an optional dependency."""
+    if name == "actions.read_fortios_poe":
+        return "access"
+    if platform == FORTIADC and name in (
+            "execution", "exec_fortiadc.plan_prechecks", "fortiadc_snmp.require_discovery",
+            "fortiadc_snmp.prove_credentials", "compensation.adc_inverse_check",
+            "compensation.adc_snmp_inverse_check", "compensation.adc_snmp_restored_check",
+            "undo.compensating_snmp_delete_refusal", "undo.compensating_snmp_create_refusal"):
+        return "snmp"
+    if name == "certificate-import":
+        return "crypto"
+    if name in ("backup", "backup-unseal", "fortios-restore"):
+        return "backup"
+    return None
+
+
 def measurement_target(text, operation) -> dict:
     """The lab measurement target (model and build) named by the first line of a FortiOS snapshot."""
     match = HEADER.match(text.lstrip("﻿").split("\n", 1)[0].strip())

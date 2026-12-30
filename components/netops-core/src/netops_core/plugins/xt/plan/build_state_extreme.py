@@ -63,3 +63,8 @@ def deletes_ports(p) -> bool:
                            reason_codes=[VALUE_INVALID])
         return True
     return False
+
+
+def writes_references(p) -> bool:
+    """Reference-only updates still write commands even if the public state is unchanged."""
+    return bool(p.exos_refs)

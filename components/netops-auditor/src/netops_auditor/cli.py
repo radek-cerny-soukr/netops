@@ -14,11 +14,13 @@ from netops_core import formats, vault
 from netops_core.firmware_warnings import firmware_result
 from netops_core.terminal_text import terminal_safe
 
+from .plugin_host import family_layer
 from .store import DEFAULT_DISCLOSURE
 
 # The Auditor's part of the fixed plugin list loads the audit modules. Build it
 # here (the registry binds it on first use) to preserve the operator diagnostic
 # if the FortiADC reader is missing from an installation.
+_availability = family_layer("fortiadc", "audit.availability")
 _STARTUP_ERROR = None
 try:
     from . import platforms
@@ -26,10 +28,7 @@ try:
 
     native_registry()
 except ImportError as error:
-    module = (error.name or "").split(".")
-    if module[-2:] != ["audit", "fortiadc_audit"] and not (
-        module[-1] == "audit" and "fortiadc_audit" in str(error)
-    ):
+    if not _availability.missing_reader(error):
         raise
     _STARTUP_ERROR = "platform fortiadc needs its audit module, which is not installed"
 else:
@@ -38,7 +37,7 @@ else:
         management, sarif,
     )
     from .disclosure import requested_mode
-    from .plugin_host import capability, converting, family_layer, lx_layer, ru_layer, xt_layer
+    from .plugin_host import capability, converting, lx_layer, ru_layer, xt_layer
     from .engine import (NOT_EVALUATED, CatalogError, CheckError, evaluate, is_required,
                          load_catalog_digest)
     from .findings import Finding, FingerprintError, checked_component
@@ -642,10 +641,11 @@ def _command_schema_check(args) -> int:
         if args.catalog_vdoms:
             if not args.full_snapshot:
                 raise Failure("--catalog-vdoms requires --full-snapshot")
+            scoped = family_layer("fortios", "audit.scoped_fortios")
             try:
                 policy = management.load_policy(args.policy, "fortios") if args.policy else None
             except (OSError, ValueError):
-                if not management.RULES["fortios"]:
+                if scoped.empty_catalog(management.RULES):
                     # Failed discovery can make valid required rules look unknown.
                     _load_rules("fortios")
                 raise Failure("scoped catalog policy cannot be loaded") from None
@@ -654,12 +654,7 @@ def _command_schema_check(args) -> int:
             except OSError as error:
                 raise _catalog_read_failure("fortios", error) from None
             findings += [finding.as_dict() for finding in catalog_findings]
-            required = set((policy or {}).get("required_rules", []))
-            catalog_coverage = {}
-            for key, (status, reason) in catalog_states.items():
-                _scope, rule = json.loads(key)
-                name = rule[len("fortios.management."):] if rule.startswith("fortios.management.") else None
-                catalog_coverage[key] = {"status": status, "reason": reason, "required": name is None or name in required}
+            catalog_coverage = scoped.catalog_coverage(catalog_states, policy)
             maximum = capability("schema_reports.MAX_CATALOG_COVERAGE", "fortios")
             if len(catalog_coverage) > maximum:
                 raise Failure("coverage exceeds %d entries; narrow the VDOMs" % maximum)
@@ -802,7 +797,7 @@ def _catalog_platform(record) -> str:
         )
         error.diagnostic = ("inventory.devices[].platform", "auditor-run-only")
         raise error
-    if key == collect.PLATFORM_FORTIADC and not platforms.has_collector(key):
+    if _availability.missing_collector(key, platforms.has_collector):
         raise Failure(collect.FORTIADC_MODULE_REQUIRED)
     return key
 

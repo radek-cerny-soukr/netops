@@ -12,6 +12,12 @@ FIELDS = ('local_port', 'neighbor', 'neighbor_port', 'management_ip', 'platform'
 PROFILES = ('cisco_ios', 'cisco_xe', 'cisco_nxos')
 
 
+def add_neighbors(profile, add):
+    """Offer the CDP table to the shared topology planner for supported profiles."""
+    if profile in PROFILES:
+        add("cdp", "cdp_neighbor")
+
+
 def bind_parsers(load_tables, port_parts):
     """Bind the port names of the role; its table registry is asked for at each parse because it registers this one."""
     global _tables, normalize_port

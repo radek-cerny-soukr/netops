@@ -1,9 +1,9 @@
 # Transfer NetOps settings to a new instance
 
-During the transition to a modular monolith, each release requires a **clean installation**. In-place upgrades and backward compatibility for MCP, the API, configuration and stored state are not guaranteed. To [transfer data](#prepare-and-stop-the-source), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
+NetOps requires a **clean installation**. In-place upgrades are unsupported. Backward compatibility for MCP, the API, configuration and stored state is not guaranteed. To [transfer data](#prepare-and-stop-the-source), stop the immediately preceding version, export its data and import it into the empty new installation before its first start.
 
-Export from **NetOps 1.0.29** and import the schema 1 file into an empty
-**NetOps 1.0.30** installation. NetOps 1.0.30 refuses earlier state volumes.
+Export from **NetOps 1.0.30** and import the schema 1 file into an empty
+**NetOps 1.0.31** installation. NetOps 1.0.31 refuses earlier state volumes.
 Keep the verified release files for both versions.
 
 The export carries the server name and port, audit settings, instance CA
@@ -13,7 +13,7 @@ The new instance issues a fresh server certificate under the same CA. Clients
 can keep their CA, endpoint and tokens. Helper generates a new pseudonym root.
 
 Security modes, exceptions, accepted firmware versions and the Admin approval
-mode stay on the source. After transferring to NetOps 1.0.30, generate a new
+mode stay on the source. After transferring to NetOps 1.0.31, generate a new
 preview for each pending FortiOS change and review it before approval.
 
 **Anyone with both the export and the source `netops-key/state.key` can read
@@ -22,15 +22,15 @@ derived from the source state key by HKDF-SHA256 with a fresh salt and the
 purpose `netops-export-v1`. The export does not contain `state.key`. Keep the
 two files separate and use different transfer channels or media.
 
-## Transfer from 1.0.29 to 1.0.30
+## Transfer from 1.0.30 to 1.0.31
 
-NetOps 1.0.30 is a clean installation as well: an in-place upgrade of a 1.0.29
+NetOps 1.0.31 is a clean installation as well: an in-place upgrade of a 1.0.30
 state volume is not supported and not tested. Transfer the data instead:
 
-1. Stop NetOps 1.0.29 with its state intact and export it as described in
+1. Stop NetOps 1.0.30 with its state intact and export it as described in
    [Prepare and stop the source](#prepare-and-stop-the-source) and
    [Export and copy the files](#export-and-copy-the-files).
-2. Prepare an empty 1.0.30 installation and run the import with `--check`, then
+2. Prepare an empty 1.0.31 installation and run the import with `--check`, then
    without it, before the first start as described in
    [Import before the first start](#import-before-the-first-start).
 3. Read the import summary. It lists the Admin devices that wait for enrollment.
@@ -49,7 +49,7 @@ release: an accepted alias becomes its canonical ID, for example `extreme_exos`
 becomes `exos` and `voss` becomes `fabric_engine`. A value that is neither a
 platform ID nor an alias of one, including an empty value, refuses the whole
 import before anything is written; the refusal names the role, the record and
-the field. The 1.0.29 schema allows no missing or empty platform value. These
+the field. The 1.0.30 schema allows no missing or empty platform value. These
 fields are mapped:
 
 | Role | Field | Canonical ID |
@@ -73,14 +73,17 @@ device, then run `netops admin enroll` with the option printed by the import.
 Admin refuses its changes with `enrollment_required` until the enrollment
 succeeds.
 
-All 461 Admin profiles retain their fingerprints from 1.0.29. The 209 Cisco
-profiles moved to the Cisco plugin. Even when a profile is unchanged, every
-imported Admin device needs a new enrollment on 1.0.30.
+With identical inputs, all 946 enrollment bindings matched 1.0.30 and all
+461 profile fingerprints stayed the same. The transfer excludes enrollments.
+After importing into the clean 1.0.31 installation, re-enroll every imported
+Admin device with `admin enroll`. In the [previous transfer
+from 1.0.29 to 1.0.30](../release/notes-1.0.30.md#upgrade), all 461 Admin
+profile fingerprints matched, including the 209 profiles moved to the Cisco plugin.
 
 ## Prepare and stop the source
 
-1. For a transfer to NetOps 1.0.30, export from NetOps 1.0.29 only. From an older
-   version, first move to 1.0.29:
+1. For a transfer to NetOps 1.0.31, export from NetOps 1.0.30 only. From an older
+   version, first move to 1.0.30:
 
    - **1.0.20 or earlier** — First configure a clean 1.0.22 instance from your
      original inputs, then [transfer to 1.0.23](../release/notes-1.0.23.md#upgrade).
@@ -93,10 +96,11 @@ imported Admin device needs a new enrollment on 1.0.30.
    - **1.0.26** — [Transfer to 1.0.27](../release/notes-1.0.27.md#upgrade) first.
    - **1.0.27** — [Transfer to 1.0.28](../release/notes-1.0.28.md#upgrade) first.
    - **1.0.28** — [Transfer to 1.0.29](../release/notes-1.0.29.md#upgrade) first.
-   - **1.0.29** — Once you reach this version, stop it and export as described below.
+   - **1.0.29** — [Transfer to 1.0.30](../release/notes-1.0.30.md#upgrade) first.
+   - **1.0.30** — Once you reach this version, stop it and export as described below.
 
-2. The export commands below run on the 1.0.29 source and the import commands on
-   the 1.0.30 target. Use the original Compose project name if the source uses
+2. The export commands below run on the 1.0.30 source and the import commands on
+   the 1.0.31 target. Use the original Compose project name if the source uses
    an explicit one. Start the source with `docker compose up -d --wait` if
    needed.
 3. Finish all Admin operations, wait for safeguards to clear and check that the
@@ -187,7 +191,7 @@ transfer. The new instance's `state.key` cannot open these backups.
 
 ## Import before the first start
 
-Prepare a new directory with the verified 1.0.30 `compose.yaml`, pinned image
+Prepare a new directory with the verified 1.0.31 `compose.yaml`, pinned image
 and private `.env` as in the [quickstart](quickstart-1.0.md). Match the source
 server name and external port. Import preserves both. Make any supported
 configuration changes separately after the transfer.

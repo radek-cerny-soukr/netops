@@ -57,8 +57,14 @@ CREDENTIAL_KINDS = ("password", "ssh-key")
 
 @deferred.once
 def _admin_bounded_platforms():
-    return frozenset({"fortinet", "fortiadc", "ruckus_unleashed", "ruckus_zoneflex",
-                      *_cs().auth__ADMIN_BOUNDED_PLATFORMS, "fabric_engine"}) | inventory.CONFIG_ONLY_ADMIN_PROFILES
+    from . import plugin_host
+    from .read_policy import _xt
+
+    return frozenset(_cs().auth__ADMIN_BOUNDED_PLATFORMS).union(
+        plugin_host.family_layer("fortinet", "read.enrolment_fortinet").auth__ADMIN_BOUNDED_PLATFORMS,
+        plugin_host.ru_layer("read.proxy_ruckus").auth__ADMIN_BOUNDED_PLATFORMS,
+        _xt.auth__ADMIN_BOUNDED_PLATFORMS,
+        inventory.CONFIG_ONLY_ADMIN_PROFILES)
 
 
 __getattr__ = deferred.attributes(

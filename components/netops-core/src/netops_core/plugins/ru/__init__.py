@@ -48,12 +48,18 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.ru.audit.l1_ruckus as found
     elif name == "audit.l1_ruckus_zoneflex":
         import netops_core.plugins.ru.audit.l1_ruckus_zoneflex as found
+    elif name == "audit.policy_fields":
+        import netops_core.plugins.ru.audit.policy_fields as found
     elif name == "audit.ruckus_collect":
         import netops_core.plugins.ru.audit.ruckus_collect as found
     elif name == "audit.ruckus_zoneflex_collect":
         import netops_core.plugins.ru.audit.ruckus_zoneflex_collect as found
+    elif name == "disclosure.class_rules":
+        import netops_core.plugins.ru.disclosure.class_rules as found
     elif name == "disclosure.grammar_ruckus":
         import netops_core.plugins.ru.disclosure.grammar_ruckus as found
+    elif name == "disclosure.marker_rules":
+        import netops_core.plugins.ru.disclosure.marker_rules as found
     elif name == "disclosure.ruckus_redaction":
         import netops_core.plugins.ru.disclosure.ruckus_redaction as found
     elif name == "disclosure.sanitize_ruckus":
@@ -78,6 +84,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.ru.plan.zoneflex_admin as found
     elif name == "read.overview.overview_ruckus":
         import netops_core.plugins.ru.read.overview.overview_ruckus as found
+    elif name == "read.overview_rules":
+        import netops_core.plugins.ru.read.overview_rules as found
     elif name == "read.query_catalog.catalog_ruckus":
         import netops_core.plugins.ru.read.query_catalog.catalog_ruckus as found
     elif name == "read.query_catalog.catalog_ruckus_zoneflex":
@@ -92,6 +100,8 @@ def module(name: str) -> ModuleType:
         import netops_core.plugins.ru.read.triage_health_ruckus as found
     elif name == "read.triage_wifi_ruckus":
         import netops_core.plugins.ru.read.triage_wifi_ruckus as found
+    elif name == "read.visibility_rules":
+        import netops_core.plugins.ru.read.visibility_rules as found
     elif name == "read.wifi_parse_ruckus":
         import netops_core.plugins.ru.read.wifi_parse_ruckus as found
     elif name == "read.zoneflex_reads":

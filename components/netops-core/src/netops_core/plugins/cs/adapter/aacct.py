@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from functools import partial
-import re
 
 
 def _device_access():
@@ -93,7 +92,7 @@ enrollment__PROBES = {
     "iosxe": lambda key, probe: ("interface", "update", {"description": key}),
     "nxos": lambda key, probe: ("interface", "update", {"description": key}),
 }
-enrollment__INTERFACE_PROBES = ("ios", "iosxe", "nxos")
+enrollment__INTERFACE_PROBES = tuple(enrollment__PROBES)
 
 
 def enrollment___recovered_eos_baseline(runtime, device, accounts):
@@ -117,7 +116,6 @@ def enrollment__run(runtime, device_name, probe, *, oneshot=False, fabric_engine
     return enrollment__INTERFACE_PROBES
 
 
-port_guard__CDP_AP_PLATFORM = re.compile(r"(?:Cisco[ \t]+)?(?:AIR-(?:AP|CAP|LAP)\d[\w-]*|(?:C|CW)91\d{2}[\w-]*)", re.I)
 port_guard__NEIGHBOR_PLATFORMS = ("ios", "iosxe", "nxos")
 
 

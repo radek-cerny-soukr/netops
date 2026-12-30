@@ -11,6 +11,9 @@ from ..disclosure.sanitize_ruckus import ruckus_config_allowlist
 from . import ruckus_profile
 
 PLATFORMS = frozenset({'ruckus_unleashed'})
+VERSION_MODULES = {'ruckus_unleashed': ('ruckus_profile',)}
+LINE_DIFF_PLATFORMS = PLATFORMS
+DIFF_PLATFORMS = MARKER_DIFF_PLATFORMS = ('ruckus_unleashed',)
 # Read and compare are allowed only for a target enrolled as exactly this platform.
 ENROLLED_PLATFORM = True
 

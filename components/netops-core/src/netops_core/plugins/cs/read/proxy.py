@@ -248,6 +248,7 @@ proxy___ROLE_PATTERNS = _AP_PATTERNS
 proxy___ROLE_TEMPLATE_KINDS = ("vpc_id", "etherchannel_group_id")
 _NXOS_ACL = "nxos_acl_name"
 _NXOS_IMAGE = "nxos_image_name"
+TEMPLATE_KINDS = (*proxy___ROLE_TEMPLATE_KINDS, _NXOS_ACL, _NXOS_IMAGE)
 _COMPARE = "vpc_compare"
 _PATH = "triage_nxos_path"
 proxy___OTHER_TOOLS = (_COMPARE, _PATH)
@@ -380,6 +381,12 @@ def ap_read_cost(profile, section, c9800_location):
 
 def switch_read_cost(profile, table, args, section):
     return proxy_rules().switch_read_cost(profile, table, args, section)
+
+
+def secondary_vlan_query(profile):
+    from .hport import port_vlan___campus
+
+    return "interfaces" if profile in port_vlan___campus() else None
 
 
 def voice_read(profile, args, section):

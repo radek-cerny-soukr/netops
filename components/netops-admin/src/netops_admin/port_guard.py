@@ -100,22 +100,6 @@ _WORD_LIST = re.compile(rf"{_WORD_ITEM}(?:(?:[ \t]*,[ \t]*|[ \t]+){_WORD_ITEM})*
 _CODES = dict(zip("OPBWRTCS", (OTHER, REPEATER, BRIDGE, WLAN_AP, ROUTER, TELEPHONE, "docsis cable device",
                                 STATION)))
 _CODE_LIST = re.compile(r"[OPBWRTCS](?:(?:[ \t]*,[ \t]*|[ \t]*)[OPBWRTCS])*")
-# Fabric Engine legend: "B= Bridge, D= DOCSIS, O= Other, R= Repeater, S= Station, T= Telephone, W= WLAN, r= Router"
-_FABRIC_ENGINE = {"B": BRIDGE, "D": "docsis cable device", "O": OTHER, "R": REPEATER, "S": STATION,
-                  "T": TELEPHONE, "W": WLAN_AP, "r": ROUTER}
-_FABRIC_ENGINE_LIST = re.compile(r"[BDORSTWr]+")
-# CDP capability words of "show cdp neighbors detail"; "CVTA phone port" is one capability of a switch (NX-OS)
-_CDP = {
-    "router": ROUTER, "switch": BRIDGE, "bridge": BRIDGE, "source-route-bridge": BRIDGE,
-    "source route bridge": BRIDGE, "trans-bridge": "trans-bridge", "trans bridge": "trans-bridge",
-    "phone": TELEPHONE, "voip-phone": TELEPHONE, "voip phone": TELEPHONE, "host": STATION, "igmp": None,
-    "filtering": None, "supports-stp-dispute": None, "repeater": REPEATER, "remote": OTHER,
-    "remotely managed device": OTHER, "cvta phone port": "cvta phone port",
-    "two-port mac relay": "two-port mac relay",
-}
-_CDP_WORD = "|".join(re.escape(name) for name in sorted(_CDP, key=len, reverse=True))
-_CDP_LIST = re.compile(rf"(?:{_CDP_WORD})(?:(?:[ \t]*,[ \t]*|[ \t]+)(?:{_CDP_WORD}))*")
-CDP_AP_PLATFORM = _cs().port_guard__CDP_AP_PLATFORM
 _NOT_ADVERTISED = re.compile(r"(?i)^(?:-[ \t]*)?not[ \t]+advertised$|^no[ \t]+advertise$")
 
 
@@ -123,8 +107,7 @@ def capabilities(value, style="words"):
     """The capability set of one printed capability value, or None when the value is missing, not advertised or not
     recognised (an unreadable value is never an empty set).
 
-    style: "words" (Switch Engine, EOS, Junos, Fabric Engine detail), "codes" (IOS, IOS XE, NX-OS, FortiOS),
-    "fabric_engine" (the short SysCap of Fabric Engine, case-sensitive: R = Repeater, r = Router)."""
+    style: "words" (including numbered LLDP detail) or "codes" (upper-case LLDP codes)."""
     if not isinstance(value, str):
         return None
     text = " ".join(value.strip().strip('"').split())
@@ -134,35 +117,12 @@ def capabilities(value, style="words"):
         if not _CODE_LIST.fullmatch(text):
             return None
         return frozenset(_CODES[code] for code in re.findall(r"[A-Z]", text))
-    if style == "fabric_engine":
-        if not _FABRIC_ENGINE_LIST.fullmatch(text):
-            return None
-        return frozenset(_FABRIC_ENGINE[code] for code in text)
     if style != "words":
         raise ValueError("unknown capability style %r" % style)
     words = text.casefold()
     if not _WORD_LIST.fullmatch(words):
         return None
     return frozenset(_WORDS[name] for name in re.findall(_WORD, words))
-
-
-def cdp_capabilities(value, platform=None):
-    """The capability set of a CDP ``Capabilities:`` value. Phone only as a word of its own (``CVTA phone port`` is a
-    capability of a switch); Trans-Bridge is an access point only with a recognised AP platform, else a bridge."""
-    if not isinstance(value, str):
-        return None
-    words = " ".join(value.casefold().split())
-    if not words or not _CDP_LIST.fullmatch(words):
-        return None
-    found = {_CDP[name] for name in re.findall(_CDP_WORD, words)} - {None}
-    if "trans-bridge" in found:
-        found.discard("trans-bridge")
-        ap = isinstance(platform, str) and CDP_AP_PLATFORM.fullmatch(platform.strip()) is not None
-        found.add(WLAN_AP if ap else BRIDGE)
-    if found & {BRIDGE, ROUTER} and TELEPHONE in found:
-        # a CDP switch that also lists Phone stays a switch (the existing CDP classification of 1.0.18)
-        found.discard(TELEPHONE)
-    return frozenset(found) if found else None
 
 
 @dataclass(frozen=True)
@@ -463,25 +423,11 @@ def observing():
 
 def from_identity(row):
     """A Neighbor from a confirmed identity of endpoint_neighbors (LLDP: the enabled capabilities; CDP: the roles)."""
+    protocol = row.get("protocol") or LLDP
     capabilities = row.get("capabilities") or ()
-    if row.get("protocol") == CDP:
-        roles = set(capabilities)
-        enabled = set()
-        if roles & {"switch", "bridge"}:
-            enabled.add(BRIDGE)
-        if "router" in roles:
-            enabled.add(ROUTER)
-        if "phone" in roles and not enabled:
-            enabled.add(TELEPHONE)
-        if "trans-bridge" in roles and not enabled:
-            # endpoint_neighbors accepts a Trans-Bridge only with a recognised AP platform
-            enabled.add(WLAN_AP)
-        if "host" in roles and not enabled:
-            enabled.add(STATION)
-        enabled = frozenset(enabled) or None
-    else:
-        enabled = frozenset(capabilities) or None
-    return Neighbor(row.get("protocol") or LLDP, row.get("chassis_id"), row.get("system_name"), enabled=enabled)
+    if protocol != LLDP:
+        capabilities = plugin_host.cisco_layer("adapter.ios_port_guard").identity_capabilities(protocol, capabilities)
+    return Neighbor(protocol, row.get("chassis_id"), row.get("system_name"), enabled=frozenset(capabilities) or None)
 
 
 def observe_neighbors(plan, count, identities, *, tagged=None):

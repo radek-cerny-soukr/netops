@@ -7,6 +7,7 @@ The Auditor's collector (collect.collect_ssh, collect.missing_sections) reaches 
 netops_core.host.AuditorHost) at call time; a failed statement split is an api.CollectError (the Auditor converts
 it).
 """
+from dataclasses import replace
 import hashlib
 import re
 
@@ -31,6 +32,47 @@ SSH_STEPS = (
     SSHStep("show version", section="version"),
     SSHStep("show switch", section="model"),
 )
+
+
+def configuration_header(first):
+    """Recognize the configuration frames accepted by the shared exec reader."""
+    return first.startswith(("Building configuration", "!", "set ", "## ", "inactive:"))
+
+
+def include_step(step, answers):
+    """Only ask for the model when a single release is known and the version did not name the model."""
+    if step.section != "model":
+        return True
+    version = answers.get("version", "")
+    releases = {banner.number for banner in image_banners(Family.EXTREME, version) if banner.number}
+    return len(releases) == 1 and not MODEL.search(version)
+
+
+def _read_only_refusal(status, data):
+    # The login banner on stderr is separate from the device reply.
+    if status == 254 and data.strip() == b"This user does not have permissions for this command.":
+        return "permission-denied"
+    return ""
+
+
+def snapshot_refusal(intent):
+    """Only operational readbacks can continue after a refused dump."""
+    if intent.get("compare_saved") is True or exos_readback.poe_ports(intent):
+        return _read_only_refusal
+    return None
+
+
+def snapshot_metadata(snapshot, answers, visibility, metadata, readbacks):
+    """Use the role's metadata reader, including Admin's cached identity, for a successful dump."""
+    auxiliary = {}
+    if snapshot.metadata is not None:
+        if snapshot.metadata.integrity_reason == "permission-denied":
+            readbacks(auxiliary)
+        return replace(snapshot.metadata, sections=visibility, auxiliary=auxiliary)
+    found = metadata(snapshot.text, answers)
+    if found.complete:
+        readbacks(auxiliary)
+    return replace(found, sections={**found.sections, **visibility}, auxiliary=auxiliary)
 
 
 def _exos_readbacks(device, source, clock, execute, intent, answers, visibility, auxiliary, events, collect):

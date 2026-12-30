@@ -207,9 +207,28 @@ Details: [Architecture](architecture-1.0.md) · [Security policy](../SECURITY.md
 
 ## Vendor plugins
 
-Core registers every vendor family directly. The Cisco plugin supplies IOS, IOS XE and
-NX-OS reads, audit rules and Admin operations. The roles use this registry from the first
-request. The transitional adapter and the role-local Cisco fallback have been removed.
+NetOps is a modular monolith. Core registers seven built-in plugins. Each owns
+the device-specific rules for its family, from identity and command syntax
+through parsing, masking, audit checks and change plans. The same registry
+serves all roles. Plugins run inside the calling process and use services
+provided by that role.
+
+| Plugin | Platforms and scope |
+|---|---|
+| Fortinet (`ft`) | FortiOS, including managed FortiSwitch and FortiAP observations through the controller, and FortiADC with its own diagnostics and object rules |
+| Extreme (`xt`) | Switch Engine and Fabric Engine, with separate command sets and port conventions |
+| Linux (`lx`) | Host inventory, operating system files, service checks and host changes |
+| Ruckus (`ru`) | Unleashed and standalone ZoneFlex, including their distinct WLAN operations |
+| Arista (`ar`) | EOS interfaces, switching, routing and configuration rules |
+| Juniper (`ju`) | Junos, including ELS switching and the Junos configuration hierarchy |
+| Cisco (`cs`) | IOS, IOS XE and NX-OS reads, audits and changes, with controller-specific reads on Catalyst 9800 |
+
+The gateway authenticates requests and routes them to the enabled role. Core
+provides shared contracts, inventory and pinned transport. Helper checks scope,
+reserves reads and pages results. Auditor controls collection, snapshot storage
+and reporting. Admin enforces enrollment and approval, journals changes and
+coordinates readback and recovery. Moving vendor rules behind these boundaries
+preserves command order, permissions, refusal codes and profile fingerprints.
 
 In Admin, the internal `plugin_call` entry point accepts typed Cisco `Preview`, `Apply` and
 `Undo` requests with their own runtime. It uses the same checks as `pin`. NetOps 1.0.29

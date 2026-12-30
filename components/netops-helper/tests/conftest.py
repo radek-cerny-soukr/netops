@@ -62,10 +62,8 @@ def _reset_connection_pacing(monkeypatch, tmp_path):
     `_now`/`_sleep` with its own fake clock to observe the pacing itself.
     """
     import netops_helper.engine as engine
-    from netops_helper import family_ruckus_engine
 
-    # The identity that an Unleashed target reported to an earlier test (absent before 1.0.28).
-    identities = getattr(family_ruckus_engine, "_IDENTITIES", {})
+    identities = engine._RUCKUS._identities
     monkeypatch.setattr(engine, "_lane_directory", lambda: tmp_path / "ssh-lanes")
     engine._CONNECTION_LANES.clear()
     engine._HOST_KEY_LINE_CACHE.clear()

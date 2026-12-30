@@ -8,11 +8,17 @@ from netops_core.api import Rejected, STATE_UNREADABLE
 from ..adapter import exos_save
 from . import exos, exos_g46, exos_services, membership
 from . import exos_acl as acl
+from .state_extreme import EXOS_SAVE_MODE, EXOS_SAVE_MODES
 
-# the fields that only a plan of the family may hold; the Admin adds the two whose names it owns
+# Additional fields beyond the shared document schema.
 OPTIONAL_FIELDS = frozenset((
     "ports", "cycle_action", "lag_members", "exos_acl_file_sha256", "exos_secret", exos_services.FACTORY_FIELD,
 ))
+
+
+def valid_save_mode(plan) -> bool:
+    """Older plans without a mode use the first (persistent) mode."""
+    return plan.get(EXOS_SAVE_MODE, EXOS_SAVE_MODES[0]) in EXOS_SAVE_MODES
 
 
 def is_family_plan(plan) -> bool:

@@ -31,7 +31,6 @@ def _isolated():
     assert cs.login_patterns() is ksys.LOGIN_PATTERNS
     assert cs.firmware_records() is ksys.FIRMWARE_RECORDS
     assert tuple(ksys.FIRMWARE_RECORDS) == tuple(builds.CONNECTION) == ("cisco_ios", "cisco_xe", "cisco_nxos")
-    assert list(failed_login.CATALOG) == ["linux", "cisco_nxos", "cisco_ios", "cisco_xe"]
     assert tuple(failed_login._ACCOUNTS) == tuple(builds.CONNECTION)
     assert ksys._NXOS == (failed_login._PAM_ILLEGAL_USER, failed_login._PAM_AUTHENTICATION_FAILURE)
     assert ksys._cisco(ksys.IOS_NAME_LENGTH)[0].truncated == ksys._CISCO_IOS[0].truncated == 15
@@ -121,6 +120,13 @@ def _isolated():
     assert "PACKAGES" not in vars(plugins) and "PLUGINS" not in vars(plugins)
     assert not {"netops_helper", "netops_auditor", "netops_admin"}.intersection(sys.modules)
     assert all(m.split(".")[2] == "cs" for m in sys.modules if m.startswith("netops_core.plugins."))
+
+    # Only the historical cross-family catalog needs the Linux identity layer.
+    registry.layer = original
+    before = set(sys.modules)
+    assert list(failed_login.CATALOG) == ["linux", "cisco_nxos", "cisco_ios", "cisco_xe"]
+    assert {m for m in sys.modules.keys() - before if m.startswith("netops_core.plugins.")} == {
+        "netops_core.plugins.lx", "netops_core.plugins.lx.identity", "netops_core.plugins.lx.identity.login_patterns"}
 
 
 def test_release_and_package_read_the_same_ordered_evidence():

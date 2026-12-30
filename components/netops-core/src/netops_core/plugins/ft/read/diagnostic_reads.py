@@ -1,7 +1,9 @@
 """Fortinet diagnostic entry points. The caller supplies per-operation Helper bindings."""
 
 from collections.abc import Callable
+from contextlib import nullcontext
 from dataclasses import dataclass
+import hashlib
 import json
 import re
 import time
@@ -44,6 +46,22 @@ class DiagnosticServices:
     redact_device_log: Callable
     pseudonymize: Callable
     strip_terminal_controls: Callable
+    read_deadline: Callable = nullcontext
+    started: float | None = None
+
+    @staticmethod
+    def finish_state_read(profile, recipe, started, result):
+        """Check again after processing the reply and closing the audited operation."""
+        if (profile == "fortiadc" and recipe in fortiadc_diagnostics.STATE_RECIPES
+                and time.monotonic() >= started + fortiadc_diagnostics.STATE_CALL_SECONDS):
+            # Keep source metadata, but discard the selection just as for a timeout during the read.
+            empty = {"loaded_records": 0, "matched_records": None, "returned_records": 0, "returned_bytes": 0,
+                     "count_truncated": False, "truncated": False, "header_only": False,
+                     "selected_sha256": hashlib.sha256(b"").hexdigest()}
+            return {**result, "ok": False, "complete": False, "state": "incomplete", "deadline_reached": True,
+                    "records": [], "untrusted_device_output": "",
+                    **{key: value for key, value in empty.items() if key in result}}
+        return result
 
 
 class _FortiosDiagnosticShell:
@@ -172,7 +190,11 @@ def fortios_diagnostics(auth, recipe: str, address: str, interface: str,
                         since: str | None = None, until: str | None = None, log_category: str | None = None,
                         log_subtype: str | None = None, log_action: str | None = None,
                         policy_id: int | None = None, sniffer_filter: str | None = None,
-                        start_line: int | None = None, *, services: DiagnosticServices) -> dict[str, Any]:
+                        start_line: int | None = None, real_server: str | None = None, *,
+                        services: DiagnosticServices) -> dict[str, Any]:
+    if real_server is not None and (auth.ssh_platform != "fortiadc"
+                                    or not fortiadc_diagnostics.valid_real_server(recipe, real_server)):
+        raise ValueError(fortiadc_diagnostics.REAL_SERVER_HINT)
     if timeout is None:
         timeout = 10
         if auth.ssh_platform == "fortiadc" and recipe == "ntp_status":
@@ -201,7 +223,7 @@ def fortios_diagnostics(auth, recipe: str, address: str, interface: str,
                 raise ValueError("health_check applies only to the FortiADC health_check_verify diagnostic")
             return _fortiadc_logs(
                 services, auth, recipe, address, interface, count, timeout, max_bytes, vdom, since, until,
-                source_address=source_address, start_line=start_line,
+                source_address=source_address, start_line=start_line, real_server=real_server,
             )
         if start_line is not None:
             raise ValueError("start_line applies only to the FortiADC log recipes")
@@ -351,23 +373,35 @@ def fortios_diagnostics(auth, recipe: str, address: str, interface: str,
 
 
 def _fortiadc_logs(services, auth, recipe, address, interface, count, timeout, max_bytes, vdom, since, until,
-                   source_address=None, start_line=None):
+                   source_address=None, start_line=None, real_server=None):
     from . import fortios_diagnostics
     from . import fortiadc_diagnostics as diagnostics
     if vdom is not None:
         raise ValueError(f"{recipe} does not accept a VDOM parameter")
     diagnostics.validate(recipe, address, interface, count, timeout, max_bytes, source_address=source_address,
-                         valid_log_stamp=fortios_diagnostics.valid_log_stamp, since=since, until=until, start_line=start_line)
+                         valid_log_stamp=fortios_diagnostics.valid_log_stamp, since=since, until=until,
+                         start_line=start_line, real_server=real_server)
     diagnostics.authorize(auth, recipe, address, source_address=source_address,
                           enrolled_lookup=services.host.read_policy.enrolled_lookup)
-    with services.locked():
+    state_read = recipe in diagnostics.STATE_RECIPES
+    result = None
+    if state_read:
+        started = services.started if services.started is not None else time.monotonic()
+        deadline = started + diagnostics.STATE_CALL_SECONDS
+        read_end = deadline - diagnostics.STATE_CLEANUP_SECONDS
+    with services.locked(), services.read_deadline(deadline) if state_read else nullcontext():
         try:
             with services.operation() as reader:
-                session = reader.session("fortiadc", capture_max_bytes=16384)
-                shell = _FortiosDiagnosticShell(session, "fortiadc", answer_refusal_raises=False, services=services.shell)
-                if recipe in diagnostics.STATE_RECIPES:
+                with services.read_deadline(read_end) if state_read else nullcontext():
+                    if state_read:
+                        diagnostics._remaining(read_end)
+                    session = reader.session("fortiadc", capture_max_bytes=16384)
+                    shell = _FortiosDiagnosticShell(session, "fortiadc", answer_refusal_raises=False,
+                                                    services=services.shell)
+                if state_read:
                     result = diagnostics.run_state_list(
                         shell, recipe, address, count, timeout, source_address=source_address,
+                        real_server=real_server, deadline=deadline,
                         verify_identity=config_fortiadc.verify_identity,
                         reconnect=lambda: reader.cleanup_shell("fortiadc"),
                     )
@@ -380,6 +414,12 @@ def _fortiadc_logs(services, auth, recipe, address, interface, count, timeout, m
                     )
         except Exception as error:
             code = services.transport_cause(error)
+            # A remote connection timeout can be reported while the local budget is still intact.
+            if state_read and (isinstance(error, TimeoutError) or time.monotonic() >= read_end
+                               or (real_server is not None and code == "timeout")):
+                failure = services.transport_failure(auth, recipe, code or "timeout", platform="fortiadc")
+                return {**failure, "state": "incomplete", "complete": False, "deadline_reached": True,
+                        "cleanup": result["cleanup"] if result is not None else "not_required", "records": []}
             if code is None:
                 raise ValueError(f"bounded FortiADC {recipe} read failed; the session was closed") from None
             return services.transport_failure(auth, recipe, code, platform="fortiadc")
@@ -421,13 +461,19 @@ def _fortiadc_logs(services, auth, recipe, address, interface, count, timeout, m
         byte_truncated = returned != selected
         if byte_truncated:
             state = "incomplete"
+            if real_server is not None:
+                # A clipped row cannot be validated against its structured counterpart.
+                returned, returned_records = "", 0
     cleanup = result["cleanup"]
     timed_out = result["timed_out"]
     ok = state in ("data", "more_pages") and cleanup == "verified" and not timed_out
     complete = ok and state == "data"
     if recipe in diagnostics.STATE_RECIPES:
+        selectors = " and client source_address" if source_address is not None else ""
+        if real_server is not None:
+            selectors += " and exact real_server"
         scope = "current {} table for this virtual server{} only; no global completeness".format(
-            diagnostics.STATE_RECIPES[recipe], " and client source_address" if source_address is not None else "")
+            diagnostics.STATE_RECIPES[recipe], selectors)
     else:
         scope = "current {}/{} display page; filters apply within this page".format(*diagnostics.RECIPES[recipe])
         if state == "more_pages":
@@ -463,6 +509,9 @@ def _fortiadc_logs(services, auth, recipe, address, interface, count, timeout, m
         answer["header_only"] = result["header_only"]
         answer["source_address"] = result["source_address"]
         answer["filter_mismatch"] = result["filter_mismatch"]
+        if real_server is not None:
+            answer["real_server"] = services.host.sanitize.redact(real_server, auth.secrets)
+            answer["matched_records"] = result["matched_records"]
         # the parsed columns of the returned rows (device text, redacted like the output); only for a
         # complete answer, so a row never appears without the text it was parsed from.
         answer["records"] = [{key: services.host.sanitize.redact(value, auth.secrets) if isinstance(value, str) else value
@@ -477,7 +526,7 @@ def _fortiadc_logs(services, auth, recipe, address, interface, count, timeout, m
         if recipe in diagnostics.VS_LOG_RECIPES:
             answer["virtual_server"] = address or None
             answer["source_address"] = source_address
-    return answer
+    return services.finish_state_read("fortiadc", recipe, started, answer) if state_read else answer
 
 
 def _fortiadc_monitoring(services, auth, recipe, address, interface, count, timeout, max_bytes):

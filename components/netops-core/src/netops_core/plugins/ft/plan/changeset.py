@@ -5,6 +5,10 @@ from netops_core.api import Rejected
 from . import fortiadc, fortiadc_certificate_import, fortios_tables
 
 
+def checks_step(platform):
+    return platform in ("fortios", "fortiadc")
+
+
 def eligibility(platform, table, op, index):
     """Check a single item after the shared exclusions, preserving the caller's batch index."""
     registered = fortios_tables.hooks(table) if platform == "fortios" else None
@@ -20,6 +24,12 @@ def eligibility(platform, table, op, index):
     raise Rejected([reason], reason_codes=[code], reason_details=[dict(code=code, index=index)])
 
 
-def inverse_manual_policy_uuid(plan):
+def inverse_manual_policy_uuid(plan, *, platform="fortios"):
     """Use the original UUID mode when rebuilding both sides of a FortiOS plan."""
-    return all("policy_uuid_generated" not in step for step in plan.get("batch_steps", [plan]))
+    return platform != "fortios" or all(
+        "policy_uuid_generated" not in step for step in plan.get("batch_steps", [plan]))
+
+
+def inverse_commands(platform, returned):
+    """Check each FortiOS step separately and the complete return on other platforms."""
+    return returned["batch_steps"] if platform == "fortios" else [returned]

@@ -9,10 +9,10 @@ from netops_core import credential_attributes as attributes, registry, secret_cl
 from netops_core.api import Family
 from netops_core.disclosure import classes, secret_syntax_indented as indented
 from netops_core.disclosure_strict import markers, projection
-from netops_core.plugins.ar.disclosure import kmask as eos
+from netops_core.plugins.ar.disclosure import kmask as eos, marker_rules as eos_markers
 from netops_core.plugins.ar.disclosure.disclosure_strict.grammars import arista_eos, log_arista_eos
 from netops_core.plugins.cs.disclosure import kmask as cisco
-from netops_core.plugins.ju.disclosure import kmask as junos
+from netops_core.plugins.ju.disclosure import kmask as junos, marker_rules as junos_markers
 from netops_core.plugins.ju.disclosure.disclosure_strict.grammars import junos as config_junos, log_junos
 
 
@@ -36,6 +36,8 @@ assert all(m.split('.')[2] == '{family}' for m in sys.modules if m.startswith('n
 @pytest.fixture
 def layers(monkeypatch):
     modules = {
+        (Family.ARISTA, "disclosure.marker_rules"): eos_markers,
+        (Family.JUNIPER, "disclosure.marker_rules"): junos_markers,
         (Family.ARISTA, "disclosure.kmask"): eos,
         (Family.CISCO, "disclosure.kmask"): cisco,
         (Family.JUNIPER, "disclosure.kmask"): junos,

@@ -8,6 +8,10 @@ callbacks and Budget). The AP's wired port is reported only as
 """
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+from functools import partial
+from types import ModuleType
 import ipaddress
 
 from netops_core import registry
@@ -15,15 +19,20 @@ from netops_core.api import Family
 
 from . import locate
 
-# Station fields that identify this client and its association; nothing else
-# from the station or RF tables is copied.
-_CLIENT_FIELDS = ('mac', 'ip', 'ssid')
+
+@dataclass(frozen=True, slots=True, repr=False)
+class _Source:
+    """One enrolled reader with its response format and optional wired AP policy."""
+    auth: object
+    reader: Callable
+    steps: ModuleType
+    candidates: Callable
+    ap_options: Callable | None = None
 
 
 def controllers(auths):
-    """Enrolled FortiOS targets that already carry a REST credential and a certificate pin or CA."""
-    return [a for a in auths if getattr(locate.family(a.ssh_platform), 'REST_CONTROLLER', False) and a.fortios_rest_token
-            and (a.fortios_rest_certificate_sha256 or a.tls_ca_certificate)]
+    """Enrolled targets with a verified wireless REST reader."""
+    return registry.layer(Family.FORTINET, "read.locate").controllers(auths)
 
 
 def _management_ip(value):
@@ -49,38 +58,6 @@ def _text(value):
     return value if isinstance(value, str) and value else None
 
 
-def _candidate(alias, row):
-    detail = row.get('ap_detail') if isinstance(row.get('ap_detail'), dict) else None
-    radio = row.get('radio')
-    return {
-        'controller': alias,
-        'client': {key: row.get(key) for key in _CLIENT_FIELDS},
-        'ap': {'id': _text(row.get('ap_id')),
-               'serial': _text(detail.get('serial')) if detail else None,
-               'name': _text(detail.get('name')) if detail else None,
-               'management_ip': _management_ip(detail.get('local_addr')) if detail else None},
-        # 0 is a valid radio identifier.
-        'radio': radio if type(radio) is int and radio >= 0 else None,
-        'band': row.get('band'),
-        'joined': detail is not None,
-    }
-
-
-def _candidates(alias, row):
-    """One candidate per AP the existing join matched for this station: several
-    distinct matching APs stay visible instead of reading as an unjoined AP."""
-    matches = row.get('ap_matches')
-    if not (isinstance(matches, list) and len(matches) > 1):
-        return [_candidate(alias, row)]
-    found = []
-    for detail in matches:
-        item = _candidate(alias, {**row, 'ap_detail': detail})
-        if item not in found:
-            found.append(item)
-    # Identical duplicates are not distinct APs: the original join outcome is kept.
-    return found if len(found) > 1 else [_candidate(alias, row)]
-
-
 def _limits(auths, budget):
     return {'targets': locate.MAX_TARGETS, 'reads': budget.max_reads, 'seconds': locate.MAX_SECONDS,
             'parallel': locate.MAX_PARALLEL,
@@ -104,17 +81,23 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     kind, value = tables.literal(endpoint)
     if not 1 <= len(auths) <= locate.MAX_TARGETS or len({a.alias for a in auths}) != len(auths):
         raise ValueError(f'locate_endpoint requires 1 to {locate.MAX_TARGETS} distinct enrolled targets')
-    ruckus_sources = [a for a in auths if ruckus is not None and locate.ruckus_reader(a)]
+    clients = locate.family("ruckus_unleashed")
+    bind_client = partial(_Source, steps=clients, candidates=clients.wifi_candidates)
+    ruckus_sources = clients.controller_sources(auths, ruckus, bind_client)
     controller_steps = registry.layer(Family.CISCO, "read.hwifi")
-    c9800_sources = controller_steps.locate_wifi__run(auths, c9800)
+    c9800_sources = controller_steps.controller_sources(auths, c9800, c9800_port, bind_client)
     fortios_sources = controllers(auths)
     if not (fortios_sources or ruckus_sources or c9800_sources):
         return wired(endpoint, progress)
+    # Keep the reader, result format and AP policy together in read order.
+    stations_format = registry.layer(Family.FORTINET, "read.locate")
+    station_candidates = partial(stations_format.wifi_candidates, rule=locate.fortinet)
+    sources = ([_Source(a, stations, stations_format, station_candidates) for a in fortios_sources]
+               + ruckus_sources + c9800_sources)
     if kind == 'ip' and ':' in value:
-        if not (ruckus_sources or c9800_sources):
+        gaps = [source.steps.ipv6_gap(source.auth.alias) for source in sources if hasattr(source.steps, 'ipv6_gap')]
+        if not gaps:
             return wired(endpoint, progress)
-        gaps = [{'vantage': a.alias, 'table': 'wifi_client', 'reason': 'address_family_not_supported'}
-                for a in ruckus_sources + c9800_sources]
         def report(result):
             progress(_with_wireless_coverage(auths, result, gaps, ()))
         return _with_wireless_coverage(auths, wired(endpoint, report), gaps, ())
@@ -124,8 +107,8 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     missing, vantage, evidence, candidates = [], [], [], []
     checked, failed = [], []
     stations_seen, ap_ambiguous = [], False
-    sources = fortios_sources + ruckus_sources + c9800_sources
-    unfinished = {a.alias for a in sources}
+    ap_options = {source.auth.alias: source.ap_options for source in sources}
+    unfinished = set(ap_options)
 
     def miss(target, table, reason, **extra):
         item = {'vantage': target, 'table': table, 'reason': reason, **extra}
@@ -146,14 +129,11 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
 
     budget.on_read = lambda reads: progress(checkpoint())
     mac, ip = (value, None) if kind == 'mac' else (None, value)
-    for auth in sources:
-        is_ruckus = locate.ruckus_reader(auth)
-        is_c9800 = locate.c9800_reader(auth)
-        cli_controller = is_ruckus or is_c9800
-        table = 'wifi_client' if cli_controller else 'wifi_station'
+    for source in sources:
+        auth, steps = source.auth, source.steps
+        table = steps.WIFI_TABLE
         try:
-            reader = controller_steps.client_reader_for(is_c9800, c9800, lambda: ruckus if is_ruckus else stations)
-            answer = reader(auth, mac, ip)
+            answer = source.reader(auth, mac, ip)
         except locate.LimitReached as exc:
             miss(auth.alias, 'budget', str(exc))
             failed.append(auth.alias)
@@ -161,43 +141,22 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
         unfinished.discard(auth.alias)
         reads = answer.get('sources') or ()
         evidence.extend({'target': auth.alias, **item} for item in reads)
-        fallback = 'device_cli_error' if cli_controller else 'rest_unavailable'
-        status = 'ok' if answer.get('ok') else answer.get('error_code') or fallback
+        status = 'ok' if answer.get('ok') else answer.get('error_code') or steps.WIFI_ERROR
         vantage.append({'target': auth.alias, 'profile': auth.ssh_platform, 'device_types': list(auth.device_types),
                         'table': table, 'status': status,
                         'captured_at': reads[0].get('captured_at') if reads else None,
-                        'sources': [item.get('query' if cli_controller else 'endpoint') for item in reads],
+                        'sources': [item.get(steps.WIFI_SOURCE) for item in reads],
                         'coverage': {}, 'warnings': []})
         if not answer.get('ok'):
-            step = answer.get('failed_step')
-            if cli_controller:
-                miss(auth.alias, step or table, status)
-            else:
-                miss(auth.alias, table, 'rest_unavailable', error_code=status, **({'failed_step': step} if step else {}))
+            steps.wifi_failure(auth.alias, answer.get('failed_step'), status, miss)
             failed.append(auth.alias)
             continue
         checked.append(auth.alias)
-        if cli_controller:
-            for gap in answer.get('missing', ()):
-                miss(auth.alias, gap['step'], gap['reason'])
-            for row in answer.get('records', ()):
-                item = locate.family('ruckus_unleashed')._ruckus_candidate(
-                    auth.alias, row, _management_ip=_management_ip, _text=_text)
-                if item not in candidates:
-                    candidates.append(item)
-            continue
-        records, warnings, gaps = locate.fortinet('station_records', answer=answer, kind=kind, value=value)
-        if gaps:
-            vantage[-1]['status'] = 'partial'
-        vantage[-1]['warnings'].extend(warnings)
-        for table, reason, details in gaps:
-            miss(auth.alias, table, reason, **details)
-        for row in records:
-            items = _candidates(auth.alias, row)
+        for station, items in source.candidates(auth.alias, answer, kind, value, vantage[-1], miss,
+                                                management_ip=_management_ip, text=_text):
             if len(items) > 1:
                 ap_ambiguous = True
-            station = _candidate(auth.alias, {**row, 'ap_detail': None})
-            if station not in stations_seen:
+            if station is not None and station not in stations_seen:
                 stations_seen.append(station)
             for item in items:
                 if item not in candidates:
@@ -205,7 +164,7 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
 
     summary = {'controllers_checked': checked, 'controllers_failed': failed, 'sources': evidence,
                'device_output_trust': 'untrusted'}
-    station_table = 'wifi_station' if fortios_sources else 'wifi_client'
+    station_table = sources[0].steps.WIFI_TABLE
     if not candidates:
         # A failed supplementary identity read does not make the full station read unverified.
         station_gaps = any(m['table'] != 'wifi_device_identity' for m in missing)
@@ -232,10 +191,14 @@ def run(auths, endpoint, budget, wired, stations, progress=lambda result: None, 
     controller = found['controller']
     if failed:
         miss(None, station_table, 'other_controller_unverified')
-    if any(a.alias == controller for a in c9800_sources + ruckus_sources):
-        return _locate_cli_ap(found, summary, wired, checkpoint, progress, miss, missing,
-                              locally_switched=(found.get('locally_switched') or any(a.alias == controller for a in ruckus_sources)),
-                              port_health=controller_steps.port_reader_for(controller, c9800_sources, c9800_port))
+    options = ap_options[controller]
+    if options is None:
+        return _locate_station_ap(found, summary, wired, checkpoint, progress, miss, missing, station_table)
+    return _locate_cli_ap(found, summary, wired, checkpoint, progress, miss, missing, **options(found))
+
+
+def _locate_station_ap(found, summary, wired, checkpoint, progress, miss, missing, station_table):
+    controller = found['controller']
     try:
         wireless, ap_ip, gaps = locate.fortinet('association', found=found, summary=summary)
     except ValueError:

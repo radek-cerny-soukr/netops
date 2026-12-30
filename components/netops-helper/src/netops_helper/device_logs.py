@@ -21,14 +21,19 @@ _LOG_MESSAGES = frozenset({"log_messages", "log_history"})
 @deferred.once
 def _other_log_queries():
     return {
-        "exos": _LOG_MESSAGES | {"log_warnings", "log_configuration"},
-        "fabric_engine": {"log_messages"},
+        **_extreme_logs().log_queries(_LOG_MESSAGES),
         **layer(Family.CISCO, "read.hcfg").device_logs___other_log_queries(_LOG_MESSAGES),
         **layer(Family.ARISTA, "read.hcfg")._OTHER_LOG_QUERIES,
         **layer(Family.JUNIPER, "read.hcfg")._OTHER_LOG_QUERIES(_LOG_MESSAGES),
-        "linux": {"service_logs_recent", "service_status"},
-        "ruckus_unleashed": {"events", "events_activities", "client_detail"},
+        **layer(Family.LINUX, "read.log_rules").LOG_QUERIES,
+        **_ruckus_logs().LOG_QUERIES,
     }
+
+
+@deferred.once
+def _extreme_logs():
+    from . import plugin_host
+    return plugin_host.family_layer("exos", "read.log_exos")
 
 
 def _ruckus_logs():
@@ -61,8 +66,9 @@ def is_log_recipe(recipe):
 @deferred.once
 def _unparsed_lines_coverage():
     return {
+        **_extreme_logs().UNPARSED_LINES_COVERAGE,
         **{(platform, "log_history"): "log_history"
-           for platform in ("exos", *layer(Family.CISCO, "read.hcfg").device_logs___unparsed_lines_coverage)},
+           for platform in layer(Family.CISCO, "read.hcfg").device_logs___unparsed_lines_coverage},
         **layer(Family.ARISTA, "read.hcfg")._UNPARSED_LINES_COVERAGE,
     }
 

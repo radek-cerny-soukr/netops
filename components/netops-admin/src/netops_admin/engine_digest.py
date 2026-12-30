@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from netops_admin import plugin_host
-from netops_admin.engine_values import EXOS_AAA_REST, EXOS_SAVE_MODE
 from netops_admin.slots import SECRET_REMOVE
 from netops_core import tested
 from netops_core.config.policy import policy_digest as _digest
@@ -75,7 +74,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
         bound["request_sha256"] = plan["request_sha256"]
         extreme.bind_save(plan, bound)
     bindings.bind_exec_action(bound)
-    extreme.bind_secrets(plan, bound, rest_field=EXOS_AAA_REST)
+    extreme.bind_secrets(plan, bound)
     if "oneshot" in plan:
         bound.update(oneshot=plan["oneshot"], table=plan["table"], key=plan["key"], op=plan["op"])
     extreme.bind_policy_file(plan, bound)
@@ -84,7 +83,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
                  "endpoint_impact", "port_impact", "cycle_action", SECURITY_MODES):
         if name in plan:
             bound[name] = plan[name]
-    extreme.bind_save_mode(plan, bound, mode_field=EXOS_SAVE_MODE)
+    extreme.bind_save_mode(plan, bound)
     if "secret_operation" in plan:
         # the kind, the vault references and the tags of their values (a vault entry changed between
         # the preview and the apply changes the plan_sha256), the identity of a removal and its attempt (request_id)
@@ -98,9 +97,7 @@ def plan_digest(plan, *, legacy_adc_tls=False) -> str:
             bindings.bind_removal(bound)
     if "snapshot_input" in plan:
         bound["snapshot_input"] = plan["snapshot_input"]
-        # The Ruckus listing has no secret tags. Other marked plans bind even a missing digest as None.
-        if plan["platform"] not in ruckus.PLATFORMS:
-            bound["secret_digest"] = plan.get("secret_digest")
+        ruckus.bind_snapshot_digest(plan, bound)
     status = (plan.get("firmware_support") or {}).get("status", tested.TESTED)
     if status != tested.TESTED:
         bound["firmware_support"] = status

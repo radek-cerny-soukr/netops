@@ -59,6 +59,11 @@ def owned(table, key, line):
     return line.startswith(prefix + KEY_LINE) == (table == KEY)
 
 
+def uses_local_scope(platform):
+    """EOS binds only the selected account, role, login order or SSH key."""
+    return platform == "eos"
+
+
 def scope(snapshot, table, key):
     return [line for block in snapshot.blocks if owned(table, key, block.header)
             for line in (block.header, *block.children)]

@@ -58,6 +58,8 @@ def test_role_signatures(entry):
 def services(monkeypatch):
     from netops_admin import plugin_host
 
+    # The first EOS lookup binds shared VLAN services. Do that before replacing IOS.
+    plugin_host.family_layer("arista_eos", "plan.eos")
     calls = Mock()
     host = NS(admin_accounts=calls.accounts)
     monkeypatch.setattr(plugin_host, "host", lambda: host)
@@ -268,7 +270,16 @@ def test_snapshot_priority_and_fallthrough(monkeypatch, services):
     services.ios.PLATFORMS = ()
     services.identity.supports.side_effect = [True, False, False]
     services.identity.snapshot_after.return_value = None
-    monkeypatch.setattr(plugin_host, "family_layer", lambda platform, name: getattr(services, platform))
+    # Substitute only the two prediction calls. Registry checks and the declarations
+    # of the supported platforms still use the real, separately addressed layers.
+    original = plugin_host.family_layer
+
+    def layer(platform, name):
+        if (platform, name) in (("eos", "plan.eos"), ("junos", "plan.junos")):
+            return getattr(services, platform)
+        return original(platform, name)
+
+    monkeypatch.setattr(plugin_host, "family_layer", layer)
     eos, junos = _plan("eos", "shared"), _plan("junos", "other")
     assert prediction.snapshot_after("text", {"oneshot": True}) == "text"
     assert prediction.snapshot_after("text", eos) is None

@@ -95,6 +95,12 @@ STATE_RECIPES = {
     "session_list": "session",
     "persistence_list": "persistence",
 }
+STATE_CALL_SECONDS = 55
+# Leave time for pacing (5 s), a fresh login (20 s) and verification on the repair connection.
+STATE_CLEANUP_SECONDS = 30
+INTERRUPT_GRACE_SECONDS = 3
+REAL_SERVER_HINT = ("real_server requires session_list or persistence_list and an exact name of 1 to 63 "
+                    "letters, digits or _.- starting with a letter or digit")
 STATE_FIELDS = {
     "persistence": ("source ip range", "source port range", "dest ip range", "dest port range", "virtual server"),
 }
@@ -122,6 +128,8 @@ ROW_FIELDS = {
 }
 _INTEGER_FIELDS = frozenset(("client_port", "virtual_server_port", "local_port", "real_server_port", "protocol",
                              "in_bytes", "out_bytes", "expire"))
+_INTEGER_MAX = {key: 65535 if key.endswith("_port") else 2**64 - 1 for key in _INTEGER_FIELDS}
+_INTEGER_MAX["protocol"] = 255
 _ADDRESS_FIELDS = frozenset(("client_ip", "virtual_server_ip", "local_ip", "real_server_ip"))
 # Filter flags read back by `filter show` (measured 7.6.7 build0676): vs-name 1000, source-ip 10, both 1010. The
 # device applies only the first quoted argument, so both filters go into one quoted argument and are read back.
@@ -300,8 +308,15 @@ def client_range(source_address):
     return str(first), str(last)
 
 
+def valid_real_server(recipe, value):
+    return value is None or (recipe in STATE_RECIPES and isinstance(value, str)
+                             and VIRTUAL_SERVER.fullmatch(value) is not None)
+
+
 def validate(recipe, address, interface, count, timeout, max_bytes, source_address=None, *,
-             valid_log_stamp, since=None, until=None, start_line=None):
+             valid_log_stamp, since=None, until=None, start_line=None, real_server=None):
+    if not valid_real_server(recipe, real_server):
+        raise ValueError(REAL_SERVER_HINT)
     if source_address is not None and recipe not in STATE_RECIPES and recipe not in VS_LOG_RECIPES:
         raise ValueError(f"{recipe} does not take a client source_address")
     if recipe in STATE_RECIPES:
@@ -461,14 +476,16 @@ def parse_rows(family, lines):
     rows = []
     for line in lines:
         words = line.split()
-        if len(words) != len(fields):
+        if len(words) != len(fields) or not line.replace("\t", " ").isprintable():
             return None
         row = dict(zip(fields, words))
         try:
             for key in _INTEGER_FIELDS & set(row):
-                if not words[fields.index(key)].isdigit():
+                if not row[key].isascii() or not row[key].isdigit():
                     raise ValueError
                 row[key] = int(row[key])
+                if row[key] > _INTEGER_MAX[key]:
+                    return None
             for key in _ADDRESS_FIELDS:
                 ipaddress.ip_address(row[key])
         except ValueError:
@@ -505,7 +522,7 @@ def _bounded(shell, timeout, command=DISPLAY):
     timer.daemon = True
     timer.start()
     try:
-        return shell.command(command, timeout + 3), fired.is_set()
+        return shell.command(command, timeout + INTERRUPT_GRACE_SECONDS), fired.is_set()
     finally:
         timer.cancel()
         timer.join()
@@ -663,28 +680,69 @@ def run(shell, count, timeout, *, verify_identity, recipe=RECIPE, reconnect=None
     return result
 
 
-def _restore_state(shell, clear, show, baseline_show):
+def _remaining(deadline):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError("FortiADC state read deadline elapsed")
+    return remaining
+
+
+def _state_command(shell, command, deadline):
+    response = shell.command(command, min(10, _remaining(deadline)))
+    _remaining(deadline)
+    return response
+
+
+def _restore_state(shell, clear, show, baseline_show, deadline):
     if not getattr(shell, "ready", True):
         return False
     try:
-        if _is_refusal(shell.command(clear)):
+        if _is_refusal(_state_command(shell, clear, deadline)) or not getattr(shell, "ready", True):
             return False
+        return _clean(_state_command(shell, show, deadline)) == baseline_show
     except Exception:
         return False
-    if not getattr(shell, "ready", True):
+
+
+def _owns_state_filter(current, baseline_show, expected):
+    """A partial selection can be cleared, but only an exact selection permits listing."""
+    baseline = _filter_values(baseline_show)
+    if current.keys() != baseline.keys() or current == baseline:
         return False
+    return all(key == "filter flag" or value == baseline[key] or value == expected[key]
+               for key, value in current.items())
+
+
+def _check_and_restore(shell, clear, show, baseline_show, expected, deadline):
+    current = _clean(_state_command(shell, show, deadline))
+    if current == baseline_show:
+        return True
+    return (_owns_state_filter(_filter_values(current), baseline_show, expected)
+            and _restore_state(shell, clear, show, baseline_show, deadline))
+
+
+def _repair_state(reconnect, identity, verify_identity, clear, show, baseline_show, expected, deadline):
+    # A new session cannot assume that the previous session still owns the filter.
     try:
-        return _clean(shell.command(show)) == baseline_show
+        _remaining(deadline)
+        with reconnect() as repair:
+            if verify_identity(_state_command(repair, GET_STATUS, deadline))[0] != identity:
+                return False
+            return _check_and_restore(repair, clear, show, baseline_show, expected, deadline)
     except Exception:
         return False
 
 
 def run_state_list(shell, recipe, virtual_server, count, timeout, *, verify_identity, reconnect=None,
-                   source_address=None):
-
+                   source_address=None, real_server=None, deadline=None):
+    if deadline is None:
+        deadline = time.monotonic() + STATE_CALL_SECONDS
+    read_end = deadline - STATE_CLEANUP_SECONDS
     family = STATE_RECIPES[recipe]
     if VIRTUAL_SERVER.fullmatch(virtual_server) is None:
         raise ValueError(f"{recipe} takes an enrolled virtual server name")
+    if not valid_real_server(recipe, real_server):
+        raise ValueError(REAL_SERVER_HINT)
     client = client_range(source_address) if source_address is not None else None
     prefix = f"diagnose server-load-balance {family}"
     show = f"{prefix} filter show"
@@ -697,8 +755,8 @@ def run_state_list(shell, recipe, virtual_server, count, timeout, *, verify_iden
         expected = _state_filter(family, FLAG_VIRTUAL_SERVER_SOURCE, virtual_server, client)
     listing = f"{prefix} list"
     clear = f"{prefix} filter clear"
-    identity = verify_identity(shell.command(GET_STATUS))[0]  # startup: untested builds are reported, not refused
-    baseline_show = _clean(shell.command(show))
+    identity = verify_identity(_state_command(shell, GET_STATUS, read_end))[0]
+    baseline_show = _clean(_state_command(shell, show, read_end))
     if _filter_values(baseline_show) != _state_filter(family, "0"):
         raise ValueError(f"an existing FortiADC {family} filter is set; it is not replaced")
 
@@ -706,21 +764,35 @@ def run_state_list(shell, recipe, virtual_server, count, timeout, *, verify_iden
     state = "incomplete"
     full_text = ""
     selected_text = ""
-    rows = []
-    records = []
+    loaded = 0
+    matches = []
     mismatch = False
     unknown = False
-    cleanup_verified = True
-
+    cleanup_verified = False
+    owned = None
+    attempted = False
     try:
-        step_text = shell.command(select)
+        _remaining(read_end)
+        attempted = True
+        step_text = _state_command(shell, select, read_end)
         if _is_refusal(step_text) or FILTER_REFUSAL.search(_clean(step_text)):
             full_text = step_text
             state = "device_refused"
             raise ValueError(f"FortiADC refused the {family} filter")
-        if _filter_values(shell.command(show)) != expected:
+        current = _clean(_state_command(shell, show, read_end))
+        values = _filter_values(current)
+        owned = _owns_state_filter(values, baseline_show, expected)
+        if values != expected:
+            cleanup_verified = current == baseline_show
             raise ValueError(f"FortiADC {family} filter readback did not select exactly the requested filter")
-        full_text, timed_out = _bounded(shell, timeout, listing)
+        # The interrupt and the wait for the CLI prompt both belong to the reading phase.
+        seconds = min(timeout, _remaining(read_end) - INTERRUPT_GRACE_SECONDS)
+        if seconds <= 0:
+            raise TimeoutError("insufficient time for a bounded FortiADC list")
+        list_end = time.monotonic() + seconds
+        full_text, timed_out = _bounded(shell, seconds, listing)
+        timed_out = timed_out or time.monotonic() >= list_end
+        _remaining(read_end)
         full_text = full_text.replace("\r\n", "\n").replace("\r", "\n")
         if _is_refusal(full_text):
             state = "device_refused"
@@ -730,32 +802,41 @@ def run_state_list(shell, recipe, virtual_server, count, timeout, *, verify_iden
             parsed = None if unknown else parse_rows(family, lines[1:])
             unknown = unknown or parsed is None
             if not unknown and not _rows_match(parsed, virtual_server, client):
-                # A row outside the read-back filter: the list is not what was selected; nothing is returned.
                 mismatch = True
             elif not timed_out and not unknown and "--More--" not in full_text:
-                rows = lines[1:]
-                records = parsed
+                loaded = len(parsed)
+                matches = [(line, row) for line, row in zip(lines[1:], parsed)
+                           if real_server is None or row["real_server"] == real_server]
+                selected_text = "\n".join([lines[0], *(line for line, _ in matches[:count])])
+                _remaining(read_end)
                 state = "data"
-                selected_text = "\n".join(lines[:1] + rows[:count])
-    except Exception:
-        if state != "device_refused":
-            state = "incomplete"
+    except Exception as error:
+        timed_out = (isinstance(error, TimeoutError) or getattr(error, "code", "") == "timeout"
+                     or time.monotonic() >= read_end)
     finally:
-        cleanup_verified = _restore_state(shell, clear, show, baseline_show)
-        if not cleanup_verified and reconnect is not None:
+        if not attempted:
+            cleanup_verified = True
+        elif getattr(shell, "ready", True):
             try:
-                with reconnect() as repair:
-                    if verify_identity(repair.command(GET_STATUS))[0] == identity:
-                        cleanup_verified = _restore_state(repair, clear, show, baseline_show)
+                if owned is None:
+                    # Even a timed-out selection can have taken effect.
+                    cleanup_verified = _check_and_restore(shell, clear, show, baseline_show, expected, deadline)
+                elif owned:
+                    cleanup_verified = _restore_state(shell, clear, show, baseline_show, deadline)
             except Exception:
                 cleanup_verified = False
-        if not cleanup_verified:
+        if not cleanup_verified and reconnect is not None and not getattr(shell, "ready", True):
+            cleanup_verified = _repair_state(reconnect, identity, verify_identity, clear, show, baseline_show,
+                                             expected, deadline)
+        timed_out = timed_out or time.monotonic() >= deadline
+        if not cleanup_verified or timed_out:
             state = "incomplete"
 
+    data = state == "data"
     return {
         "state": state,
-        "ok": state == "data" and cleanup_verified and not timed_out,
-        "output": selected_text if state == "data" else full_text,
+        "ok": data,
+        "output": selected_text if data else full_text if real_server is None else "",
         "raw_output": full_text,
         "identity": identity,
         "timed_out": timed_out,
@@ -763,12 +844,13 @@ def run_state_list(shell, recipe, virtual_server, count, timeout, *, verify_iden
         "virtual_server": virtual_server,
         "source_address": source_address,
         "filter_mismatch": mismatch,
-        "records": records[:count] if state == "data" else [],
-        "loaded_records": len(rows),
-        "returned_records": min(len(rows), count) if state == "data" else 0,
-        "count_truncated": state == "data" and len(rows) > count,
-        "header_only": state == "data" and not rows,
+        "records": [row for _, row in matches[:count]] if data else [],
+        "loaded_records": loaded,
+        "returned_records": min(len(matches), count) if data else 0,
+        "count_truncated": data and len(matches) > count,
+        "header_only": data and not loaded,
         "unrecognized_body": unknown,
+        **({"matched_records": len(matches) if data else None} if real_server is not None else {}),
     }
 
 

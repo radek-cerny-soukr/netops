@@ -109,8 +109,9 @@ def cisco_collection():
 
     audit = cisco_audit()
     try:
-        return audit.FAMILY(RUNNING=l1_cli.RUNNING, SNMP_USERS=l1_cli.SNMP_USERS,
-                            ios_full_privilege=l1_cli.ios_full_privilege)
+        # Forward explicit overrides without importing the optional collector before FAMILY runs.
+        overrides = vars(l1_cli)
+        return audit.FAMILY(**{key: overrides[key] for key in audit.COLLECTION_NAMES if key in overrides})
     except ModuleNotFoundError as error:
         if error.name != audit.__package__ + ".family_cisco":
             raise
@@ -125,7 +126,7 @@ def family_layer(platform: str, name: str) -> ModuleType | None:
     or if the family uses the shared collector or CLI without a separate layer for the request.
     An unknown platform is refused. The registry raises KeyError for an unknown layer.
     The caller converts plugin errors with converting()."""
-    from netops_core.registry import layer, role_family
+    from netops_core.registry import role_family, role_layer
 
     try:
         family = role_family(platform, Role.AUDITOR)
@@ -133,13 +134,7 @@ def family_layer(platform: str, name: str) -> ModuleType | None:
         raise _refused(platform) from None
     if family is None:
         return None
-    if family in (api.Family.ARISTA, api.Family.JUNIPER, api.Family.CISCO):
-        # These plugins share collect_exec and have no CLI extensions.
-        if name in ("audit.collect_role", "audit.cli_role"):
-            return None
-        if name == "audit.disclosure_role":
-            name = "audit.uaudit"
-    return layer(family, name)
+    return role_layer(family, name, Role.AUDITOR)
 
 
 def _refused(platform: object) -> Exception:

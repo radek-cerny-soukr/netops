@@ -68,7 +68,7 @@ def test_the_package_serves_its_layers_and_every_reserved_module(family):
         assert caught.value.args == ((FAMILIES[family], name),)
 
 
-@pytest.mark.parametrize("family", FAMILIES)
+@pytest.mark.parametrize("family", [family.value for family in Family])
 def test_a_layer_loads_no_other_plugin(family):
     code = (f"import sys\nfrom netops_core import registry\nfrom netops_core.api import Family\n"
             f"registry.layer(Family({family!r}), {served(family)[0]!r})\n"
@@ -141,8 +141,11 @@ def test_the_admin_host_offers_the_members_that_the_plugins_will_take():
     for module, os in rows])
 def test_core_asks_the_plugin_for_its_rows(monkeypatch, lookup, table, module, os):
     ask = getattr(registry, lookup)
-    for other in ("linux", "no-such-system"):
-        assert ask(other) is None
+    assert ask("no-such-system") is None
+    if lookup == "login_patterns":
+        assert ask("linux") is registry.layer(Family.LINUX, "identity.login_patterns").LOGIN_PATTERNS["linux"]
+    else:
+        assert ask("linux") is None
     identity = registry.layer(Family.CISCO, "identity.ksys")
     for platform in cs.SYSTEMS:
         expected = getattr(identity, table)[platform]
@@ -262,7 +265,16 @@ def test_the_parts_share_the_limit_of_the_divided_module(original, limit, divide
         "family_eos_dispatch.py": CORE_SRC + "plugins/ar/adapter/",
         "family_junos_state.py": CORE_SRC + "plugins/ju/adapter/",
     }
-    parts = [moved.get(part, folder) + part for part in divided]
+    parts = []
+    for part in divided:
+        path = moved.get(part, folder) + part
+        replacements = gates.HELPER_PARTS.get(path, ())
+        if replacements:
+            assert not (REPO / path).exists()
+            assert all(gates._filled(REPO / target) and gates._own_symbols(REPO / target) for target in replacements)
+            parts.extend(replacements)
+        else:
+            parts.append(path)
     waiting = moved.get(waiting, folder) + waiting
     shares = [limits.get(path, (0, 0)) for path in (original, *parts)]
     assert all((REPO / part).is_file() for part in parts)
@@ -279,12 +291,46 @@ MEASURED_PARTS = {
 }
 
 
+@pytest.fixture(scope="module")
+def coverage():
+    spec = importlib.util.spec_from_file_location("coverage_parts", REPO / "scripts/except_branch_coverage.py")
+    coverage = importlib.util.module_from_spec(spec)
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setitem(sys.modules, spec.name, coverage)
+        spec.loader.exec_module(coverage)
+    return coverage
+
+
+@pytest.mark.parametrize("original", gates.HELPER_PARTS, ids=lambda path: Path(path).stem)
+def test_helper_part_handover(tmp_path, coverage, original):
+    """Neither an old path nor an empty module may stand in for any measured replacement."""
+    body = "def step(): return True\n"
+    for targets in gates.HELPER_PARTS.values():
+        for target in targets:
+            write(tmp_path / target, body)
+    listed = coverage.SECURITY_MODULES["netops-helper"]
+    assert original.split("/src/")[1] not in listed
+    assert not gates.helper_part_errors(tmp_path)
+    write(tmp_path / original, body)
+    assert gates.helper_part_errors(tmp_path) == [f"rule 7: retired Helper module {original}"]
+    for target in gates.HELPER_PARTS[original]:
+        assert target.split("/src/")[1] in listed
+        for missing in (None, '"Reserved"\n', "step = plugin.step\n"):
+            if missing is None:
+                (tmp_path / target).unlink()
+            else:
+                write(tmp_path / target, missing)
+            retired, error = gates.helper_part_errors(tmp_path)
+            assert original in retired and original in error and target in error
+        write(tmp_path / target, body)
+    (tmp_path / original).unlink()
+    assert not gates.helper_part_errors(tmp_path)
+
+
 @pytest.mark.parametrize("component", MEASURED_PARTS)
-def test_the_except_branch_gate_lists_every_part_of_a_measured_module(component):
+def test_the_except_branch_gate_lists_every_part_of_a_measured_module(component, coverage):
     """A part is listed also while it has no except branch, so that a later branch is measured."""
-    tree = ast.parse((REPO / "scripts/except_branch_coverage.py").read_text(encoding="utf-8"))
-    listed = next(ast.literal_eval(node.value) for node in tree.body
-                  if isinstance(node, ast.Assign) and node.targets[0].id == "SECURITY_MODULES")[component]
+    listed = coverage.SECURITY_MODULES[component]
     folder, patterns = MEASURED_PARTS[component]
     layer = "read" if component == "netops-helper" else "adapter"
     package = Path(folder).name
@@ -295,6 +341,37 @@ def test_the_except_branch_gate_lists_every_part_of_a_measured_module(component)
     parts.update(cisco)
     expected = {f"netops_core/plugins/cs/{layer}/{name}" if name.startswith("family_cisco_")
                 else f"{package}/{name}" for name in parts}
+    if component == "netops-helper":
+        assert len(gates.HELPER_PARTS) == 12
+        assert not gates.helper_part_errors(REPO)
+        for original, targets in gates.HELPER_PARTS.items():
+            assert original.split("/src/")[1] not in listed
+            expected.update(target.split("/src/")[1] for target in targets)
     assert expected and expected <= set(listed), sorted(expected - set(listed))
     assert {path for path in listed if "/family_cisco_" in path} == {
         f"netops_core/plugins/cs/{layer}/{name}" for name in cisco}
+
+
+def test_coverage_patch_is_local_and_keeps_each_floor(tmp_path, monkeypatch, coverage):
+    old, other = "netops_helper/original.py", "netops_helper/unrelated.py"
+    first, second = "netops_core/plugins/xt/read/first.py", "netops_core/plugins/xt/read/second.py"
+    monkeypatch.setattr(coverage, "ROOT", tmp_path)
+    monkeypatch.setattr(coverage, "MODULES", {"netops-helper": (first, second, other), "netops-core": ()})
+    branch = "try: run()\nexcept ValueError: report()\nelse: done()\n"
+    write(tmp_path / CORE_SRC / "plugins/xt/read/first.py", branch)
+    write(tmp_path / CORE_SRC / "plugins/xt/read/second.py", branch * 2)
+    untouched = {"min_percent": 71, "branches_in_source": 3}
+    helper = {"min_percent": 85, "modules": {old: {"min_percent": 92, "branches_in_source": 6}, other: untouched}}
+    core = {"min_percent": 98, "modules": {first: {"min_percent": 96, "branches_in_source": 1}}}
+    baseline = {"components": {"netops-helper": helper, "netops-core": core}}
+    with pytest.raises(ValueError, match="not measured"):
+        coverage.update_modules(baseline, [old + "=missing.py"])
+    with pytest.raises(ValueError, match="no recorded floor"):
+        coverage.update_modules(baseline, ["unknown.py=" + first])
+    coverage.update_modules(baseline, [old + "=" + first, old + "=" + second])
+    assert core == {"min_percent": 98, "modules": {}}
+    assert helper["min_percent"] == 85 and helper["modules"] == {
+        first: {"min_percent": 96, "branches_in_source": 2, "branches": 2},
+        second: {"min_percent": 92, "branches_in_source": 4, "branches": 4},
+        other: {"min_percent": 71, "branches_in_source": 3},
+    }

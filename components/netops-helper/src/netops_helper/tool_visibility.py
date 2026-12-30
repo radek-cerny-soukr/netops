@@ -22,29 +22,20 @@ from typing import Any, Callable, Mapping
 from netops_core import disclosure_strict
 from netops_core.platforms import normalize as core_platform
 
-from . import disclosure, read_visibility
+from . import deferred, disclosure, plugin_host, read_visibility
 from .query_catalog.model import VISIBILITY_CLASSES
 
 FACTS, CONFIG, LOG, OPAQUE = VISIBILITY_CLASSES
 UNCLASSIFIED = read_visibility.UNCLASSIFIED
 
-# The class of each diagnostic recipe per profile. Logs of a platform without a log grammar are opaque;
-# a recipe whose output can carry free text (debug traces, packet decodes, HTTP answers, process lists,
-# configuration) is opaque.
-RECIPE_VISIBILITY = {
-    "fortinet": {
-        "ping": FACTS, "traceroute": FACTS, "speedtest": FACTS, "sessions": FACTS,
-        "logs": LOG, "flow": OPAQUE, "sniffer": OPAQUE,
-    },
-    "fortiadc": {
-        "ping": FACTS, "traceroute": FACTS, "nslookup": FACTS, "session_list": FACTS, "persistence_list": FACTS,
-        "http_probe": OPAQUE, "health_check_verify": OPAQUE, "packet_capture": OPAQUE,
-        "disk_usage": OPAQUE, "ntp_status": OPAQUE, "admin_sessions": OPAQUE,
-        "system_event_logs": OPAQUE, "waf_attack_logs": OPAQUE, "health_check_event_logs": OPAQUE,
-        "admin_event_logs": OPAQUE, "configuration_event_logs": OPAQUE, "slb_http_traffic_logs": OPAQUE,
-        "slb_layer4_traffic_logs": OPAQUE,
-    },
-}
+
+@deferred.once
+def _recipe_visibility():
+    return plugin_host.family_layer("fortinet", "read.tool_rules").RECIPE_VISIBILITY
+
+
+__getattr__ = deferred.attributes(__name__, RECIPE_VISIBILITY=_recipe_visibility)
+
 # Result fields of a diagnostic that carry no device text: states, counts, flags and the caller's own selectors.
 DIAGNOSTIC_METADATA = read_visibility.RESULT_METADATA | {
     "recipe", "vdom", "state", "log_state", "trace_state", "cleanup", "deadline_reached", "termination_verified",
@@ -75,7 +66,7 @@ def _kept(result: Mapping[str, Any], names) -> dict[str, Any]:
 
 def recipe_visibility(profile: str | None, recipe: str) -> str | None:
     """The class of a diagnostic recipe; None for a recipe without a valid class."""
-    value = RECIPE_VISIBILITY.get(profile or "", {}).get(recipe)
+    value = _recipe_visibility().get(profile or "", {}).get(recipe)
     return value if value in VISIBILITY_CLASSES else None
 
 
@@ -90,8 +81,12 @@ def hidden_text(profile: str | None, kind: str | None, text: str):
     return read_visibility._hidden(platform, text, UNCLASSIFIED, UNCLASSIFIED)
 
 
-def fortios_diagnostics(target: str, profile: str | None, recipe: str, result: dict[str, Any]) -> dict[str, Any]:
+def fortios_diagnostics(target: str, profile: str | None, recipe: str, result: dict[str, Any], *,
+                        started: float | None = None) -> dict[str, Any]:
     """The diagnostic result in the effective disclosure mode of the target."""
+    if started is not None:
+        services = plugin_host.capability("diagnostic_reads.DiagnosticServices", "fortinet")
+        result = services.finish_state_read(profile, recipe, started, result)
     if disclosure.mode(target) != disclosure.STRICT:
         return result
     kind = recipe_visibility(profile, recipe)

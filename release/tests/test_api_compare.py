@@ -285,6 +285,31 @@ class ReleasedApi(unittest.TestCase):
                 json.dumps({"from": "1.0.2", "to": "1.0.3", "changes": []}), encoding="utf-8")
             self.assertEqual(len(chain_gate(before, after, "1.0.1", tree)), 1)
 
+    def test_declaration_chain_follows_transfer_order(self):
+        tree = Tree(ROOT)
+        order = [item["version"] for item in json.loads((HERE / "fixtures/transfer-order.json").read_text())]
+        self.assertEqual(order[-1], tree.version())
+        self.assertEqual(declaration_chain(tree, order[0]), list(zip(order, order[1:])))
+
+    def test_candidate_chain_ignores_future_and_reverse_links_and_rejects_shortcuts(self):
+        current = Tree(ROOT).version()
+        series, patch = current.rsplit(".", 1)
+        older, previous, future = (f"{series}.{int(patch) + delta}" for delta in (-2, -1, 1))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "pyproject.toml").write_text(f'[project]\nversion = "{current}"\n')
+            folder = root / "release" / "acceptance"
+            folder.mkdir(parents=True)
+            expected = [(older, previous), (previous, current)]
+            for old, new in [*expected, (previous, future), (previous, older)]:
+                (folder / f"api-changes-{old}-{new}.json").write_text(
+                    json.dumps({"from": old, "to": new, "changes": []}))
+            self.assertEqual(declaration_chain(Tree(root), older), expected)
+            (folder / f"api-changes-{older}-{current}.json").write_text(
+                json.dumps({"from": older, "to": current, "changes": []}))
+            with self.assertRaisesRegex(AssertionError, "ambiguous API change declarations"):
+                declaration_chain(Tree(root), older)
+
     def test_missing_declaration_link(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

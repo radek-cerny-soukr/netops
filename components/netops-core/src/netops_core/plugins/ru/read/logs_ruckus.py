@@ -8,6 +8,9 @@ from __future__ import annotations
 from . import ruckus_profile as _profile
 
 
+LOG_QUERIES = {"ruckus_unleashed": {"events", "events_activities", "client_detail"}}
+
+
 def ruckus_profile():
     """The redaction profiles of the Ruckus reads (`ruckus_profile` of this package)."""
     return _profile

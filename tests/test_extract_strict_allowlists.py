@@ -18,7 +18,8 @@ ROOT = _SCRIPT.parents[1]
 
 
 # Produced by extract_strict_allowlists.py --fingerprint from the released source and Forti policies.
-FROZEN_FINGERPRINT = "1b3aa73b79c671ceadfdea753d7f96b7f8d4739a85dcb292979306578c5c11e2"
+FROZEN_FINGERPRINT = "22f1992cd54a77c000412d966a81c9981bbff522bd208a1cf1ed3396746d4575"
+UNSPLIT_FINGERPRINT = "1b3aa73b79c671ceadfdea753d7f96b7f8d4739a85dcb292979306578c5c11e2"
 
 
 def read_table(name):
@@ -30,6 +31,38 @@ class StrictAllowlistTablesTest(unittest.TestCase):
     def test_generated_tables_match_frozen_fingerprint(self):
         files = {name: path.read_bytes() for name, path in _MODULE.table_paths().items()}
         self.assertEqual(fingerprint(files), FROZEN_FINGERPRINT)
+
+    def test_eos_split_preserves_the_released_data(self):
+        paths = _MODULE.table_paths()
+        self.assertEqual(paths["eos_statements.py"], ROOT / _MODULE.EOS_TABLE)
+        files = {name: path.read_bytes() for name, path in paths.items()}
+        shared = read_table("indented")
+        self.assertNotIn("eos_local_statements", shared)
+        local = read_table("eos_statements")
+        self.assertEqual(list(local), ["eos_local_statements"])
+        split = {"indented": shared, "eos_statements": local}
+        for name, data in _MODULE.generated_files(split).items():
+            self.assertEqual(files[name], data)
+        del files["eos_statements.py"]
+        files["indented.py"] = (_MODULE.GENERATED + "\nTABLES = " +
+                                _MODULE.python_data({**shared, **local}) + "\n").encode()
+        self.assertEqual(fingerprint(files), UNSPLIT_FINGERPRINT)
+
+    def test_eos_output_is_unique_even_from_an_empty_checkout(self):
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            target = root / _MODULE.EOS_TABLE
+            self.assertEqual(_MODULE.output_paths(root)[target.name], target)
+            target.parent.mkdir(parents=True)
+            shutil.copy(ROOT / _MODULE.EOS_TABLE, target)
+            other = root / _MODULE.TABLES / target.name
+            other.parent.mkdir(parents=True)
+            shutil.copy(target, other)
+            with self.assertRaisesRegex(ValueError, "duplicate strict table eos_statements"):
+                _MODULE.table_paths(root)
+            target.unlink()
+            with self.assertRaisesRegex(ValueError, "expected eos_statements"):
+                _MODULE.table_paths(root)
 
     def test_single_generated_cisco_table(self):
         relative = _MODULE.CORE / "plugins/cs/disclosure/disclosure_strict/tables/cisco_ios.py"
@@ -100,6 +133,8 @@ class StrictAllowlistTablesTest(unittest.TestCase):
                 directory = plugin / "tables" if name == "forti.py" else tables
                 if name == "cisco_ios.py":
                     directory = root / _MODULE.CISCO_TABLE.parent
+                if name == "eos_statements.py":
+                    directory = root / _MODULE.EOS_TABLE.parent
                 directory.mkdir(parents=True, exist_ok=True)
                 shutil.copy(path, directory / name)
             paths = _MODULE.table_paths(root)
@@ -119,7 +154,7 @@ class StrictAllowlistTablesTest(unittest.TestCase):
         self.assertEqual(len(ruckus["sections"]), 17)
         self.assertEqual(ruckus["protocol_setting"], "Protocol Mode")
         self.assertEqual(len(read_table("fabric_engine")["public_verbs"]), 110)
-        self.assertEqual(len(read_table("indented")["eos_local_statements"]), 7)
+        self.assertEqual(len(read_table("eos_statements")["eos_local_statements"]), 7)
         self.assertEqual(read_table("junos")["statement_verbs"], ("deactivate", "set"))
 
     def test_fortios_uses_the_current_policy_corrections(self):

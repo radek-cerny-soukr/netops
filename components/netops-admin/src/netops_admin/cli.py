@@ -791,10 +791,8 @@ def _main(argv=None, *, require_export=True) -> int:
                                  open_session=session.Session, monotonic=time.monotonic)
         if result is not None:
             _emit(result)
-            if args.command != junos.RESTORE_COMMAND:
-                return 0
-            return {"ready": 0, "confirmed": 0, "rejected": EXIT_REJECTED, "refused": EXIT_REJECTED,
-                    "unknown": EXIT_UNKNOWN, "revert-failed": EXIT_UNKNOWN}.get(result["result"], EXIT_NOT_CONFIRMED)
+            return junos.exit_code(args.command, result, rejected=EXIT_REJECTED, unknown=EXIT_UNKNOWN,
+                                   not_confirmed=EXIT_NOT_CONFIRMED)
         if args.command == cli_fortinet.MAINTENANCE_COMMAND:
             from netops_admin.config import load_config
 

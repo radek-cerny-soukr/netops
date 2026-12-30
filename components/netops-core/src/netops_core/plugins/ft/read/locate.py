@@ -1,17 +1,90 @@
 """FortiLink and FortiAP endpoint evidence within the caller's enrolled scope."""
 from __future__ import annotations
 
+from functools import partial
 import ipaddress
 import re
 from types import SimpleNamespace
 
-from netops_core.read.locate import AP_NAME, peer_kind, profile_of, resolve_name, verify_lease  # noqa: F401
+from netops_core.read.locate import peer_kind, profile_of, resolve_name, verify_lease  # noqa: F401
 
 from . import fortilink_tables as fl, fortiswitch_ports
 from .fortigate_tables import user_devices
 from .switch_managed import TABLES
 
 MANAGED_OWN_PORT = 'internal'
+
+
+# FortiAP system names ("FortiAP-231K", "FAP-221E"); the LLDP tables carry no system description.
+AP_NAME = re.compile(r'(?:fortiap|fap)(?![a-z])', re.IGNORECASE)
+
+
+def ap_name(name):
+    return bool(AP_NAME.match(name))
+
+
+def serves_location(platform):
+    return platform == 'fortinet'
+
+
+def endpoint_target(target):
+    return True
+
+
+def enrolled_name_reads(auth, rule):
+    # The proxy may still have an inventory section. Only forward policy fields.
+    section = SimpleNamespace(ssh_platform='fortinet', device_types=auth.device_types,
+                              enabled_queries=auth.enabled_queries,
+                              read_inventory={'interfaces': auth.read_inventory.get('interfaces', ())})
+    yield from rule('name_reads', auth=section)
+
+
+def resolve_binding(evidence, leases, rule):
+    try:
+        return rule('resolve_name', evidence=evidence, leases=leases)
+    except ValueError:
+        return None
+
+
+def verify_binding(evidence, mac, rule):
+    return rule('verify_lease', evidence=evidence, mac=mac)
+
+
+def connection_reader(auth, connections, capability, reader_services):
+    return capability("exec.FortinetReader", "fortinet")(auth, connections, **reader_services(auth))
+
+
+def firmware(status, planned):
+    return planned("locate_firmware", status=status)
+
+
+def read_scope(readers, inventory, query, table, status):
+    holder = readers.holder
+    holder.update(scope=None, extra=readers.membership(query, table))
+    holder['scope'] = readers.read("locate_scope", table=table, status=status, inventory=inventory)
+    return holder
+
+
+def context_read(readers, command, capability):
+    """One counted VDOM read. A non-contextual command stays with the common reader."""
+    holder = readers.holder
+    if not capability("fortios_vdom.contextual", "fortinet", services=())(holder.get('scope')):
+        return None
+    rc, output, index, extras = readers.vdom_read(holder['scope']['vdom'], (command,), extra=holder.get('extra', ()))
+    holder.update(index=index, extras=extras)
+    return rc, output
+
+
+def port_vlan(auth, parameters, read, call):
+    return call("fortiswitch_ports.read_vlan", "fortinet", dict(auth=auth, parameters=parameters, read=read))
+
+
+def raw_text(output, command, planned):
+    return planned("strip_redrawn_echo", output=output, command=command)
+
+
+def refusals(capability):
+    return capability("fortios_vdom.VdomRefused", "fortinet", services=())
 
 
 def managed_switch_reader(target):
@@ -121,6 +194,63 @@ def managed_detail(table, enabled_queries):
             return fortiswitch_ports.CONFIG, None
         return None, 'configured_vlan_reads_not_enabled'
     raise ValueError(table)
+
+
+# Station fields that identify this client and its association; nothing else
+# from the station or RF tables is copied.
+_CLIENT_FIELDS = ('mac', 'ip', 'ssid')
+WIFI_TABLE = 'wifi_station'
+WIFI_ERROR = 'rest_unavailable'
+WIFI_SOURCE = 'endpoint'
+
+
+def wifi_failure(alias, step, status, miss):
+    miss(alias, WIFI_TABLE, WIFI_ERROR, error_code=status, **({'failed_step': step} if step else {}))
+
+
+def _candidate(alias, row, _management_ip, _text):
+    detail = row.get('ap_detail') if isinstance(row.get('ap_detail'), dict) else None
+    radio = row.get('radio')
+    return {
+        'controller': alias,
+        'client': {key: row.get(key) for key in _CLIENT_FIELDS},
+        'ap': {'id': _text(row.get('ap_id')),
+               'serial': _text(detail.get('serial')) if detail else None,
+               'name': _text(detail.get('name')) if detail else None,
+               'management_ip': _management_ip(detail.get('local_addr')) if detail else None},
+        # 0 is a valid radio identifier.
+        'radio': radio if type(radio) is int and radio >= 0 else None,
+        'band': row.get('band'),
+        'joined': detail is not None,
+    }
+
+
+def _candidates(alias, row, candidate):
+    """One candidate per AP the existing join matched for this station: several
+    distinct matching APs stay visible instead of reading as an unjoined AP."""
+    matches = row.get('ap_matches')
+    if not (isinstance(matches, list) and len(matches) > 1):
+        return [candidate(alias, row)]
+    found = []
+    for detail in matches:
+        item = candidate(alias, {**row, 'ap_detail': detail})
+        if item not in found:
+            found.append(item)
+    # Identical duplicates are not distinct APs: the original join outcome is kept.
+    return found if len(found) > 1 else [candidate(alias, row)]
+
+
+def wifi_candidates(alias, answer, kind, value, vantage, miss, *, rule, management_ip, text):
+    records, warnings, gaps = rule('station_records', answer=answer, kind=kind, value=value)
+    if gaps:
+        vantage['status'] = 'partial'
+    vantage['warnings'].extend(warnings)
+    for table, reason, details in gaps:
+        miss(alias, table, reason, **details)
+    candidate = partial(_candidate, _management_ip=management_ip, _text=text)
+    for row in records:
+        items = _candidates(alias, row, candidate)
+        yield candidate(alias, {**row, 'ap_detail': None}), items
 
 
 def station_records(answer, kind, value):

@@ -159,6 +159,12 @@ def request__canonical_value(platform, name, value):
     return False
 
 
+def request__canonical_names(platform, name, value):
+    if request__canonical_value(platform, name, value):
+        return " ".join(sorted(value))
+    return None
+
+
 def request__description(attribute, platform, name):
     return attribute.type == "text" and platform == "junos" and name == "description"
 

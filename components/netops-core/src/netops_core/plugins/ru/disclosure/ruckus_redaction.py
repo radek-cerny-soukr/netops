@@ -46,3 +46,9 @@ def redact_client_events(text: str) -> str:
 SECRET_STATE = re.compile(
     r"(?i)[ \t]*Guest[ \t]+Friendly[ \t]+Key[ \t]*=[ \t]*(?:Enabled|Disabled)"
 )
+
+
+def redact_read(query, output, *, is_log):
+    if query == "clients":
+        return redact_client_events(output)
+    return redact_event_secrets(output) if is_log("ruckus_unleashed", query) else output
